@@ -654,6 +654,7 @@ Return the command it started."
     (unwind-protect
         (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
                   ((symbol-function 'tf-ts-mode--grammar-script) (lambda () grammar))
+                  ((symbol-function 'tf-ts-mode--upgrade-package) #'ignore)
                   ((symbol-function 'compilation-start)
                    (lambda (c &rest _)
                      (setq command c)
@@ -670,6 +671,53 @@ Return the command it started."
 
 (ert-deftest tf-ts-mode-test-update-without-grammar-script ()
   (should (equal (tf-ts-mode-test--run-update nil) ".tf/update.sh")))
+
+(ert-deftest tf-ts-mode-test-upgrade-package-vc ()
+  (let ((calls nil)
+        (package-alist '((tf-ts-mode desc))))
+    (cl-letf (((symbol-function 'package-vc-p) (lambda (_) t))
+              ((symbol-function 'package-vc-upgrade) (lambda (d) (push d calls))))
+      (should (tf-ts-mode--upgrade-package))
+      (should (equal calls '(desc))))))
+
+(ert-deftest tf-ts-mode-test-upgrade-package-not-installed ()
+  (let ((calls nil)
+        (package-alist nil))
+    (cl-letf (((symbol-function 'package-vc-upgrade) (lambda (d) (push d calls))))
+      (should-not (tf-ts-mode--upgrade-package))
+      (should-not calls))))
+
+(ert-deftest tf-ts-mode-test-upgrade-package-error-does-not-stop-update ()
+  (let ((package-alist '((tf-ts-mode desc))))
+    (cl-letf (((symbol-function 'package-vc-p) (lambda (_) t))
+              ((symbol-function 'package-vc-upgrade) (lambda (_) (error "boom"))))
+      (should-not (tf-ts-mode--upgrade-package)))))
+
+(ert-deftest tf-ts-mode-test-update-upgrades-before-scripts ()
+  (let ((order nil))
+    (let* ((root (tf-ts-mode-test--project t))
+           (tf-ts-mode-home root)
+           (default-directory (file-name-as-directory root)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
+                    ((symbol-function 'tf-ts-mode--upgrade-package) (lambda () (push 'upgrade order)))
+                    ((symbol-function 'compilation-start) (lambda (&rest _) (push 'run order))))
+            (tf-ts-mode-update)
+            (should (equal (reverse order) '(upgrade run))))
+        (remove-hook 'compilation-finish-functions #'tf-ts-mode--after-update)
+        (delete-directory root t)))))
+
+(ert-deftest tf-ts-mode-test-update-declined-no-upgrade ()
+  (let* ((root (tf-ts-mode-test--project t))
+         (tf-ts-mode-home root)
+         (default-directory (file-name-as-directory root))
+         (upgraded nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) nil))
+                  ((symbol-function 'tf-ts-mode--upgrade-package) (lambda () (setq upgraded t))))
+          (tf-ts-mode-update)
+          (should-not upgraded))
+      (delete-directory root t))))
 
 (defun tf-ts-mode-test--type (string)
   "Type STRING at point as self-inserting keys."

@@ -114,7 +114,8 @@ versions, makes sure the skill links exist and prints the version change. It nev
 ## Emacs
 
 `emacs/tf-ts-mode.el` is a major mode for `.tfmd` files (needs the `tree-sitter-tfmd` grammar: build and install it with `emacs/update-grammar.sh`, and again after
-each `package-vc-upgrade` that changes the grammar; `C-c C-u` does it too).
+each `package-vc-upgrade` that changes the grammar; `C-c C-u` does both: it runs
+`package-vc-upgrade tf-ts-mode`, `.tf/update.sh` and the grammar script).
 Keys, all under `C-c C-`:
 
 | Key | Does |
