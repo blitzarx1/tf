@@ -30,7 +30,8 @@ One `.tf` serves every project below `$HOME`; a task says which projects it is a
 header line (paths relative to `$HOME`, several separated by a space). `install.sh` asks nothing:
 - turns `.tf` into a plain folder by deleting `.tf/.git` (from a clone elsewhere it first moves the
   clone to `$HOME/.tf`);
-- links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original;
+- links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original, and
+  each sub-skill (`tf-task`, `tf-epic`, `tf-job`, `tf-followup`, `tf-update`) to `~/.tf/skill/<name>`;
 - adds `@.tf/skill/AGENTS.md` to `~/CLAUDE.md` and a pointer line to `~/AGENTS.md`; agents started
   in a project below read those parent files too;
 - deletes `README.md` and itself from `.tf`, leaving `tasks.tfmd`, `update.sh`, `VERSION` and `skill/`.
@@ -156,9 +157,10 @@ instructions) a pastel green one (`tf-ts-comment-face`, `tf-ts-agent-face`, `tf-
 | File | What |
 |---|---|
 | `tasks.tfmd` | Your tasks |
-| `skill/base.md` | The format, the task types (`q`, `e`, `j`) and the built-in commands with their full definitions (tf's; replaced by updates) |
+| `skill/base.md` | The format, the tags and the task types (`q`, `e`, `j`) (tf's; replaced by updates) |
 | `skill/AGENTS.md` | Points the agent to `skill/base.md` and `tasks.tfmd` |
-| `skill/SKILL.md` | The `tf` skill, the original: `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
+| `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
+| `skill/tf-task/`, `tf-epic/`, `tf-job/`, `tf-followup/`, `tf-update/` | The skills `tf` loads for a task, an epic, a job, closing and follow-ups, and `tf update`; each is linked next to `tf` in the skills folders |
 | `VERSION` | Installed tf version: the release tag, then the commit hash (written by install and update) |
 | `update.sh` | Updates `skill/`, `VERSION` and itself |
 | `install.sh` | Setup; deletes itself |

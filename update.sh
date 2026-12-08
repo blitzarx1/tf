@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Updates tf in $HOME/.tf: replaces skill/ (AGENTS.md, SKILL.md, base.md), VERSION and update.sh with
+# Updates tf in $HOME/.tf: replaces skill/ (AGENTS.md, SKILL.md, base.md and the sub-skills), VERSION and update.sh with
 # the latest versions and makes sure the skill links exist. Run it as ~/.tf/update.sh.
 # Never touches tasks.tfmd or .worktrees.
 set -euo pipefail
@@ -35,9 +35,13 @@ write_version "$tmp/tf" "$tmp/tf/VERSION"
 old="$(show_version "$tf/VERSION")"
 new="$(show_version "$tmp/tf/VERSION")"
 
+# The sub-skills: every skill/<name>/SKILL.md of the clone (tf-task, tf-epic, ...).
+subskills="$(cd "$tmp/tf/skill" && for d in */; do [ -f "$d/SKILL.md" ] && echo "${d%/}"; done)"
 mkdir -p "$tf/skill"
 # Each file is replaced by a rename, never rewritten in place: bash may be reading it.
-for f in skill/base.md skill/AGENTS.md skill/SKILL.md VERSION update.sh; do
+files="skill/base.md skill/AGENTS.md skill/SKILL.md VERSION update.sh"
+for s in $subskills; do files="$files skill/$s/SKILL.md"; mkdir -p "$tf/skill/$s"; done
+for f in $files; do
 	if cmp -s "$tmp/tf/$f" "$tf/$f"; then
 		echo "  $f: unchanged"
 	else
@@ -47,16 +51,20 @@ for f in skill/base.md skill/AGENTS.md skill/SKILL.md VERSION update.sh; do
 done
 chmod +x "$tf/update.sh"
 
-# The skill links: DIR/tf must point to $tf/skill (a copy or a wrong link is replaced).
+# The skill links: DIR/tf must point to $tf/skill and DIR/<sub> to $tf/skill/<sub> (a copy or a
+# wrong link is replaced).
 for dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
-	if [ -L "$dir/tf" ] && [ "$(readlink "$dir/tf")" = "$tf/skill" ]; then
-		echo "  $dir/tf: unchanged"
-		continue
-	fi
-	mkdir -p "$dir"
-	rm -rf "$dir/tf"
-	ln -s "$tf/skill" "$dir/tf"
-	echo "  $dir/tf: linked"
+	for name in tf $subskills; do
+		if [ "$name" = tf ]; then target="$tf/skill"; else target="$tf/skill/$name"; fi
+		if [ -L "$dir/$name" ] && [ "$(readlink "$dir/$name")" = "$target" ]; then
+			echo "  $dir/$name: unchanged"
+			continue
+		fi
+		mkdir -p "$dir"
+		rm -rf "$dir/$name"
+		ln -s "$target" "$dir/$name"
+		echo "  $dir/$name: linked"
+	done
 done
 
 if [ "$old" = "$new" ]; then
