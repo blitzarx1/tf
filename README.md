@@ -26,8 +26,11 @@ tf lives in one place, `$HOME/.tf`, wherever you start the agent:
 git clone https://github.com/blitzarx1/tf ~/.tf && ~/.tf/install.sh
 ```
 
-One `.tf` serves every project below `$HOME`; a task says which projects it is about in its `/ `
-header line (paths relative to `$HOME`, several separated by a space). `install.sh` asks nothing:
+`$HOME/.tf` holds the service files of tf (skills, `update.sh`, `VERSION`, `.worktrees`). Tasks live
+in the `tasks.tfmd` of the `.tf` of their project: `<project>/.tf/tasks.tfmd` (create it with the
+four sections `# todo`, `# done`, `# backlog`, `# jobs`; a project `.tf` holds nothing else); the
+agent works the nearest `.tf` walking up from where it was started, and `$HOME/.tf/tasks.tfmd`
+holds the tasks of no project in particular. `install.sh` asks nothing:
 - turns `.tf` into a plain folder by deleting `.tf/.git` (from a clone elsewhere it first moves the
   clone to `$HOME/.tf`);
 - links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original, and
@@ -42,7 +45,7 @@ header line (paths relative to `$HOME`, several separated by a space). `install.
 
 | You type | The agent |
 |---|---|
-| `tf` | loads `~/.tf/tasks.tfmd` (always that one) and works the first open `# todo` item: answers a question, plans and then implements a task (a bug too), or asks you questions and splits an epic into tasks. Then it offers numbered options built from what was done (close, commit, push to the feature branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and moves the item to `# done` with a summary (a job, type `j`, goes to `# jobs` instead and stays there). |
+| `tf` | loads the `tasks.tfmd` of the nearest `.tf` (walking up from the current folder) and works the first open `# todo` item: answers a question, plans and then implements a task (a bug too), or asks you questions and splits an epic into tasks. Then it offers numbered options built from what was done (close, commit, push to the feature branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and moves the item to `# done` with a summary (a job, type `j`, goes to `# jobs` instead and stays there). |
 | `tf <n>` | works the first `<n>` open `# todo` items together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the `# todo` item with that id, or the one your words describe, instead of the first. One `tf` per session: later messages in it are follow-ups, recorded as readable `A :` notes on that task; a second `tf` is declined, start a fresh session (unless the first split an epic: its tasks can follow in the same session). |
 | `tf -j <ref>` | runs the job from `# jobs` with that id or description, following its `J :` instructions (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run count `[<n>]` and records the refined instructions. |
@@ -92,7 +95,11 @@ the first open task of a split epic.
 
 ## Projects
 
-One `.tf` serves every project below `$HOME`. A task's `/ ` line names its projects.
+A `.tf` serves the file tree of the folder that holds it. A task's `/ ` line names its projects,
+relative to that folder. A task of one project lives in the `.tf` of the project; one that spans
+several projects in the `.tf` of their nearest common folder (else `~/.tf`); one whose project folder
+does not exist stays in `~/.tf`. Links (`L :`) go to tasks of the same file and of the `.tf` below,
+never of a `.tf` above.
 
 A task that changes the files of one project whose folder is a clean git repository is worked on a
 feature branch in the project folder itself.
@@ -128,7 +135,7 @@ Keys, all under `C-c C-`:
 | `C-c >` / `C-c <` | raise / lower the priority of the task by 10 (0 to 100) |
 | `d` / `m` | add a `D : ` description / a `C : ` comment |
 | `j` | add a `J : ` job instructions field with `Parameters:` and `Steps:` lists, or go to the existing one; a job in `# todo` moves to `# jobs` with `v` |
-| `M-.` | on a path of the `/ ` line, open the project folder (relative to `$HOME`) in dired |
+| `M-.` | on a path of the `/ ` line, open the project folder (relative to the folder that holds the `.tf`) in dired |
 | `C-c C-w` | open the worktree folder of the task (`~/.tf/.worktrees/<id>/`) in dired, or say it does not exist |
 | `s` | split the task into subtasks (asks for titles until an empty one); it becomes an epic `- [<n>]` |
 | `v` | move the task one stage on: backlog, todo, done, cancelled, and back to backlog. An epic moves with its subtasks when they share a stage; with some open and some not, nothing moves; the epic's `<n>` is static |

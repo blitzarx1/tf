@@ -1,6 +1,6 @@
 ---
 name: tf-epic
-description: Plan the split of an epic (type e) of $HOME/.tf/tasks.tfmd into tasks. Loaded by the tf skill.
+description: Plan the split of an epic (type e) of tasks.tfmd of the nearest .tf into tasks. Loaded by the tf skill.
 ---
 
 # tf-epic
@@ -22,7 +22,8 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    * the epic stays in `# todo` as `- [<n>] <title>` with its `D : `, an id and `; e`,
      `<n>` being the number of new tasks; if it has no id, create one as `## task header`
      says;
-   * put the new tasks in `# todo` right below it, each with its own id created as
+   * put the new tasks in `# todo` right below it, in the same `tasks.tfmd` (a task whose project has
+     its own `.tf` stays here; the owner moves it if needed), each with its own id created as
      `## task header` says, tagged `e<epic id>` plus the epic's own tags; add an `A : ` to
      the epic listing them.
 

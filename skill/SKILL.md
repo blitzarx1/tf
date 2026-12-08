@@ -1,12 +1,12 @@
 ---
 name: tf
-description: Work the task file $HOME/.tf/tasks.tfmd. Use when the owner types "tf" (take the first open item under "# todo" and work it; "-t <ref>" works the todo item with that id or description instead, "-j <ref>" runs the job from "# jobs" with that id or description), "tf <n>" (plan and work the first n open items together) or "tf update".
+description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (take the first open item under "# todo" and work it; "-t <ref>" works the todo item with that id or description instead, "-j <ref>" runs the job from "# jobs" with that id or description), "tf <n>" (plan and work the first n open items together) or "tf update".
 ---
 
 # tf
 
-Read `$HOME/.tf/skill/base.md` (the format, tags and types) and `$HOME/.tf/tasks.tfmd` (always that
-`.tf`, rule 1) from disk before acting. A command is typed by the owner and run by the agent. The
+Read `$HOME/.tf/skill/base.md` (the format, tags and types) and the `tasks.tfmd` of the nearest
+`.tf` (rule 1) from disk before acting. A command is typed by the owner and run by the agent. The
 work of each kind of item is described in its own skill, which you load with the Skill tool when
 step 1 below sends you there: `tf-task` (questions, tasks, bugs), `tf-epic`, `tf-job`,
 `tf-followup` (closing, follow-ups, options), `tf-update`.
@@ -17,10 +17,14 @@ Plans are made in plan mode (rule 3), also in auto mode.
 
 Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`.
 
-1. The `.tf` is always `$HOME/.tf`, wherever the agent was started; no searching. Read `base.md`
-   and `tasks.tfmd` from it from disk, even if you read them earlier in the session: the owner
-   edits them between commands, so a remembered state is stale. Load `tasks.tfmd` in full (all
-   sections) into context, so you know all the tasks and jobs while working the current one.
+1. The service files of tf (skills, `base.md`, `VERSION`, `update.sh`, `.worktrees`) are always in
+   `$HOME/.tf`. The task file is the `tasks.tfmd` of the nearest `.tf`: the first `.tf/tasks.tfmd`
+   found walking up from the current directory (a project's own `.tf`, or `$HOME/.tf` for a
+   folder with none above it); outside `$HOME`, `$HOME/.tf/tasks.tfmd`. Never search below the
+   current directory. Tell the owner which `tasks.tfmd` you work. Read `base.md` and that
+   `tasks.tfmd` from disk, even if you read them earlier in the session: the owner edits them
+   between commands, so a remembered state is stale. Load `tasks.tfmd` in full (all sections)
+   into context, so you know all the tasks and jobs while working the current one.
 
 2. Touch only the items the command works on. Keep the owner's wording and the other items as they
    are; reflow only to stay within the format. Never cancel an item (`~~...~~`) yourself.
@@ -55,8 +59,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    above.
 
 9. Links: before planning a task (`tf-task`, `tf-epic`, `tf-job`, and every item of `tf <n>`), read the
-   tasks its `L : ` links to (by id, in any section of `tasks.tfmd`; a link to
-   an id that is not there is skipped) to expand the context. While analysing and planning, if
+   tasks its `L : ` links to (by id, in any section of the loaded `tasks.tfmd`, or of a `.tf` below its home folder; a link
+   to an id that is not found is skipped) to expand the context. While analysing and planning, if
    other tasks are clearly connected to it, advise the owner to link them in the plan; the
    link is written after approval (rule 2).
 
@@ -76,10 +80,8 @@ Work the first open item of `# todo`, or the one `-t` names (rule 5), or run the
 1. Take the first item under `# todo` that is still `[ ]` or `[<n>]` (not done, not struck
    through) and not blank (skip empty placeholders); with `-t`, the open item of `# todo`
    that `<ref>` names. With `-j`, go to `tf-job` instead. Never pick from `# backlog` or
-   `# jobs` otherwise. If no open item is left in `# todo`, say so and stop. Started in
-   `$HOME`, every item counts; started in a folder below it, only the items with a `/ :`
-   path that is that folder or a folder below it count (items without `/ :` are skipped),
-   and the same filter applies to `tf <n>` and to `-t` (`-j` is never filtered). A split
+   `# jobs` otherwise. If no open item is left in `# todo`, say so and stop. Every open item
+   of the loaded `tasks.tfmd` counts; there is no filter by the current folder. A split
    epic `[<n>]` is not worked itself:
 
    * if some of its tasks (tagged `e<id>`) are open in `# todo`, ask the owner whether

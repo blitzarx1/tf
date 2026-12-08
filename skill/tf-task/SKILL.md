@@ -1,6 +1,6 @@
 ---
 name: tf-task
-description: Work a question, task or bug item of $HOME/.tf/tasks.tfmd picked by `tf` (type q, no type, or type j being worked as a task). Loaded by the tf skill.
+description: Work a question, task or bug item of tasks.tfmd of the nearest .tf picked by `tf` (type q, no type, or type j being worked as a task). Loaded by the tf skill.
 ---
 
 # tf-task

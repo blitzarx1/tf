@@ -1,6 +1,6 @@
 ---
 name: tf-job
-description: Run a job from the "# jobs" section of $HOME/.tf/tasks.tfmd (`tf -j <ref>`). Loaded by the tf skill.
+description: Run a job from the "# jobs" section of tasks.tfmd of the nearest .tf (`tf -j <ref>`). Loaded by the tf skill.
 ---
 
 # tf-job
