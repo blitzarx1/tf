@@ -30,7 +30,8 @@ One `.tf` serves every project below `$HOME`; a task says which projects it is a
 header line (paths relative to `$HOME`, several separated by a space). `install.sh` asks nothing:
 - turns `.tf` into a plain folder by deleting `.tf/.git` (from a clone elsewhere it first moves the
   clone to `$HOME/.tf`);
-- links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original;
+- links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original, and
+  each sub-skill (`tf-task`, `tf-epic`, `tf-job`, `tf-followup`, `tf-update`) to `~/.tf/skill/<name>`;
 - adds `@.tf/skill/AGENTS.md` to `~/CLAUDE.md` and a pointer line to `~/AGENTS.md`; agents started
   in a project below read those parent files too;
 - deletes `README.md` and itself from `.tf`, leaving `tasks.tfmd`, `update.sh`, `VERSION` and `skill/`.
@@ -48,7 +49,8 @@ header line (paths relative to `$HOME`, several separated by a space). `install.
 
 Edit `tasks.tfmd` yourself whenever you like. Add new items to `# todo` or `# backlog`, move them
 between the two, and add `D : ` descriptions and `C : ` comments. The agent answers in `A : `
-fields and re-reads the file every time.
+fields and re-reads the file every time. The sections go in the order `# todo`, `# done`,
+`# backlog`, `# jobs`.
 
 ## Example
 
@@ -84,8 +86,8 @@ tags. A title is one sentence that starts in
 lowercase. The full format is in `skill/base.md`.
 
 An epic (`; e`) that `tf` splits stays in `# todo` as `- [<n>] <title>`, `<n>` being the number of
-its open tasks (in `# todo` or `# backlog`); they get the tag `e<epic id>` plus the epic's tags.
-When `<n>` reaches 0 the epic stays open: you close it, or `tf` asks to. `tf` asks before working
+its tasks, a static number; they get the tag `e<epic id>` plus the epic's tags. When the last
+task is done the epic stays open: you close it, or `tf` asks to. `tf` asks before working
 the first open task of a split epic.
 
 ## Projects
@@ -128,7 +130,7 @@ Keys, all under `C-c C-`:
 | `M-.` | on a path of the `/ ` line, open the project folder (relative to `$HOME`) in dired |
 | `C-c C-w` | open the worktree folder of the task (`~/.tf/.worktrees/<id>/`) in dired, or say it does not exist |
 | `s` | split the task into subtasks (asks for titles until an empty one); it becomes an epic `- [<n>]` |
-| `v` | move the task one stage on: backlog, todo, done, cancelled, and back to backlog. An epic moves with its subtasks when they share a stage; with some open and some not, nothing moves; the epic's `<n>` follows its subtasks |
+| `v` | move the task one stage on: backlog, todo, done, cancelled, and back to backlog. An epic moves with its subtasks when they share a stage; with some open and some not, nothing moves; the epic's `<n>` is static |
 | `C-c SPC` / `C-c S-SPC` | separator below / above the task |
 | `u` | after a confirmation, run `~/.tf/update.sh` (the agent instructions) and `emacs/update-grammar.sh` (rebuilds the `tfmd` grammar for Emacs; also runnable by hand) |
 | `i` | show the task's id as a date (also shown by eldoc on the id line) |
@@ -155,9 +157,10 @@ instructions) a pastel green one (`tf-ts-comment-face`, `tf-ts-agent-face`, `tf-
 | File | What |
 |---|---|
 | `tasks.tfmd` | Your tasks |
-| `skill/base.md` | The format, the task types (`q`, `e`, `j`) and the built-in commands with their full definitions (tf's; replaced by updates) |
+| `skill/base.md` | The format, the tags and the task types (`q`, `e`, `j`) (tf's; replaced by updates) |
 | `skill/AGENTS.md` | Points the agent to `skill/base.md` and `tasks.tfmd` |
-| `skill/SKILL.md` | The `tf` skill, the original: `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
+| `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
+| `skill/tf-task/`, `tf-epic/`, `tf-job/`, `tf-followup/`, `tf-update/` | The skills `tf` loads for a task, an epic, a job, closing and follow-ups, and `tf update`; each is linked next to `tf` in the skills folders |
 | `VERSION` | Installed tf version: the release tag, then the commit hash (written by install and update) |
 | `update.sh` | Updates `skill/`, `VERSION` and itself |
 | `install.sh` | Setup; deletes itself |

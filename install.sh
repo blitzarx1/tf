@@ -48,6 +48,15 @@ link_skill() {
 }
 link_skill .claude/skills
 link_skill .agents/skills
+# The sub-skills: DIR/<name> is a symlink to .tf/skill/<name>.
+for d in .tf/skill/*/; do
+	name="$(basename "$d")"
+	for dir in .claude/skills .agents/skills; do
+		rm -rf "$dir/$name"
+		ln -s "$HOME/.tf/skill/$name" "$dir/$name"
+		echo "  $dir/$name -> $HOME/.tf/skill/$name"
+	done
+done
 
 # add_line FILE LINE: appends LINE to FILE (created if missing) unless it is already there.
 add_line() {
