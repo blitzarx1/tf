@@ -84,8 +84,8 @@ tags. A title is one sentence that starts in
 lowercase. The full format is in `skill/base.md`.
 
 An epic (`; e`) that `tf` splits stays in `# todo` as `- [<n>] <title>`, `<n>` being the number of
-its open tasks (in `# todo` or `# backlog`); they get the tag `e<epic id>` plus the epic's tags.
-When `<n>` reaches 0 the epic stays open: you close it, or `tf` asks to. `tf` asks before working
+its tasks, a static number; they get the tag `e<epic id>` plus the epic's tags. When the last
+task is done the epic stays open: you close it, or `tf` asks to. `tf` asks before working
 the first open task of a split epic.
 
 ## Projects

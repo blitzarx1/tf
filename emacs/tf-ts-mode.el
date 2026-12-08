@@ -34,7 +34,7 @@
 ;;   j                     add a `J :' field (job instructions) with `Parameters:' and `Steps:'
 ;;                         lists, or go to the existing one
 ;;   s                     split the task into subtasks (asks for titles): it becomes an epic
-;;                         `- [<n>]', n the number of its open subtasks
+;;                         `- [<n>]', n the number of its subtasks
 ;;   v                     move the task one stage on: backlog, todo, done, cancelled, backlog
 ;;                         (an epic moves with its subtasks, or refuses; see
 ;;                         `tf-ts-mode-advance-task')
@@ -1179,14 +1179,15 @@ Returns the position of TEXT."
                 (tf-ts-mode--all-tasks))))
 
 (defun tf-ts-mode--sync-epic (id)
-  "Write the number of open subtasks (todo or backlog) into the header of the epic ID.
-An open epic with subtasks becomes `- [<n>]'; a done or cancelled one is left alone."
+  "Write the number of subtasks of the epic ID into its header.
+The count is static: every task tagged `e<ID>' counts, in any section, so closing or moving a
+subtask does not change it.  An open epic with subtasks becomes `- [<n>]'; a done or cancelled
+one is left alone."
   (when-let* ((epic (tf-ts-mode--task-by-id id))
               (subs (tf-ts-mode--subtasks id)))
     (when (and (member (tf-ts-mode--task-state epic) '("state_open" "state_split"))
                (memq (tf-ts-mode--task-stage epic) '(todo backlog)))
-      (let ((n (seq-count (lambda (task) (memq (tf-ts-mode--task-stage task) '(todo backlog)))
-                          subs)))
+      (let ((n (length subs)))
         (save-excursion
           (goto-char (treesit-node-start epic))
           (when (looking-at "- \\(?:\\[ \\]\\|\\[[0-9]+\\]\\) ")
@@ -1229,9 +1230,9 @@ Returns the position of the epic."
 (defun tf-ts-mode-advance-task ()
   "Move the current task one stage on: backlog, todo, done, cancelled, and back to backlog.
 The task goes to the top of the next section, and its header changes to match.
-A task of an epic also updates the number of open subtasks in the epic's header.  An epic
-moves together with its subtasks, only when they are all in the same stage (backlog, done or
-cancelled), or all in todo; an epic of which no subtask is open moves alone to done; with some
+The number in an epic's header is the number of its subtasks and does not change when they
+move.  An epic moves together with its subtasks, only when they are all in the same stage
+(backlog, done or cancelled), or all in todo; an epic of which no subtask is open moves alone to done; with some
 subtasks open and some not, nothing moves.  An epic is never closed by its last subtask."
   (interactive)
   (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task")))
@@ -1297,7 +1298,7 @@ The property line is added in its place if the task has none."
   "Split the current task into subtasks with the titles TITLES, a list of strings.
 Interactively the titles are asked for one by one; an empty one ends the list.  The task
 becomes an epic: its type is `e', it gets an id if it has none, and its header reads
-`- [<n>]', n the number of its open subtasks.  The subtasks go right below it, tagged `e<id>'
+`- [<n>]', n the number of its subtasks.  The subtasks go right below it, tagged `e<id>'
 and with the epic's path and tags.  Any open task can be split; a split epic gets more subtasks."
   (interactive (list (tf-ts-mode--read-subtask-titles)))
   (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task"))))

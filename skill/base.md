@@ -59,17 +59,17 @@ editor:
 
 ```
 - [ ] not done
-- [<n>] split into tasks, <n> of them still open
+- [<n>] split into tasks, <n> of them
 - [x] done
 - ~~[ ] <title>~~ cancelled
 ```
 
 A `[<n>]` item is an epic that was split: its tasks carry the tag `e<id>` of the epic (see `tf`),
-and `<n>` counts those of them that are open, in `# todo` or `# backlog` (done and cancelled ones
-don't count). The count is kept up to date when a task changes stage; at `[0]` the epic stays
-open until the owner closes it (`C-c C-v` in the editor) or `tf` does (see step 1). A cancelled
-task's title is struck through: `~~` goes before `[ ]` and after
-the last word of the title, even when the title wraps.
+and `<n>` is the number of them. It is static: set when the epic is split (a later split adds the
+new tasks), and not changed when a task is done, cancelled or moved. The epic stays open until all
+its tasks are done or cancelled and the owner closes it (`C-c C-v` in the editor) or `tf` does (see
+step 1). A cancelled task's title is struck through: `~~` goes before `[ ]` and after the last
+word of the title, even when the title wraps.
 
 ## jobs
 
@@ -305,7 +305,8 @@ Built-in commands:
          * if some of its tasks (tagged `e<id>`) are open in `# todo`, ask the owner whether
            you may proceed with the first of them, and on yes work that task as step 2 or 3
            says; on no, stop;
-         * if `<n>` is 0, ask whether to close it (`[x]`, an `A : ` summary, top of `# done`);
+         * if none of its tasks is open (all are done or cancelled), ask whether to close it
+           (`[x]`, an `A : ` summary, top of `# done`);
          * otherwise do nothing for it and take the next open item.
       2. Question (type `q`): investigate and answer in chat, without changing the project. Then
          ask (rule 2) to record the answer; on approval add an `A : ` field with the short
@@ -320,11 +321,11 @@ Built-in commands:
          drafting or refining its `J : ` instructions so the next run can follow them.
       4. Epic (type `e`, state `[ ]`, no task tagged `e<id>` yet): plan (plan mode, rule 3) a
          split into tasks instead of an implementation. Only such an epic is split by the agent;
-         if tasks tagged with its id exist, it is already split: its header must read `[<n>]`,
-         fix `<n>` and go on as step 1 says. In plan mode, investigate first, then ask the owner
-         about everything the split depends on (scope, approach choices, granularity) before
-         writing it. After approval of the split, ask for the approval to write it (rule 2) with the
-         options of rule 8, with "write the split" in place of "close".
+         if tasks tagged with its id exist, it is already split: its header must read `[<n>]`
+         (`<n>` is the number of its tasks); go on as step 1 says. In plan mode, investigate first,
+         then ask the owner about everything the split depends on (scope, approach choices,
+         granularity) before writing it. After approval of the split, ask for the approval to write
+         it (rule 2) with the options of rule 8, with "write the split" in place of "close".
 
          On the answer:
 
@@ -345,9 +346,9 @@ Built-in commands:
          `A : ` summary (commit hash if any, and which option the owner chose) and move it to the
          top of `# done`, then commit and push as chosen (to the feature branch, rule 10). A job
          (type `j`) is not marked `[x]`: it becomes `- [1]` and goes to the top of `# jobs`. If the
-         item is tagged `e<id>`, lower `<n>` in the header of the epic with that id by one; at `[0]`
-         leave the epic open, it is closed as step 1 says. Later follow-ups (rule 6) keep the last
-         choice unless the owner says otherwise.
+         item is tagged `e<id>`, leave the epic header as it is (`<n>` is static); when its last
+         task is closed the epic stays open, it is closed as step 1 says. Later follow-ups (rule 6)
+         keep the last choice unless the owner says otherwise.
       6. Run a job (`-j <ref>`): the job is in `# jobs`; read its `J : ` and the `A : ` and `C : `
          notes. Take the values of its parameters from the text the owner gave after the job's
          reference, and ask the owner explicitly for every parameter that has no value and no

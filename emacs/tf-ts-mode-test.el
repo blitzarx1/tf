@@ -459,7 +459,7 @@
 
 (ert-deftest tf-ts-mode-test-epic-no-open-subtasks-closes-alone ()
   (let ((out (tf-ts-mode-test--advance
-              (tf-ts-mode-test--epic "# todo" "[0]" '(("# done" . "[x]")))
+              (tf-ts-mode-test--epic "# todo" "[1]" '(("# done" . "[x]")))
               "] epic")))
     (should (equal (tf-ts-mode-test--headers out) '("- [x] epic" "- [x] sub2")))
     (should (string-prefix-p "# todo\n\n# backlog" out))))
@@ -473,12 +473,12 @@
       (should (equal (tf-ts-mode-test--headers back) '("- [1] epic" "- [ ] sub2")))
       (should (string-match-p "# backlog\n\n- \\[1\\] epic" back)))))
 
-(ert-deftest tf-ts-mode-test-epic-counter-follows-subtask ()
+(ert-deftest tf-ts-mode-test-epic-counter-is-static ()
   (let* ((text (tf-ts-mode-test--epic "# todo" "[2]" '(("# todo" . "[ ]") ("# backlog" . "[ ]"))))
          (done (tf-ts-mode-test--advance text "] sub2")))
-    (should (member "- [1] epic" (tf-ts-mode-test--headers done)))
+    (should (member "- [2] epic" (tf-ts-mode-test--headers done)))
     (let ((back (tf-ts-mode-test--advance
-                 (concat "# todo\n\n- [0] epic\n    . 1\n    ; e\n\n# backlog\n\n# done\n\n"
+                 (concat "# todo\n\n- [1] epic\n    . 1\n    ; e\n\n# backlog\n\n# done\n\n"
                          "- ~~[ ] sub~~\n    . 2\n    : e1\n")
                  "] sub")))
       (should (member "- [1] epic" (tf-ts-mode-test--headers back))))
@@ -487,8 +487,8 @@
 (ert-deftest tf-ts-mode-test-epic-last-subtask-keeps-epic-open ()
   (let ((out (tf-ts-mode-test--advance
               (tf-ts-mode-test--epic "# todo" "[1]" '(("# todo" . "[ ]"))) "] sub2")))
-    (should (member "- [0] epic" (tf-ts-mode-test--headers out)))
-    (should (string-prefix-p "# todo\n\n- [0] epic" out))))
+    (should (member "- [1] epic" (tf-ts-mode-test--headers out)))
+    (should (string-prefix-p "# todo\n\n- [1] epic" out))))
 
 (defun tf-ts-mode-test--split (text marker titles)
   "Split the task of TEXT containing MARKER into TITLES; return the buffer."
