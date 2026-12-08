@@ -218,6 +218,30 @@
     (should (equal (tf-ts-mode-test--project-at text "dev/b" 5) "dev/b"))
     (should-not (tf-ts-mode-test--project-at text "D : dev"))))
 
+(ert-deftest tf-ts-mode-test-root-is-home-of-nearest-dot-tf ()
+  (tf-ts-mode-test--with-home
+   (let* ((proj (expand-file-name "p" home))
+          (file (expand-file-name "p/.tf/tasks.tfmd" home)))
+     (make-directory (expand-file-name "p/.tf" home) t)
+     (make-directory (expand-file-name "p/sub" proj) t)
+     (write-region "# todo\n" nil file)
+     (write-region "# todo\n" nil (expand-file-name ".tf/tasks.tfmd" home))
+     ;; A project `.tf': the project folder is the base of the paths.
+     (with-temp-buffer
+       (setq buffer-file-name file)
+       (should (equal (tf-ts-mode--root) (file-name-as-directory proj))))
+     ;; The home `.tf': the home folder.
+     (with-temp-buffer
+       (setq buffer-file-name (expand-file-name ".tf/tasks.tfmd" home))
+       (should (equal (tf-ts-mode--root) (file-name-as-directory home))))
+     ;; No file: `tf-ts-mode-home'.
+     (with-temp-buffer
+       (should (equal (tf-ts-mode--root) (file-name-as-directory home))))
+     ;; Service files stay in the home `.tf' for a project buffer.
+     (with-temp-buffer
+       (setq buffer-file-name file)
+       (should (equal (tf-ts-mode--service-root) (file-name-as-directory home)))))))
+
 (ert-deftest tf-ts-mode-test-project-xref-opens-folder ()
   (tf-ts-mode-test--with-home
    (with-temp-buffer

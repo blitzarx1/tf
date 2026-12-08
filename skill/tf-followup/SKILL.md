@@ -1,6 +1,6 @@
 ---
 name: tf-followup
-description: Close a finished item of $HOME/.tf/tasks.tfmd, offer the numbered options (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
+description: Close a finished item of tasks.tfmd of the nearest .tf, offer the numbered options (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
 ---
 
 # tf-followup
@@ -52,7 +52,7 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 
          Committed in 3352895.
 
-         Deploy: run `.tf/update.sh` in the installed projects to get the new output.
+         Deploy: run `$HOME/.tf/update.sh` to get the new output.
    ```
 
 8. Options: whenever the owner has to choose what happens next (closing a task, recording a job

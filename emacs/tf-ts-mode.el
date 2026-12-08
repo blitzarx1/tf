@@ -827,14 +827,24 @@ A task without a priority line gets one, from the default 50."
     (message "%s = %s" id (tf-ts-mode--id-date (string-to-number id)))))
 
 (defcustom tf-ts-mode-home "~"
-  "The home folder of tf: the folder that holds `.tf', and the base of the project paths of
-`/ :'.  tf lives only in `<home>/.tf'."
+  "The home folder of tf: the folder that holds `$HOME/.tf', where the service files of tf live
+(skill, `update.sh', `.worktrees').  It is also the home folder of a buffer that is not in a
+`.tf'."
   :type 'directory
   :group 'tf-ts)
 
-(defun tf-ts-mode--root ()
-  "The home folder of tf, with a trailing slash: where `.tf' is, whatever the buffer."
+(defun tf-ts-mode--service-root ()
+  "The folder that holds the service `.tf' (skill, `update.sh', `.worktrees'), with a slash."
   (file-name-as-directory (expand-file-name tf-ts-mode-home)))
+
+(defun tf-ts-mode--root ()
+  "The home folder of the `.tf' of the buffer, with a trailing slash: the base of the project
+paths of `/ :'.  It is the folder that contains the nearest `.tf/tasks.tfmd' walking up from the
+buffer file; for a buffer outside any `.tf', `tf-ts-mode-home'."
+  (if-let* ((file buffer-file-name)
+            (dir (locate-dominating-file file ".tf/tasks.tfmd")))
+      (file-name-as-directory (expand-file-name dir))
+    (tf-ts-mode--service-root)))
 
 (defun tf-ts-mode--eldoc (&rest _)
   "Documentation function: the date of the id at point, the folder of the path at point, the
@@ -983,9 +993,9 @@ Interactively ID is chosen with completion from the tasks of this file. "
 
 (defun tf-ts-mode--worktree-dir (id)
   "The worktree folder of the task ID, or nil.
-A folder of `<home>/.tf/.worktrees/' is named by the ids of its tasks joined by `-'
+A folder of `$HOME/.tf/.worktrees/' is named by the ids of its tasks joined by `-'
 (`<id>' or `<id1>-<id2>-...'); ID has to be one of them."
-  (let ((root (expand-file-name ".tf/.worktrees/" (tf-ts-mode--root))))
+  (let ((root (expand-file-name ".tf/.worktrees/" (tf-ts-mode--service-root))))
     (seq-find (lambda (dir)
                 (and (file-directory-p dir)
                      (member id (split-string (file-name-nondirectory dir) "-" t))))
@@ -1370,7 +1380,7 @@ First `package-vc-upgrade' updates `tf-ts-mode' itself (when installed as a vc p
 `.tf/update.sh' updates the agent instructions; `update-grammar.sh' rebuilds the `tfmd' grammar
 for Emacs.  The output of the scripts is shown in the `*tf update*' buffer."
   (interactive)
-  (let* ((root (tf-ts-mode--root))
+  (let* ((root (tf-ts-mode--service-root))
          (script (expand-file-name ".tf/update.sh" root)))
     (unless (file-executable-p script) (user-error "No executable %s" script))
     (when (yes-or-no-p (format "Run package-vc-upgrade tf-ts-mode, %s and update-grammar.sh? "

@@ -1,6 +1,6 @@
 # tf base
 
-Belongs to tf: `.tf/update.sh` replaces it. The format of `tasks.tfmd` and the built-in tags and
+Belongs to tf: `$HOME/.tf/update.sh` replaces it. The format of `tasks.tfmd` and the built-in tags and
 commands.
 
 ## format
@@ -21,12 +21,14 @@ commands.
 
 Task header identifies the task and its main properties. The property lines are optional, in this
 order, and indented 4 spaces. Id: `. ` and an integer. Project: `/ ` and one or several paths,
-separated by a space, relative to the `home folder` (`$HOME`), without a leading `/`. Priority:
+separated by a space, relative to the `home folder` of the `.tf` that holds the task (the folder
+that contains that `.tf`), without a leading `/`. Priority:
 `! ` and an integer from 0 to 100; default 50, higher is more urgent, and it doesn't change which
 item `tf` picks. Type: `; ` and one letter, one of the types below (a plain task has none). Tags:
 `: ` and the tags, separated by spaces.
 
-A property that is absent has its default: no project (also when the line is empty), priority 50,
+A property that is absent has its default: the home folder itself is the project (also when the
+line is empty), priority 50,
 no type (a plain task), no tags. A new task is written with the title and the id only; the other
 lines appear when they differ from the default.
 
@@ -137,7 +139,8 @@ the task (see below).
 
 `L : ` holds the links: a list, after a blank line, of the ids of the tasks this task is connected
 to (one id per item, `D : `, `C : `, `A : ` and `J : ` may stand before or after it). A task links
-to tasks of `tasks.tfmd`. The owner adds a link in the editor (`C-c C-l`); the agent may offer
+to tasks of its own `tasks.tfmd` and of the `.tf` folders below its home folder, never to a task
+of a `.tf` above it. The owner adds a link in the editor (`C-c C-l`); the agent may offer
 links, but writes one only after approval (rule 2).
 
 ```
@@ -169,10 +172,17 @@ to the epic with that id.
 
 ## projects
 
-There is one `.tf`: `$HOME/.tf`, and its `home folder` is `$HOME`. It serves every project below
-it; the folders of the projects are anywhere under `$HOME`. A task's `/ :` names its projects,
-relative to `$HOME` (`dev/homeradar`), one path or several separated by a space; a task that needs
-no project in particular has no `/ :`.
+A `.tf` is a folder `.tf` with a `tasks.tfmd` in it. Its `home folder` is the folder that contains
+it, and it serves the file tree of that folder: a project has its own `.tf` (`<project>/.tf`), and
+`$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds only `tasks.tfmd`.
+The service files of tf (`skill/`, `VERSION`, `update.sh`) and the worktrees live in `$HOME/.tf`
+only. The `.tf` of a session is the nearest one walking up from the current directory (rule 1 of
+`tf`). A task's `/ :` names its projects, relative to the home folder of its `.tf`
+(`hmr`, `exness/hmr`); a task about the whole home folder has no `/ :`.
+
+A task goes to the `.tf` of its project; one that spans several projects goes to the `.tf` of
+their nearest common ancestor folder if it has one, else to `$HOME/.tf`; a task whose project folder
+does not exist stays in `$HOME/.tf`.
 
 * A task that changes files of a project is worked in one of two ways:
 
@@ -181,13 +191,14 @@ no project in particular has no `/ :`.
     by `-`, or by the project's own branch convention), changes the code and commits only there. It
     records the branch in an `A : ` note of the task. No worktree;
   * several projects, or one whose folder has uncommitted changes (the agent never touches them): a
-    worktree. The agent makes sure `$HOME/.tf/.worktrees` exists, creates in it a folder named by
+    worktree, always in `$HOME/.tf/.worktrees`, whichever `.tf` holds the task and never anywhere
+    else. The agent makes sure it exists, creates in it a folder named by
     the task id (`.worktrees/<id>`) and clones each project it needs into that folder, as
     `<id>/<project>/`; the code is changed there. A folder worked by several tasks (`tf <n>`, or a
     later task that reuses it) is named by all their ids, ascending, joined by `-`
     (`.worktrees/<id1>-<id2>`); the agent creates it so from the start, or renames the existing
     folder when a task joins it, and fixes the paths in the earlier `A : ` notes. The clone link is
-    the `origin` of the project in `$HOME`; if there is none, the agent asks the owner for it. The
+    the `origin` of the project folder; if there is none, the agent asks the owner for it. The
     folder's path is recorded in an `A : ` note of the task; the editor opens it with `C-c C-w`.
 * Branches: when the work starts (project folder), or right after cloning (worktree), the agent
   creates a feature branch (named from the task title, lowercase words joined by `-`, or by the
