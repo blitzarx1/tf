@@ -70,6 +70,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'compile)
+(require 'package)
 
 (declare-function treesit-node-at "treesit.c")
 (declare-function treesit-node-type "treesit.c")
@@ -1346,19 +1347,40 @@ and with the epic's path and tags.  Any open task can be split; a split epic get
          (script (and lib (expand-file-name "update-grammar.sh" (file-name-directory lib)))))
     (and script (file-executable-p script) script)))
 
+(defun tf-ts-mode--upgrade-package ()
+  "Run `package-vc-upgrade' on `tf-ts-mode' when it is installed as a vc package.
+Return non-nil when the upgrade ran.  A failure is only reported, the update goes on."
+  (require 'package-vc nil t)
+  (let ((desc (and (boundp 'package-alist) (cadr (assq 'tf-ts-mode package-alist)))))
+    (cond
+     ((not (and desc (fboundp 'package-vc-upgrade) (fboundp 'package-vc-p) (package-vc-p desc)))
+      (message "tf: tf-ts-mode is not a vc package, not upgraded")
+      nil)
+     (t
+      (condition-case err
+          (progn (package-vc-upgrade desc)
+                 (message "tf: tf-ts-mode upgraded, restart Emacs to load the new code")
+                 t)
+        (error (message "tf: package-vc-upgrade failed: %s" (error-message-string err))
+               nil))))))
+
 (defun tf-ts-mode-update ()
-  "After a confirmation, run `~/.tf/update.sh' and `update-grammar.sh'.
+  "After a confirmation, upgrade the package and run `~/.tf/update.sh' and `update-grammar.sh'.
+First `package-vc-upgrade' updates `tf-ts-mode' itself (when installed as a vc package);
 `.tf/update.sh' updates the agent instructions; `update-grammar.sh' rebuilds the `tfmd' grammar
-for Emacs.  The output is shown in the `*tf update*' buffer."
+for Emacs.  The output of the scripts is shown in the `*tf update*' buffer."
   (interactive)
   (let* ((root (tf-ts-mode--root))
-         (script (expand-file-name ".tf/update.sh" root))
-         (grammar (tf-ts-mode--grammar-script)))
+         (script (expand-file-name ".tf/update.sh" root)))
     (unless (file-executable-p script) (user-error "No executable %s" script))
-    (unless grammar
-      (message "tf: no update-grammar.sh next to tf-ts-mode, the grammar is not rebuilt"))
-    (when (yes-or-no-p (format "Run %s? " (if grammar (format "%s and %s" script grammar) script)))
-      (let ((default-directory root))
+    (when (yes-or-no-p (format "Run package-vc-upgrade tf-ts-mode, %s and update-grammar.sh? "
+                               script))
+      (tf-ts-mode--upgrade-package)
+      ;; After the upgrade: it replaces the package directory.
+      (let ((grammar (tf-ts-mode--grammar-script))
+            (default-directory root))
+        (unless grammar
+          (message "tf: no update-grammar.sh next to tf-ts-mode, the grammar is not rebuilt"))
         (add-hook 'compilation-finish-functions #'tf-ts-mode--after-update)
         (compilation-start (if grammar
                                (format ".tf/update.sh && %s" (shell-quote-argument grammar))
