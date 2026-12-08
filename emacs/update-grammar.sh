@@ -4,12 +4,22 @@
 # .tfmd buffer runs it after .tf/update.sh.
 # The grammar is taken from tree-sitter-tfmd/ next to this script's folder when it is there (a
 # clone or the package-vc checkout), otherwise from a fresh clone of $TF_REPO.
-# The library goes to $TF_TS_DIR (default ~/.emacs.d/tree-sitter). Emacs keeps a loaded library:
-# restart it afterwards.
+# The library goes to $TF_TS_DIR. Default: ~/.emacs.d/tree-sitter if ~/.emacs.d exists, else
+# ~/.config/emacs/tree-sitter when that dir exists (XDG), else ~/.emacs.d/tree-sitter.
+# Emacs keeps a loaded library: restart it afterwards.
 set -euo pipefail
 
 repo="${TF_REPO:-https://github.com/blitzarx1/tf}"
-dest="${TF_TS_DIR:-$HOME/.emacs.d/tree-sitter}"
+if [ -z "${TF_TS_DIR:-}" ]; then
+	# Emacs uses ~/.emacs.d when it exists, else the XDG dir: never create ~/.emacs.d next to it.
+	xdg="${XDG_CONFIG_HOME:-$HOME/.config}/emacs"
+	if [ ! -d "$HOME/.emacs.d" ] && [ -d "$xdg" ]; then
+		TF_TS_DIR="$xdg/tree-sitter"
+	else
+		TF_TS_DIR="$HOME/.emacs.d/tree-sitter"
+	fi
+fi
+dest="$TF_TS_DIR"
 case "$(uname)" in
 	Darwin) ext=dylib ;;
 	MINGW*|MSYS*|CYGWIN*) ext=dll ;;
