@@ -5,13 +5,13 @@ commands.
 
 ## format
 
-* `tasks.tfmd` has four sections: `# todo`, `# backlog`, `# done`, `# jobs`.
+* `tasks.tfmd` has four sections, in this order: `# todo`, `# done`, `# backlog`, `# jobs`.
 * Tasks separated from each other with 32 dashes: `--------------------------------`.
 * `tasks.tfmd` is wrapped strictly at 100 columns.
 * Spaces only, no tabs; indent in multiples of 2 spaces (headers' property lines: 4).
 * No trailing whitespace.
-* `# todo` is the agent's work; `# backlog` waits for the owner to move items into `# todo`;
-  `# done` holds finished and cancelled items, newest first; `# jobs` holds the jobs (type `j`),
+* `# todo` is the agent's work; `# done` holds finished and cancelled items, newest first;
+  `# backlog` waits for the owner to move items into `# todo`; `# jobs` holds the jobs (type `j`),
   which stay there permanently.
 * The separator between tasks has a blank line before and after it.
 * `.tfmd` is plain text for the raw view; it is not rendered as Markdown. Editors use the

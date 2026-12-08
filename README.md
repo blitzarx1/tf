@@ -48,7 +48,8 @@ header line (paths relative to `$HOME`, several separated by a space). `install.
 
 Edit `tasks.tfmd` yourself whenever you like. Add new items to `# todo` or `# backlog`, move them
 between the two, and add `D : ` descriptions and `C : ` comments. The agent answers in `A : `
-fields and re-reads the file every time.
+fields and re-reads the file every time. The sections go in the order `# todo`, `# done`,
+`# backlog`, `# jobs`.
 
 ## Example
 
@@ -128,7 +129,7 @@ Keys, all under `C-c C-`:
 | `M-.` | on a path of the `/ ` line, open the project folder (relative to `$HOME`) in dired |
 | `C-c C-w` | open the worktree folder of the task (`~/.tf/.worktrees/<id>/`) in dired, or say it does not exist |
 | `s` | split the task into subtasks (asks for titles until an empty one); it becomes an epic `- [<n>]` |
-| `v` | move the task one stage on: backlog, todo, done, cancelled, and back to backlog. An epic moves with its subtasks when they share a stage; with some open and some not, nothing moves; the epic's `<n>` follows its subtasks |
+| `v` | move the task one stage on: backlog, todo, done, cancelled, and back to backlog. An epic moves with its subtasks when they share a stage; with some open and some not, nothing moves; the epic's `<n>` is static |
 | `C-c SPC` / `C-c S-SPC` | separator below / above the task |
 | `u` | after a confirmation, run `~/.tf/update.sh` (the agent instructions) and `emacs/update-grammar.sh` (rebuilds the `tfmd` grammar for Emacs; also runnable by hand) |
 | `i` | show the task's id as a date (also shown by eldoc on the id line) |
