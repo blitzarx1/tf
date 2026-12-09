@@ -22,7 +22,9 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    and which of the two ways applies, is part of the plan).
    Plan (plan mode, rule 3) the implementation and ask about anything they leave open;
    implement only after the owner approves the plan. For a job, doing the work includes
-   drafting or refining its `J : ` instructions so the next run can follow them.
+   drafting or refining its `J : ` instructions so the next run can follow them. A task
+   created by `tf <description>` is worked the same way once written; its spec is the `D : ` that
+   command wrote.
 
 ## After the push
 

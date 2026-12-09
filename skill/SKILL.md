@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (take the first open item under "# todo" and work it; "-t <ref>" works the todo item with that id or description instead, "-j <ref>" runs the job from "# jobs" with that id or description), "tf <n>" (plan and work the first n open items together) or "tf update".
+description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (take the first open item under "# todo" and work it; "-t <ref>" works the todo item with that id or description instead, "-j <ref>" runs the job from "# jobs" with that id or description), "tf <n>" (plan and work the first n open items together), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -39,13 +39,15 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    write the plan in chat instead. An agent without plan mode states the plan and waits for
    approval.
 
-4. If the owner types `tf <something>` that isn't a built-in, say so and list the built-ins.
+4. If the owner types `tf <something>` that is not `update`, a number `<n>`, or a `-t`/`-j` flag,
+   it is the description of a new task: work it as `tf <description>` says. If nothing follows
+   `tf` that makes sense as a description, say so and list the built-ins.
 
 5. Flags `-t <ref>` and `-j <ref>` of `tf` pick an item instead of the first open one. `<ref>` is
    a task or job id, or natural-language words. An id matches exactly; words are matched against
    the titles and descriptions of the candidates (`-t`: open items of `# todo`; `-j`: items of
    `# jobs`). Name the one match in the plan; if several or none match, ask. They don't combine
-   with `tf <n>` (say so). The text after `-j` may also hold
+   with `tf <n>` or `tf <description>` (say so). The text after `-j` may also hold
    the parameter values of the job in natural language (`tf -j release notes for version 2.1`):
    the words that name the job are the reference, the rest are the values; if the split is
    unclear, ask.
@@ -116,6 +118,26 @@ its open tasks are the items; if fewer are open, take those and say so.
 
 Questions, tasks, jobs and epics are worked as `tf-task`, `tf-job` and `tf-epic` say; each item is
 closed as `tf-followup` says.
+
+### `tf <description>`
+
+Create a task from the owner's words and work it in one go. The description is natural language
+(not a number, not `update`, not starting with `-t`/`-j`); rule 7 applies (one `tf` per session).
+The new task is not picked from `# todo`; it is made by this command.
+
+1. Read `base.md` and the nearest `tasks.tfmd` (rule 1). Read the tasks that look connected, and
+   propose links in the plan (rule 9).
+2. Enter plan mode (rule 3) and investigate. The first item of the plan is always "create the
+   task": the title (one sentence, lowercase start, wrapped at 100 columns), the id (a unix
+   timestamp, unique in the file), the type inferred from the words (`q` question, `e` epic, none
+   for a task or bug; a job is not created this way) and `D : ` with the owner's words kept as
+   they are. It also names the `.tf` that gets it and its `/ :` (`## projects`), and puts it at
+   the end of `# todo`.
+   The next items are the plan of the matching skill (`tf-task`, `tf-epic`).
+3. The owner's approval of the plan is the approval to write that task (the exception to rule 2:
+   the plan holds the exact text). After it, write the task first, then work it as `tf-task` or
+   `tf-epic` say.
+4. Close it as `tf-followup` says; until then it stays in `# todo`.
 
 ### `tf update`
 
