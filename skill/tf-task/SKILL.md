@@ -15,7 +15,7 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 
 ## Task or bug (⬜)
 
-3. Task (⬜; find the root cause of a bug first): its `D:` and `C:` fields are the spec (`A:` holds
+3. Task (⬜; find the root cause of a bug first): its description and its `C:` are the spec (`A:` holds
    earlier agent notes). Project files are changed only as `## projects` says: on a feature
    branch in the project folder, or in the task's worktree folder (which project or projects it
    needs, from its project chips or the spec, and which of the two ways applies, is part of the
@@ -25,7 +25,7 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    task as the skill `tf` says (`## the chain`): the order, any 🪦 task, any 💤 task it promotes, a
    job it runs, and where it proposes to stop. Implement them in that order and close each as
    `tf-followup` says. A task created by `tf <description>` is worked the same way once written;
-   its spec is the `D:` that command wrote.
+   its spec is the description that command wrote.
 
 ## After the push
 

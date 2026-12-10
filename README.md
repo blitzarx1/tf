@@ -51,11 +51,11 @@ holds the tasks of no project in particular. `install.sh` asks nothing:
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. One `tf` per session: later messages in it are follow-ups, recorded as readable `A:` notes on that task; a second `tf` is declined, start a fresh session. |
-| `tf -j <ref>` | runs the 🔁 job with that id or description, following its `D:` instructions (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |
+| `tf -j <ref>` | runs the 🔁 job with that id or description, following its description (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |
 
 Edit `tf.md` yourself whenever you like. Add tasks, move them between the states by changing the
-pic, and add `D:` descriptions and `C:` comments. The agent answers in `A:` notes and re-reads the
-file every time. The file is plain GFM markdown, so GitHub, GitLab or any previewer renders it as it
+pic, write the description under the header and add `C:` comments. The agent answers in `A:`
+notes and re-reads the file every time. The file is plain GFM markdown, so GitHub, GitLab or any previewer renders it as it
 is. The tasks stay grouped by state: ⬜ and ❔ first, then 💤, then ✅ and 🪦, then 🔁.
 
 ## Example
@@ -66,7 +66,7 @@ You write a task:
 ## ⬜ login redirect drops the return url
 `1792321201` `auth`
 
-D: After logging in from /settings the user lands on /. Keep the page they came from.
+After logging in from /settings the user lands on /. Keep the page they came from.
 ```
 
 You type `tf`. The agent finds the cause, shows a plan, you approve, it fixes the bug and turns the
@@ -76,7 +76,7 @@ task to ✅, with a note in a fold:
 ## ✅ login redirect drops the return url
 `1792321201` `auth`
 
-D: After logging in from /settings the user lands on /. Keep the page they came from.
+After logging in from /settings the user lands on /. Keep the page they came from.
 
 <details><summary>A</summary>
 

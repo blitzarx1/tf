@@ -95,24 +95,26 @@ The graph of links orders the work:
 
 ## task body
 
-The body follows the header after a blank line. A field starts at column 0 with `D: `, `C: ` or
-`A: `, and everything that belongs to it hangs at column 3, under the value; paragraphs, lists and
-fenced blocks are ordinary markdown there. The hang is 3 columns on purpose: markdown reads a
-paragraph indented 4 or more as a code block, which is why the label is `D: ` and not `D : `.
+The body follows the header after a blank line. It starts with the description: the text of the
+task at column 0, with no label; paragraphs, lists and fenced blocks are ordinary markdown. The
+description is always in the open, and it stands out because it is not inside the fold. The fields
+after it are `C: ` and `A: `, each starting at column 0 inside a `<details>` fold, with everything
+that belongs to it hanging at column 3, under the value. The hang is 3 columns on purpose: markdown
+reads a paragraph indented 4 or more as a code block, which is why the label is `C: ` and not
+`C : `.
 
-`D:` is the description, `C:` the owner's comment and `A:` the agent's note: its answers, summaries
-and follow-ups. The agent never writes `C:`. There is no `J :`: the instructions of a job are its
-`D:`. In this document and in the skills the fields are named by their letter, `D:`, `C:`, `A:`.
+`C:` is the owner's comment and `A:` the agent's note: its answers, summaries and follow-ups. The
+agent never writes `C:`. A job has no field for its instructions: they are its description. In
+this document and in the skills the fields are named by their letter, `C:`, `A:`.
 
-`D:` is always in the open. The fields after it are wrapped in a `<details>` fold, and its
-`<summary>` names them in order, as in `C · A · A`; the blank line after the `<summary>` line and
-the one before `</details>` are required. A task with no field after `D:` has no fold. A new `C:` or
-`A:` goes inside the fold, which is made with the first of them, and its letter is added to the
-`<summary>`.
+The `<summary>` of the fold names the fields in order, as in `C · A · A`; the blank line after the
+`<summary>` line and the one before `</details>` are required. A task with no field has no fold. A
+new `C:` or `A:` goes inside the fold, which is made with the first of them, and its letter is
+added to the `<summary>`.
 
 Inline code goes in single backticks, on one line. A code block is three backticks on their own
 line, the code lines 4 columns deeper than the fence, and three backticks again, all at the column
-where the field's text starts (column 3).
+where the text starts (column 0 in the description, column 3 in a field).
 
 An example with every state:
 
@@ -122,12 +124,12 @@ An example with every state:
 `/backend`\
 `<1790000002` `>1790000004`
 
-D: Apply the migration on production.
+Apply the migration on production.
 
-   1. Take a backup.
-   2. Run the migration with `make migrate`:
-      * on the replica first;
-      * then on the primary.
+1. Take a backup.
+2. Run the migration with `make migrate`:
+   * on the replica first;
+   * then on the primary.
 
 <details><summary>C · A</summary>
 
@@ -140,14 +142,14 @@ A: Planned for Sunday night.
 ## ❔ does the migration lock the table
 `1790000005` `db`
 
-D: Check it for the size of the production table.
+Check it for the size of the production table.
 
 ## ✅ write the migration
 `1790000002` `db`\
 `/backend`\
 `>1790000003`
 
-D: One migration for the three new columns.
+One migration for the three new columns.
 
 <details><summary>A</summary>
 
@@ -158,7 +160,7 @@ A: Committed in 0a1b2c3 on the branch `write-the-migration`.
 ## 🪦 ~~keep both schemas in parallel~~
 `1790000001`
 
-D: Write to the old and to the new schema for a month.
+Write to the old and to the new schema for a month.
 
 <details><summary>A</summary>
 
@@ -170,17 +172,17 @@ A: Rip by the owner: one switch is enough.
 `1790000004`\
 `<1790000003`
 
-D: A month after the deploy.
+A month after the deploy.
 
 ## 🔁 write the release notes for a version
 `1795000000` `#3` `release`
 
-D: Write the release notes for a version.
+Write the release notes for a version.
 
-   Parameters:
+Parameters:
 
-   * `version`: the version to describe, no default
-   * `since`: the previous tag, default: the latest tag
+* `version`: the version to describe, no default
+* `since`: the previous tag, default: the latest tag
 
 <details><summary>A</summary>
 
@@ -196,7 +198,7 @@ Tags are free: they need no registration, write them on the first header line af
 ## jobs
 
 A job automates work that is done many times. Its logic is explicit: plain-word instructions for
-the agent and/or a script the agent runs, kept in its `D:`. The instructions may be empty at first;
+the agent and/or a script the agent runs, kept in its description. The instructions may be empty at first;
 they are drafted and refined by the runs.
 
 * A job runs from the folder of its first `/` project (the home folder when it has none): its steps
@@ -208,26 +210,26 @@ they are drafted and refined by the runs.
 * Every `tf` reads the 🔁 jobs as the tools it can advise the owner to use on other tasks. When an
   action the agent did for a task looks repeatable, it offers to make it a job; on yes it refines
   the parameters with the owner and writes the job into the 🔁 group (rule 2 applies).
-* A job may take parameters. Its `D:` lists them in a paragraph that starts with the line
+* A job may take parameters. Its description lists them in a paragraph that starts with the line
   `Parameters:`, followed after a blank line by one bullet per parameter:
   `` `name`: meaning, default: <value> ``, or `no default` when it has none. The steps of the job
   refer to a parameter by its backticked name. A job without that paragraph takes no parameters.
   Refine the list when a run shows a parameter is missing.
-* Refine a job by editing its `D:` and by adding `A:` notes of the runs.
+* Refine a job by editing its description and by adding `A:` notes of the runs.
 
 ```
-D: Write the release notes for a version.
+Write the release notes for a version.
 
-   Parameters:
+Parameters:
 
-   * `version`: the version to describe, no default
-   * `since`: the previous tag, default: the latest tag
-   * `format`: `md` or `txt`, default: `md`
+* `version`: the version to describe, no default
+* `since`: the previous tag, default: the latest tag
+* `format`: `md` or `txt`, default: `md`
 
-   Steps:
+Steps:
 
-   1. Collect the commits since `since`.
-   2. Group them by type and write the notes in `format`.
+1. Collect the commits since `since`.
+2. Group them by type and write the notes in `format`.
 ```
 
 ## projects

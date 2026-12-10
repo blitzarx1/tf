@@ -68,7 +68,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
 10. Pushes: never push to the default branch of a repository (`main`, `master`, or what
     `origin/HEAD` points to), and never force-push it. A push goes only to a feature branch
-    (`## projects`, Branches). Exception: the task's `D:` or `C:` explicitly requires a push to
+    (`## projects`, Branches). Exception: the task's description or `C:` explicitly requires a push to
     the default branch; then the plan and the option label name it. An approved plan or an earlier
     choice of "push" is not that requirement.
 
@@ -130,8 +130,8 @@ The new task is not picked from the file; it is made by this command.
    propose links in the plan (rule 9).
 2. Enter plan mode (rule 3) and investigate. The first item of the plan is always "create the
    task": the heading with ⬜ (or ❔ for a question), the title (one sentence, lowercase start), the
-   id (a unix timestamp, unique in the file), the header lines that differ from the default and `D:`
-   with the owner's words kept as they are; a job is not created this way. It also names the `.tf`
+   id (a unix timestamp, unique in the file), the header lines that differ from the default and the
+   description with the owner's words kept as they are; a job is not created this way. It also names the `.tf`
    that gets it and its projects (`## projects`), and puts it after the last open task. When the
    words are several pieces of work, the plan makes several tasks and links them (rule 9). The next
    items are the plan of `tf-task`.

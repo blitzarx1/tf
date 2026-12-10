@@ -2,221 +2,249 @@
 `1796901682` `jobs`\
 `<1796901678` `>1796901681` `>1796916241`
 
-D: A job is not deterministic today: its instructions are read anew on every run, and the
-   reading depends on the agent. A job that can be scripted becomes a script that any agent
-   runs the same way.
+A job is not deterministic today: its instructions are read anew on every run, and the
+reading depends on the agent. A job that can be scripted becomes a script that any agent
+runs the same way.
 
-   Decided:
+Decided:
 
-   * there are two kinds of job: a script job is deterministic and has a script; an agent job is
-     not, the agent does it relying only on the body of the job;
-   * creating a script job produces its folder: `.tf/.jobs/<job id>/` with `job.py` (a simple
-     Python script that gets the job done), `requirements.txt` and `.venv/`;
-   * the folder lives in the `.tf` whose `tf.md` holds the job;
-   * the venv is never committed: it is built on the first run from the pinned versions of
-     `requirements.txt`, so nothing is installed into the system;
-   * the kind is picked when the job is created, by the agent in plan mode, as for any other work:
-     the plan says which kind, and approving the plan approves it;
-   * to run a job the agent first looks for `.tf/.jobs/<job id>/job.py`; when there is none, the
-     job is an agent job and the agent does it as it sees fit; when there is one, the agent only
-     gets the required parameters from the owner and starts the script with them;
-   * the script is started through the cli, by the owner and by the agent alike (task 1796916241);
-     until the cli can do it the agent starts `.venv/bin/python job.py` itself. It does not
-     activate the venv, because an activated venv does not survive between the commands of an
-     agent;
-   * a script that writes is a dry run by default and writes only with `--apply`;
-   * when the script fails the agent reports it and never does the job by hand; the fix of the
-     script is a task;
-   * the `D:` of a script job says what the script does and lists its parameters; the script is
-     what gets refined, not the `D:`.
+* there are two kinds of job: a script job is deterministic and has a script; an agent job is
+  not, the agent does it relying only on the body of the job;
+* creating a script job produces its folder: `.tf/.jobs/<job id>/` with `job.py` (a simple
+  Python script that gets the job done), `requirements.txt` and `.venv/`;
+* the folder lives in the `.tf` whose `tf.md` holds the job;
+* the venv is never committed: it is built on the first run from the pinned versions of
+  `requirements.txt`, so nothing is installed into the system;
+* the kind is picked when the job is created, by the agent in plan mode, as for any other work:
+  the plan says which kind, and approving the plan approves it;
+* to run a job the agent first looks for `.tf/.jobs/<job id>/job.py`; when there is none, the
+  job is an agent job and the agent does it as it sees fit; when there is one, the agent only
+  gets the required parameters from the owner and starts the script with them;
+* the script is started through the cli, by the owner and by the agent alike (task 1796916241);
+  until the cli can do it the agent starts `.venv/bin/python job.py` itself. It does not
+  activate the venv, because an activated venv does not survive between the commands of an
+  agent;
+* a script that writes is a dry run by default and writes only with `--apply`;
+* when the script fails the agent reports it and never does the job by hand; the fix of the
+  script is a task;
+* the `D:` of a script job says what the script does and lists its parameters; the script is
+  what gets refined, not the `D:`.
 
-   To decide in the plan:
+To decide in the plan:
 
-   * what keeps a script job from being done by hand when its folder is missing (a fresh clone, a
-     deleted folder): the task file does not say which kind a job is; proposed: the `D:` of a
-     script job names `job.py`, and an agent that finds the name but no file stops and reports.
+* what keeps a script job from being done by hand when its folder is missing (a fresh clone, a
+  deleted folder): the task file does not say which kind a job is; proposed: the `D:` of a
+  script job names `job.py`, and an agent that finds the name but no file stops and reports.
 
-   Where the rules go: the skill `tf-job`. It exists and today only runs a job, so it is modified,
-   not created:
+Where the rules go: the skill `tf-job`. It exists and today only runs a job, so it is modified,
+not created:
 
-   * a new section for creating a job: the kind, and for a script job its folder, with one verified
-     dry run before the job is recorded;
-   * the run section: the look for the script, the two ways from there, the parameters, and the
-     rule for a failed script;
-   * recording a run: one more in `#<runs>` and an `A:` note; the `D:` of a script job is not
-     rewritten after a run;
-   * `skill/base.md` keeps only the layout of `.tf/.jobs`.
+* a new section for creating a job: the kind, and for a script job its folder, with one verified
+  dry run before the job is recorded;
+* the run section: the look for the script, the two ways from there, the parameters, and the
+  rule for a failed script;
+* recording a run: one more in `#<runs>` and an `A:` note; the `D:` of a script job is not
+  rewritten after a run;
+* `skill/base.md` keeps only the layout of `.tf/.jobs`.
 
-   The first job to get a script is 1796901681.
+The first job to get a script is 1796901681.
 
 ## ❔ can the cli replace the skills, or how do the two live together
 `1796916243` `cli`\
 `>1796916239`
 
-D: From the first description of the cli (task 1796916239): "We can ship only cli, which has
-   all the needed logic and scripts baked. User gets only `.tf/tf.md` after he runs
-   `tf init`", and "think how cli co-lives with commands functionality, maybe one can be
-   replaced with other".
+From the first description of the cli (task 1796916239): "We can ship only cli, which has
+all the needed logic and scripts baked. User gets only `.tf/tf.md` after he runs
+`tf init`", and "think how cli co-lives with commands functionality, maybe one can be
+replaced with other".
 
-   * what stays with the agent (the plan, the work, the notes) and what moves to the cli (reading,
-     ordering and changing `tf.md`, running a script job);
-   * whether the skills are baked into the binary and written by `tf init`, or stay files of
-     `$HOME/.tf/skill`;
-   * whether `install.sh` and `update.sh` stay scripts or become commands of the cli.
+* what stays with the agent (the plan, the work, the notes) and what moves to the cli (reading,
+  ordering and changing `tf.md`, running a script job);
+* whether the skills are baked into the binary and written by `tf init`, or stay files of
+  `$HOME/.tf/skill`;
+* whether `install.sh` and `update.sh` stay scripts or become commands of the cli.
 
 ## ⬜ the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
 `1796916238` `cli`\
 `>1796901684` `>1796916239` `>1796916241` `>1796916242`
 
-D: The first task of the cli (task 1796916239): the project, the place of the binary and one
-   command that works from end to end.
+The first task of the cli (task 1796916239): the project, the place of the binary and one
+command that works from end to end.
 
-   Decided:
+Decided:
 
-   * the cli is written in Rust; this replaces the C with `flag.h` of the first description of the
-     cli, and the Zig project that `cli/` holds today (untracked, the generated start only);
-   * the binary is named `tf` and lives in `.tf/bin/tf`;
-   * the first command is `tf init`: it creates the `.tf` folder of the current project. Inside a
-     git repository the folder is created in the root of the repository, from whichever folder of
-     it the command is started; outside one, in the current folder.
+* the cli is written in Rust; this replaces the C with `flag.h` of the first description of the
+  cli, and the Zig project that `cli/` holds today (untracked, the generated start only);
+* the binary is named `tf` and lives in `.tf/bin/tf`;
+* the first command is `tf init`: it creates the `.tf` folder of the current project. Inside a
+  git repository the folder is created in the root of the repository, from whichever folder of
+  it the command is started; outside one, in the current folder.
 
-   To decide in the plan:
+To decide in the plan:
 
-   * which `.tf` holds `bin/`; proposed: `$HOME/.tf/bin/tf`, because the service files of tf live
-     only in `$HOME/.tf` and a project `.tf` has to exist before anything can be in it;
-   * how the binary gets there and onto the `PATH`: `install.sh` and `update.sh` build it with
-     `cargo` (every user needs the Rust toolchain) or fetch a released binary;
-   * what `tf init` writes; proposed: only `.tf/tf.md`, from the template;
-   * a `.tf` that exists already; proposed: nothing is written, the command says where the `.tf` is
-     and fails;
-   * `tf init --ignore` of the first description, which adds `.tf` to `.gitignore`: kept or
-     dropped;
-   * the root of a git worktree or of a submodule: its own root, as `git rev-parse --show-toplevel`
-     gives it, or the root of the main repository.
+* which `.tf` holds `bin/`; proposed: `$HOME/.tf/bin/tf`, because the service files of tf live
+  only in `$HOME/.tf` and a project `.tf` has to exist before anything can be in it;
+* how the binary gets there and onto the `PATH`: `install.sh` and `update.sh` build it with
+  `cargo` (every user needs the Rust toolchain) or fetch a released binary;
+* what `tf init` writes; proposed: only `.tf/tf.md`, from the template;
+* a `.tf` that exists already; proposed: nothing is written, the command says where the `.tf` is
+  and fails;
+* `tf init --ignore` of the first description, which adds `.tf` to `.gitignore`: kept or
+  dropped;
+* the root of a git worktree or of a submodule: its own root, as `git rev-parse --show-toplevel`
+  gives it, or the root of the main repository.
 
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
 
-D: Without sections the grouping of the tasks lives only in their order, which is fragile
-   when a file is edited by hand. The cli gives the agent, the owner and the editor
-   integrations one way to filter and order the tasks. It is the task that makes the cli read
-   `tf.md`; the commands that change the file build on it.
+Without sections the grouping of the tasks lives only in their order, which is fragile
+when a file is edited by hand. The cli gives the agent, the owner and the editor
+integrations one way to filter and order the tasks. It is the task that makes the cli read
+`tf.md`; the commands that change the file build on it.
 
-   * `tf list` filters by state, project, tag, link and word pattern;
-   * it orders by position in the file, id, weight and by the graph: what is ready, what is blocked
-     and by which task;
-   * the output names the file and the line of each task, so that an editor can jump to it;
-   * the agent can ask the cli for the next task the graph gives instead of reading the whole file.
+* `tf list` filters by state, project, tag, link and word pattern;
+* it orders by position in the file, id, weight and by the graph: what is ready, what is blocked
+  and by which task;
+* the output names the file and the line of each task, so that an editor can jump to it;
+* the agent can ask the cli for the next task the graph gives instead of reading the whole file.
 
-   The first description of the cli had these options; their names are settled in the plan:
+The first description of the cli had these options; their names are settled in the plan:
 
-   * `tf list [--backlog] [--regex <pattern>]` returns the list of task headers with the relative
-     file path and the line number, to jump from vim or emacs;
-   * `--backlog, -b` includes the backlog;
-   * `--head-only, -h` shows only the task headers, `--title-only, -t` only the titles and
-     `--id-only, -i` only the ids;
-   * `--regex, -r <pattern>` filters the list by a pattern;
-   * the example `tf list -hb -r auth` shows the headers, the backlog included, where `auth` is
-     found in the header.
+* `tf list [--backlog] [--regex <pattern>]` returns the list of task headers with the relative
+  file path and the line number, to jump from vim or emacs;
+* `--backlog, -b` includes the backlog;
+* `--head-only, -h` shows only the task headers, `--title-only, -t` only the titles and
+  `--id-only, -i` only the ids;
+* `--regex, -r <pattern>` filters the list by a pattern;
+* the example `tf list -hb -r auth` shows the headers, the backlog included, where `auth` is
+  found in the header.
 
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
-`<1796901684` `>1796916239`
+`<1796901684` `<1796932324` `>1796916239`
 
-D: The format of task 1796901673 has rules that are easy to break by hand. The formatter puts
-   a file back in shape, and the linter reports what the formatter cannot fix.
+The format of task 1796901673 has rules that are easy to break by hand. The formatter puts
+a file back in shape, and the linter reports what the formatter cannot fix.
 
-   The formatter:
+The formatter:
 
-   * wraps at 100 columns and hangs the lines of a field at column 3;
-   * orders the header lines and the links (`<` before `>`), puts the `\` at the end of every
-     header line but the last, and orders the groups: ⬜ and ❔, then ✅ and 🪦, then 💤, then 🔁;
-   * makes the `<summary>` of a fold match the fields inside it;
-   * leaves the heading line alone: a title may pass the 100 columns, because a `##` heading cannot
-     continue on the next line.
+* wraps at 100 columns and hangs the lines of a field at column 3;
+* orders the header lines and the links (`<` before `>`), puts the `\` at the end of every
+  header line but the last, and orders the groups: ⬜ and ❔, then ✅ and 🪦, then 💤, then 🔁;
+* makes the `<summary>` of a fold match the fields inside it;
+* leaves the heading line alone: a title may pass the 100 columns, because a `##` heading cannot
+  continue on the next line.
 
-   The linter reports, and each of these is a violation that fails the run:
+The linter reports, and each of these is a violation that fails the run:
 
-   * a task without an id: the id is required, and the formatter never invents one; it is written
-     by whoever creates the task (the agent, `tf new`, the editor);
-   * a paragraph indented 4 or more inside a field: it would turn into a code block;
-   * a link that has only one end or names an id that does not exist, a cycle of links, and a
-     duplicate id;
-   * an unknown pic or a chip on the wrong header line, and a rip title that is not struck through.
+* a task without an id: the id is required, and the formatter never invents one; it is written
+  by whoever creates the task (the agent, `tf new`, the editor);
+* a paragraph indented 4 or more inside a field: it would turn into a code block;
+* a link that has only one end or names an id that does not exist, a cycle of links, and a
+  duplicate id;
+* an unknown pic or a chip on the wrong header line, and a rip title that is not struck through.
 
-   To decide in the plan:
+To decide in the plan:
 
-   * where the two live; proposed: in the cli, as `tf fmt` and `tf lint`, so that the agent, the
-     owner and the editors share one implementation;
-   * when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
-     and the editor runs it on save.
+* where the two live; proposed: in the cli, as `tf fmt` and `tf lint`, so that the agent, the
+  owner and the editors share one implementation;
+* when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
+  and the editor runs it on save.
 
 ## 💤 tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
 
-D: One binary, `tf`, for the owner, the agent and the editors: it reads and changes `tf.md`
-   the same way for all of them. This task is the goal: each command is a task of its own,
-   and this one is closed when they are.
+One binary, `tf`, for the owner, the agent and the editors: it reads and changes `tf.md`
+the same way for all of them. This task is the goal: each command is a task of its own,
+and this one is closed when they are.
 
-   * `tf init`: task 1796916238, which also starts the project (Rust, the binary `.tf/bin/tf`);
-   * `tf list`: task 1796901684;
-   * `tf fmt` and `tf lint`: task 1796901683;
-   * `tf new` and `tf todo|backlog|done|rip`: task 1796916240;
-   * `tf job`: task 1796916241;
-   * `tf update` and `tf version`: task 1796916242;
-   * `tf migrate <path>` of the first description is not a command: the migration is the job
-     1796901681, started with `tf job`.
+* `tf init`: task 1796916238, which also starts the project (Rust, the binary `.tf/bin/tf`);
+* `tf list`: task 1796901684;
+* `tf fmt` and `tf lint`: task 1796901683;
+* `tf new` and `tf todo|backlog|done|rip`: task 1796916240;
+* `tf job`: task 1796916241;
+* `tf update` and `tf version`: task 1796916242;
+* `tf migrate <path>` of the first description is not a command: the migration is the job
+  1796901681, started with `tf job`.
 
-   The first three are in `# todo`, with the question whether the cli can replace the skills (task
-   1796916243); the others wait here.
+The first three are in `# todo`, with the question whether the cli can replace the skills (task
+1796916243); the others wait here.
 
 ## 💤 the cli creates a task and moves it between the states
 `1796916240` `cli`\
 `<1796901684` `>1796916239`
 
-D: Left for the cli when the task ids were introduced: `tf new` and
-   `tf backlog|todo|done|cancel`.
+Left for the cli when the task ids were introduced: `tf new` and
+`tf backlog|todo|done|cancel`.
 
-   * `tf new <title>` writes a task with a fresh id at the top of the ⬜ group, or of the 💤 group
-     with `--backlog`;
-   * `tf todo|backlog|done|rip <ref>` changes the pic and moves the task to its group; `rip` also
-     strikes the title through (task 1796901676);
-   * `tf done` refuses while a `<` task is open, and names it (task 1796901675);
-   * the editors call these commands instead of keeping their own copy of the rules.
+* `tf new <title>` writes a task with a fresh id at the top of the ⬜ group, or of the 💤 group
+  with `--backlog`;
+* `tf todo|backlog|done|rip <ref>` changes the pic and moves the task to its group; `rip` also
+  strikes the title through (task 1796901676);
+* `tf done` refuses while a `<` task is open, and names it (task 1796901675);
+* the editors call these commands instead of keeping their own copy of the rules.
 
 ## 💤 the cli runs a job
 `1796916241` `cli`\
 `<1796916238` `<1796901682` `>1796916239`
 
-D: `tf job <ref> [<parameter>=<value>]` starts the script of a script job (task 1796901682),
-   for the owner and for the agent alike.
+`tf job <ref> [<parameter>=<value>]` starts the script of a script job (task 1796901682),
+for the owner and for the agent alike.
 
-   * it builds `.tf/.jobs/<job id>/.venv` from `requirements.txt` when the venv is missing, and
-     starts `job.py` with the parameters as arguments;
-   * a dry run by default, `--apply` is passed on to the script;
-   * an agent job has no script: the command says so and starts nothing;
-   * after a run it adds one to `#<runs>` of the job.
+* it builds `.tf/.jobs/<job id>/.venv` from `requirements.txt` when the venv is missing, and
+  starts `job.py` with the parameters as arguments;
+* a dry run by default, `--apply` is passed on to the script;
+* an agent job has no script: the command says so and starts nothing;
+* after a run it adds one to `#<runs>` of the job.
 
-   To decide in the plan:
+To decide in the plan:
 
-   * the name of the command and the way the parameters are written; not urgent, the agent starts
-     the script itself until then.
+* the name of the command and the way the parameters are written; not urgent, the agent starts
+  the script itself until then.
 
 ## 💤 the cli updates tf and shows its version
 `1796916242` `cli`\
 `<1796916238` `>1796916239`
 
-D: From the first description of the cli:
+From the first description of the cli:
 
-   * `tf update` runs `update.sh`, which can then leave the folder the user sees;
-   * `tf version` shows the version.
+* `tf update` runs `update.sh`, which can then leave the folder the user sees;
+* `tf version` shows the version.
+
+## ✅ the description of a task has no `D:` label: it is the body text outside the fold
+`1796932324` `format`\
+`>1796901683`
+
+we do not need D: to mark the description, it is already outstanding due to not being
+included into collapsed section
+
+<details><summary>A</summary>
+
+A: The description has no label any more: it is the text under the header at column 0, and
+   `C:`/`A:` stay in the fold. Committed on the branch `description-without-the-d-label` and
+   pushed (option 3, not merged to `main`). Worked in the project folder, no worktree.
+
+   * `skill/base.md`, `skill/SKILL.md`, `tf-task`, `tf-job`, `README.md` and the template `tf.md`
+     say "description" instead of `D:`; the examples lose the label and the 3-column hang;
+   * migration: 10 of the 12 `tf.md` files under `~/` (about 170 descriptions) are converted and
+     verified against their originals, the other two had no `D:`; originals are in
+     `~/.tf-backup-20261210-nod/`; the script was in the session scratchpad and is not kept.
+
+   MR link: https://github.com/blitzarx1/tf/compare/description-without-the-d-label?expand=1
+
+   Deploy: merge the branch to `main`, then run `$HOME/.tf/update.sh`; until then the installed
+   skills still expect `D:`.
+
+   Note: old `A:` notes and open tasks that mention `D:` were left as written.
+
+</details>
 
 ## ✅ move the backlog group after the open tasks
 `1796930200` `format`
 
-D: move backlog section after todo
+move backlog section after todo
 
 <details><summary>A</summary>
 
@@ -234,35 +262,35 @@ A: The order of the groups is now ⬜/❔, 💤, ✅/🪦, 🔁.
 `1796901680` `format`\
 `<1796901678` `>1796901681`
 
-D: Convert every task file under `~/` to the format of task 1796901673 with a script, as the
-   migration to markdown was done (`~/.tf/migrate-md.py`, task 1796893624): a dry run by
-   default, `--apply` to write. It is applied when the tasks tagged `format` are installed.
+Convert every task file under `~/` to the format of task 1796901673 with a script, as the
+migration to markdown was done (`~/.tf/migrate-md.py`, task 1796893624): a dry run by
+default, `--apply` to write. It is applied when the tasks tagged `format` are installed.
 
-   The script:
+The script:
 
-   1. Finds every `.tf/tf.md` under the root (`~/` by default); skips the worktrees and the copies
-      inside packages.
-   2. Converts each file:
-      * state, section and type to the pic: an open task of `# todo` is ⬜, of type `q` ❔; `[x]` is
-        ✅; a cancelled task is 🪦, with the strikethrough around its title only; an open task of
-        `# backlog` is 💤; a task of `# jobs` and any task of type `j` is 🔁, and the `[<n>]` of a
-        job becomes `#<n>`; a split epic `[<n>]` is ⬜;
-      * a wrapped title becomes one heading line;
-      * the property lines become the header lines; the priority and the type are dropped;
-      * a task without an id gets one: the time of the run, one second later for each next task, so
-        that the ids stay unique;
-      * a tag `e<id>` becomes a link: `>` to the epic on the task, `<` to the task on the epic;
-      * an item of `L :` becomes a link: `<` on the task that held it, `>` on the other. The tasks
-        written for this format list in `L :` the tasks they are blocked by; an older `L :` has no
-        direction, so the dry run lists those links for the owner to check;
-      * the body fields get the 3-column hang, and the fields after `D:` go inside a fold; the
-        `J :` of a job becomes its `D:`, after the text of its `D :` if it has one;
-      * the section headings and the separators are dropped; the order of the groups is kept.
-   3. Verifies each result against its original: the same tasks, ids, states and field texts.
-   4. With `--apply`, backs the originals up to `~/.tf-backup-<date>-<name>/` and writes.
+1. Finds every `.tf/tf.md` under the root (`~/` by default); skips the worktrees and the copies
+   inside packages.
+2. Converts each file:
+   * state, section and type to the pic: an open task of `# todo` is ⬜, of type `q` ❔; `[x]` is
+     ✅; a cancelled task is 🪦, with the strikethrough around its title only; an open task of
+     `# backlog` is 💤; a task of `# jobs` and any task of type `j` is 🔁, and the `[<n>]` of a
+     job becomes `#<n>`; a split epic `[<n>]` is ⬜;
+   * a wrapped title becomes one heading line;
+   * the property lines become the header lines; the priority and the type are dropped;
+   * a task without an id gets one: the time of the run, one second later for each next task, so
+     that the ids stay unique;
+   * a tag `e<id>` becomes a link: `>` to the epic on the task, `<` to the task on the epic;
+   * an item of `L :` becomes a link: `<` on the task that held it, `>` on the other. The tasks
+     written for this format list in `L :` the tasks they are blocked by; an older `L :` has no
+     direction, so the dry run lists those links for the owner to check;
+   * the body fields get the 3-column hang, and the fields after `D:` go inside a fold; the
+     `J :` of a job becomes its `D:`, after the text of its `D :` if it has one;
+   * the section headings and the separators are dropped; the order of the groups is kept.
+3. Verifies each result against its original: the same tasks, ids, states and field texts.
+4. With `--apply`, backs the originals up to `~/.tf-backup-<date>-<name>/` and writes.
 
-   This is the third migration of the task files (local `.tf`, markdown, now this format), which is
-   why the script becomes a job in task 1796901681.
+This is the third migration of the task files (local `.tf`, markdown, now this format), which is
+why the script becomes a job in task 1796901681.
 
 <details><summary>A</summary>
 
@@ -285,173 +313,173 @@ A: The migration is done: all 12 `tf.md` files under `~/` (221 tasks) are in the
 `1796901673` `format`\
 `<1796893624` `<1796901674` `>1796901684` `>1796901675` `>1796901676` `>1796901678`
 
-D: The task file stays GFM markdown, but a task is no longer a list item: it is a `##`
-   heading with a state pic, up to three header lines of backticked chips and body fields
-   that hang at column 3. This task holds the whole format and is its reference. The work is
-   to write it into `skill/base.md`, the template `tf.md` and `README.md`; the other tasks
-   tagged `format` bring the skills, the Emacs mode and the existing files to it.
+The task file stays GFM markdown, but a task is no longer a list item: it is a `##`
+heading with a state pic, up to three header lines of backticked chips and body fields
+that hang at column 3. This task holds the whole format and is its reference. The work is
+to write it into `skill/base.md`, the template `tf.md` and `README.md`; the other tasks
+tagged `format` bring the skills, the Emacs mode and the existing files to it.
 
-   Layout:
+Layout:
 
-   * the file is a flat list of tasks: no sections, no separators, no tables;
-   * a task is a `##` heading, its header lines right under it, a blank line and the body; a blank
-     line stands between tasks;
-   * the file is wrapped at 100 columns, with spaces only and no trailing whitespace; the heading
-     line is exempt, because a `##` heading cannot continue on the next line: a title is one line,
-     however long.
+* the file is a flat list of tasks: no sections, no separators, no tables;
+* a task is a `##` heading, its header lines right under it, a blank line and the body; a blank
+  line stands between tasks;
+* the file is wrapped at 100 columns, with spaces only and no trailing whitespace; the heading
+  line is exempt, because a `##` heading cannot continue on the next line: a title is one line,
+  however long.
 
-   State: the pic that starts the heading, then a space and the title:
+State: the pic that starts the heading, then a space and the title:
 
-   * ⬜ open;
-   * ❔ open question: it is answered, not implemented, and closes as ✅;
-   * ✅ done;
-   * 🪦 rip (was cancelled); its title is also struck through, with the `~~` around the title only:
-     `## 🪦 ~~<title>~~`;
-   * 💤 backlog: it waits for the owner;
-   * 🔁 job: a job has this pic from the moment it is created, and never another.
+* ⬜ open;
+* ❔ open question: it is answered, not implemented, and closes as ✅;
+* ✅ done;
+* 🪦 rip (was cancelled); its title is also struck through, with the `~~` around the title only:
+  `## 🪦 ~~<title>~~`;
+* 💤 backlog: it waits for the owner;
+* 🔁 job: a job has this pic from the moment it is created, and never another.
 
-   The pics replace the sections `# todo`, `# done`, `# backlog` and `# jobs` and the types `q`,
-   `e` and `j`. The tasks stay grouped by state, in the order of the old sections: ⬜ and ❔ first,
-   in the order of the owner's priority; then ✅ and 🪦, newest first; then 💤; then 🔁.
+The pics replace the sections `# todo`, `# done`, `# backlog` and `# jobs` and the types `q`,
+`e` and `j`. The tasks stay grouped by state, in the order of the old sections: ⬜ and ❔ first,
+in the order of the owner's priority; then ✅ and 🪦, newest first; then 💤; then 🔁.
 
-   Header: up to three lines under the heading. A chip is a value in backticks; a line holds one
-   kind of property, and the lines go in this order:
+Header: up to three lines under the heading. A chip is a value in backticks; a line holds one
+kind of property, and the lines go in this order:
 
-   ```
-       ## ⬜ <title>
-       `<id>` `<tag>` `<tag>`\
-       `/<path>` `/<path>`\
-       `<<id>` `<<id>` `><id>`
-   ```
+```
+    ## ⬜ <title>
+    `<id>` `<tag>` `<tag>`\
+    `/<path>` `/<path>`\
+    `<<id>` `<<id>` `><id>`
+```
 
-   1. the id, then the tags. The id is required: every task has one, in every state, from the
-      moment it is written, and a task without an id is a violation that the linter rejects (task
-      1796901683). The id is a unix timestamp in seconds, unique in the file; it is recognised by
-      being all digits, so a tag may not be all digits. A job has its run counter `#<runs>` right
-      after the id, so a tag may not start with `#`; a job that has never run has no counter;
-   2. the projects, each path with a leading `/`, relative to the home folder of the `.tf`;
-   3. the links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`).
+1. the id, then the tags. The id is required: every task has one, in every state, from the
+   moment it is written, and a task without an id is a violation that the linter rejects (task
+   1796901683). The id is a unix timestamp in seconds, unique in the file; it is recognised by
+   being all digits, so a tag may not be all digits. A job has its run counter `#<runs>` right
+   after the id, so a tag may not start with `#`; a job that has never run has no counter;
+2. the projects, each path with a leading `/`, relative to the home folder of the `.tf`;
+3. the links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`).
 
-   A line that has nothing to say is left out; the first one always exists. Every header line but
-   the last ends with `\`, so that a preview keeps them on separate lines. A links line that passes
-   100 columns continues on the next line, with no `\` between its parts.
+A line that has nothing to say is left out; the first one always exists. Every header line but
+the last ends with `\`, so that a preview keeps them on separate lines. A links line that passes
+100 columns continues on the next line, with no `\` between its parts.
 
-   Links:
+Links:
 
-   * `<123` is "previous": task 123 is done first, and this task is blocked by it;
-   * `>123` is "next": task 123 is done after, and this task blocks it;
-   * a chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and
-     857 last;
-   * every link has a direction and is written on both tasks: `>345` on task 123 means `<123` on
-     task 345;
-   * a task lists only its direct links; the deeper ones are reached through them;
-   * the links replace `L :`, the tag `e<id>` and the epics; nothing else ties tasks together, and
-     there is no priority: the graph of links orders the work (task 1796901675).
+* `<123` is "previous": task 123 is done first, and this task is blocked by it;
+* `>123` is "next": task 123 is done after, and this task blocks it;
+* a chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and
+  857 last;
+* every link has a direction and is written on both tasks: `>345` on task 123 means `<123` on
+  task 345;
+* a task lists only its direct links; the deeper ones are reached through them;
+* the links replace `L :`, the tag `e<id>` and the epics; nothing else ties tasks together, and
+  there is no priority: the graph of links orders the work (task 1796901675).
 
-   Body:
+Body:
 
-   * a field starts at column 0 with `D: `, `C: ` or `A: `, and everything that belongs to it hangs
-     at column 3, under the value; paragraphs, lists and fenced blocks are ordinary markdown there.
-     The hang is 3 columns on purpose: markdown reads a paragraph indented 4 or more as a code
-     block, which is why the label is `D: ` and not `D : `;
-   * `D:` is the description, `C:` the owner's comment and `A:` the agent's note; there is no
-     `J :`, the instructions of a job are its `D:`;
-   * `D:` is always in the open. The fields after it are wrapped in a `<details>` fold, and its
-     `<summary>` names them in order, as in `C · A · A`; the blank line after the `<summary>` line
-     and the one before `</details>` are required. A task with no field after `D:` has no fold.
+* a field starts at column 0 with `D: `, `C: ` or `A: `, and everything that belongs to it hangs
+  at column 3, under the value; paragraphs, lists and fenced blocks are ordinary markdown there.
+  The hang is 3 columns on purpose: markdown reads a paragraph indented 4 or more as a code
+  block, which is why the label is `D: ` and not `D : `;
+* `D:` is the description, `C:` the owner's comment and `A:` the agent's note; there is no
+  `J :`, the instructions of a job are its `D:`;
+* `D:` is always in the open. The fields after it are wrapped in a `<details>` fold, and its
+  `<summary>` names them in order, as in `C · A · A`; the blank line after the `<summary>` line
+  and the one before `</details>` are required. A task with no field after `D:` has no fold.
 
-   An example with every state:
+An example with every state:
 
-   ```
-       ## ⬜ deploy the new schema
-       `1790000003` `db`\
-       `/backend`\
-       `<1790000002` `>1790000004`
+```
+    ## ⬜ deploy the new schema
+    `1790000003` `db`\
+    `/backend`\
+    `<1790000002` `>1790000004`
 
-       D: Apply the migration on production.
+    D: Apply the migration on production.
 
-          1. Take a backup.
-          2. Run the migration with `make migrate`:
-             * on the replica first;
-             * then on the primary.
+       1. Take a backup.
+       2. Run the migration with `make migrate`:
+          * on the replica first;
+          * then on the primary.
 
-       <details><summary>C · A</summary>
+    <details><summary>C · A</summary>
 
-       C: Do it outside of the working hours.
+    C: Do it outside of the working hours.
 
-       A: Planned for Sunday night.
+    A: Planned for Sunday night.
 
-       </details>
+    </details>
 
-       ## ❔ does the migration lock the table
-       `1790000005` `db`
+    ## ❔ does the migration lock the table
+    `1790000005` `db`
 
-       D: Check it for the size of the production table.
+    D: Check it for the size of the production table.
 
-       ## ✅ write the migration
-       `1790000002` `db`\
-       `/backend`\
-       `>1790000003`
+    ## ✅ write the migration
+    `1790000002` `db`\
+    `/backend`\
+    `>1790000003`
 
-       D: One migration for the three new columns.
+    D: One migration for the three new columns.
 
-       <details><summary>A</summary>
+    <details><summary>A</summary>
 
-       A: Committed in 0a1b2c3 on the branch `write-the-migration`.
+    A: Committed in 0a1b2c3 on the branch `write-the-migration`.
 
-       </details>
+    </details>
 
-       ## 🪦 ~~keep both schemas in parallel~~
-       `1790000001`
+    ## 🪦 ~~keep both schemas in parallel~~
+    `1790000001`
 
-       D: Write to the old and to the new schema for a month.
+    D: Write to the old and to the new schema for a month.
 
-       <details><summary>A</summary>
+    <details><summary>A</summary>
 
-       A: Rip by the owner: one switch is enough.
+    A: Rip by the owner: one switch is enough.
 
-       </details>
+    </details>
 
-       ## 💤 drop the old columns
-       `1790000004`\
-       `<1790000003`
+    ## 💤 drop the old columns
+    `1790000004`\
+    `<1790000003`
 
-       D: A month after the deploy.
+    D: A month after the deploy.
 
-       ## 🔁 write the release notes for a version
-       `1795000000` `#3` `release`
+    ## 🔁 write the release notes for a version
+    `1795000000` `#3` `release`
 
-       D: Write the release notes for a version.
+    D: Write the release notes for a version.
 
-          Parameters:
+       Parameters:
 
-          * `version`: the version to describe, no default
-          * `since`: the previous tag, default: the latest tag
+       * `version`: the version to describe, no default
+       * `since`: the previous tag, default: the latest tag
 
-       <details><summary>A</summary>
+    <details><summary>A</summary>
 
-       A: Run 3: the notes for `0.9.0` are in `CHANGELOG.md`.
+    A: Run 3: the notes for `0.9.0` are in `CHANGELOG.md`.
 
-       </details>
-   ```
+    </details>
+```
 
-   Where it is written:
+Where it is written:
 
-   * `skill/base.md`: `## format`, `## task header`, `## task state`, `## task body`, `## tags` and
-     `## jobs` follow this task, `## task type` goes away, and "the property lines are optional"
-     becomes "the id is required";
-   * the template `tf.md`;
-   * `README.md`: its text on the format, and its top says what tf is, in these words: local
-     deterministic agentic task tracker `tf.md`. Proposed place: right under the `# tf` title,
-     above the italic line, in place of "A task list your coding agent works through".
+* `skill/base.md`: `## format`, `## task header`, `## task state`, `## task body`, `## tags` and
+  `## jobs` follow this task, `## task type` goes away, and "the property lines are optional"
+  becomes "the id is required";
+* the template `tf.md`;
+* `README.md`: its text on the format, and its top says what tf is, in these words: local
+  deterministic agentic task tracker `tf.md`. Proposed place: right under the `# tf` title,
+  above the italic line, in place of "A task list your coding agent works through".
 
-   The rules that stay: the id is a unix timestamp, the title is one sentence that starts with a
-   lowercase letter, and `## projects` with its worktrees and branches.
+The rules that stay: the id is a unix timestamp, the title is one sentence that starts with a
+lowercase letter, and `## projects` with its worktrees and branches.
 
-   Builds on the branch `use-markdown-for-tasks` (task 1796893624), which is not merged to `main`.
-   Proposed: the tasks tagged `format` share one branch and reach `main` together, and the
-   migration (task 1796901680) is applied right after. Until then the installed skills and the
-   Emacs mode read the current format, and this file stays in it.
+Builds on the branch `use-markdown-for-tasks` (task 1796893624), which is not merged to `main`.
+Proposed: the tasks tagged `format` share one branch and reach `main` together, and the
+migration (task 1796901680) is applied right after. Until then the installed skills and the
+Emacs mode read the current format, and this file stays in it.
 
 <details><summary>A</summary>
 
@@ -478,47 +506,47 @@ A: The format is written down in `skill/base.md`, the template `tf.md` and `READ
 `1796901675` `format`\
 `<1796901673` `>1796901678` `>1796901685`
 
-D: There is no epic, no split, no type and no priority any more. Tasks are tied together only
-   by the links of task 1796901673, and the graph they make decides the order of the work.
-   This task writes the rules below into `skill/base.md` and removes what they replace; the
-   skills follow in task 1796901678 and the Emacs mode in task 1796901679.
+There is no epic, no split, no type and no priority any more. Tasks are tied together only
+by the links of task 1796901673, and the graph they make decides the order of the work.
+This task writes the rules below into `skill/base.md` and removes what they replace; the
+skills follow in task 1796901678 and the Emacs mode in task 1796901679.
 
-   Removed:
+Removed:
 
-   * the type `e`, the tag `e<id>`, the state `[<n>]` and the skill `tf-epic`;
-   * the types `q` and `j`: the pic says what a task is, ❔ a question and 🔁 a job;
-   * the priority: there is no priority line;
-   * the plain link `L :`: every link has a direction, `<` or `>`.
+* the type `e`, the tag `e<id>`, the state `[<n>]` and the skill `tf-epic`;
+* the types `q` and `j`: the pic says what a task is, ❔ a question and 🔁 a job;
+* the priority: there is no priority line;
+* the plain link `L :`: every link has a direction, `<` or `>`.
 
-   The graph orders the work:
+The graph orders the work:
 
-   * `tf` takes the first ⬜ or ❔, or the task named by `tf -t <ref>`, and checks its `<` chips.
-     When any of those tasks is open, the agent plans their work too, in the same plan: the deepest
-     first, in the order of the `<` chips, then the task itself. The plan tells the owner so
-     explicitly and names every task it covers;
-   * a task is done only when all its `<` tasks are done: it is never ✅ while one of them is open;
-     each task of the plan is closed on its own, with its own `A:` note;
-   * the order of the file is the owner's priority among goals: what stands first is done first,
-     with everything it is blocked by;
-   * ✅ unblocks; 🪦 unblocks too, and the agent names it in the plan, because the task that was
-     blocked by it may make no sense any more;
-   * a `<` to a 🔁 job means "run it as part of the work": a job is never done, so it never holds a
-     task open. It is the same link as any other, and the job gets a `>` chip from every task that
-     runs it;
-   * a `<` task that is in the backlog (💤) is planned with the rest: the plan promotes it and tells
-     the owner so explicitly;
-   * when the whole chain is too much for one go, the plan still lists all of it and its order, and
-     says where the agent proposes to stop; the tasks that get finished are closed and the goal
-     stays open;
-   * a cycle can never be worked; the linter rejects it (task 1796901683);
-   * the agent decides when to link tasks, in plan mode: when `tf <description>` turns into several
-     tasks it links them, and when it spots related tasks in `tf.md` it links those too; approving
-     the plan approves the links;
-   * the weight of a task is the number of its `<` chips; it is counted, never written.
+* `tf` takes the first ⬜ or ❔, or the task named by `tf -t <ref>`, and checks its `<` chips.
+  When any of those tasks is open, the agent plans their work too, in the same plan: the deepest
+  first, in the order of the `<` chips, then the task itself. The plan tells the owner so
+  explicitly and names every task it covers;
+* a task is done only when all its `<` tasks are done: it is never ✅ while one of them is open;
+  each task of the plan is closed on its own, with its own `A:` note;
+* the order of the file is the owner's priority among goals: what stands first is done first,
+  with everything it is blocked by;
+* ✅ unblocks; 🪦 unblocks too, and the agent names it in the plan, because the task that was
+  blocked by it may make no sense any more;
+* a `<` to a 🔁 job means "run it as part of the work": a job is never done, so it never holds a
+  task open. It is the same link as any other, and the job gets a `>` chip from every task that
+  runs it;
+* a `<` task that is in the backlog (💤) is planned with the rest: the plan promotes it and tells
+  the owner so explicitly;
+* when the whole chain is too much for one go, the plan still lists all of it and its order, and
+  says where the agent proposes to stop; the tasks that get finished are closed and the goal
+  stays open;
+* a cycle can never be worked; the linter rejects it (task 1796901683);
+* the agent decides when to link tasks, in plan mode: when `tf <description>` turns into several
+  tasks it links them, and when it spots related tasks in `tf.md` it links those too; approving
+  the plan approves the links;
+* the weight of a task is the number of its `<` chips; it is counted, never written.
 
-   To decide in the plan:
+To decide in the plan:
 
-   * whether `<` and `>` may cross `.tf` files; today `L :` goes only down the tree.
+* whether `<` and `>` may cross `.tf` files; today `L :` goes only down the tree.
 
 <details><summary>A</summary>
 
@@ -540,12 +568,12 @@ A: `skill/base.md` has no epics, types, `[<n>]`, priority or `L :` any more; the
 `1796901676` `format`\
 `<1796901673` `>1796901678`
 
-D: The state is called `rip` and its pic is 🪦; the title stays struck through, with the `~~`
-   around the title only.
+The state is called `rip` and its pic is 🪦; the title stays struck through, with the `~~`
+around the title only.
 
-   Rename it everywhere: `skill/base.md`, the skills, `README.md`, the Emacs mode
-   (`tf-ts-cancelled-face`, the commands and their messages) and the tests. Not covered: the
-   wording of the notes of closed tasks.
+Rename it everywhere: `skill/base.md`, the skills, `README.md`, the Emacs mode
+(`tf-ts-cancelled-face`, the commands and their messages) and the tests. Not covered: the
+wording of the notes of closed tasks.
 
 <details><summary>A</summary>
 
@@ -559,27 +587,27 @@ A: `cancelled` is now `rip` (pic 🪦, `## 🪦 ~~<title>~~`) in `skill/base.md`
 `1796901678` `format`\
 `<1796901673` `<1796901675` `<1796901676` `>1796901680` `>1796901682`
 
-D: `tf`, `tf-task`, `tf-followup` and `tf-job` read and write the format of task 1796901673
-   and follow the rules of task 1796901675; `tf-epic` is gone.
+`tf`, `tf-task`, `tf-followup` and `tf-job` read and write the format of task 1796901673
+and follow the rules of task 1796901675; `tf-epic` is gone.
 
-   * `tf` takes the first ⬜ or ❔, or the task `-t` names, and plans its open `<` tasks with it in
-     one plan, the deepest first, in the order of the chips; the plan says so explicitly; a task is
-     closed only after all its `<` tasks;
-   * a ❔ is answered, not implemented: its answer is an `A:` and it closes as ✅;
-   * `-t` and `-j` match the heading and the id;
-   * closing turns the pic to ✅ and moves the task to the top of the ✅ group;
-   * a new job is written into the 🔁 group; every run adds one to its `#<runs>`;
-   * a task that names a 🔁 job with `<` is worked by running that job;
-   * `tf <description>` writes the new task as a heading, its header lines and a `D:`;
-   * every task the agent writes has an id. A task without an id is caught by the linter (task
-     1796901683): the skills have no rule of their own for it;
-   * when the plan of `tf <description>` makes several tasks, the agent links them; when it spots
-     related tasks in `tf.md`, it links those too; a link is written on both tasks;
-   * the plan names the order the graph gives, a 🪦 task among the `<` tasks, a 💤 task it promotes,
-     and where it proposes to stop when the chain is too long for one go;
-   * a `C:` or an `A:` goes inside the fold, which is made with the first of them, and its letter
-     is added to the `<summary>`;
-   * the descriptions of the skills name the pics, not the sections `# todo` and `# jobs`.
+* `tf` takes the first ⬜ or ❔, or the task `-t` names, and plans its open `<` tasks with it in
+  one plan, the deepest first, in the order of the chips; the plan says so explicitly; a task is
+  closed only after all its `<` tasks;
+* a ❔ is answered, not implemented: its answer is an `A:` and it closes as ✅;
+* `-t` and `-j` match the heading and the id;
+* closing turns the pic to ✅ and moves the task to the top of the ✅ group;
+* a new job is written into the 🔁 group; every run adds one to its `#<runs>`;
+* a task that names a 🔁 job with `<` is worked by running that job;
+* `tf <description>` writes the new task as a heading, its header lines and a `D:`;
+* every task the agent writes has an id. A task without an id is caught by the linter (task
+  1796901683): the skills have no rule of their own for it;
+* when the plan of `tf <description>` makes several tasks, the agent links them; when it spots
+  related tasks in `tf.md`, it links those too; a link is written on both tasks;
+* the plan names the order the graph gives, a 🪦 task among the `<` tasks, a 💤 task it promotes,
+  and where it proposes to stop when the chain is too long for one go;
+* a `C:` or an `A:` goes inside the fold, which is made with the first of them, and its letter
+  is added to the `<summary>`;
+* the descriptions of the skills name the pics, not the sections `# todo` and `# jobs`.
 
 <details><summary>A</summary>
 
@@ -602,40 +630,40 @@ A: `skill/SKILL.md`, `tf-task`, `tf-followup` and `tf-job` read and write the ne
 `1796901685` `format`\
 `<1796901675`
 
-D: `README.md` gets a section on the links, so that the meaning of `<` and `>` is written
-   down once, with examples, and not worked out again. What the section says:
+`README.md` gets a section on the links, so that the meaning of `<` and `>` is written
+down once, with examples, and not worked out again. What the section says:
 
-   * `<123` is "previous": task 123 is done first, and this task is blocked by it;
-   * `>123` is "next": task 123 is done after, and this task blocks it;
-   * a chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and
-     857 last; 857 is blocked by 345, and 345 is blocked by 123;
-   * a link is written on both tasks, on the links line of the header, the `<` chips before the `>`
-     chips;
-   * a task lists only the tasks directly behind it; the deeper ones are reached through them;
-   * `tf` takes the first ⬜ and follows its `<` chips back: the plan covers every open task behind
-     it, the deepest first, in the order of the chips, and the task itself is closed last;
-   * ✅ no longer blocks; 🪦 does not block either and is named in the plan; a 🔁 job never blocks, a
-     `<` to it means "run it"; a 💤 task is promoted in the plan.
+* `<123` is "previous": task 123 is done first, and this task is blocked by it;
+* `>123` is "next": task 123 is done after, and this task blocks it;
+* a chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and
+  857 last; 857 is blocked by 345, and 345 is blocked by 123;
+* a link is written on both tasks, on the links line of the header, the `<` chips before the `>`
+  chips;
+* a task lists only the tasks directly behind it; the deeper ones are reached through them;
+* `tf` takes the first ⬜ and follows its `<` chips back: the plan covers every open task behind
+  it, the deepest first, in the order of the chips, and the task itself is closed last;
+* ✅ no longer blocks; 🪦 does not block either and is named in the plan; a 🔁 job never blocks, a
+  `<` to it means "run it"; a 💤 task is promoted in the plan.
 
-   The first example, the chain above as three tasks; `tf` on 857 plans 123, then 345, then 857:
+The first example, the chain above as three tasks; `tf` on 857 plans 123, then 345, then 857:
 
-   ```
-       ## ⬜ design the schema
-       `123`\
-       `>345`
+```
+    ## ⬜ design the schema
+    `123`\
+    `>345`
 
-       ## ⬜ write the migration
-       `345`\
-       `<123` `>857`
+    ## ⬜ write the migration
+    `345`\
+    `<123` `>857`
 
-       ## ⬜ deploy
-       `857`\
-       `<345`
-   ```
+    ## ⬜ deploy
+    `857`\
+    `<345`
+```
 
-   The second example, a goal: a task that only gathers other tasks has a `<` chip for each of them
-   and is closed last. Show one with three tasks behind it, one of them reached only through
-   another.
+The second example, a goal: a task that only gathers other tasks has a `<` chip for each of them
+and is closed last. Show one with three tasks behind it, one of them reached only through
+another.
 
 <details><summary>A</summary>
 
@@ -649,21 +677,21 @@ A: `README.md` has a new `## Links` section: the meaning of `<` and `>`, the rul
 `1796901674` `format`\
 `>1796901673`
 
-D: The new format of `tf.md` (task 1796901673) rests on one CommonMark rule: a line indented
-   up to 3 spaces is still a paragraph, a list item or a fence, and only 4 spaces make a code
-   block. It was not checked in a renderer.
+The new format of `tf.md` (task 1796901673) rests on one CommonMark rule: a line indented
+up to 3 spaces is still a paragraph, a list item or a fence, and only 4 spaces make a code
+block. It was not checked in a renderer.
 
-   Check a task that has paragraphs, a nested list, a fenced block with a language tag, header
-   lines that end with `\`, a links line wrapped over two lines and a `<details>` fold after the
-   `D:`:
+Check a task that has paragraphs, a nested list, a fenced block with a language tag, header
+lines that end with `\`, a links line wrapped over two lines and a `<details>` fold after the
+`D:`:
 
-   * on GitHub and in the VS Code preview;
-   * in the tree of the `markdown` tree-sitter grammar, which `tf-ts-mode` works on.
+* on GitHub and in the VS Code preview;
+* in the tree of the `markdown` tree-sitter grammar, which `tf-ts-mode` works on.
 
-   Check also that the `\` at the end of a header line breaks the line in both previews, and that a
-   paragraph that starts with a label (`D: text`) is read as a plain paragraph.
+Check also that the `\` at the end of a header line breaks the line in both previews, and that a
+paragraph that starts with a label (`D: text`) is read as a plain paragraph.
 
-   If it fails anywhere, the fallback is a list item per field: `- **D :** text`.
+If it fails anywhere, the fallback is a list item per field: `- **D :** text`.
 
 <details><summary>A · A</summary>
 
@@ -689,16 +717,16 @@ A: Cancelled by the owner: the markdown-it check above is enough, the rest is no
 `1796893624`\
 `>1796901673`
 
-D: The main `tasks.tfmd` file becomes `tf.md`.
+The main `tasks.tfmd` file becomes `tf.md`.
 
-   Choose markdown flavor.
+Choose markdown flavor.
 
-   Choose markdown compatible symbol for every task header and body property.
+Choose markdown compatible symbol for every task header and body property.
 
-   Custom higlighting becomes an extension for basic markdown highighting.
+Custom higlighting becomes an extension for basic markdown highighting.
 
-   This task should also cover migration of the existing `tasks.tfmd` across the system (file
-   tree starting from `~/`) to the new format.
+This task should also cover migration of the existing `tasks.tfmd` across the system (file
+tree starting from `~/`) to the new format.
 
 <details><summary>A · A</summary>
 
@@ -746,10 +774,10 @@ A: Follow-up: 12 task files are migrated to `tf.md`; the migration is applied.
 ## ✅ `/tf <task description in natural language>` should create task in `tasks.tfmd` and implement in 1 go
 `1796826931`
 
-D: This new approach make the task creation process frictionless in fully agentic DX.
+This new approach make the task creation process frictionless in fully agentic DX.
 
-   After the command is supplied to agent it should go to plan mode as usual and start thinking
-   of the task implementation. The plan should include task creation as the first item.
+After the command is supplied to agent it should go to plan mode as usual and start thinking
+of the task implementation. The plan should include task creation as the first item.
 
 <details><summary>A</summary>
 
@@ -773,18 +801,18 @@ A: `tf <description>` now creates the task from your words and works it in one g
 ## ✅ return to local .tf files
 `1796719998`
 
-D: Return to project local `.tf` approach. The domain of the `.tf` is the file tree under the
-   `.tf` directory including it.
+Return to project local `.tf` approach. The domain of the `.tf` is the file tree under the
+`.tf` directory including it.
 
-   Put the current tasks from this file to the corresponding projects from the `/` task header
-   property. If the project directory does not exist - leave the task in the current file. As
-   this `~/.tf` is also valid it just has as a project dir the whole `$HOME` directory.
+Put the current tasks from this file to the corresponding projects from the `/` task header
+property. If the project directory does not exist - leave the task in the current file. As
+this `~/.tf` is also valid it just has as a project dir the whole `$HOME` directory.
 
-   Lets discuss the diff between current approach and the target approach and decide what to do
-   with differences.
+Lets discuss the diff between current approach and the target approach and decide what to do
+with differences.
 
-   The `.worktrees` appraoch stays the same - if task requires multiple repos to be implemented
-   do it in a worktree if not - separate branch.
+The `.worktrees` appraoch stays the same - if task requires multiple repos to be implemented
+do it in a worktree if not - separate branch.
 
 <details><summary>A</summary>
 
@@ -855,10 +883,10 @@ A: Follow-up: running `C-c C-u` created `~/.emacs.d/`, which made Emacs ignore
 ## ✅ split large agent.md for tf skill into set of separate prefixed skills: `tf-task`, `tf-epic`, `tf-agentic-follow-up`, `tf-job`, `tf-update` etc ...
 `1796373042`
 
-D: First we need to come to the aggreemenf on the list of skills.
+First we need to come to the aggreemenf on the list of skills.
 
-   In the `tf-task` and `tf-epic` inlcude the instruction that after the branch is pushed agent
-   should give user the MR link to create mr manually by user for convenience.
+In the `tf-task` and `tf-epic` inlcude the instruction that after the branch is pushed agent
+should give user the MR link to create mr manually by user for convenience.
 
 <details><summary>A</summary>
 
@@ -919,8 +947,8 @@ A: The section order is now `# todo`, `# done`, `# backlog`, `# jobs`. Committed
 ## ✅ emacs freezes on `M-.` while cursor over project path in `/` header property
 `1795689778`
 
-D: There is alos a permission request appers to allow emacs access other projects folder. But
-   when I press allow, emacs is still hanged.
+There is alos a permission request appers to allow emacs access other projects folder. But
+when I press allow, emacs is still hanged.
 
 <details><summary>A</summary>
 
@@ -941,16 +969,14 @@ A: `M-.` on a path of the `/ ` line no longer hangs: the `tf` xref backend now t
 ## ✅ worktrees reference rework
 `1795689902`
 
-D:
+1. Worktrees folders should be called by task id. Now they are called with natural language -
+   replace with task id.
 
-   1. Worktrees folders should be called by task id. Now they are called with natural language -
-      replace with task id.
+2. Remove `R :` body property. When cursor over id or title part of the task pressing
+   `C-cC-w` should navigate to worktree folder if exists. If not exist - message that the
+   worktree is not exisists.
 
-   2. Remove `R :` body property. When cursor over id or title part of the task pressing
-      `C-cC-w` should navigate to worktree folder if exists. If not exist - message that the
-      worktree is not exisists.
-
-   3. Migrate existing worktrees under the new format.
+3. Migrate existing worktrees under the new format.
 
 <details><summary>A</summary>
 
@@ -997,25 +1023,23 @@ A: `M-.` on a path of the `/ ` line opens that project folder in dired (the path
 ## ✅ simplify the `.tf` tree work logic
 `1795685372`
 
-D:
+* The `/tf` command  should should stop searching the directory tree and work only with
+  `$HOME/.tf`.
 
-   * The `/tf` command  should should stop searching the directory tree and work only with
-     `$HOME/.tf`.
+  This will simplify the agent instructions and reduce the number of errors connected with the
+  current complex two way `.tf` search procedure.
 
-     This will simplify the agent instructions and reduce the number of errors connected with the
-     current complex two way `.tf` search procedure.
+* `.tf-worktrees` should change its location to `$HOME/.tf/.worktrees`.
 
-   * `.tf-worktrees` should change its location to `$HOME/.tf/.worktrees`.
+* `update.sh` and `install.sh` should be simplified and remapped to the new location -
+  `$HOME/.tf`.
 
-   * `update.sh` and `install.sh` should be simplified and remapped to the new location -
-     `$HOME/.tf`.
+* All the metadata of `tf` should be stored in 1 loc - `.tf`. All the skills originals
+  should be stored there and symlinks from home folder skills should be mapped to that skills
+  location.
 
-   * All the metadata of `tf` should be stored in 1 loc - `.tf`. All the skills originals
-     should be stored there and symlinks from home folder skills should be mapped to that skills
-     location.
-
-   In the future with cli we should make it very easy for user to filter tasks by any property,
-   project, tag or just word pattern.
+In the future with cli we should make it very easy for user to filter tasks by any property,
+project, tag or just word pattern.
 
 <details><summary>C · A</summary>
 
@@ -1058,10 +1082,10 @@ A: tf now lives only in `~/.tf`: no tree search, one `tasks.tfmd`, one skill ori
 ## ✅ do not create `.tf-worktrees` in the project `.tf`
 `1795450010` `worktrees`
 
-D: The `.tf-worktrees` are only make sense outside of the project. So project `.tf` should
-   not have sibling `.tf-worktrees`.
+The `.tf-worktrees` are only make sense outside of the project. So project `.tf` should
+not have sibling `.tf-worktrees`.
 
-   When running from a project folder isolation in the form of feature branch is enough.
+When running from a project folder isolation in the form of feature branch is enough.
 
 <details><summary>A</summary>
 
@@ -1086,7 +1110,7 @@ A: A project `.tf` (home folder is a git repository) no longer uses `.tf-worktre
 ## ✅ do explicit requirement to push the changes only to the feature branch
 `1795435729`
 
-D: No pushes to main are allowed except explicit task requirement.
+No pushes to main are allowed except explicit task requirement.
 
 <details><summary>A</summary>
 
@@ -1115,17 +1139,17 @@ A: `base.md` now forbids pushing to the default branch unless the task explicitl
 ## ✅ add body prop `L :` which for list of linked tasks by id
 `1795012660`
 
-D: Add the `L :` body prop with grammar and emacs highlighting, indentatation giving full
-   support as any other body field.
+Add the `L :` body prop with grammar and emacs highlighting, indentatation giving full
+support as any other body field.
 
-   It should contain the list of task ids the current task is connected to.
+It should contain the list of task ids the current task is connected to.
 
-   The `C-c C-l` should create the section or next list element if the section already exists.
+The `C-c C-l` should create the section or next list element if the section already exists.
 
-   Agent can advice user to connect some tasks on the stage of the initial task
-   planning/analysis.
+Agent can advice user to connect some tasks on the stage of the initial task
+planning/analysis.
 
-   When agent does the task it should check the available list to expand its context.
+When agent does the task it should check the available list to expand its context.
 
 <details><summary>A</summary>
 
@@ -1152,15 +1176,15 @@ A: `L :` is a new body field holding the ids of linked tasks, and `C-c C-l` adds
 ## ✅ fix the invalid paths in R : body prop
 `1794997522`
 
-D: Whey the `R :` is created by agent it usually puts path relative to the agent working dir,
-   but it is placed into `.tf/tasks.tfmd` - on level lower than agent working dir, which
-   makes the path invalid, when I try to jump to it with `M-.`.
+Whey the `R :` is created by agent it usually puts path relative to the agent working dir,
+but it is placed into `.tf/tasks.tfmd` - on level lower than agent working dir, which
+makes the path invalid, when I try to jump to it with `M-.`.
 
-   Maybe we can always write full paths relative to $HOME? Or second option is to take into
-   account that path will be placed one level lower than agent working dir and adding `../`
-   prefix to it should fix it. If we choose second option make sure it is not a bandage (just
-   adding `../` prefix to the wrongly computed path), but it should be rework of path computing
-   functionality to compute it correctly from the very begining.
+Maybe we can always write full paths relative to $HOME? Or second option is to take into
+account that path will be placed one level lower than agent working dir and adding `../`
+prefix to it should fix it. If we choose second option make sure it is not a bandage (just
+adding `../` prefix to the wrongly computed path), but it should be rework of path computing
+functionality to compute it correctly from the very begining.
 
 <details><summary>A</summary>
 
@@ -1203,14 +1227,14 @@ A: Types `t` and `b` are removed; `q`, `e` and `j` stay. Committed in eb13609, p
 ## ✅ fix `summary.tfmd` layout
 `1794922452`
 
-D: Right now the layout of `summary.tfmd` is not supported by tf-ts-mode and i see invalid
-   highlighting.
+Right now the layout of `summary.tfmd` is not supported by tf-ts-mode and i see invalid
+highlighting.
 
-   What can u suggest? Either we transform layout to recongnizable with `.tfmd` or use plain
-   `.md`, or modify the `.tfmd` grammar and highlighting to make the current layout recognizable
-   by `.tfmd`.
+What can u suggest? Either we transform layout to recongnizable with `.tfmd` or use plain
+`.md`, or modify the `.tfmd` grammar and highlighting to make the current layout recognizable
+by `.tfmd`.
 
-   Give me some options and lets fix this.
+Give me some options and lets fix this.
 
 <details><summary>A · A</summary>
 
@@ -1250,11 +1274,11 @@ A: Follow-up: copying `summary.tfmd` and `R :` is now part of closing a worktree
 ## ✅ agent should do ANY task ONLY in .tf-worktrees
 `1794912891`
 
-D: Enforce the rule for the agent when doing task with `/tf` it should do it not in
-   project path but in the `.tf-worktrees` directory, creaing the corresponding folder.
+Enforce the rule for the agent when doing task with `/tf` it should do it not in
+project path but in the `.tf-worktrees` directory, creaing the corresponding folder.
 
-   This is for ANY task. The old rule where agent could modify source code in the project folder
-   should be deleted.
+This is for ANY task. The old rule where agent could modify source code in the project folder
+should be deleted.
 
 <details><summary>A</summary>
 
@@ -1275,16 +1299,16 @@ A: Code changes are now done only in `.tf-worktrees`, never in the project folde
 ## ✅ error on opening `tf-ts-mode`
 `1794909480`
 
-D: Got the followin error when open `tf-ts-mode`:
+Got the followin error when open `tf-ts-mode`:
 
-   ```
-       ⛔ Warning (treesit-font-lock-rules-mismatch): Emacs cannot compile every font-lock rules because a mismatch between the grammar and the rules.  This is most likely due to a mismatch between the font-lock rules defined by the major mode and the tree-sitter grammar.
+```
+    ⛔ Warning (treesit-font-lock-rules-mismatch): Emacs cannot compile every font-lock rules because a mismatch between the grammar and the rules.  This is most likely due to a mismatch between the font-lock rules defined by the major mode and the tree-sitter grammar.
 
-       This error can be fixed by either downgrading the grammar (tree-sitter-tfmd) on your system, or upgrading the major mode package.  The following are the temporarily disabled features:
+    This error can be fixed by either downgrading the grammar (tree-sitter-tfmd) on your system, or upgrading the major mode package.  The following are the temporarily disabled features:
 
-       - `error' for tfmd,
-       - `field' for tfmd.
-   ```
+    - `error' for tfmd,
+    - `field' for tfmd.
+```
 
 <details><summary>A</summary>
 
@@ -1308,15 +1332,15 @@ A: The grammar installed in Emacs predates the `R :` task, so `tf-ts-mode` could
 ## ✅ fix the vertical limit visual for triple quote block
 `1794908780`
 
-D: Check the current `tasks.tfmd` the task with id `1794834219` has 2 issues regarding
-   vertical limit for triple quote block visual:
+Check the current `tasks.tfmd` the task with id `1794834219` has 2 issues regarding
+vertical limit for triple quote block visual:
 
-   1. First block successfully shows `... 50 more lines`, which is good, BUT when the block opens
-      there is a red highlightin like with wrong indentation, howeverw the indentation is
-      correct.
+1. First block successfully shows `... 50 more lines`, which is good, BUT when the block opens
+   there is a red highlightin like with wrong indentation, howeverw the indentation is
+   correct.
 
-   2. Second block for some reason is not showing how many lines are hidden... And it has the
-      same red highlighting problem, when the block opens.
+2. Second block for some reason is not showing how many lines are hidden... And it has the
+   same red highlighting problem, when the block opens.
 
 <details><summary>A</summary>
 
@@ -1340,20 +1364,20 @@ A: Both fixes are in `emacs/tf-ts-mode.el`; not committed (option 1).
 ## ✅ `R :` body property - task references
 `1794906029`
 
-D: Add new `R :` body propery which holds a list of references for the current task.
+Add new `R :` body propery which holds a list of references for the current task.
 
-   It should always be the last item in task body. So we need emacs error highlighting to
-   validate order, like it is done for header properties. We also need to make sure
-   that emacs will be able to jump to the provided address in vimgrep (or `grep -rn`) format.
+It should always be the last item in task body. So we need emacs error highlighting to
+validate order, like it is done for header properties. We also need to make sure
+that emacs will be able to jump to the provided address in vimgrep (or `grep -rn`) format.
 
-   In current flow this will be usually filled by the agent which will refer to `.tf-worktree`
-   task in corresponding `summary.tfmd`. When copying task to `summary.tfmd` the `R :` body
-   property should be ommitted.
+In current flow this will be usually filled by the agent which will refer to `.tf-worktree`
+task in corresponding `summary.tfmd`. When copying task to `summary.tfmd` the `R :` body
+property should be ommitted.
 
-   In future we will store here source code references in vimgrep format for navigating to
-   code's `TODO`s or `FIXME`s.
+In future we will store here source code references in vimgrep format for navigating to
+code's `TODO`s or `FIXME`s.
 
-   The path should be relative to the current `tasks.tfmd` file and contain line number.
+The path should be relative to the current `tasks.tfmd` file and contain line number.
 
 <details><summary>A</summary>
 
@@ -1375,8 +1399,8 @@ A: `R :` is a new last body field of a task: a list of `path:line` references, w
 ## 🪦 ~~install.sh copies extra files which it has not copied before~~
 `1794900072`
 
-D: Check why the latest version of `install.sh` stopped removing directories like emacs or
-   ts... Compare with version in ~/dev/exness/instrument-management
+Check why the latest version of `install.sh` stopped removing directories like emacs or
+ts... Compare with version in ~/dev/exness/instrument-management
 
 <details><summary>A</summary>
 
@@ -1388,8 +1412,8 @@ A: Cancelled by the owner: no leftover files were found in `~/dev/.tf` or any in
 ## ✅ hide ``` block content not only horizontaly, but also vertically if it exceeds 10 lines
 `1794835017`
 
-D: When the cursor is not on the ``` block or its content, the content should be hidden in
-   vertical dimension as well as in the horizontal.
+When the cursor is not on the ``` block or its content, the content should be hidden in
+vertical dimension as well as in the horizontal.
 
 <details><summary>A</summary>
 
@@ -1404,15 +1428,15 @@ A: Fenced blocks past `tf-ts-mode-max-block-lines` (default 10, nil disables) fo
 ## ✅ discard `root` in favor of `closest-root` approach; dynamic hierarchy tree
 `1794834432`
 
-D: We should allow user to have `.tf` folder on any level.
+We should allow user to have `.tf` folder on any level.
 
-   The `/tf` command should find the closest `.tf` in the current directory or closest in the
-   parents tree and search tasks in it and modify them accordingly. For the context the `/tf`
-   command should load all `closest-root` and `children` `.tf`, so it is aware of any task and
-   jobs up to `closest-root` `.tf`.
+The `/tf` command should find the closest `.tf` in the current directory or closest in the
+parents tree and search tasks in it and modify them accordingly. For the context the `/tf`
+command should load all `closest-root` and `children` `.tf`, so it is aware of any task and
+jobs up to `closest-root` `.tf`.
 
-   This way user can have some local project `.tf` and global multiproject `.tf` without single
-   `root` tf approach.
+This way user can have some local project `.tf` and global multiproject `.tf` without single
+`root` tf approach.
 
 <details><summary>A · A</summary>
 
@@ -1441,115 +1465,115 @@ A: Follow-up: `update.sh` and `install.sh` now know the tf tree, so its `.tf` fo
 ## ✅ fix write confirmation option
 `1794834219`
 
-D: Demonstration of the real conversation with current `base.md`:
+Demonstration of the real conversation with current `base.md`:
 
-   ```
-       ok, do what u suggestr
+```
+    ok, do what u suggestr
 
-       Ran 2 shell commands
+    Ran 2 shell commands
 
-       hmr now has the generated code from a clean regeneration with the local swagger v0.32.3, with the unrelated churn reverted. The build and all ./internal/... tests pass, and gofmt is clean.
+    hmr now has the generated code from a clean regeneration with the local swagger v0.32.3, with the unrelated churn reverted. The build and all ./internal/... tests pass, and gofmt is clean.
 
-       The generated diff has only coefficient changes:
-       - safeguard_preset_leverage_coefficient_parameters.go: the new description, Minimum: 1e-08 in the comments, and validate.Minimum(..., 1e-08, false) for all five fields.
-       - embedded_spec.go: the new description and "minimum": 1e-8 in both embedded spec copies. It also adds the minimum key to the first copy. That is the generator's own output, not a hand edit.
+    The generated diff has only coefficient changes:
+    - safeguard_preset_leverage_coefficient_parameters.go: the new description, Minimum: 1e-08 in the comments, and validate.Minimum(..., 1e-08, false) for all five fields.
+    - embedded_spec.go: the new description and "minimum": 1e-8 in both embedded spec copies. It also adds the minimum key to the first copy. That is the generator's own output, not a hand edit.
 
-       I reverted two unrelated changes the regeneration produced: the field-order change in period_flexible_h_m_r_parameter_values.go and the matching hunk in embedded_spec.go.
+    I reverted two unrelated changes the regeneration produced: the field-order change in period_flexible_h_m_r_parameter_values.go and the matching hunk in embedded_spec.go.
 
-       Both repos are ready, and nothing is committed. In news-management, tsc is clean and all 172 jest tests pass. I haven't run the hmr lint or the itests, and I haven't applied the migration to a database. The 4 broken FEAT1 events still need manual recovery.
+    Both repos are ready, and nothing is committed. In news-management, tsc is clean and all 172 jest tests pass. I haven't run the hmr lint or the itests, and I haven't applied the migration to a database. The 4 broken FEAT1 events still need manual recovery.
 
-       Choose how to close the task:
-       1. close the task;
-       2. close and commit;
-       3. close, commit and push.
+    Choose how to close the task:
+    1. close the task;
+    2. close and commit;
+    3. close, commit and push.
 
-       I'll also write a summary.tfmd in the worktree folder if you want one.
+    I'll also write a summary.tfmd in the worktree folder if you want one.
 
-       ✻ Cooked for 48s · done 3:01 PM
+    ✻ Cooked for 48s · done 3:01 PM
 
-       ❯ 3
+    ❯ 3
 
-       Pushed to TOMS-5677-hmr-sg-leverage-coef, ran 2 shell commands
+    Pushed to TOMS-5677-hmr-sg-leverage-coef, ran 2 shell commands
 
-       Two lines went over 100 columns. I'll rewrap them.
+    Two lines went over 100 columns. I'll rewrap them.
 
-       Ran 1 shell command
+    Ran 1 shell command
 
-       The task is closed with option 3 (close, commit and push).
+    The task is closed with option 3 (close, commit and push).
 
-       - hmr: 3d2d2f98 is pushed to TOMS-5677-hmr-sg-leverage-coef.
-       - news-management: 7ef81023 is pushed to the same branch name.
-       - .tf/tasks.tfmd: the task is [x] at the top of # done, with an A : summary covering the notes and deploy steps.
+    - hmr: 3d2d2f98 is pushed to TOMS-5677-hmr-sg-leverage-coef.
+    - news-management: 7ef81023 is pushed to the same branch name.
+    - .tf/tasks.tfmd: the task is [x] at the top of # done, with an A : summary covering the notes and deploy steps.
 
-       I did not write summary.tfmd in the worktree folder, because you didn't ask for it. Say if you want it.
+    I did not write summary.tfmd in the worktree folder, because you didn't ask for it. Say if you want it.
 
-       ✻ Crunched for 34s · done 3:02 PM
+    ✻ Crunched for 34s · done 3:02 PM
 
-       ❯ please write it
+    ❯ please write it
 
-       ⏺ Write(~/dev/exness/.worktrees/1794832333-1794834219/summary.tfmd)
-       Wrote 38 lines to ~/dev/exness/.worktrees/1794832333-1794834219/summary.tfmd
-       This is a reader's summary and only a reference to the root `.tf` (`/Users/dmitrii.samsonov/dev/exness/.tf`).
-       The root `.tf/tasks.tfmd` is the source of truth; nothing here is read for state.
+    ⏺ Write(~/dev/exness/.worktrees/1794832333-1794834219/summary.tfmd)
+    Wrote 38 lines to ~/dev/exness/.worktrees/1794832333-1794834219/summary.tfmd
+    This is a reader's summary and only a reference to the root `.tf` (`/Users/dmitrii.samsonov/dev/exness/.tf`).
+    The root `.tf/tasks.tfmd` is the source of truth; nothing here is read for state.
 
-       # done
+    # done
 
-       - [x] fix validation for fhmr sg leverage field, make it > 0
-       . 1794832333
-       : TOMS-5764
+    - [x] fix validation for fhmr sg leverage field, make it > 0
+    . 1794832333
+    : TOMS-5764
 
-       D : Using jira skill check the task. The error in the task is supposedly from public api.
-       … +28 lines
+    D : Using jira skill check the task. The error in the task is supposedly from public api.
+    … +28 lines
 
-       I wrote summary.tfmd in /Users/dmitrii.samsonov/dev/exness/.worktrees/1794832333-1794834219/. It opens with a note that it's only a reference to the root .tf. Below that is the closed task in tasks.tfmd format, copied from the root .tf/tasks.tfmd.
+    I wrote summary.tfmd in /Users/dmitrii.samsonov/dev/exness/.worktrees/1794832333-1794834219/. It opens with a note that it's only a reference to the root .tf. Below that is the closed task in tasks.tfmd format, copied from the root .tf/tasks.tfmd.
 
-       ✻ Sautéed for 8s · done 3:02 PM
-   ```
+    ✻ Sautéed for 8s · done 3:02 PM
+```
 
-   As u see from the example the strict option like 1. write, 2. write and commit, 3. write and
-   commit and push. Are not covering all the possible cases and causes additional questions. I
-   want u to form options dynamically depending on the context of the task and what has been
-   done. The goal is to present use all the possible options and let him chose in 1 prompt with
-   digit in it.
+As u see from the example the strict option like 1. write, 2. write and commit, 3. write and
+commit and push. Are not covering all the possible cases and causes additional questions. I
+want u to form options dynamically depending on the context of the task and what has been
+done. The goal is to present use all the possible options and let him chose in 1 prompt with
+digit in it.
 
-   Second problem with confirmations:
-   I asked to fix integration tests, after agent commited and pushed to repo. And this is his
-   answer:
+Second problem with confirmations:
+I asked to fix integration tests, after agent commited and pushed to repo. And this is his
+answer:
 
-   ```
+```
 
-       The failure is mine. The itest inserts a leverage_coefficient_costly value below 1e-8, and the new migration check rejects it. I'll find the zero values the itest uses.
+    The failure is mine. The itest inserts a leverage_coefficient_costly value below 1e-8, and the new migration check rejects it. I'll find the zero values the itest uses.
 
-       Ran 1 shell command
+    Ran 1 shell command
 
-       The itest at service_test.go:1193 stored Costly as 0, which is now invalid, so I'm switching it to check that the smallest allowed value is stored unchanged. · summary
+    The itest at service_test.go:1193 stored Costly as 0, which is now invalid, so I'm switching it to check that the smallest allowed value is stored unchanged. · summary
 
-       Ran 1 shell command
+    Ran 1 shell command
 
-       go vet -tags integration is clean, and no other itest uses a zero coefficient. I'm committing and pushing the fix.
+    go vet -tags integration is clean, and no other itest uses a zero coefficient. I'm committing and pushing the fix.
 
-       Pushed to TOMS-5677-hmr-sg-leverage-coef
+    Pushed to TOMS-5677-hmr-sg-leverage-coef
 
-       I fixed the failing integration test and pushed it as fd371297. I couldn't run the itests here (no Docker), so the CI pipeline is the check.
+    I fixed the failing integration test and pushed it as fd371297. I couldn't run the itests here (no Docker), so the CI pipeline is the check.
 
-       Cause: the failing case was TestPeriodService_Update/create_flexible_period_and_assign_custom_parameters. It stored Costly: 0 and asserted explicit 0 must be stored as 0. The migration check now requires >= 0.00000001, so Postgres rejected the insert (safeguard_parameters_leverage_coefficient_costly_check). I changed it to 1e-8 and asserted that the value is stored unchanged. The other itests use no zero coefficient, and go vet -tags integration compiles. Only that test and its assertion changed.
+    Cause: the failing case was TestPeriodService_Update/create_flexible_period_and_assign_custom_parameters. It stored Costly: 0 and asserted explicit 0 must be stored as 0. The migration check now requires >= 0.00000001, so Postgres rejected the insert (safeguard_parameters_leverage_coefficient_costly_check). I changed it to 1e-8 and asserted that the value is stored unchanged. The other itests use no zero coefficient, and go vet -tags integration compiles. Only that test and its assertion changed.
 
-       I missed this before. I had noted that the itests weren't run, but I never searched them for zero coefficients.
+    I missed this before. I had noted that the itests weren't run, but I never searched them for zero coefficients.
 
-       Everything else in the job passed, including the new unit tests TestLeverageCoefficientValidation_RequiredAndAtLeastPublicAPIMinimum and TestChangeLogUpdating_LeverageCoefficientPerStatus.
+    Everything else in the job passed, including the new unit tests TestLeverageCoefficientValidation_RequiredAndAtLeastPublicAPIMinimum and TestChangeLogUpdating_LeverageCoefficientPerStatus.
 
-       I haven't added a follow-up note to the closed task in tasks.tfmd about this CI fix. Tell me if you want one.
+    I haven't added a follow-up note to the closed task in tasks.tfmd about this CI fix. Tell me if you want one.
 
-       ✻ Cooked for 35s · done 3:12 PM
+    ✻ Cooked for 35s · done 3:12 PM
 
-       ❯ add follow up note, commit and push
+    ❯ add follow up note, commit and push
 
-       Ran 2 shell commands
+    Ran 2 shell commands
 
-       I added the follow-up A : note to the closed task in .tf/tasks.tfmd, and the same note to summary.tfmd in the worktree. There is nothing to commit or push for it. Neither file is in a git repo, because .tf and the .tf-worktrees folder are outside both. The code fix is already committed and pushed as fd371297.
-   ```
-   Why he has not explicitly shown the option list, asking user to pick the action? Think what
-   channge to do to `base.md` to avoid such cases in the future
+    I added the follow-up A : note to the closed task in .tf/tasks.tfmd, and the same note to summary.tfmd in the worktree. There is nothing to commit or push for it. Neither file is in a git repo, because .tf and the .tf-worktrees folder are outside both. The code fix is already committed and pushed as fd371297.
+```
+Why he has not explicitly shown the option list, asking user to pick the action? Think what
+channge to do to `base.md` to avoid such cases in the future
 
 <details><summary>A</summary>
 
@@ -1565,7 +1589,7 @@ A: `base.md` has a new rule 8: every choice point offers one numbered list built
 ## ✅ remove `migrate` sub-command from `/tf` command
 `1794833660`
 
-D: Lets later rethink the migration mechanism if needed, now it is overcomplication.
+Lets later rethink the migration mechanism if needed, now it is overcomplication.
 
 <details><summary>A</summary>
 
@@ -1578,17 +1602,17 @@ A: `tf migrate` removed from `base.md`, `SKILL.md` and `README.md`.
 `1794826815`\
 `>1794820364`
 
-D: When `/tf` works a task, the agent analyzes the scope and the `projects directory` and
-   decides whether it needs one project or several.
+When `/tf` works a task, the agent analyzes the scope and the `projects directory` and
+decides whether it needs one project or several.
 
-   * one project: find it in the projects directory, or ask for the git clone link and clone
-     it there; modify the code inside that folder
-   * several projects: ensure the `.tf-worktrees` folder in the projects directory, create in
-     it a folder named after the task title and clone the projects there
-   * after the task is done the agent asks to create or update `summary.tfmd` in the worktree
-     folder: a disclaimer that it only refs the root `.tf`, then a mirror of the tasks of that
-     worktree
-   * the source of truth stays the root `.tf`; `summary.tfmd` is just a summary for the owner
+* one project: find it in the projects directory, or ask for the git clone link and clone
+  it there; modify the code inside that folder
+* several projects: ensure the `.tf-worktrees` folder in the projects directory, create in
+  it a folder named after the task title and clone the projects there
+* after the task is done the agent asks to create or update `summary.tfmd` in the worktree
+  folder: a disclaimer that it only refs the root `.tf`, then a mirror of the tasks of that
+  worktree
+* the source of truth stays the root `.tf`; `summary.tfmd` is just a summary for the owner
 
 <details><summary>A</summary>
 
@@ -1611,13 +1635,13 @@ A: Done: `## projects` in `base.md` describes the multi-project source managemen
 `1794826814`\
 `>1794820364`
 
-D: If the path is a directory, walk it recursively looking for `.tf` folders.
+If the path is a directory, walk it recursively looking for `.tf` folders.
 
-   * add their tasks to the root `.tf` with their existing tags, `/ :` set to the relative path
-     of the project (the folder that held that `.tf`)
-   * after a successful merge delete each migrated old `.tf` folder, so they do not break the
-     hierarchy of the root `.tf`; the preview lists them and they are deleted only after the
-     owner approves
+* add their tasks to the root `.tf` with their existing tags, `/ :` set to the relative path
+  of the project (the folder that held that `.tf`)
+* after a successful merge delete each migrated old `.tf` folder, so they do not break the
+  hierarchy of the root `.tf`; the preview lists them and they are deleted only after the
+  owner approves
 
 <details><summary>A</summary>
 
@@ -1639,12 +1663,12 @@ A: Done: `tf migrate <dir>` merges old `.tf` folders into the root `.tf`.
 `1794826813`\
 `>1794820364`
 
-D: `/tf` finds the nearest root `.tf`, to process tasks wherever in the projects directory it
-   is started.
+`/tf` finds the nearest root `.tf`, to process tasks wherever in the projects directory it
+is started.
 
-   * jobs run from the `/ :` path of the task
-   * the agent reads `/ :` to decide which project or projects a task needs
-   * the `tf` command definitions in `base.md` and `SKILL.md` updated
+* jobs run from the `/ :` path of the task
+* the agent reads `/ :` to decide which project or projects a task needs
+* the `tf` command definitions in `base.md` and `SKILL.md` updated
 
 <details><summary>A</summary>
 
@@ -1666,13 +1690,13 @@ A: Done: the agent finds the root `.tf` by walking up and scopes `tf` to the pro
 `1794826812`\
 `>1794820364`
 
-D: `install.sh` asks the owner to confirm or edit the `projects directory`; the default is
-   the `pwd` of the script. It is the root of the `.tf`, and `$HOME` is allowed.
+`install.sh` asks the owner to confirm or edit the `projects directory`; the default is
+the `pwd` of the script. It is the root of the `.tf`, and `$HOME` is allowed.
 
-   * `install.sh` installs the root `.tf` there
-   * `update.sh` works from the root `.tf` and keeps the skill copies working for the projects
-     below it
-   * README updated
+* `install.sh` installs the root `.tf` there
+* `update.sh` works from the root `.tf` and keeps the skill copies working for the projects
+  below it
+* README updated
 
 <details><summary>A</summary>
 
@@ -1695,15 +1719,15 @@ A: Done: install and update work with a projects directory as the root.
 `1794826811`\
 `>1794820364`
 
-D: Make the new task interactive.
+Make the new task interactive.
 
-   1. the title, one line, cannot be blank
-   2. the project path with autocomplete (from the `/ :` values and the directories of the
-      projects directory); blank means no `/ :`
-   3. the tags with autocomplete from the tags of the root `.tf`, separated by `, `; blank
-      means no tags
+1. the title, one line, cannot be blank
+2. the project path with autocomplete (from the `/ :` values and the directories of the
+   projects directory); blank means no `/ :`
+3. the tags with autocomplete from the tags of the root `.tf`, separated by `, `; blank
+   means no tags
 
-   After the third step the task is created in the existing way, with the new property.
+After the third step the task is created in the existing way, with the new property.
 
 <details><summary>A</summary>
 
@@ -1726,13 +1750,13 @@ A: Done: `C-c C-t` asks for the title, the project path and the tags.
 `1794826810`\
 `>1794820364`
 
-D: Account for `/ :` in `tf-ts-mode`.
+Account for `/ :` in `tf-ts-mode`.
 
-   * a face for the property line in font-lock
-   * indentation and the header-end regexps know the line
-   * typing `/ ` on a header line moves it to its place (right after the id)
-   * eldoc and `C-c C-i` show it
-   * ert tests and the README
+* a face for the property line in font-lock
+* indentation and the header-end regexps know the line
+* typing `/ ` on a header line moves it to its place (right after the id)
+* eldoc and `C-c C-i` show it
+* ert tests and the README
 
 <details><summary>A</summary>
 
@@ -1755,15 +1779,15 @@ A: Done: `tf-ts-mode` knows the `/ :` header line.
 `1794826809`\
 `>1794820364`
 
-D: Project path moves out of the tags into a header property `/ :`.
+Project path moves out of the tags into a header property `/ :`.
 
-   * the value is a path relative to the root `.tf`; empty or absent means the `projects
-     directory` itself
-   * the order of header lines becomes `.`, `/`, `!`, `;`, `:`
-   * `base.md`: `## task header` describes the property and the order; jobs are run from the
-     `/ :` path
-   * `grammar.js`: the property line, a `stray_property` when out of order; regenerate `src/`,
-     update `queries/highlights.scm` and the corpus tests
+* the value is a path relative to the root `.tf`; empty or absent means the `projects
+  directory` itself
+* the order of header lines becomes `.`, `/`, `!`, `;`, `:`
+* `base.md`: `## task header` describes the property and the order; jobs are run from the
+  `/ :` path
+* `grammar.js`: the property line, a `stray_property` when out of order; regenerate `src/`,
+  update `queries/highlights.scm` and the corpus tests
 
 <details><summary>A</summary>
 
@@ -1786,49 +1810,49 @@ A: Done: `/ :` is a header property, between the id and the priority.
 `1794820364`\
 `<1794826815` `<1794826814` `<1794826813` `<1794826812` `<1794826811` `<1794826810` `<1794826809`
 
-D: Replace current per-project with user wide `.tf`, where project functionality stays on the
-   level of tags.
+Replace current per-project with user wide `.tf`, where project functionality stays on the
+level of tags.
 
-   Installation and migration:
+Installation and migration:
 
-   * change `install.sh` script to install the `.tf` user-wide
-   * during installation the user should confirm or edit the `projects directory`
-   * correspondingly change the `update.sh`
-   * if `/tf migrate` is provided path arg which is a directory it should recursively walk
-     directory searching for `.tf` and migrating them to user-wide `.tf`; it should add tasks to
-     `~/.tf` with existing tags and adding to the first place tag which is the parent folder name
-     of the processed `.tf` (project name).
+* change `install.sh` script to install the `.tf` user-wide
+* during installation the user should confirm or edit the `projects directory`
+* correspondingly change the `update.sh`
+* if `/tf migrate` is provided path arg which is a directory it should recursively walk
+  directory searching for `.tf` and migrating them to user-wide `.tf`; it should add tasks to
+  `~/.tf` with existing tags and adding to the first place tag which is the parent folder name
+  of the processed `.tf` (project name).
 
-   New task creation:
+New task creation:
 
-   * when creating new task with `C-c C-t` in user-wide `.tf` it should be interactive:
-     * first step asking user to provide a tag, with autocomplete from the tags from `~/.tf`;
-       if left blank - no error, just no tags; multiple tags are provided with `, ` separator;
-     * second step is the task title; this should be more convenient for the user as task tile is
-       supposed to be oneline, so he is not needed multiline support in the buffer. can not be
-       left blank;
-     * after second step is completed the task should be created in the existing way.
+* when creating new task with `C-c C-t` in user-wide `.tf` it should be interactive:
+  * first step asking user to provide a tag, with autocomplete from the tags from `~/.tf`;
+    if left blank - no error, just no tags; multiple tags are provided with `, ` separator;
+  * second step is the task title; this should be more convenient for the user as task tile is
+    supposed to be oneline, so he is not needed multiline support in the buffer. can not be
+    left blank;
+  * after second step is completed the task should be created in the existing way.
 
-   The new source code management approach:
+The new source code management approach:
 
-   * if the task is being performed by the agent with `/tf` command, the agent should analyze
-     the scope and `projects directory`; it should decide if the task requires only 1 project
-     source code or more.
-     * if the task requires only 1 project source code, it either find the source code in the
-       `project directory` or asking user to provide the git clone link and clones the project
-       into the `projects directory`; after that it modifies code inside the project folder.
-     * if the task requires several projects then inside `projects directory` we ensure the
-       existence of `.tf-worktrees` folder; after that the agent creates folder which summarizes
-       task title and clones inside this folder the required projects for code modifications.
-     * after the task is done the agent as usual explicitly asks to modify or create
-       `.tf-summary` file inside the worktree folder and puts the corresponding task inside;
-       inside `.tf-cut` there should be disclaimer that the file is only a ref to the `~/.tf`
-       file with the corresponding refs for the current worktree task. the following content of
-       the `.tf-cut` file should mirror `.tf` file with all the corresponding tasks to the
-       worktree.
-     * the source of truth for future runs for the agents should always be the `~/.tf`, the
-       worktree's `.tf-cut` should serve just as a summary for the user. all the relevant and
-       up to date information should be store in `~/.tf`
+* if the task is being performed by the agent with `/tf` command, the agent should analyze
+  the scope and `projects directory`; it should decide if the task requires only 1 project
+  source code or more.
+  * if the task requires only 1 project source code, it either find the source code in the
+    `project directory` or asking user to provide the git clone link and clones the project
+    into the `projects directory`; after that it modifies code inside the project folder.
+  * if the task requires several projects then inside `projects directory` we ensure the
+    existence of `.tf-worktrees` folder; after that the agent creates folder which summarizes
+    task title and clones inside this folder the required projects for code modifications.
+  * after the task is done the agent as usual explicitly asks to modify or create
+    `.tf-summary` file inside the worktree folder and puts the corresponding task inside;
+    inside `.tf-cut` there should be disclaimer that the file is only a ref to the `~/.tf`
+    file with the corresponding refs for the current worktree task. the following content of
+    the `.tf-cut` file should mirror `.tf` file with all the corresponding tasks to the
+    worktree.
+  * the source of truth for future runs for the agents should always be the `~/.tf`, the
+    worktree's `.tf-cut` should serve just as a summary for the user. all the relevant and
+    up to date information should be store in `~/.tf`
 
 <details><summary>C · C · A</summary>
 
@@ -1881,8 +1905,8 @@ A: Split into 7 tasks, in dependency order, all tagged `e1794820364`:
 ## ✅ `/tf` command when the first item in todo was a job has not started in plan mode
 `1794581802`
 
-D: Every call to `/tf` especially in clean session should enable plan mode. Independently
-   from task type
+Every call to `/tf` especially in clean session should enable plan mode. Independently
+from task type
 
 <details><summary>A</summary>
 
@@ -1906,10 +1930,10 @@ A: Done: every execution plan is now made in plan mode, auto mode included.
 ## ✅ hihglighting of task body section: replace stripe up to 100th line with stripe over the block type
 `1794581362`
 
-D: The highlight for `A :` and `C :` should only highlight from the beginigs of line up to
-   the `:` sign.
+The highlight for `A :` and `C :` should only highlight from the beginigs of line up to
+the `:` sign.
 
-   Add new light pasterl green highlight for `J :` type
+Add new light pasterl green highlight for `J :` type
 
 <details><summary>A</summary>
 
@@ -1931,8 +1955,8 @@ A: Done: the `C :`, `A :` and `J :` highlight covers only the label, from the li
 ## ✅ new `/tf` parameters `-t`, `-j` which accepts either id or natural language description of a task in `# todo` or job in `# jobs`
 `1794580486`
 
-D: This way we can specify the exact task or job to be taken by `tf` and make the
-   identification less formal by allowing a natural language identification.
+This way we can specify the exact task or job to be taken by `tf` and make the
+identification less formal by allowing a natural language identification.
 
 <details><summary>A</summary>
 
@@ -1951,12 +1975,12 @@ A: Done: `tf` takes the flags `-t <ref>` and `-j <ref>`, rule 5 of `base.md`.
 ## ✅ rethink `-h` parameter approach
 `1794579957`
 
-D: On everyt `/tf` call agent should load all the `tasks.tfmd` file into context. It is
-   needed for the agent to be aware about all the tasks in the project, to effectively
-   perform on current task.
+On everyt `/tf` call agent should load all the `tasks.tfmd` file into context. It is
+needed for the agent to be aware about all the tasks in the project, to effectively
+perform on current task.
 
-   `-h` should be used to limit the agent and not to load all context, but only last `<n>`
-   tasks.
+`-h` should be used to limit the agent and not to load all context, but only last `<n>`
+tasks.
 
 <details><summary>A</summary>
 
@@ -1974,36 +1998,36 @@ A: Done: `-h` is dropped, as the owner decided, instead of limiting the context.
 ## ✅ new task type: job `; j`
 `1794578833`
 
-D: Introduce new task type: Job, with identificator `; j`.
+Introduce new task type: Job, with identificator `; j`.
 
-   What it does:
+What it does:
 
-   * automates some tasks which can be called multiple times in the future;
-   * makes the job logic explicit either expressed in plain words as agentic instructions
-     or explicit script which agent will use for the task;
-   * loads into agent context giving him additional tools he can advice user to use while solving
-     other tasks;
+* automates some tasks which can be called multiple times in the future;
+* makes the job logic explicit either expressed in plain words as agentic instructions
+  or explicit script which agent will use for the task;
+* loads into agent context giving him additional tools he can advice user to use while solving
+  other tasks;
 
-   Can be created explicitly as a task of corresponding type. In this case it may not have the
-   explicit instructions from the very begining. These instructions can appear as agentic follow
-   ups.
+Can be created explicitly as a task of corresponding type. In this case it may not have the
+explicit instructions from the very begining. These instructions can appear as agentic follow
+ups.
 
-   Job task is handled with `/tf` command as any other task. When  `/tf` command sees this type
-   of task it understands that the agent should perform some job and that it should refine the
-   instructions for future use.
+Job task is handled with `/tf` command as any other task. When  `/tf` command sees this type
+of task it understands that the agent should perform some job and that it should refine the
+instructions for future use.
 
-   Create separate section `# jobs` after the `#done` section.
+Create separate section `# jobs` after the `#done` section.
 
-   Job task lifecycle: everything the same as normal task, but instead of `# done` job goest to
-   `# jobs` section, where it stays permanently. Job can be refined in the future by adding
-   agentic follow ups or user comments, `A :` and `C :` correspondingly.
+Job task lifecycle: everything the same as normal task, but instead of `# done` job goest to
+`# jobs` section, where it stays permanently. Job can be refined in the future by adding
+agentic follow ups or user comments, `A :` and `C :` correspondingly.
 
-   If any actions which is done by the agent during solving any task agent recognizes as
-   it can offer the user to make it a job. If user agrees agent creates job in the `#jobs`
-   section after refining its parameters with user.
+If any actions which is done by the agent during solving any task agent recognizes as
+it can offer the user to make it a job. If user agrees agent creates job in the `#jobs`
+section after refining its parameters with user.
 
-   We can use new sign jobs in `#jobs` section: `-[<n>]` where `<n>` is number of times the job
-   has been ran.
+We can use new sign jobs in `#jobs` section: `-[<n>]` where `<n>` is number of times the job
+has been ran.
 
 <details><summary>A · A · A</summary>
 
@@ -2074,9 +2098,9 @@ A: Follow-up: "deploy" is meant broadly, not just a release to prod or test.
 ## ✅ explicit ask to edit `tasks.tfmd` after agent thinks he finished the work on the task
 `1794560723`
 
-D: We need this to provide the promised opportunity to be able to plan agents next moves
-   while he is working on the task. Because now there is high possibility of conflicting
-   changes as agent may edit the `tasks.tfmd` while u writing "next moves" in it.
+We need this to provide the promised opportunity to be able to plan agents next moves
+while he is working on the task. Because now there is high possibility of conflicting
+changes as agent may edit the `tasks.tfmd` while u writing "next moves" in it.
 
 <details><summary>A · A · A · A · A</summary>
 
@@ -2132,8 +2156,8 @@ A: Follow-up: an epic split asks with its own numbered options, "close" replaced
 ## ✅ background highlight `C :` and `A :` sections
 `1794560427`
 
-D: Do background highlight in emacs with pastel yellow and pastel blue `C :` and `A :`
-   correspondingly.
+Do background highlight in emacs with pastel yellow and pastel blue `C :` and `A :`
+correspondingly.
 
 <details><summary>A · A</summary>
 
@@ -2158,9 +2182,9 @@ A: Follow-up: committed and pushed to `main` in 014cd4c.
 ## ✅ epic subtasks id should be real and not just increment of parent id
 `1794219793`
 
-D: Right now when epic is splitted into subtask each subtask gets id as increment of parent
-   id. This is not correct and should be fixed so epic subtask get it't true id which equals
-   to current timestamp.
+Right now when epic is splitted into subtask each subtask gets id as increment of parent
+id. This is not correct and should be fixed so epic subtask get it't true id which equals
+to current timestamp.
 
 <details><summary>A · A · A</summary>
 
@@ -2187,9 +2211,9 @@ A: Follow-up: step 4 of `tf` now points to `## task header` for ids instead of r
 ## ✅ agents follow ups improvements
 `1794219111`
 
-D: Agent should create follow ups to be readable by humans. Meaning it could split the follow
-   up in paragrpahs, use single tick wrapper blocks and tripple ticks wrapper blocks along
-   with lists and enumerations to make the follow up easier to read by human.
+Agent should create follow ups to be readable by humans. Meaning it could split the follow
+up in paragrpahs, use single tick wrapper blocks and tripple ticks wrapper blocks along
+with lists and enumerations to make the follow up easier to read by human.
 
 <details><summary>A</summary>
 
@@ -2207,9 +2231,9 @@ A: Done: rule 6 of `base.md` now says how to write a follow-up for a human.
 ## ✅ session per task approach improvements
 `1794219004`
 
-D: Take into consideration that the last task could be epic split and we should not impose
-   session per task approach restriction on it in this case, meaning user can consequently
-   make the next `/tf` call for epic or splitted tasks.
+Take into consideration that the last task could be epic split and we should not impose
+session per task approach restriction on it in this case, meaning user can consequently
+make the next `/tf` call for epic or splitted tasks.
 
 <details><summary>A</summary>
 
@@ -2224,12 +2248,12 @@ A: Done: rule 7 of `base.md` has an exception to one `tf` per session.
 ## ✅ enhance agentic workflow
 `1794215641`
 
-D: Session per task:
+Session per task:
 
-   * `-h <n>` history param for `/tf` command, where `n` is number of tasks in `# done` to put
-     into context
-   * follow ups in the same session puts results as `A :` to the current task of the session
-   * rename agent session to the summarized title of the session's task
+* `-h <n>` history param for `/tf` command, where `n` is number of tasks in `# done` to put
+  into context
+* follow ups in the same session puts results as `A :` to the current task of the session
+* rename agent session to the summarized title of the session's task
 
 <details><summary>A</summary>
 
@@ -2262,8 +2286,8 @@ A: Follow-up: `update.sh` prints a status line per destination (`created`, `upda
 ## ✅ agent comments and follow ups in task body should be `A :`
 `1793372522`
 
-D: Right now agents uses plain `C :` body prop for leaving comments and follow ups. It should
-   use `A :` instead
+Right now agents uses plain `C :` body prop for leaving comments and follow ups. It should
+use `A :` instead
 
 <details><summary>A</summary>
 
@@ -2279,23 +2303,23 @@ A: Done: `A : ` is the agent's field. base.md (`skill/` and `.tf/skill/`, kept i
 ## ✅ `C-c v` for epic
 `1793363948`
 
-D: `C-c v` for epic should have additional checks. The goal is to minimize the state loss
-   on accidental `C-c v` over epic in # todo.
+`C-c v` for epic should have additional checks. The goal is to minimize the state loss
+on accidental `C-c v` over epic in # todo.
 
-   Allowed states:
+Allowed states:
 
-   * Epic in todo, all subtasks in todo
-   * Epic in todo, some subtasks in todo, some in done
-   * Epic in backlog, all subtasks in backlog
-   * Epic in done, all subtasks in done
+* Epic in todo, all subtasks in todo
+* Epic in todo, some subtasks in todo, some in done
+* Epic in backlog, all subtasks in backlog
+* Epic in done, all subtasks in done
 
-   Allowed states dictate the following rules for `C-c v` over the epic task:
+Allowed states dictate the following rules for `C-c v` over the epic task:
 
-   * Epic in done: move epic and all subtasks
-   * Epic in backlog: move epic and all subtasks
-   * Epic in todo:
-     * Some subtasks in todo, some in done: do nothing
-     * All subtasks in done, move epic
+* Epic in done: move epic and all subtasks
+* Epic in backlog: move epic and all subtasks
+* Epic in todo:
+  * Some subtasks in todo, some in done: do nothing
+  * All subtasks in done, move epic
 
 <details><summary>C</summary>
 
@@ -2309,18 +2333,18 @@ C: Done: `C-c C-v` on an epic moves it with its subtasks (tagged `e<id>`): backl
 ## ✅ split epic with emacs interactive func
 `1793363846` `epic` `pre-cli` `emacs`
 
-D: Add a manual way to split epic.
+Add a manual way to split epic.
 
-   Before, we need to remove mapping from `C-c C-s` and `C-c C-a` for separators, as we will
-   use `C-c C-s` for splitting epic, and separator actions have additional keybindings.
+Before, we need to remove mapping from `C-c C-s` and `C-c C-a` for separators, as we will
+use `C-c C-s` for splitting epic, and separator actions have additional keybindings.
 
-   When user presses `C-c C-s`  he is asked for titles of subtasks. After user types first
-   subtitle he presses enter and is asked for the second subttitle, and so on. if user leaves
-   empty the subttitle and presses enter, we assume that we collected all subtitles and we
-   subtasks for the epic in the same section where the epic task is located, below the epic
-   task, with corresponding props.
+When user presses `C-c C-s`  he is asked for titles of subtasks. After user types first
+subtitle he presses enter and is asked for the second subttitle, and so on. if user leaves
+empty the subttitle and presses enter, we assume that we collected all subtitles and we
+subtasks for the epic in the same section where the epic task is located, below the epic
+task, with corresponding props.
 
-   The agent should use this function under the hood.
+The agent should use this function under the hood.
 
 <details><summary>C</summary>
 
@@ -2348,10 +2372,10 @@ C: Done: `tf-ts-bug-face` (error colour, bold) on the `b` of a `; b` line; the `
 ## ✅ background color should highlight full tripple quote block
 `1793355894`
 
-D: Right now highlight spreads only on text and stops after 100th column.
+Right now highlight spreads only on text and stops after 100th column.
 
-   Highlight should spread on the whole area between and including tripple quotes lines from
-   left side of screen to the right side of screen.
+Highlight should spread on the whole area between and including tripple quotes lines from
+left side of screen to the right side of screen.
 
 <details><summary>C</summary>
 
@@ -2365,16 +2389,16 @@ C: Done: `tf-ts-code-face` is `:extend`ed and a font-lock function paints each f
 ## ✅ fix tree-sitter err
 `1793355115`
 
-D: got error:
+got error:
 
-   ```
-       Warning (treesit-font-lock-rules-mismatch): Emacs cannot compile every font-lock rules because a mismatch between the grammar and the rules.  This is most likely due to a mismatch between the font-lock rules defined by the major mode and the tree-sitter grammar.
+```
+    Warning (treesit-font-lock-rules-mismatch): Emacs cannot compile every font-lock rules because a mismatch between the grammar and the rules.  This is most likely due to a mismatch between the font-lock rules defined by the major mode and the tree-sitter grammar.
 
-       This error can be fixed by either downgrading the grammar (tree-sitter-tfmd) on your system, or upgrading the major mode package.  The following are the temporarily disabled features:
+    This error can be fixed by either downgrading the grammar (tree-sitter-tfmd) on your system, or upgrading the major mode package.  The following are the temporarily disabled features:
 
-       - `title' for tfmd,
-       - `state' for tfmd.
-   ```
+    - `title' for tfmd,
+    - `state' for tfmd.
+```
 
 <details><summary>C</summary>
 
@@ -2388,12 +2412,12 @@ C: Root cause: the installed `~/.emacs.d/tree-sitter/libtree-sitter-tfmd.dylib` 
 ## ✅ hide any text after 100th column
 `1793353280` `ref` `pre-cli` `emacs`
 
-D: Usefull for hiding tripple quote block text, which will be used for raw abstracts, which
-   can exeed the 100 column limit.
+Usefull for hiding tripple quote block text, which will be used for raw abstracts, which
+can exeed the 100 column limit.
 
-   When cursor is on the tripple quote block - show the full content.
+When cursor is on the tripple quote block - show the full content.
 
-   Tripple block quotes block should be forbidden in task title
+Tripple block quotes block should be forbidden in task title
 
 <details><summary>C</summary>
 
@@ -2408,36 +2432,36 @@ C: Done: in fenced blocks the text past column 100 is hidden behind an ellipsis 
 ## 🪦 ~~ref body property for storing bulk data~~
 `1793352903` `ref` `pre-cli` `emacs`
 
-D: Add ref body prop: `R :` for storing bulk data references: links, logs, task definitions
-   from other systems and other data which is better to reference in separte block
-   than keep inline or inside tripplec quotes in the task `D :` or `C :`
+Add ref body prop: `R :` for storing bulk data references: links, logs, task definitions
+from other systems and other data which is better to reference in separte block
+than keep inline or inside tripplec quotes in the task `D :` or `C :`
 
-   Add new kbd `C-c r` for creating new ref.
+Add new kbd `C-c r` for creating new ref.
 
-   Ref is forbidden in task title.
+Ref is forbidden in task title.
 
-   In task body `D :` or `C :` every ref should be marked as `R<index>` for example:
+In task body `D :` or `C :` every ref should be marked as `R<index>` for example:
 
-   ```
-       D : error from logs: `R1`
+```
+    D : error from logs: `R1`
 
-       R : big big error text multuple times big big error text multuple times big big error textsdf sdklfj sdlkjf lksdj
-   ```
+    R : big big error text multuple times big big error text multuple times big big error textsdf sdklfj sdlkjf lksdj
+```
 
-   if cursor is on `R<index>` pressing `M-.` (standard go to def in xref emacs) should send
-   curso to ref line. Pressing `M-,` return to location before pressing `M-.`.
+if cursor is on `R<index>` pressing `M-.` (standard go to def in xref emacs) should send
+curso to ref line. Pressing `M-,` return to location before pressing `M-.`.
 
-   When cursor in on the ref, show full line without hiding after 100th column.
+When cursor in on the ref, show full line without hiding after 100th column.
 
-   Same highlight as for tripple quotes block.
+Same highlight as for tripple quotes block.
 
 ## ✅ remove # tags and # commands section from the `tasks.tfmd` file
 `1793289049`
 
-D: We do not need these sections as they are no use:
+We do not need these sections as they are no use:
 
-   * tags do not need description and the list can be get from the tasks itself
-   * commands. we need to think about separate file to list custom commands. skip for now
+* tags do not need description and the list can be get from the tasks itself
+* commands. we need to think about separate file to list custom commands. skip for now
 
 <details><summary>C</summary>
 
@@ -2454,29 +2478,29 @@ C: Done: `# tags` and `# commands` removed from `.tf/tasks.tfmd` and the templat
 ## 🪦 ~~extensibility and customization~~
 `1796929836`
 
-D: We need to allow user to create his own commands and extend the functionality of the tf
+We need to allow user to create his own commands and extend the functionality of the tf
 
-   * a separate file for custom commands
-   * Implement custom plugins - for example transform tasks to folders, or code-first-plugin
-     wich searchs for todos and creates tasks for them, binding task to location in the code.
-     This plugins can we different executables which are triggerd by custom commands and
-     store its state in their dedicated folders inside .tf. In tf.md they can only create
-     custom commands and tags
+* a separate file for custom commands
+* Implement custom plugins - for example transform tasks to folders, or code-first-plugin
+  wich searchs for todos and creates tasks for them, binding task to location in the code.
+  This plugins can we different executables which are triggerd by custom commands and
+  store its state in their dedicated folders inside .tf. In tf.md they can only create
+  custom commands and tags
 
 ## ✅ divide tags and task type
 `1796929837` `pre-cli`
 
-D: We need to separate task tags from tasks type
+We need to separate task tags from tasks type
 
-   Lets add new prop `;` for enumerating task types (`q (question), b (bug), e (epic)`)
+Lets add new prop `;` for enumerating task types (`q (question), b (bug), e (epic)`)
 
-   ```
-       - [ ] some task title
-           . 1792321201
-           ! 100
-           ; q
-           : cli task_id
-   ```
+```
+    - [ ] some task title
+        . 1792321201
+        ! 100
+        ; q
+        : cli task_id
+```
 
 <details><summary>C · C · C</summary>
 
@@ -2499,20 +2523,20 @@ C: Done: base.md has `## task type` (`t` default, `q`, `b`, `e`); the tags `?`, 
 ## ✅ epics format and splitted tasks
 `1796929838` `pre-cli`
 
-D: When epic is split into tasks by agent, the original epic should stay at todo with
-   the following format
+When epic is split into tasks by agent, the original epic should stay at todo with
+the following format
 
-   ```
-       - [-] <title>
-           . <task_id>
-           : epic
-   ```
+```
+    - [-] <title>
+        . <task_id>
+        : epic
+```
 
-   If epic had no task id it should be created automatically. Because it will be used
-   in the splitted tasks for linking them to epic.
+If epic had no task id it should be created automatically. Because it will be used
+in the splitted tasks for linking them to epic.
 
-   The tasks which were splitted from it should get tag `e<epic task_id>` which links them to it.
-   When all the tasks linked to an epic are done, the epic should be marked as done.
+The tasks which were splitted from it should get tag `e<epic task_id>` which links them to it.
+When all the tasks linked to an epic are done, the epic should be marked as done.
 
 <details><summary>C</summary>
 
@@ -2527,26 +2551,26 @@ C: Done: a split epic stays in `# todo` as `- [-] <title>` with its id and `; e`
 ## ✅ task id and title format
 `1796929839` `pre-cli`
 
-D: We may also want to introduce some task ids. So we can use cli to move tasks across
-   statuses. Task id can be represented as unixtimestamp, and be placed in header before
-   priority. The format can be the following
+We may also want to introduce some task ids. So we can use cli to move tasks across
+statuses. Task id can be represented as unixtimestamp, and be placed in header before
+priority. The format can be the following
 
-   ```
-       - [ ] some task title
-           . 1792321201
-           ! 100
-           : cli task_id
-   ```
-   The task id should be able to be represented as human readable date in UTC in RFC3339 format.
-   After we have task id. We can add commands like:
+```
+    - [ ] some task title
+        . 1792321201
+        ! 100
+        : cli task_id
+```
+The task id should be able to be represented as human readable date in UTC in RFC3339 format.
+After we have task id. We can add commands like:
 
-   * `tf new [--tag,t <tag>] [--priority,p <priority>] [--todo,!] <title>`
-     which creates new task in backlog unless `!` flag is passed, in which case the task
-     is created in todo section. The command returns task id as a result.
-   * `tf backlog|todo|done|cancel <task_id>` self described command
+* `tf new [--tag,t <tag>] [--priority,p <priority>] [--todo,!] <title>`
+  which creates new task in backlog unless `!` flag is passed, in which case the task
+  is created in todo section. The command returns task id as a result.
+* `tf backlog|todo|done|cancel <task_id>` self described command
 
-   This is a good place to also fixate the title format:
-   one sentence, starts with lower case, can be multiline, no empty lines
+This is a good place to also fixate the title format:
+one sentence, starts with lower case, can be multiline, no empty lines
 
 <details><summary>C · C</summary>
 
@@ -2582,10 +2606,10 @@ C: Cancelled: C-j is Emacs's newline without indent when `electric-indent-mode` 
 ## ✅ run update.sh from emacs
 `1796929841` `emacs`
 
-D: Add `tf-ts-mode-update`: asks for confirmation (`yes-or-no-p`), runs `.tf/update.sh` from
-   the project root (the directory with `.tf/tasks.tfmd`) asynchronously with its output in a
-   buffer, then offers to revert the open `.tfmd` buffers. Errors out if `.tf/update.sh` is
-   missing. Test the declined and not-found paths only.
+Add `tf-ts-mode-update`: asks for confirmation (`yes-or-no-p`), runs `.tf/update.sh` from
+the project root (the directory with `.tf/tasks.tfmd`) asynchronously with its output in a
+buffer, then offers to revert the open `.tfmd` buffers. Errors out if `.tf/update.sh` is
+missing. Test the declined and not-found paths only.
 
 <details><summary>C</summary>
 
@@ -2598,19 +2622,19 @@ C: Done: `tf-ts-mode-update` on `C-c C-u` asks for confirmation, runs `.tf/updat
 ## ✅ advance task stage in emacs
 `1796929842` `emacs`
 
-D: Add `tf-ts-mode-advance-task` on `C-c C-v`: moves the task at point one stage forward in
-   the loop backlog -> todo -> done -> cancelled -> backlog, with no prompt.
+Add `tf-ts-mode-advance-task` on `C-c C-v`: moves the task at point one stage forward in
+the loop backlog -> todo -> done -> cancelled -> backlog, with no prompt.
 
-   * find the section (`# todo`, `# backlog`, `# done`) and the state (open, `[x]`, cancelled)
-     of the task at point;
-   * cut the task and the separator it leaves behind, rewrite the header (`[ ]` for todo and
-     backlog, `[x]` for done, `~~[ ] title~~` for cancelled, which stays in `# done`) and
-     insert it at the top of the target section with a separator below it; point stays on
-     the task;
-   * edge cases: empty target section, last task of a section, one undo step for a move;
-   * ERT tests for the 4 transitions, an empty target, separators, and the full loop
-     returning the original text;
-   * document the key in the header of `tf-ts-mode.el` and in the README.
+* find the section (`# todo`, `# backlog`, `# done`) and the state (open, `[x]`, cancelled)
+  of the task at point;
+* cut the task and the separator it leaves behind, rewrite the header (`[ ]` for todo and
+  backlog, `[x]` for done, `~~[ ] title~~` for cancelled, which stays in `# done`) and
+  insert it at the top of the target section with a separator below it; point stays on
+  the task;
+* edge cases: empty target section, last task of a section, one undo step for a move;
+* ERT tests for the 4 transitions, an empty target, separators, and the full loop
+  returning the original text;
+* document the key in the header of `tf-ts-mode.el` and in the README.
 
 <details><summary>C</summary>
 
@@ -2624,24 +2648,24 @@ C: Done: `tf-ts-mode-advance-task` on `C-c C-v` moves the task at point one stag
 ## ✅ emacs mode
 `1796929843` `emacs`
 
-D: We need to create emacs-mode package for easier integration with emacs.
-   For now we can use the `markdown-mode` with corresponding config for `tf.md` files.
+We need to create emacs-mode package for easier integration with emacs.
+For now we can use the `markdown-mode` with corresponding config for `tf.md` files.
 
-   * keybindigs
-     * run update.sh with confirmation
-     * navigation: jump to next/prev task
-     * control: create new task (inserts delimiter and `- [ ]`, putting cursor to correct
-       location for title)
-     * control: move tags under cursor changing thei status:
-       backlog->todo, todo->backlog, todo->done, todo->cancelled. Doing housekeeping
-       along the way (marking tasks, removing/adding delimiters).
-     * control: add description (check that description does not exist, if it does - add new
-       paragraph to description instead)
-     * control: add comment
-   * set word wrap at 100
-   * try to implement proper indenration
-   * show vertical ruler at 100
-   * set indentation with whitespaces
+* keybindigs
+  * run update.sh with confirmation
+  * navigation: jump to next/prev task
+  * control: create new task (inserts delimiter and `- [ ]`, putting cursor to correct
+    location for title)
+  * control: move tags under cursor changing thei status:
+    backlog->todo, todo->backlog, todo->done, todo->cancelled. Doing housekeeping
+    along the way (marking tasks, removing/adding delimiters).
+  * control: add description (check that description does not exist, if it does - add new
+    paragraph to description instead)
+  * control: add comment
+* set word wrap at 100
+* try to implement proper indenration
+* show vertical ruler at 100
+* set indentation with whitespaces
 
 <details><summary>C</summary>
 
@@ -2654,31 +2678,31 @@ C: Split into `advance task stage in emacs` and `run update.sh from emacs`, both
 ## ✅ implement ts grammar and indentation and keybindings for emacs
 `1796929844` `ts`
 
-D: We need to implement `grammar.js` and other files in the `tree-sitter-tfmd` dir,
-   which I inited as starting point. What should be parsed:
+We need to implement `grammar.js` and other files in the `tree-sitter-tfmd` dir,
+which I inited as starting point. What should be parsed:
 
-   Indentation:
+Indentation:
 
-   * only spaces
-   * 2 spaces per indent level
-   * when indenting in the indented paragraph, the line break indents the same level as paragraph
-     text starts (check indentation in lists, in multiline task titles, in any typed block)
+* only spaces
+* 2 spaces per indent level
+* when indenting in the indented paragraph, the line break indents the same level as paragraph
+  text starts (check indentation in lists, in multiline task titles, in any typed block)
 
-   Task header:
+Task header:
 
-   * `- [ ] <title>`, `- [x] <title>`, `- [ ] ~~title~~`:
+* `- [ ] <title>`, `- [x] <title>`, `- [ ] ~~title~~`:
 
-   (state open, state closed, state cancelled, title can be multiline)
-     *
+(state open, state closed, state cancelled, title can be multiline)
+  *
 
-   * `.`, `!`, `;`, `:`: (id, priority, task type (check in the backlog for reference), tags)
+* `.`, `!`, `;`, `:`: (id, priority, task type (check in the backlog for reference), tags)
 
-   Task body
+Task body
 
-   * `D :`, `C :` should have correct spacing and indent
-   * numbered and unnumbered lists with indentation and text paragraph indenation
+* `D :`, `C :` should have correct spacing and indent
+* numbered and unnumbered lists with indentation and text paragraph indenation
 
-   Keybindings should be limited. We will add more when the tf cli will be ready (backlog)
+Keybindings should be limited. We will add more when the tf cli will be ready (backlog)
 
 <details><summary>C</summary>
 
@@ -2704,9 +2728,9 @@ C: `tree-sitter-tfmd/`: `grammar.js` (line based, no extras; sections, tasks, st
 ## ✅ maybe still consider using own format, for example `.tfmd`: `tf.md` -> `tasks.tfmd`
 `1796929845` `pre-emacs`
 
-D: `.tfmd` expresses the main name and markdown association as the grammar is simmilar
-   to markdown, but is not supposed to be rendered outside a text highlighting and
-   indentation help
+`.tfmd` expresses the main name and markdown association as the grammar is simmilar
+to markdown, but is not supposed to be rendered outside a text highlighting and
+indentation help
 
 <details><summary>C</summary>
 
@@ -2717,8 +2741,8 @@ C: Decided to use custome tree-sitter grammar to support `.tfmd` extension
 ## ✅ how treesitter helps in tokens colorization and creating your own mode
 `1796929846` `pre-emacs`
 
-D: Can we implement our own treesitter grammar to add color-mode and indendation styles?
-   How smartindent integrated with treesitter?
+Can we implement our own treesitter grammar to add color-mode and indendation styles?
+How smartindent integrated with treesitter?
 
 <details><summary>C</summary>
 
@@ -2749,9 +2773,9 @@ C: install.sh no longer writes `.gitignore` (dropped `.tf/`, `.claude/skills/tf`
 ## ✅ update README.md
 `1796929848`
 
-D: We need to add some explicit examples, describe ideology more clearly
-   and why someone needs it.
-   Be short and clear. Ideology is code-first, llm control, human-first etc...
+We need to add some explicit examples, describe ideology more clearly
+and why someone needs it.
+Be short and clear. Ideology is code-first, llm control, human-first etc...
 
 <details><summary>C</summary>
 
@@ -2765,10 +2789,10 @@ C: README: the feature bullets became `## Why` (code-first, you control the llm,
 ## ✅ document rendered-view conventions in base.md
 `1796929849` `md`
 
-D: A short `## markdown` section: the raw view comes first; hard wraps join into
-   paragraphs; real breaks are blank lines or list items; no tables, HTML, trailing-space
-   or `\` breaks; separators need blank lines (otherwise you get a heading); header lines
-   render inline after the title.
+A short `## markdown` section: the raw view comes first; hard wraps join into
+paragraphs; real breaks are blank lines or list items; no tables, HTML, trailing-space
+or `\` breaks; separators need blank lines (otherwise you get a heading); header lines
+render inline after the title.
 
 <details><summary>C</summary>
 
@@ -2784,9 +2808,9 @@ C: New `## markdown` section in base.md after `## tags`: raw view first, no raw-
 ## ✅ lists inside fields render as nested lists
 `1796929850` `md`
 
-D: Lists at the field's text column (6 spaces) render as a code block. Put list markers 2
-   spaces deeper than the field (column 4), wrapping under their own text; reflow
-   base.md's command steps and the items in this file. Check with a renderer.
+Lists at the field's text column (6 spaces) render as a code block. Put list markers 2
+spaces deeper than the field (column 4), wrapping under their own text; reflow
+base.md's command steps and the items in this file. Check with a renderer.
 
 <details><summary>C</summary>
 
@@ -2803,9 +2827,9 @@ C: base.md `## task body`: lists in a field start after a blank line, marker at 
 ## ✅ placeholders render in Markdown
 `1796929851` `md`
 
-D: Bare `<var>` is parsed as HTML and disappears in rendered view. Put base.md's templates
-   and the tf.md template's `# commands` example in code fences, put prose placeholders in
-   backticks, and add a format rule that angle brackets in titles and text go in backticks.
+Bare `<var>` is parsed as HTML and disappears in rendered view. Put base.md's templates
+and the tf.md template's `# commands` example in code fences, put prose placeholders in
+backticks, and add a format rule that angle brackets in titles and text go in backticks.
 
 <details><summary>C</summary>
 
@@ -2821,15 +2845,15 @@ C: base.md: new format rule (angle brackets in titles and text go in backticks, 
 ## ✅ header lines: `! <priority>` and `: <tags>`
 `1796929852` `md`
 
-D: Header becomes the title, then an optional `! <0-100>` line (default 50, higher is more
-   urgent; it doesn't change pick order) and an optional `: tag1, tag2` line, both indented
-   4 spaces. Built-in tags go back to plain `?`, `b`, `epic` (replaces the `:tag` format).
-   Update base.md (task header, tags list, `tf` and `tf migrate` references, `# tags` entry
-   form), the tf.md template and the tag lines in this file. Example:
+Header becomes the title, then an optional `! <0-100>` line (default 50, higher is more
+urgent; it doesn't change pick order) and an optional `: tag1, tag2` line, both indented
+4 spaces. Built-in tags go back to plain `?`, `b`, `epic` (replaces the `:tag` format).
+Update base.md (task header, tags list, `tf` and `tf migrate` references, `# tags` entry
+form), the tf.md template and the tag lines in this file. Example:
 
-   - [ ] fix login redirect
-       ! 100
-       : auth, user-flow
+- [ ] fix login redirect
+    ! 100
+    : auth, user-flow
 
 <details><summary>C</summary>
 
@@ -2844,20 +2868,20 @@ C: Header is the title, then optional `! <0-100>` (default 50, higher is more ur
 ## ✅ thought out better integration with markdown features
 `1796929853`
 
-D: Consider the following:
+Consider the following:
 
-   * summarize current usage and think what can be improved for better rendered view
-   * we are code-first so unrendered view is our priority:
-     * we do not use table or impose stricter rules to make them readable in code view
-     * we use explicit delimiter '-'x32 to this end
-     * what other limitation can arise from the code-first approach?
+* summarize current usage and think what can be improved for better rendered view
+* we are code-first so unrendered view is our priority:
+  * we do not use table or impose stricter rules to make them readable in code view
+  * we use explicit delimiter '-'x32 to this end
+  * what other limitation can arise from the code-first approach?
 
-   Known problems:
+Known problems:
 
-   * the placeholder format we use `<var>` generates problems in rendered view, for example:
-     `<n>` in the description of `tf <n>` command is not shown in rendered view.
-   * to make a newline the markdown needs double space, we do not want to do it
-     as a code-first approach ideology
+* the placeholder format we use `<var>` generates problems in rendered view, for example:
+  `<n>` in the description of `tf <n>` command is not shown in rendered view.
+* to make a newline the markdown needs double space, we do not want to do it
+  as a code-first approach ideology
 
 <details><summary>C</summary>
 
@@ -2875,7 +2899,7 @@ C: Split (tag `:md`) after questions in plan mode. Checked with markdown-it: bar
 ## ✅ change tags format from `<tag>` to `:<tag>`
 `1796929854`
 
-D: Multiple tags version: `:tag1 :tag2 :tag3`
+Multiple tags version: `:tag1 :tag2 :tag3`
 
 <details><summary>C</summary>
 
@@ -2889,7 +2913,7 @@ C: Tags line is now `:tag1 :tag2` (each tag starts with `:`, separated by a spac
 ## ✅ restructure the .tf folder
 `1796929855`
 
-D: Leave tf.md file in the root, all other goes to some dir (need to create name for it)
+Leave tf.md file in the root, all other goes to some dir (need to create name for it)
 
 <details><summary>C</summary>
 
@@ -2917,12 +2941,12 @@ C: `.tf/VERSION` is generated by install.sh and update.sh from the clone's git: 
 ## ✅ possibility for user-defined custom comands in section # commands
 `1796929857`
 
-D: User may want to create custom commands, or some plugins (in the future)
-   may use it as well.
+User may want to create custom commands, or some plugins (in the future)
+may use it as well.
 
-   * The format should be explicitly described as it is done for the # tags section.
-   * Make sure all existing commands like `tf`, `tf migrate`, `tf <number>`are described
-     in correspondace with the format.
+* The format should be explicitly described as it is done for the # tags section.
+* Make sure all existing commands like `tf`, `tf migrate`, `tf <number>`are described
+  in correspondace with the format.
 
 <details><summary>C</summary>
 
@@ -2937,9 +2961,9 @@ C: New `# commands` section in tf.md: entries `- tf <name> <args>` + `D : `. for
 ## ✅ extract # info section to separate file, called format.md
 `1796929858`
 
-D: This will easen the update process and will not litter in tf.md file
+This will easen the update process and will not litter in tf.md file
 
-   * we can now rename ## custom tags to just # tags as it will not collide with # info ## tags
+* we can now rename ## custom tags to just # tags as it will not collide with # info ## tags
 
 <details><summary>C</summary>
 
@@ -2965,8 +2989,8 @@ C: Added `tf <n>`: AGENTS.md section "Working several items" (first n open `## t
 ## ✅ add command `tf migrate` which accepts path and transforms user previous task tracker to .tf
 `1796929860`
 
-D: If path is a we need to iterate through all files, infer the format and fill tf.md with
-   those tasks in the corresponding state. If it is a file - the same.
+If path is a we need to iterate through all files, infer the format and fill tf.md with
+those tasks in the corresponding state. If it is a file - the same.
 
 <details><summary>C · C · C</summary>
 
@@ -2986,8 +3010,8 @@ C: Added `tf migrate <path>`: AGENTS.md section "Migrating a tracker" (file or f
 ## ✅ lets be more markdown friednly and use `~[ ] <title>~` for cancelled tasks
 `1796929861`
 
-D: There are no install yet, so we can freely change # info section, making sure the
-   corresponding readme and agents instruction sections are aware of this change.
+There are no install yet, so we can freely change # info section, making sure the
+corresponding readme and agents instruction sections are aware of this change.
 
 <details><summary>C</summary>
 
@@ -3001,7 +3025,7 @@ C: States are now `[ ]` not done, `[x]` done (was `[v]`), `~~[ ] <title>~~` canc
 ## ✅ remove command tf new, as it is not needed, as the ideology is user manages new tasks himself either in todod or backglog section being aware of context around
 `1796929862`
 
-D: Make sure the references to it are removed from other files
+Make sure the references to it are removed from other files
 
 <details><summary>C</summary>
 
@@ -3014,9 +3038,9 @@ C: Removed `tf new` from AGENTS.md (its section), SKILL.md (description and bull
 ## ✅ user section name: # Tasks
 `1796929863`
 
-D: We have name for the # Info - a section which is managed externaly,
-   but we have no name for the user section, which is managed by user.
-   Lets name it # Tasks
+We have name for the # Info - a section which is managed externaly,
+but we have no name for the user section, which is managed by user.
+Lets name it # Tasks
 
 <details><summary>C</summary>
 
@@ -3040,21 +3064,21 @@ C: Tagline now starts with "Agents control plane:"; added the line "While the ag
 `1796901681` `jobs`\
 `<1796901680` `<1796901682`
 
-D: The script of the migration (task 1796901680) becomes the first script job (task
-   1796901682): it moves to `.tf/.jobs/1796901681/job.py`, with its `requirements.txt`, so
-   that the next change of the format is one more run of this job and not one more script
-   written from nothing.
+The script of the migration (task 1796901680) becomes the first script job (task
+1796901682): it moves to `.tf/.jobs/1796901681/job.py`, with its `requirements.txt`, so
+that the next change of the format is one more run of this job and not one more script
+written from nothing.
 
-   Convert the task files of a folder tree to the current format.
+Convert the task files of a folder tree to the current format.
 
-   Parameters:
+Parameters:
 
-   * `root`: the folder to search, default: `~/`
-   * `apply`: write the result, default: no (dry run)
+* `root`: the folder to search, default: `~/`
+* `apply`: write the result, default: no (dry run)
 
-   Steps:
+Steps:
 
-   1. Find every `.tf/tf.md` under `root`; skip the worktrees and the copies inside packages.
-   2. Convert each file to the format of `base.md`.
-   3. Verify each result against its original: the same tasks, ids, states and field texts.
-   4. With `apply`, back the originals up to `~/.tf-backup-<date>-<name>/` and write.
+1. Find every `.tf/tf.md` under `root`; skip the worktrees and the copies inside packages.
+2. Convert each file to the format of `base.md`.
+3. Verify each result against its original: the same tasks, ids, states and field texts.
+4. With `apply`, back the originals up to `~/.tf-backup-<date>-<name>/` and write.
