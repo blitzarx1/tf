@@ -12,5 +12,4 @@ or `.worktrees`.
    skill files; run it after the owner agrees.
 2. Report its output: the old and new version, and the status of each file (`updated`, `unchanged`),
    and of each skill link.
-3. Tell the owner what is left to do by hand, if anything: restart the agent so it re-reads the skills;
-   in Emacs `package-vc-upgrade`, `C-c C-u` in a `tf.md` buffer and a restart when the grammar changed.
+3. Tell the owner what is left to do by hand, if anything: restart the agent so it re-reads the skills.

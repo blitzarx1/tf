@@ -73,5 +73,5 @@ add_line AGENTS.md "Tasks: follow .tf/skill/AGENTS.md (tf task flow)." # Codex r
 
 # Only tf.md, skill/, update.sh and VERSION stay.
 rm -f .tf/README.md .tf/install.sh
-rm -rf .tf/emacs .tf/tree-sitter-tfmd .tf/.agents .tf/.claude .tf/CLAUDE.md .tf/AGENTS.md .tf/.gitignore
+rm -rf .tf/.agents .tf/.claude .tf/CLAUDE.md .tf/AGENTS.md .tf/.gitignore
 echo "tf $(show_version .tf/VERSION) installed in $HOME/.tf: tasks in .tf/tf.md; use '/tf' with claude or codex from any folder."

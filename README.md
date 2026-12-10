@@ -109,7 +109,7 @@ feature branch in the project folder itself.
 A task that needs several projects, or one whose folder has uncommitted changes, gets a folder in
 `~/.tf/.worktrees/<task id>/` (`<id1>-<id2>/` when several tasks share it) with a fresh clone of
 each project it needs (`<task id>/<project>/`, link from the project's `origin`, or the agent asks
-for it). In Emacs `C-c C-w` on the task opens that folder.
+for it).
 
 ## Update
 
@@ -117,55 +117,9 @@ for it). In Emacs `C-c C-w` on the task opens that folder.
 ~/.tf/update.sh
 ```
 
-It is the general update, for agent instructions only; integrations have their own (Emacs:
-`emacs/update-grammar.sh`). It replaces `skill/`, `VERSION` and `update.sh` with the latest
+It is the update of the agent instructions. It replaces `skill/`, `VERSION` and `update.sh` with the latest
 versions, makes sure the skill links exist and prints the version change. It never touches
 `tf.md` or `.worktrees`.
-
-## Emacs
-
-`emacs/tf-ts-mode.el` is a major mode for the `tf.md` of a `.tf` folder. It derives from
-`markdown-ts-mode` (Emacs 30+), so the file gets the stock markdown highlighting plus tf's faces,
-indentation and keys. It needs the `markdown` and `markdown-inline` tree-sitter grammars: build and
-install them with `emacs/update-grammar.sh` (needs `git` and `cc`). `C-c C-u` does it together with
-the package upgrade: it runs `package-vc-upgrade tf-ts-mode`, `.tf/update.sh` and the grammar
-script.
-Keys, all under `C-c C-`:
-
-| Key | Does |
-|---|---|
-| `n` / `p` | next / previous task |
-| `t` | new task below the current one in 3 steps: the title (one line, not blank), the project path (completion from the paths in use and the folders of the root; blank: none), the tags (completion, separated by `, `; blank: none). It gets an id; priority 50 and no type are the defaults |
-| `l` | link the task to another one: choose a task (id and title) and its id goes into an `**L :**` field, created when missing. `M-.` on an id of an `**L :**` item jumps to the task, eldoc shows its title. |
-| `C-c >` / `C-c <` | raise / lower the priority of the task by 10 (0 to 100) |
-| `d` / `m` | add a `**D :**` description / a `**C :**` comment |
-| `j` | add a `**J :**` job instructions field with `Parameters:` and `Steps:` lists, or go to the existing one; a job in `# todo` moves to `# jobs` with `v` |
-| `M-.` | on a path of the `project` line, open the project folder (relative to the folder that holds the `.tf`) in dired |
-| `C-c C-w` | open the worktree folder of the task (`~/.tf/.worktrees/<id>/`) in dired, or say it does not exist |
-| `s` | split the task into subtasks (asks for titles until an empty one); it becomes an epic `- [<n>]` |
-| `v` | move the task one stage on: backlog, todo, done, cancelled, and back to backlog. An epic moves with its subtasks when they share a stage; with some open and some not, nothing moves; the epic's `<n>` is static |
-| `C-c SPC` / `C-c S-SPC` | separator below / above the task |
-| `u` | after a confirmation, run `~/.tf/update.sh` (the agent instructions) and `emacs/update-grammar.sh` (builds the markdown grammars for Emacs; also runnable by hand) |
-| `i` | show the task's id as a date (also shown by eldoc on the id line) |
-
-Typing the `:` of a property label (`- tags:` at the end of a line in a task's header) pads the label
-so that the colons line up. A `project` line is highlighted as a path, and eldoc on it shows the
-folder it points to; eldoc on the `id` line shows the date. Splitting a task (`s`) gives the
-subtasks its `project` line too.
-
-Typing backticks helps too: one pairs (`` ` `` becomes a pair with the cursor between), the second
-steps over the closing one, and a third on an empty line makes a code block: the fences on their
-own lines and the cursor on the code line between them, 4 columns deeper. Fenced blocks
-are highlighted on a subtle background. A code line less than 4 columns deeper
-than its fence, or a closing fence off the opening one's column, is marked red, and `TAB` moves it
-into place. Away from a code block, text past the column limit is hidden behind `...` and
-lines past the first 10 (`tf-ts-mode-max-block-lines`, nil: no limit) fold into one
-`... N more lines` row; the block at point is shown whole.
-
-The label of a `**C :**` field (yours) gets a pastel yellow background, that of an `**A :**` field
-(the agent's) a pastel blue one, that of a `**J :**` field (job instructions) a pastel green one
-and that of an `**L :**` field a pastel orange one (`tf-ts-comment-face`, `tf-ts-agent-face`,
-`tf-ts-job-face`, `tf-ts-link-face`).
 
 ## Files
 
