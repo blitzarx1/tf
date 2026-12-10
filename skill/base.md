@@ -1,185 +1,234 @@
 # tf base
 
-Belongs to tf: `$HOME/.tf/update.sh` replaces it. The format of `tf.md` and the built-in tags and
-commands.
+Belongs to tf: `$HOME/.tf/update.sh` replaces it. The format of `tf.md` and the built-in commands.
 
 ## format
 
-* `tf.md` is GitHub-flavored Markdown (GFM): any markdown tool renders it, and editors highlight it
-  with their markdown mode. It has four sections, in this order: `# todo`, `# done`, `# backlog`,
-  `# jobs`.
-* Tasks separated from each other with 32 dashes: `--------------------------------` (a
-  horizontal rule when rendered).
-* `tf.md` is wrapped strictly at 100 columns.
-* Spaces only, no tabs; indent in multiples of 2 spaces.
-* No trailing whitespace.
-* `# todo` is the agent's work; `# done` holds finished and cancelled items, newest first;
-  `# backlog` waits for the owner to move items into `# todo`; `# jobs` holds the jobs (type `j`),
-  which stay there permanently.
-* The separator between tasks has a blank line before and after it.
-* The raw view comes first: no double-space or `\` line breaks, no tables, no HTML. A real break is
-  a blank line or a list item; hard-wrapped lines join into one paragraph when rendered. A task's
-  properties and fields are inside its list item, so they render with it.
+* `tf.md` is GitHub-flavored Markdown (GFM): any markdown tool renders it. It is a flat list of
+  tasks: no sections, no separators, no tables.
+* A task is a `##` heading, its header lines right under it, a blank line and the body. A blank
+  line stands between tasks.
+* The file is wrapped strictly at 100 columns, with spaces only and no trailing whitespace. The
+  heading line is exempt: a `##` heading cannot continue on the next line, so a title is one line,
+  however long.
+* The tasks are grouped by state, in this order: ⬜ and ❔ first, in the order of the owner's
+  priority (what stands first is done first); then ✅ and 🪦, newest first; then 💤; then 🔁.
 * Angle brackets in titles and text go in backticks (a bare `<var>` is HTML and disappears when
   rendered); templates go in code fences.
-* Editors: `tf-ts-mode` (`emacs/`) derives from `markdown-ts-mode` and adds tf's faces and keys.
-
-## task header
-
-Task header identifies the task and its main properties. The property lines are optional, in this
-order, a nested list under the title indented 2 spaces, with the labels padded so that the `:` is in
-the same column (the width of `priority`). Id: `id` and an integer. Project: `project` and one or
-several paths, separated by a space, relative to the `home folder` of the `.tf` that holds the task
-(the folder that contains that `.tf`), without a leading `/`. Priority: `priority` and an integer
-from 0 to 100; default 50, higher is more urgent, and it doesn't change which item `tf` picks. Type:
-`type` and one letter, one of the types below (a plain task has none). Tags: `tags` and the tags,
-separated by spaces.
-
-A property that is absent has its default: the home folder itself is the project (also when the
-line is empty), priority 50, no type (a plain task), no tags. A new task is written with the title
-and the id only; the other lines appear when they differ from the default.
-
-```
-- [ ] <title>
-  - id       : <id>
-  - project  : <project path> <project path>
-  - priority : <priority>
-  - type     : <type>
-  - tags     : <tag1> <tag2>
-```
-
-A long title wraps onto lines indented 6 spaces, under the title's text, before the property lines.
-
-The title is one sentence that starts with a lowercase letter; it can wrap over several lines but
-has no empty lines and no triple backticks. The id is a unix timestamp in seconds (UTC), unique
-within the file; it reads as an RFC3339 date, so `id : 1792321201` is `2026-10-18T11:00:01Z`.
-
-## task type
-
-The type says how `tf` works an item that is not a plain task; a task without a `type` line is a
-plain task (a bug is one too: find its root cause first). Any other letter is flagged by the
-editor:
-
-- q    Question which requires only answer without any changes to be made.
-- e    Epic: potentially huge task which requires decomposition into tasks.
-- j    Job: a repeatable piece of work with reusable instructions (`J : `); see `## jobs`.
 
 ## task state
 
+The pic that starts the heading, then a space and the title:
+
+* ⬜ open;
+* ❔ open question: it is answered, not implemented, and closes as ✅;
+* ✅ done;
+* 🪦 rip (was cancelled); its title is also struck through, with the `~~` around the title only:
+  `## 🪦 ~~<title>~~`;
+* 💤 backlog: it waits for the owner;
+* 🔁 job: a job has this pic from the moment it is created, and never another.
+
+## task header
+
+Up to three lines under the heading. A chip is a value in backticks; a line holds one kind of
+property, and the lines go in this order:
+
 ```
-- [ ] not done
-- [<n>] split into tasks, <n> of them
-- [x] done
-- ~~[ ] <title>~~ cancelled
+## ⬜ <title>
+`<id>` `<tag>` `<tag>`\
+`/<path>` `/<path>`\
+`<<id>` `<<id>` `><id>`
 ```
 
-A `[<n>]` item is an epic that was split: its tasks carry the tag `e<id>` of the epic (see `tf`),
-and `<n>` is the number of them. It is static: set when the epic is split (a later split adds the
-new tasks), and not changed when a task is done, cancelled or moved. The epic stays open until all
-its tasks are done or cancelled and the owner closes it (`C-c C-v` in the editor) or `tf` does (see
-step 1). A cancelled task's title is struck through: `~~` goes before `[ ]` and after the last
-word of the title, even when the title wraps.
+1. The id, then the tags. The id is required: every task has one, in every state, from the moment it
+   is written. The id is a unix timestamp in seconds (UTC), unique within the file; it is
+   recognised by being all digits, so a tag may not be all digits, and it reads as an RFC3339 date
+   (`1792321201` is `2026-10-18T11:00:01Z`). A job has its run counter `#<runs>` right after the id,
+   so a tag may not start with `#`; a job that has never run has no counter.
+2. The projects, each path with a leading `/`, relative to the `home folder` of the `.tf` that holds
+   the task (the folder that contains that `.tf`).
+3. The links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`).
 
-## jobs
+A line that has nothing to say is left out; the first one always exists. Every header line but the
+last ends with `\`, so that a preview keeps them on separate lines. A links line that passes 100
+columns continues on the next line, with no `\` between its parts. A task without a project is about
+the home folder itself. There is no priority and there are no types: the pic says what a task is.
 
-A job automates work that is done many times. Its logic is explicit: plain-word instructions for
-the agent and/or a script the agent runs, kept in the `J : ` field. The instructions may be empty
-at first; they are drafted and refined by the runs.
+The title is one sentence that starts with a lowercase letter, with no triple backticks.
 
-* A job runs from the folder of its `project :` path (the first one, if several; the home folder when
-  it has none): its steps and scripts start there.
-* A job is created as a task of type `j` in `# todo` or `# backlog`, worked like any task. On
-  closing (`tf-followup`) it goes to the top of `# jobs` as `- [<n>]` instead of `# done`, and
-  stays there. Never `[x]`.
-* In `# jobs`, `[<n>]` is the number of runs, not open tasks (the section tells it from a split
-  epic). A job that has just been worked and closed is `[1]`.
-* `tf` never picks from `# jobs`; the owner runs a job with `tf -j <ref>`.
-* Every `tf` reads `# jobs` as the tools it can advise the owner to use on other tasks. When an
-  action the agent did for a task looks repeatable, it offers to make it a job; on yes it refines
-  the parameters with the owner and creates the job in `# jobs` (rule 2 applies).
-* A job may take parameters. Its `J : ` lists them in a paragraph that starts with the line
-  `Parameters:`, followed after a blank line by one bullet per parameter:
-  `` `name`: meaning, default: <value> ``, or `no default` when it has none. The steps of the job
-  refer to a parameter by its backticked name. A job without that paragraph takes no
-  parameters. Refine the list when a run shows a parameter is missing.
+## links
 
-  ```
-    **J :** Write the release notes for a version.
+* `<123` is "previous": task 123 is done first, and this task is blocked by it.
+* `>123` is "next": task 123 is done after, and this task blocks it.
+* A chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and 857
+  last.
+* Every link has a direction and is written on both tasks: `>345` on task 123 means `<123` on task
+  345.
+* A task lists only its direct links; the deeper ones are reached through them.
+* Links join tasks of the same `tf.md` only.
+* Nothing else ties tasks together: there are no epics, no splits and no priority.
 
-      Parameters:
+The graph of links orders the work:
 
-      * `version`: the version to describe, no default
-      * `since`: the previous tag, default: the latest tag
-      * `format`: `md` or `txt`, default: `md`
-
-      Steps:
-
-      1. Collect the commits since `since`.
-      2. Group them by type and write the notes in `format`.
-  ```
-* Refine a job by editing `J : ` and by adding `A : ` follow-ups and `C : ` comments.
+* `tf` takes the first ⬜ or ❔, or the task named by `tf -t <ref>`, and checks its `<` chips. When
+  any of those tasks is open, the agent plans their work too, in the same plan: the deepest first,
+  in the order of the `<` chips, then the task itself. The plan tells the owner so explicitly and
+  names every task it covers.
+* A task is done only when all its `<` tasks are done: it is never ✅ while one of them is open.
+  Each task of the plan is closed on its own, with its own `A:` note.
+* The order of the file is the owner's priority among goals: what stands first is done first, with
+  everything it is blocked by.
+* ✅ unblocks; 🪦 unblocks too, and the agent names it in the plan, because the task that was
+  blocked by it may make no sense any more.
+* A `<` to a 🔁 job means "run it as part of the work": a job is never done, so it never holds a task
+  open. It is the same link as any other, and the job gets a `>` chip from every task that runs it.
+* A `<` task that is in the backlog (💤) is planned with the rest: the plan promotes it and tells
+  the owner so explicitly.
+* When the whole chain is too much for one go, the plan still lists all of it and its order, and
+  says where the agent proposes to stop; the tasks that get finished are closed and the goal stays
+  open.
+* A cycle can never be worked.
+* The agent decides when to link tasks, in plan mode: when `tf <description>` turns into several
+  tasks it links them, and when it spots related tasks in `tf.md` it links those too; approving the
+  plan approves the links.
+* The weight of a task is the number of its `<` chips; it is counted, never written.
 
 ## task body
 
-Task body provides more context, cocreate examples and task updates. Fields are separated from the
-header and from each other by a blank line. A field is a paragraph inside the task's list item,
-indented 2 spaces, that starts with a bold label: `**D :**`. Its wrapped lines align under the
-field's text (10 spaces). Further paragraphs, lists and code blocks of a field start at column 4;
-wrapped lines of a list item align under the item's text, and a nested list's marker aligns under
-its parent's text.
+The body follows the header after a blank line. A field starts at column 0 with `D: `, `C: ` or
+`A: `, and everything that belongs to it hangs at column 3, under the value; paragraphs, lists and
+fenced blocks are ordinary markdown there. The hang is 3 columns on purpose: markdown reads a
+paragraph indented 4 or more as a code block, which is why the label is `D: ` and not `D : `.
 
-`**D :**` is the description and `**C :**` the owner's comment. `**A :**` is the agent's: its
-answers, comments, summaries and follow-ups. The agent never writes `**C :**`. `**J :**` is the
-instructions of a job (type `j`): the agent drafts and refines it, the owner may edit it.
-`**L :**` holds the links of the task (see below). In this document and in the skills the fields
-are named by their letter, `D : `, `C : `, `A : `, `J : `, `L : `.
+`D:` is the description, `C:` the owner's comment and `A:` the agent's note: its answers, summaries
+and follow-ups. The agent never writes `C:`. There is no `J :`: the instructions of a job are its
+`D:`. In this document and in the skills the fields are named by their letter, `D:`, `C:`, `A:`.
 
-```
-  **D :** <description>
+`D:` is always in the open. The fields after it are wrapped in a `<details>` fold, and its
+`<summary>` names them in order, as in `C · A · A`; the blank line after the `<summary>` line and
+the one before `</details>` are required. A task with no field after `D:` has no fold. A new `C:` or
+`A:` goes inside the fold, which is made with the first of them, and its letter is added to the
+`<summary>`.
 
-  **C :** <comment>
+Inline code goes in single backticks, on one line. A code block is three backticks on their own
+line, the code lines 4 columns deeper than the fence, and three backticks again, all at the column
+where the field's text starts (column 3).
 
-  **A :** <agent note>
-
-  **J :** <job instructions>
-
-  **L :**
-
-    * <task id>
-```
-
-`**L :**` holds the links: a list, after a blank line, of the ids of the tasks this task is
-connected to (one id per item; the fields may stand in any order). A task links to tasks of its own
-`tf.md` and of the `.tf` folders below its home folder, never to a task of a `.tf` above it. The
-owner adds a link in the editor (`C-c C-l`); the agent may offer links, but writes one only after
-approval (rule 2).
+An example with every state:
 
 ```
-  **D :** Text, wrapped
-          under the text.
+## ⬜ deploy the new schema
+`1790000003` `db`\
+`/backend`\
+`<1790000002` `>1790000004`
 
-    1. Step one,
-       wrapped.
-       * nested item
-```
+D: Apply the migration on production.
 
-Inline code goes in single backticks, on one line: `` `code` ``. A code block is three backticks
-on their own line at column 4, the code lines 4 columns deeper, and three backticks again, with no
-language tag.
+   1. Take a backup.
+   2. Run the migration with `make migrate`:
+      * on the replica first;
+      * then on the primary.
 
-```
-  **C :** Text before the block.
+<details><summary>C · A</summary>
 
-    ```
-        code line 1
-        code line 2
-    ```
+C: Do it outside of the working hours.
+
+A: Planned for Sunday night.
+
+</details>
+
+## ❔ does the migration lock the table
+`1790000005` `db`
+
+D: Check it for the size of the production table.
+
+## ✅ write the migration
+`1790000002` `db`\
+`/backend`\
+`>1790000003`
+
+D: One migration for the three new columns.
+
+<details><summary>A</summary>
+
+A: Committed in 0a1b2c3 on the branch `write-the-migration`.
+
+</details>
+
+## 🪦 ~~keep both schemas in parallel~~
+`1790000001`
+
+D: Write to the old and to the new schema for a month.
+
+<details><summary>A</summary>
+
+A: Rip by the owner: one switch is enough.
+
+</details>
+
+## 💤 drop the old columns
+`1790000004`\
+`<1790000003`
+
+D: A month after the deploy.
+
+## 🔁 write the release notes for a version
+`1795000000` `#3` `release`
+
+D: Write the release notes for a version.
+
+   Parameters:
+
+   * `version`: the version to describe, no default
+   * `since`: the previous tag, default: the latest tag
+
+<details><summary>A</summary>
+
+A: Run 3: the notes for `0.9.0` are in `CHANGELOG.md`.
+
+</details>
 ```
 
 ## tags
 
-Tags are free: they need no registration, write them on the `tags` line. A tag `e<id>` links a task
-to the epic with that id.
+Tags are free: they need no registration, write them on the first header line after the id.
+
+## jobs
+
+A job automates work that is done many times. Its logic is explicit: plain-word instructions for
+the agent and/or a script the agent runs, kept in its `D:`. The instructions may be empty at first;
+they are drafted and refined by the runs.
+
+* A job runs from the folder of its first `/` project (the home folder when it has none): its steps
+  and scripts start there.
+* A job is created with the pic 🔁 and never changes it. `tf` never picks a 🔁 task; the owner runs
+  a job with `tf -j <ref>`, or a task that has the job as a `<` link runs it as part of its work.
+* The run counter `#<runs>` stands after the id; every run adds one. A job that has never run has
+  no counter.
+* Every `tf` reads the 🔁 jobs as the tools it can advise the owner to use on other tasks. When an
+  action the agent did for a task looks repeatable, it offers to make it a job; on yes it refines
+  the parameters with the owner and writes the job into the 🔁 group (rule 2 applies).
+* A job may take parameters. Its `D:` lists them in a paragraph that starts with the line
+  `Parameters:`, followed after a blank line by one bullet per parameter:
+  `` `name`: meaning, default: <value> ``, or `no default` when it has none. The steps of the job
+  refer to a parameter by its backticked name. A job without that paragraph takes no parameters.
+  Refine the list when a run shows a parameter is missing.
+* Refine a job by editing its `D:` and by adding `A:` notes of the runs.
+
+```
+D: Write the release notes for a version.
+
+   Parameters:
+
+   * `version`: the version to describe, no default
+   * `since`: the previous tag, default: the latest tag
+   * `format`: `md` or `txt`, default: `md`
+
+   Steps:
+
+   1. Collect the commits since `since`.
+   2. Group them by type and write the notes in `format`.
+```
 
 ## projects
 
@@ -188,8 +237,8 @@ it, and it serves the file tree of that folder: a project has its own `.tf` (`<p
 `$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds only `tf.md`.
 The service files of tf (`skill/`, `VERSION`, `update.sh`) and the worktrees live in `$HOME/.tf`
 only. The `.tf` of a session is the nearest one walking up from the current directory (rule 1 of
-`tf`). A task's `project :` names its projects, relative to the home folder of its `.tf`
-(`hmr`, `exness/hmr`); a task about the whole home folder has no `project :`.
+`tf`). A task's projects name its folders, relative to the home folder of its `.tf`
+(`/hmr`, `/exness/hmr`); a task about the whole home folder has no project chip.
 
 A task goes to the `.tf` of its project; one that spans several projects goes to the `.tf` of
 their nearest common ancestor folder if it has one, else to `$HOME/.tf`; a task whose project folder
@@ -200,7 +249,7 @@ does not exist stays in `$HOME/.tf`.
   * one project whose folder is a git repository with a clean working tree: no clone; the agent
     makes a feature branch in the project folder (named from the task title, lowercase words joined
     by `-`, or by the project's own branch convention), changes the code and commits only there. It
-    records the branch in an `A : ` note of the task. No worktree;
+    records the branch in an `A:` note of the task. No worktree;
   * several projects, or one whose folder has uncommitted changes (the agent never touches them): a
     worktree, always in `$HOME/.tf/.worktrees`, whichever `.tf` holds the task and never anywhere
     else. The agent makes sure it exists, creates in it a folder named by
@@ -208,17 +257,17 @@ does not exist stays in `$HOME/.tf`.
     `<id>/<project>/`; the code is changed there. A folder worked by several tasks (`tf <n>`, or a
     later task that reuses it) is named by all their ids, ascending, joined by `-`
     (`.worktrees/<id1>-<id2>`); the agent creates it so from the start, or renames the existing
-    folder when a task joins it, and fixes the paths in the earlier `A : ` notes. The clone link is
+    folder when a task joins it, and fixes the paths in the earlier `A:` notes. The clone link is
     the `origin` of the project folder; if there is none, the agent asks the owner for it. The
-    folder's path is recorded in an `A : ` note of the task; the editor opens it with `C-c C-w`.
+    folder's path is recorded in an `A:` note of the task.
 * Branches: when the work starts (project folder), or right after cloning (worktree), the agent
   creates a feature branch (named from the task title, lowercase words joined by `-`, or by the
   project's own branch convention) and commits only there. It pushes only that branch
   (`git push -u origin <branch>`); rule 10 of `tf` forbids the default one.
 * Not covered: edits of `tf.md` and the other files of `.tf` (bookkeeping), and work that
-  changes no project file (a question, type `q`).
+  changes no project file (a question, ❔).
 
 ## commands
 
 The commands, their rules and the work flows live in the skills `tf` (entry, shared rules), `tf-task`,
-`tf-epic`, `tf-job`, `tf-followup` and `tf-update`.
+`tf-job`, `tf-followup` and `tf-update`.

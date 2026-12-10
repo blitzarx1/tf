@@ -35,7 +35,7 @@ write_version "$tmp/tf" "$tmp/tf/VERSION"
 old="$(show_version "$tf/VERSION")"
 new="$(show_version "$tmp/tf/VERSION")"
 
-# The sub-skills: every skill/<name>/SKILL.md of the clone (tf-task, tf-epic, ...).
+# The sub-skills: every skill/<name>/SKILL.md of the clone (tf-task, tf-job, ...).
 subskills="$(cd "$tmp/tf/skill" && for d in */; do [ -f "$d/SKILL.md" ] && echo "${d%/}"; done)"
 mkdir -p "$tf/skill"
 # Each file is replaced by a rename, never rewritten in place: bash may be reading it.
