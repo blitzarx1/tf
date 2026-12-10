@@ -152,6 +152,84 @@ D: The format of task 1796901673 has rules that are easy to break by hand. The f
    * when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
      and the editor runs it on save.
 
+## 💤 tf cli
+`1796916239` `cli`\
+`<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
+
+D: One binary, `tf`, for the owner, the agent and the editors: it reads and changes `tf.md`
+   the same way for all of them. This task is the goal: each command is a task of its own,
+   and this one is closed when they are.
+
+   * `tf init`: task 1796916238, which also starts the project (Rust, the binary `.tf/bin/tf`);
+   * `tf list`: task 1796901684;
+   * `tf fmt` and `tf lint`: task 1796901683;
+   * `tf new` and `tf todo|backlog|done|rip`: task 1796916240;
+   * `tf job`: task 1796916241;
+   * `tf update` and `tf version`: task 1796916242;
+   * `tf migrate <path>` of the first description is not a command: the migration is the job
+     1796901681, started with `tf job`.
+
+   The first three are in `# todo`, with the question whether the cli can replace the skills (task
+   1796916243); the others wait here.
+
+## 💤 the cli creates a task and moves it between the states
+`1796916240` `cli`\
+`<1796901684` `>1796916239`
+
+D: Left for the cli when the task ids were introduced: `tf new` and
+   `tf backlog|todo|done|cancel`.
+
+   * `tf new <title>` writes a task with a fresh id at the top of the ⬜ group, or of the 💤 group
+     with `--backlog`;
+   * `tf todo|backlog|done|rip <ref>` changes the pic and moves the task to its group; `rip` also
+     strikes the title through (task 1796901676);
+   * `tf done` refuses while a `<` task is open, and names it (task 1796901675);
+   * the editors call these commands instead of keeping their own copy of the rules.
+
+## 💤 the cli runs a job
+`1796916241` `cli`\
+`<1796916238` `<1796901682` `>1796916239`
+
+D: `tf job <ref> [<parameter>=<value>]` starts the script of a script job (task 1796901682),
+   for the owner and for the agent alike.
+
+   * it builds `.tf/.jobs/<job id>/.venv` from `requirements.txt` when the venv is missing, and
+     starts `job.py` with the parameters as arguments;
+   * a dry run by default, `--apply` is passed on to the script;
+   * an agent job has no script: the command says so and starts nothing;
+   * after a run it adds one to `#<runs>` of the job.
+
+   To decide in the plan:
+
+   * the name of the command and the way the parameters are written; not urgent, the agent starts
+     the script itself until then.
+
+## 💤 the cli updates tf and shows its version
+`1796916242` `cli`\
+`<1796916238` `>1796916239`
+
+D: From the first description of the cli:
+
+   * `tf update` runs `update.sh`, which can then leave the folder the user sees;
+   * `tf version` shows the version.
+
+## ✅ move the backlog group after the open tasks
+`1796930200` `format`
+
+D: move backlog section after todo
+
+<details><summary>A</summary>
+
+A: The order of the groups is now ⬜/❔, 💤, ✅/🪦, 🔁.
+
+   * `skill/base.md` and `README.md` state the new order;
+   * `.tf/tf.md` and `~/dev/unlost/.tf/tf.md` (the only other file with 💤 tasks) are reordered;
+   * committed and pushed to the branch `backlog-after-todo`.
+
+   Deploy: run `$HOME/.tf/update.sh` to get the new `base.md`.
+
+</details>
+
 ## ✅ migrate every `tf.md` under `~/` to the new format
 `1796901680` `format`\
 `<1796901678` `>1796901681`
@@ -2957,67 +3035,6 @@ C: Tagline now starts with "Agents control plane:"; added the line "While the ag
    you plan the next moves." under it. Not committed.
 
 </details>
-
-## 💤 tf cli
-`1796916239` `cli`\
-`<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
-
-D: One binary, `tf`, for the owner, the agent and the editors: it reads and changes `tf.md`
-   the same way for all of them. This task is the goal: each command is a task of its own,
-   and this one is closed when they are.
-
-   * `tf init`: task 1796916238, which also starts the project (Rust, the binary `.tf/bin/tf`);
-   * `tf list`: task 1796901684;
-   * `tf fmt` and `tf lint`: task 1796901683;
-   * `tf new` and `tf todo|backlog|done|rip`: task 1796916240;
-   * `tf job`: task 1796916241;
-   * `tf update` and `tf version`: task 1796916242;
-   * `tf migrate <path>` of the first description is not a command: the migration is the job
-     1796901681, started with `tf job`.
-
-   The first three are in `# todo`, with the question whether the cli can replace the skills (task
-   1796916243); the others wait here.
-
-## 💤 the cli creates a task and moves it between the states
-`1796916240` `cli`\
-`<1796901684` `>1796916239`
-
-D: Left for the cli when the task ids were introduced: `tf new` and
-   `tf backlog|todo|done|cancel`.
-
-   * `tf new <title>` writes a task with a fresh id at the top of the ⬜ group, or of the 💤 group
-     with `--backlog`;
-   * `tf todo|backlog|done|rip <ref>` changes the pic and moves the task to its group; `rip` also
-     strikes the title through (task 1796901676);
-   * `tf done` refuses while a `<` task is open, and names it (task 1796901675);
-   * the editors call these commands instead of keeping their own copy of the rules.
-
-## 💤 the cli runs a job
-`1796916241` `cli`\
-`<1796916238` `<1796901682` `>1796916239`
-
-D: `tf job <ref> [<parameter>=<value>]` starts the script of a script job (task 1796901682),
-   for the owner and for the agent alike.
-
-   * it builds `.tf/.jobs/<job id>/.venv` from `requirements.txt` when the venv is missing, and
-     starts `job.py` with the parameters as arguments;
-   * a dry run by default, `--apply` is passed on to the script;
-   * an agent job has no script: the command says so and starts nothing;
-   * after a run it adds one to `#<runs>` of the job.
-
-   To decide in the plan:
-
-   * the name of the command and the way the parameters are written; not urgent, the agent starts
-     the script itself until then.
-
-## 💤 the cli updates tf and shows its version
-`1796916242` `cli`\
-`<1796916238` `>1796916239`
-
-D: From the first description of the cli:
-
-   * `tf update` runs `update.sh`, which can then leave the folder the user sees;
-   * `tf version` shows the version.
 
 ## 🔁 convert the task files of a folder tree to the format of `base.md`
 `1796901681` `jobs`\

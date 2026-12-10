@@ -12,7 +12,7 @@ Belongs to tf: `$HOME/.tf/update.sh` replaces it. The format of `tf.md` and the 
   heading line is exempt: a `##` heading cannot continue on the next line, so a title is one line,
   however long.
 * The tasks are grouped by state, in this order: ⬜ and ❔ first, in the order of the owner's
-  priority (what stands first is done first); then ✅ and 🪦, newest first; then 💤; then 🔁.
+  priority (what stands first is done first); then 💤; then ✅ and 🪦, newest first; then 🔁.
 * Angle brackets in titles and text go in backticks (a bare `<var>` is HTML and disappears when
   rendered); templates go in code fences.
 
