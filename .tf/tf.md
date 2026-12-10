@@ -1,6 +1,275 @@
 # todo
 
-- [ ] new `tf.md` format: state pics, header lines of chips and hanging body fields
+- [ ] `tf-ts-mode` for the new format
+  - id       : 1796901679
+  - tags     : format emacs
+
+  **D :** The mode works on the same `markdown` grammar; the text it matches changes (task
+          1796901673).
+
+    * faces: the pics, a face per header line, the field labels with their pastel stripes;
+    * indentation: 3 columns under a label; a paragraph indented 4 or more is flagged;
+    * a task without an id is flagged as an error; the command for a new task always writes the id;
+    * the fold: the `<summary>` is kept in step with the fields after `D:`, and a summary that
+      differs is flagged;
+    * commands: new task, change of state (it also moves the task to its group), worktree, `M-.` on
+      an id chip and on a path chip; the priority commands are removed;
+    * links: `C-c C-l` asks for `<` or `>` and writes the other end on the other task;
+    * the weight of a task is shown next to its links;
+    * the epic code (`tf-ts-mode--sync-epic`, `tf-ts-mode-split-epic`) is removed (task 1796901675).
+
+  **L :**
+
+    * 1796901673
+    * 1796901675
+    * 1796901676
+--------------------------------
+
+- [ ] migrate every `tf.md` under `~/` to the new format
+  - id       : 1796901680
+  - tags     : format
+
+  **D :** Convert every task file under `~/` to the format of task 1796901673 with a script, as the
+          migration to markdown was done (`~/.tf/migrate-md.py`, task 1796893624): a dry run by
+          default, `--apply` to write. It is applied when the tasks tagged `format` are installed.
+
+    The script:
+
+    1. Finds every `.tf/tf.md` under the root (`~/` by default); skips the worktrees and the copies
+       inside packages.
+    2. Converts each file:
+       * state, section and type to the pic: an open task of `# todo` is ⬜, of type `q` ❔; `[x]` is
+         ✅; a cancelled task is 🪦, with the strikethrough around its title only; an open task of
+         `# backlog` is 💤; a task of `# jobs` and any task of type `j` is 🔁, and the `[<n>]` of a
+         job becomes `#<n>`; a split epic `[<n>]` is ⬜;
+       * a wrapped title becomes one heading line;
+       * the property lines become the header lines; the priority and the type are dropped;
+       * a task without an id gets one: the time of the run, one second later for each next task, so
+         that the ids stay unique;
+       * a tag `e<id>` becomes a link: `>` to the epic on the task, `<` to the task on the epic;
+       * an item of `L :` becomes a link: `<` on the task that held it, `>` on the other. The tasks
+         written for this format list in `L :` the tasks they are blocked by; an older `L :` has no
+         direction, so the dry run lists those links for the owner to check;
+       * the body fields get the 3-column hang, and the fields after `D:` go inside a fold; the
+         `J :` of a job becomes its `D:`, after the text of its `D :` if it has one;
+       * the section headings and the separators are dropped; the order of the groups is kept.
+    3. Verifies each result against its original: the same tasks, ids, states and field texts.
+    4. With `--apply`, backs the originals up to `~/.tf-backup-<date>-<name>/` and writes.
+
+    This is the third migration of the task files (local `.tf`, markdown, now this format), which is
+    why the script becomes a job in task 1796901681.
+
+  **L :**
+
+    * 1796901678
+    * 1796901679
+--------------------------------
+
+- [ ] two kinds of job: a script job with its script in `.tf/.jobs`, and an agent job
+  - id       : 1796901682
+  - tags     : jobs
+
+  **D :** A job is not deterministic today: its instructions are read anew on every run, and the
+          reading depends on the agent. A job that can be scripted becomes a script that any agent
+          runs the same way.
+
+    Decided:
+
+    * there are two kinds of job: a script job is deterministic and has a script; an agent job is
+      not, the agent does it relying only on the body of the job;
+    * creating a script job produces its folder: `.tf/.jobs/<job id>/` with `job.py` (a simple
+      Python script that gets the job done), `requirements.txt` and `.venv/`;
+    * the folder lives in the `.tf` whose `tf.md` holds the job;
+    * the venv is never committed: it is built on the first run from the pinned versions of
+      `requirements.txt`, so nothing is installed into the system;
+    * the kind is picked when the job is created, by the agent in plan mode, as for any other work:
+      the plan says which kind, and approving the plan approves it;
+    * to run a job the agent first looks for `.tf/.jobs/<job id>/job.py`; when there is none, the
+      job is an agent job and the agent does it as it sees fit; when there is one, the agent only
+      gets the required parameters from the owner and starts the script with them;
+    * the script is started through the cli, by the owner and by the agent alike (task 1796916241);
+      until the cli can do it the agent starts `.venv/bin/python job.py` itself. It does not
+      activate the venv, because an activated venv does not survive between the commands of an
+      agent;
+    * a script that writes is a dry run by default and writes only with `--apply`;
+    * when the script fails the agent reports it and never does the job by hand; the fix of the
+      script is a task;
+    * the `D:` of a script job says what the script does and lists its parameters; the script is
+      what gets refined, not the `D:`.
+
+    To decide in the plan:
+
+    * what keeps a script job from being done by hand when its folder is missing (a fresh clone, a
+      deleted folder): the task file does not say which kind a job is; proposed: the `D:` of a
+      script job names `job.py`, and an agent that finds the name but no file stops and reports.
+
+    Where the rules go: the skill `tf-job`. It exists and today only runs a job, so it is modified,
+    not created:
+
+    * a new section for creating a job: the kind, and for a script job its folder, with one verified
+      dry run before the job is recorded;
+    * the run section: the look for the script, the two ways from there, the parameters, and the
+      rule for a failed script;
+    * recording a run: one more in `#<runs>` and an `A:` note; the `D:` of a script job is not
+      rewritten after a run;
+    * `skill/base.md` keeps only the layout of `.tf/.jobs`.
+
+    The first job to get a script is 1796901681.
+
+  **L :**
+
+    * 1796901678
+--------------------------------
+
+- [ ] convert the task files of a folder tree to the format of `base.md`
+  - id       : 1796901681
+  - type     : j
+  - tags     : jobs
+
+  **D :** The script of the migration (task 1796901680) becomes the first script job (task
+          1796901682): it moves to `.tf/.jobs/1796901681/job.py`, with its `requirements.txt`, so
+          that the next change of the format is one more run of this job and not one more script
+          written from nothing.
+
+  **J :** Convert the task files of a folder tree to the current format.
+
+    Parameters:
+
+    * `root`: the folder to search, default: `~/`
+    * `apply`: write the result, default: no (dry run)
+
+    Steps:
+
+    1. Find every `.tf/tf.md` under `root`; skip the worktrees and the copies inside packages.
+    2. Convert each file to the format of `base.md`.
+    3. Verify each result against its original: the same tasks, ids, states and field texts.
+    4. With `apply`, back the originals up to `~/.tf-backup-<date>-<name>/` and write.
+
+  **L :**
+
+    * 1796901680
+    * 1796901682
+--------------------------------
+
+- [ ] can the cli replace the skills, or how do the two live together
+  - id       : 1796916243
+  - type     : q
+  - tags     : cli
+
+  **D :** From the first description of the cli (task 1796916239): "We can ship only cli, which has
+          all the needed logic and scripts baked. User gets only `.tf/tf.md` after he runs
+          `tf init`", and "think how cli co-lives with commands functionality, maybe one can be
+          replaced with other".
+
+    * what stays with the agent (the plan, the work, the notes) and what moves to the cli (reading,
+      ordering and changing `tf.md`, running a script job);
+    * whether the skills are baked into the binary and written by `tf init`, or stay files of
+      `$HOME/.tf/skill`;
+    * whether `install.sh` and `update.sh` stay scripts or become commands of the cli.
+--------------------------------
+
+- [ ] the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
+  - id       : 1796916238
+  - tags     : cli
+
+  **D :** The first task of the cli (task 1796916239): the project, the place of the binary and one
+          command that works from end to end.
+
+    Decided:
+
+    * the cli is written in Rust; this replaces the C with `flag.h` of the first description of the
+      cli, and the Zig project that `cli/` holds today (untracked, the generated start only);
+    * the binary is named `tf` and lives in `.tf/bin/tf`;
+    * the first command is `tf init`: it creates the `.tf` folder of the current project. Inside a
+      git repository the folder is created in the root of the repository, from whichever folder of
+      it the command is started; outside one, in the current folder.
+
+    To decide in the plan:
+
+    * which `.tf` holds `bin/`; proposed: `$HOME/.tf/bin/tf`, because the service files of tf live
+      only in `$HOME/.tf` and a project `.tf` has to exist before anything can be in it;
+    * how the binary gets there and onto the `PATH`: `install.sh` and `update.sh` build it with
+      `cargo` (every user needs the Rust toolchain) or fetch a released binary;
+    * what `tf init` writes; proposed: only `.tf/tf.md`, from the template;
+    * a `.tf` that exists already; proposed: nothing is written, the command says where the `.tf` is
+      and fails;
+    * `tf init --ignore` of the first description, which adds `.tf` to `.gitignore`: kept or
+      dropped;
+    * the root of a git worktree or of a submodule: its own root, as `git rev-parse --show-toplevel`
+      gives it, or the root of the main repository.
+--------------------------------
+
+- [ ] the cli lists, filters and orders the tasks of `tf.md`
+  - id       : 1796901684
+  - tags     : cli
+
+  **D :** Without sections the grouping of the tasks lives only in their order, which is fragile
+          when a file is edited by hand. The cli gives the agent, the owner and the editor
+          integrations one way to filter and order the tasks. It is the task that makes the cli read
+          `tf.md`; the commands that change the file build on it.
+
+    * `tf list` filters by state, project, tag, link and word pattern;
+    * it orders by position in the file, id, weight and by the graph: what is ready, what is blocked
+      and by which task;
+    * the output names the file and the line of each task, so that an editor can jump to it;
+    * the agent can ask the cli for the next task the graph gives instead of reading the whole file.
+
+    The first description of the cli had these options; their names are settled in the plan:
+
+    * `tf list [--backlog] [--regex <pattern>]` returns the list of task headers with the relative
+      file path and the line number, to jump from vim or emacs;
+    * `--backlog, -b` includes the backlog;
+    * `--head-only, -h` shows only the task headers, `--title-only, -t` only the titles and
+      `--id-only, -i` only the ids;
+    * `--regex, -r <pattern>` filters the list by a pattern;
+    * the example `tf list -hb -r auth` shows the headers, the backlog included, where `auth` is
+      found in the header.
+
+  **L :**
+
+    * 1796916238
+    * 1796901673
+--------------------------------
+
+- [ ] a linter and a formatter for `tf.md`
+  - id       : 1796901683
+  - tags     : cli
+
+  **D :** The format of task 1796901673 has rules that are easy to break by hand. The formatter puts
+          a file back in shape, and the linter reports what the formatter cannot fix.
+
+    The formatter:
+
+    * wraps at 100 columns and hangs the lines of a field at column 3;
+    * orders the header lines and the links (`<` before `>`), puts the `\` at the end of every
+      header line but the last, and orders the groups: ⬜ and ❔, then ✅ and 🪦, then 💤, then 🔁;
+    * makes the `<summary>` of a fold match the fields inside it;
+    * leaves the heading line alone: a title may pass the 100 columns, because a `##` heading cannot
+      continue on the next line.
+
+    The linter reports, and each of these is a violation that fails the run:
+
+    * a task without an id: the id is required, and the formatter never invents one; it is written
+      by whoever creates the task (the agent, `tf new`, the editor);
+    * a paragraph indented 4 or more inside a field: it would turn into a code block;
+    * a link that has only one end or names an id that does not exist, a cycle of links, and a
+      duplicate id;
+    * an unknown pic or a chip on the wrong header line, and a rip title that is not struck through.
+
+    To decide in the plan:
+
+    * where the two live; proposed: in the cli, as `tf fmt` and `tf lint`, so that the agent, the
+      owner and the editors share one implementation;
+    * when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
+      and the editor runs it on save.
+
+  **L :**
+
+    * 1796901684
+
+# done
+
+- [x] new `tf.md` format: state pics, header lines of chips and hanging body fields
   - id       : 1796901673
   - tags     : format
 
@@ -177,9 +446,26 @@
     * 1796893624
     * 1796901674
 
+  **A :** The format is written down in `skill/base.md`, the template `tf.md` and `README.md`.
+          Committed in e285160 and 1df68b4, pushed to the branch `new-tf-md-format` of `origin`
+          (options 1,2,3; not merged to `main`). Worked in the project folder, no worktree.
+
+    * `base.md`: `##` heading with a state pic, header lines of chips, `D:`/`C:`/`A:` fields hanging
+      at column 3, the `<details>` fold, `#<runs>` for jobs; `## task type` is gone and the id is
+      required;
+    * the template `tf.md` is one example task, not one per state, because it becomes the user's
+      file; `README.md` starts with "local deterministic agentic task tracker `tf.md`";
+    * the Emacs mode was removed for now by the owner (fe2568a): `emacs/` is gone and task
+      1796901679 is not worked; the branch was made from `use-markdown-for-tasks` with `main` merged.
+
+    MR link: https://github.com/blitzarx1/tf/compare/new-tf-md-format?expand=1
+
+    Deploy: merge the branch to `main`, then run `~/.tf/update.sh` and migrate the task files
+    (task 1796901680); until then the installed skills read the old format.
+
 --------------------------------
 
-- [ ] remove epics, types and the priority: the graph of links orders the work
+- [x] remove epics, types and the priority: the graph of links orders the work
   - id       : 1796901675
   - tags     : format
 
@@ -229,9 +515,21 @@
 
     * 1796901673
 
+  **A :** `skill/base.md` has no epics, types, `[<n>]`, priority or `L :` any more; the graph rules
+          are written in `## links` and in the skills. Committed in e285160 on the branch
+          `new-tf-md-format`.
+
+    * decided in the plan: `<` and `>` join tasks of the same `tf.md` only (the old rule that links
+      go down the tree is dropped);
+    * `skill/tf-epic/` is deleted and nothing points to it; the skill `tf` lists the sub-skills
+      `tf-task`, `tf-job`, `tf-followup`, `tf-update`.
+
+    Note: `update.sh` does not delete skill folders, so `~/.tf/skill/tf-epic` stays after an update
+    until it is removed by hand.
+
 --------------------------------
 
-- [ ] rename the state `cancelled` to `rip`
+- [x] rename the state `cancelled` to `rip`
   - id       : 1796901676
   - tags     : format
 
@@ -246,9 +544,13 @@
 
     * 1796901673
 
+  **A :** `cancelled` is now `rip` (pic 🪦, `## 🪦 ~~<title>~~`) in `skill/base.md`, the skills and
+          `README.md`. Committed in e285160 on the branch `new-tf-md-format`. The Emacs part of the
+          task fell away: the mode was removed (fe2568a).
+
 --------------------------------
 
-- [ ] the skills read and write the new format
+- [x] the skills read and write the new format
   - id       : 1796901678
   - tags     : format
 
@@ -280,9 +582,22 @@
     * 1796901675
     * 1796901676
 
+  **A :** `skill/SKILL.md`, `tf-task`, `tf-followup` and `tf-job` read and write the new format;
+          `tf-epic` is deleted. Committed in e285160 on the branch `new-tf-md-format`.
+
+    * `SKILL.md` has a section `## the chain`: the open `<` tasks are planned with the task, the
+      deepest first; the plan names a rip task, a promoted backlog task, a job it runs and where it
+      stops; each task is closed on its own;
+    * ❔ is answered and closes as ✅; closing turns the pic and moves the task to the top of the ✅
+      group; a job is never closed, its `#<runs>` goes up; `-t`/`-j` match heading and id;
+    * `C:`/`A:` go in the fold; `tf <description>` writes heading, header lines and `D:`, and links
+      several tasks it makes (written on both).
+
+    Not covered: the linter (task 1796901683), so a task without an id is not checked by anything yet.
+
 --------------------------------
 
-- [ ] the meaning of `<` and `>` in `README.md`, with examples
+- [x] the meaning of `<` and `>` in `README.md`, with examples
   - id       : 1796901685
   - tags     : format
 
@@ -325,283 +640,11 @@
 
     * 1796901675
 
---------------------------------
-
-- [ ] `tf-ts-mode` for the new format
-  - id       : 1796901679
-  - tags     : format emacs
-
-  **D :** The mode works on the same `markdown` grammar; the text it matches changes (task
-          1796901673).
-
-    * faces: the pics, a face per header line, the field labels with their pastel stripes;
-    * indentation: 3 columns under a label; a paragraph indented 4 or more is flagged;
-    * a task without an id is flagged as an error; the command for a new task always writes the id;
-    * the fold: the `<summary>` is kept in step with the fields after `D:`, and a summary that
-      differs is flagged;
-    * commands: new task, change of state (it also moves the task to its group), worktree, `M-.` on
-      an id chip and on a path chip; the priority commands are removed;
-    * links: `C-c C-l` asks for `<` or `>` and writes the other end on the other task;
-    * the weight of a task is shown next to its links;
-    * the epic code (`tf-ts-mode--sync-epic`, `tf-ts-mode-split-epic`) is removed (task 1796901675).
-
-  **L :**
-
-    * 1796901673
-    * 1796901675
-    * 1796901676
+  **A :** `README.md` has a new `## Links` section: the meaning of `<` and `>`, the rules, the
+          chain 123 > 345 > 857 as three tasks and a goal (900) with three tasks behind it, one of
+          them (903) only through 902. Committed in 1df68b4 on the branch `new-tf-md-format`.
 
 --------------------------------
-
-- [ ] migrate every `tf.md` under `~/` to the new format
-  - id       : 1796901680
-  - tags     : format
-
-  **D :** Convert every task file under `~/` to the format of task 1796901673 with a script, as the
-          migration to markdown was done (`~/.tf/migrate-md.py`, task 1796893624): a dry run by
-          default, `--apply` to write. It is applied when the tasks tagged `format` are installed.
-
-    The script:
-
-    1. Finds every `.tf/tf.md` under the root (`~/` by default); skips the worktrees and the copies
-       inside packages.
-    2. Converts each file:
-       * state, section and type to the pic: an open task of `# todo` is ⬜, of type `q` ❔; `[x]` is
-         ✅; a cancelled task is 🪦, with the strikethrough around its title only; an open task of
-         `# backlog` is 💤; a task of `# jobs` and any task of type `j` is 🔁, and the `[<n>]` of a
-         job becomes `#<n>`; a split epic `[<n>]` is ⬜;
-       * a wrapped title becomes one heading line;
-       * the property lines become the header lines; the priority and the type are dropped;
-       * a task without an id gets one: the time of the run, one second later for each next task, so
-         that the ids stay unique;
-       * a tag `e<id>` becomes a link: `>` to the epic on the task, `<` to the task on the epic;
-       * an item of `L :` becomes a link: `<` on the task that held it, `>` on the other. The tasks
-         written for this format list in `L :` the tasks they are blocked by; an older `L :` has no
-         direction, so the dry run lists those links for the owner to check;
-       * the body fields get the 3-column hang, and the fields after `D:` go inside a fold; the
-         `J :` of a job becomes its `D:`, after the text of its `D :` if it has one;
-       * the section headings and the separators are dropped; the order of the groups is kept.
-    3. Verifies each result against its original: the same tasks, ids, states and field texts.
-    4. With `--apply`, backs the originals up to `~/.tf-backup-<date>-<name>/` and writes.
-
-    This is the third migration of the task files (local `.tf`, markdown, now this format), which is
-    why the script becomes a job in task 1796901681.
-
-  **L :**
-
-    * 1796901678
-    * 1796901679
-
---------------------------------
-
-- [ ] two kinds of job: a script job with its script in `.tf/.jobs`, and an agent job
-  - id       : 1796901682
-  - tags     : jobs
-
-  **D :** A job is not deterministic today: its instructions are read anew on every run, and the
-          reading depends on the agent. A job that can be scripted becomes a script that any agent
-          runs the same way.
-
-    Decided:
-
-    * there are two kinds of job: a script job is deterministic and has a script; an agent job is
-      not, the agent does it relying only on the body of the job;
-    * creating a script job produces its folder: `.tf/.jobs/<job id>/` with `job.py` (a simple
-      Python script that gets the job done), `requirements.txt` and `.venv/`;
-    * the folder lives in the `.tf` whose `tf.md` holds the job;
-    * the venv is never committed: it is built on the first run from the pinned versions of
-      `requirements.txt`, so nothing is installed into the system;
-    * the kind is picked when the job is created, by the agent in plan mode, as for any other work:
-      the plan says which kind, and approving the plan approves it;
-    * to run a job the agent first looks for `.tf/.jobs/<job id>/job.py`; when there is none, the
-      job is an agent job and the agent does it as it sees fit; when there is one, the agent only
-      gets the required parameters from the owner and starts the script with them;
-    * the script is started through the cli, by the owner and by the agent alike (task 1796916241);
-      until the cli can do it the agent starts `.venv/bin/python job.py` itself. It does not
-      activate the venv, because an activated venv does not survive between the commands of an
-      agent;
-    * a script that writes is a dry run by default and writes only with `--apply`;
-    * when the script fails the agent reports it and never does the job by hand; the fix of the
-      script is a task;
-    * the `D:` of a script job says what the script does and lists its parameters; the script is
-      what gets refined, not the `D:`.
-
-    To decide in the plan:
-
-    * what keeps a script job from being done by hand when its folder is missing (a fresh clone, a
-      deleted folder): the task file does not say which kind a job is; proposed: the `D:` of a
-      script job names `job.py`, and an agent that finds the name but no file stops and reports.
-
-    Where the rules go: the skill `tf-job`. It exists and today only runs a job, so it is modified,
-    not created:
-
-    * a new section for creating a job: the kind, and for a script job its folder, with one verified
-      dry run before the job is recorded;
-    * the run section: the look for the script, the two ways from there, the parameters, and the
-      rule for a failed script;
-    * recording a run: one more in `#<runs>` and an `A:` note; the `D:` of a script job is not
-      rewritten after a run;
-    * `skill/base.md` keeps only the layout of `.tf/.jobs`.
-
-    The first job to get a script is 1796901681.
-
-  **L :**
-
-    * 1796901678
-
---------------------------------
-
-- [ ] convert the task files of a folder tree to the format of `base.md`
-  - id       : 1796901681
-  - type     : j
-  - tags     : jobs
-
-  **D :** The script of the migration (task 1796901680) becomes the first script job (task
-          1796901682): it moves to `.tf/.jobs/1796901681/job.py`, with its `requirements.txt`, so
-          that the next change of the format is one more run of this job and not one more script
-          written from nothing.
-
-  **J :** Convert the task files of a folder tree to the current format.
-
-    Parameters:
-
-    * `root`: the folder to search, default: `~/`
-    * `apply`: write the result, default: no (dry run)
-
-    Steps:
-
-    1. Find every `.tf/tf.md` under `root`; skip the worktrees and the copies inside packages.
-    2. Convert each file to the format of `base.md`.
-    3. Verify each result against its original: the same tasks, ids, states and field texts.
-    4. With `apply`, back the originals up to `~/.tf-backup-<date>-<name>/` and write.
-
-  **L :**
-
-    * 1796901680
-    * 1796901682
-
---------------------------------
-
-- [ ] can the cli replace the skills, or how do the two live together
-  - id       : 1796916243
-  - type     : q
-  - tags     : cli
-
-  **D :** From the first description of the cli (task 1796916239): "We can ship only cli, which has
-          all the needed logic and scripts baked. User gets only `.tf/tf.md` after he runs
-          `tf init`", and "think how cli co-lives with commands functionality, maybe one can be
-          replaced with other".
-
-    * what stays with the agent (the plan, the work, the notes) and what moves to the cli (reading,
-      ordering and changing `tf.md`, running a script job);
-    * whether the skills are baked into the binary and written by `tf init`, or stay files of
-      `$HOME/.tf/skill`;
-    * whether `install.sh` and `update.sh` stay scripts or become commands of the cli.
-
---------------------------------
-
-- [ ] the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
-  - id       : 1796916238
-  - tags     : cli
-
-  **D :** The first task of the cli (task 1796916239): the project, the place of the binary and one
-          command that works from end to end.
-
-    Decided:
-
-    * the cli is written in Rust; this replaces the C with `flag.h` of the first description of the
-      cli, and the Zig project that `cli/` holds today (untracked, the generated start only);
-    * the binary is named `tf` and lives in `.tf/bin/tf`;
-    * the first command is `tf init`: it creates the `.tf` folder of the current project. Inside a
-      git repository the folder is created in the root of the repository, from whichever folder of
-      it the command is started; outside one, in the current folder.
-
-    To decide in the plan:
-
-    * which `.tf` holds `bin/`; proposed: `$HOME/.tf/bin/tf`, because the service files of tf live
-      only in `$HOME/.tf` and a project `.tf` has to exist before anything can be in it;
-    * how the binary gets there and onto the `PATH`: `install.sh` and `update.sh` build it with
-      `cargo` (every user needs the Rust toolchain) or fetch a released binary;
-    * what `tf init` writes; proposed: only `.tf/tf.md`, from the template;
-    * a `.tf` that exists already; proposed: nothing is written, the command says where the `.tf` is
-      and fails;
-    * `tf init --ignore` of the first description, which adds `.tf` to `.gitignore`: kept or
-      dropped;
-    * the root of a git worktree or of a submodule: its own root, as `git rev-parse --show-toplevel`
-      gives it, or the root of the main repository.
-
---------------------------------
-
-- [ ] the cli lists, filters and orders the tasks of `tf.md`
-  - id       : 1796901684
-  - tags     : cli
-
-  **D :** Without sections the grouping of the tasks lives only in their order, which is fragile
-          when a file is edited by hand. The cli gives the agent, the owner and the editor
-          integrations one way to filter and order the tasks. It is the task that makes the cli read
-          `tf.md`; the commands that change the file build on it.
-
-    * `tf list` filters by state, project, tag, link and word pattern;
-    * it orders by position in the file, id, weight and by the graph: what is ready, what is blocked
-      and by which task;
-    * the output names the file and the line of each task, so that an editor can jump to it;
-    * the agent can ask the cli for the next task the graph gives instead of reading the whole file.
-
-    The first description of the cli had these options; their names are settled in the plan:
-
-    * `tf list [--backlog] [--regex <pattern>]` returns the list of task headers with the relative
-      file path and the line number, to jump from vim or emacs;
-    * `--backlog, -b` includes the backlog;
-    * `--head-only, -h` shows only the task headers, `--title-only, -t` only the titles and
-      `--id-only, -i` only the ids;
-    * `--regex, -r <pattern>` filters the list by a pattern;
-    * the example `tf list -hb -r auth` shows the headers, the backlog included, where `auth` is
-      found in the header.
-
-  **L :**
-
-    * 1796916238
-    * 1796901673
-
---------------------------------
-
-- [ ] a linter and a formatter for `tf.md`
-  - id       : 1796901683
-  - tags     : cli
-
-  **D :** The format of task 1796901673 has rules that are easy to break by hand. The formatter puts
-          a file back in shape, and the linter reports what the formatter cannot fix.
-
-    The formatter:
-
-    * wraps at 100 columns and hangs the lines of a field at column 3;
-    * orders the header lines and the links (`<` before `>`), puts the `\` at the end of every
-      header line but the last, and orders the groups: ⬜ and ❔, then ✅ and 🪦, then 💤, then 🔁;
-    * makes the `<summary>` of a fold match the fields inside it;
-    * leaves the heading line alone: a title may pass the 100 columns, because a `##` heading cannot
-      continue on the next line.
-
-    The linter reports, and each of these is a violation that fails the run:
-
-    * a task without an id: the id is required, and the formatter never invents one; it is written
-      by whoever creates the task (the agent, `tf new`, the editor);
-    * a paragraph indented 4 or more inside a field: it would turn into a code block;
-    * a link that has only one end or names an id that does not exist, a cycle of links, and a
-      duplicate id;
-    * an unknown pic or a chip on the wrong header line, and a rip title that is not struck through.
-
-    To decide in the plan:
-
-    * where the two live; proposed: in the cli, as `tf fmt` and `tf lint`, so that the agent, the
-      owner and the editors share one implementation;
-    * when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
-      and the editor runs it on save.
-
-  **L :**
-
-    * 1796901684
-
-# done
 
 - ~~[ ] does the 3-column hang of a body field render as plain markdown~~
   - id       : 1796901674
