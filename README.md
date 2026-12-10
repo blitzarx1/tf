@@ -56,7 +56,7 @@ holds the tasks of no project in particular. `install.sh` asks nothing:
 Edit `tf.md` yourself whenever you like. Add tasks, move them between the states by changing the
 pic, and add `D:` descriptions and `C:` comments. The agent answers in `A:` notes and re-reads the
 file every time. The file is plain GFM markdown, so GitHub, GitLab or any previewer renders it as it
-is. The tasks stay grouped by state: ⬜ and ❔ first, then ✅ and 🪦, then 💤, then 🔁.
+is. The tasks stay grouped by state: ⬜ and ❔ first, then 💤, then ✅ and 🪦, then 🔁.
 
 ## Example
 
