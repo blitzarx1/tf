@@ -1,83 +1,84 @@
-;;; tf-ts-mode.el --- Major mode for tf task files (tree-sitter)  -*- lexical-binding: t; -*-
+;;; tf-ts-mode.el --- Major mode for tf task files (tf.md)  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026 Dmitrii Samsonov
 ;; License: MIT
-;; Package-Requires: ((emacs "29.1"))
+;; Package-Requires: ((emacs "30.1"))
 
 ;;; Commentary:
 
-;; Major mode for `.tfmd' files (the tf task list format) built on the `tfmd' tree-sitter grammar
-;; from `tree-sitter-tfmd/'.  Install the grammar first with `emacs/update-grammar.sh' (builds it
-;; with `cc'; `C-c C-u' runs it again later), or from Emacs:
+;; Major mode for the `tf.md' task file of a `.tf' folder.  The file is plain GitHub-flavored
+;; Markdown, so the mode derives from `markdown-ts-mode' (the `markdown' and `markdown-inline'
+;; tree-sitter grammars: install them with `emacs/update-grammar.sh', `C-c C-u' runs it again
+;; later) and adds tf's faces, indentation and keys on top.  The format is in `skill/base.md':
 ;;
-;;   (add-to-list 'treesit-language-source-alist
-;;                '(tfmd "https://github.com/blitzarx1/tf" nil "tree-sitter-tfmd"))
-;;   (treesit-install-language-grammar 'tfmd)
+;;   - [ ] title
+;;     - id       : 1792321201
+;;     - project  : dev/tf
+;;     - tags     : cli
 ;;
-;; A new task gets an id (the unix time); priority 50, no type (a plain task) and no tags are
-;; implied.  A
-;; property marker (`. ', `/ ', `! ', `; ' or `: ') typed on a header line moves the line to its
-;; place: id, path (projects, relative to the home folder, separated by a space), priority, type,
-;; tags.
+;;     **D :** Description text.
+;;
+;;     **A :** Agent note.
+;;
+;; A task is the list item that starts at column 0 and ends at the next line at column 0 (a
+;; separator, a heading or the next task).  A new task gets an id (the unix time); priority 50, no
+;; type (a plain task) and no tags are implied.  The property lines (id, project, priority, type,
+;; tags) keep their order, the labels padded so that the `:' is in one column: typing the `:' of
+;; a property label does the padding.
 ;;
 ;; The mode keeps lines at 100 columns (auto-fill; the 101st column and beyond, trailing spaces and
-;; tabs are highlighted),
-;; indents with spaces only, and indents a line break to where the paragraph's text starts.
+;; tabs are highlighted), indents with spaces only, and indents a line break to where the
+;; paragraph's text starts.
 ;;
 ;; Keys (prefix C-c C-):
 ;;   n / p                 next / previous task
 ;;   t                     new task in `# todo' from anywhere: below the current task if it is in
 ;;                         `# todo', else at the top of the section.  It asks for the title, the
 ;;                         project path (completion) and the tags (completion, `, ' separated)
-;;   d                     add a `D :' field (or a new paragraph in the existing one)
-;;   m                     add a `C :' field (comment)
-;;   j                     add a `J :' field (job instructions) with `Parameters:' and `Steps:'
-;;                         lists, or go to the existing one
+;;   d                     add a `**D :**' field (or a new paragraph in the existing one)
+;;   m                     add a `**C :**' field (comment)
+;;   j                     add a `**J :**' field (job instructions) with `Parameters:' and
+;;                         `Steps:' lists, or go to the existing one
 ;;   s                     split the task into subtasks (asks for titles): it becomes an epic
 ;;                         `- [<n>]', n the number of its subtasks
 ;;   v                     move the task one stage on: backlog, todo, done, cancelled, backlog
 ;;                         (an epic moves with its subtasks, or refuses; see
 ;;                         `tf-ts-mode-advance-task')
-;;   u                     run `~/.tf/update.sh' and `update-grammar.sh' (rebuilds the grammar),
-;;                         after a confirmation
+;;   u                     run `package-vc-upgrade', `~/.tf/update.sh' and `update-grammar.sh'
+;;                         (builds the markdown grammars), after a confirmation
 ;;   i                     show the id of the task as an RFC3339 UTC date (eldoc does the same
 ;;                         with point on the id line)
-;;   l                     add a link to a task (an id in the `L :' field), see below
+;;   l                     add a link to a task (an id in the `**L :**' field), see below
 ;;   C-c > / C-c <         raise / lower the priority of the task by 10 (0 to 100)
 ;;   C-c SPC / C-c S-SPC   add a separator below / above the current task
 ;;
 ;; Typing: a backtick pairs with its mate; a third backtick on an empty line makes a fenced block
-;; (the fences on their own lines, the code line between them 4 columns deeper).  `inline code'
-;; and fenced blocks get a background.  A fenced block's band ends at column 100 and the text past
-;; it is hidden (shown as `...') until point enters the block, which shows whole with its
-;; band running to the window edge; see `tf-ts-mode-hide-overflow'.
-;; An `L :' field holds the ids of linked tasks, one per list item.  A task links to tasks of its
-;; file.  `C-c C-l' adds an id (chosen with completion) to the field, which it creates if the
+;; (the fences on their own lines, the code line between them 4 columns deeper).  A fenced block
+;; gets a background.  The band ends at column 100 and the text past it is hidden (shown as
+;; `...') until point enters the block, which shows whole with its band running to the window
+;; edge; see `tf-ts-mode-hide-overflow'.
+;; An `**L :**' field holds the ids of linked tasks, one per list item.  A task links to tasks of
+;; its file.  `C-c C-l' adds an id (chosen with completion) to the field, which it creates if the
 ;; task has none; `M-.' on an id jumps to the task and eldoc shows its title.
-;; `M-.' on a project path of `/ :' opens the project folder; `C-c C-w' on a task opens its
-;; worktree `~/.tf/.worktrees/<id>/' (`<id1>-<id2>/' when shared) in dired.
-;; The label of a `C :' field (the owner's), from the line start to the `:', has a pastel yellow
-;; background, that of an `A :' field (the agent's) a pastel blue one, that of a `J :' field (job
-;; instructions) a pastel green one.
+;; `M-.' on a project path of the `project' line opens the project folder; `C-c C-w' on a task
+;; opens its worktree `~/.tf/.worktrees/<id>/' (`<id1>-<id2>/' when shared) in dired.
+;; The label of a `**C :**' field (the owner's) has a pastel yellow background, that of an
+;; `**A :**' field (the agent's) a pastel blue one, that of a `**J :**' field (job instructions) a
+;; pastel green one and that of an `**L :**' field a pastel orange one.
 ;; A code line indented less than 4 columns past its fence, or a closing fence off its opener's
 ;; column, is marked as a warning, and TAB moves it into place.  Triple backticks in a task title
 ;; are highlighted as a warning.
 
 ;;; Code:
 
-(require 'treesit)
 (require 'subr-x)
 (require 'cl-lib)
 (require 'seq)
 (require 'compile)
 (require 'package)
-
-(declare-function treesit-node-at "treesit.c")
-(declare-function treesit-node-type "treesit.c")
-(declare-function treesit-node-start "treesit.c")
-(declare-function treesit-node-end "treesit.c")
-(declare-function treesit-node-parent "treesit.c")
-(declare-function treesit-node-child "treesit.c")
+(require 'xref)
+(require 'crm)
+(require 'markdown-ts-mode)
 
 (defgroup tf-ts nil "Major mode for tf task files." :group 'languages)
 
@@ -94,27 +95,30 @@
 (defface tf-ts-code-face
   '((((background light)) :background "grey92")
     (((background dark)) :background "grey22"))
-  "Face for inline code and fenced blocks: a subtle background.
+  "Face for fenced blocks: a subtle background.
 It keeps the buffer's font, so a character fills one grid cell and lines end at the column ruler.")
 (defface tf-ts-comment-face
   '((((background light)) :background "#fff8d6")
     (((background dark)) :background "#3a3722"))
-  "Face for the label of the owner's `C :' fields: a pastel yellow background.")
+  "Face for the label of the owner's `**C :**' fields: a pastel yellow background.")
 (defface tf-ts-agent-face
   '((((background light)) :background "#e3f0ff")
     (((background dark)) :background "#22303f"))
-  "Face for the label of the agent's `A :' fields: a pastel blue background.")
+  "Face for the label of the agent's `**A :**' fields: a pastel blue background.")
 (defface tf-ts-job-face
   '((((background light)) :background "#e0f5e0")
     (((background dark)) :background "#223a26"))
-  "Face for the labels of `J :' fields (job instructions): a pastel green background.")
+  "Face for the labels of `**J :**' fields (job instructions): a pastel green background.")
 (defface tf-ts-link-face
   '((((background light)) :background "#ffe8cc")
     (((background dark)) :background "#40301e"))
-  "Face for the label of `L :' fields (linked tasks): a pastel orange background.")
+  "Face for the label of `**L :**' fields (linked tasks): a pastel orange background.")
 (defface tf-ts-code-band-face
   '((t :inherit tf-ts-code-face :extend t))
   "Face for the fenced block at point: its band runs to the right edge of the window.")
+(defface tf-ts-cancelled-face '((t :inherit shadow :strike-through t))
+  "Face for titles of cancelled tasks.")
+
 (defcustom tf-ts-mode-hide-overflow t
   "Non-nil: hide the text past the column limit in fenced blocks, except in the block at point."
   :type 'boolean)
@@ -131,127 +135,44 @@ Nil: never fold lines.  Like the hidden overflow, the block at point is shown wh
   "Cells of the code band of a folded block; the column ruler is drawn in the next one."
   (1+ tf-ts-mode-column-limit))
 
-(defface tf-ts-cancelled-face '((t :inherit shadow :strike-through t))
-  "Face for titles of cancelled tasks.")
-
 (defconst tf-ts-mode--separator (make-string 32 ?-)
   "Line that divides tasks.")
 
-;;;; Font lock
+;;;; Text model
+;;
+;; The file is read as text, not through the tree: a task is the run of lines from its header at
+;; column 0 to the line before the next line at column 0, so everything inside a task is indented.
 
-(defvar tf-ts-mode--font-lock-settings
-  (treesit-font-lock-rules
-   :language 'tfmd :feature 'heading
-   '((preamble_line) @font-lock-comment-face
-     (heading) @font-lock-keyword-face)
+(defconst tf-ts-mode--header-regexp "^- \\(\\[[ x0-9]+\\] \\|~~\\[ \\] \\)"
+  "Start of a task header line.")
 
-   :language 'tfmd :feature 'separator
-   '((separator) @font-lock-comment-delimiter-face)
+(defconst tf-ts-mode--heading-regexp "^# \\(todo\\|done\\|backlog\\|jobs\\)[ \t]*$"
+  "A section heading.")
 
-   :language 'tfmd :feature 'state
-   '((state_open) @font-lock-function-name-face
-     (state_split) @font-lock-function-name-face
-     (state_done) @success
-     (state_cancelled) @shadow)
+(defconst tf-ts-mode--property-names '("id" "project" "priority" "type" "tags")
+  "Labels of the header properties, in order; the index is the rank.")
 
-   :language 'tfmd :feature 'title
-   '((task_header (state_open) (title) @tf-ts-title-face)
-     (task_header (state_split) (title) @tf-ts-title-face)
-     (task_header (state_done) (title) @tf-ts-title-face)
-     (task_header (state_cancelled) (title) @tf-ts-cancelled-face)
-     (title_continuation (text) @tf-ts-title-face))
+(defconst tf-ts-mode--property-regexp
+  "^  - \\(id\\|project\\|priority\\|type\\|tags\\) *: ?\\(.*\\)$"
+  "A property line of a task header: group 1 the label, group 2 the value.")
 
-   :language 'tfmd :feature 'property
-   '((id_marker) @font-lock-delimiter-face
-     (path_marker) @font-lock-delimiter-face
-     (priority_marker) @font-lock-delimiter-face
-     (type_marker) @font-lock-delimiter-face
-     (tags_marker) @font-lock-delimiter-face
-     (id_value) @font-lock-number-face
-     (path_value) @font-lock-string-face
-     (priority_value) @font-lock-number-face
-     (type_value) @font-lock-type-face
-     (tag) @font-lock-constant-face)
+(defconst tf-ts-mode--field-regexp "^  \\*\\*\\([DCAJL]\\) :\\*\\*"
+  "The label that starts a field of a task body.")
 
-   :language 'tfmd :feature 'field
-   '((field_label) @font-lock-keyword-face)
+(defconst tf-ts-mode--fence-regexp "^[ \t]*```"
+  "A line that opens or closes a fenced block.")
 
-   :language 'tfmd :feature 'field
-   :language 'tfmd :feature 'list
-   '((list_marker) @font-lock-builtin-face)
+(cl-defstruct (tf-ts-mode--task (:conc-name tf-ts-mode--t-)
+                                (:constructor tf-ts-mode--make-task))
+  start end heading)
 
-   :language 'tfmd :feature 'code
-   '((fence_open) @tf-ts-code-face
-     (fence_close) @tf-ts-code-face
-     (code_line) @tf-ts-code-face)
+(defun tf-ts-mode--blank-line-p ()
+  "Non-nil if the current line has only whitespace."
+  (save-excursion (beginning-of-line) (looking-at-p "[ \t]*$")))
 
-   :language 'tfmd :feature 'error
-   '((invalid) @font-lock-warning-face
-     (stray_property) @font-lock-warning-face
-     (stray_field) @font-lock-warning-face
-     (bad_type_value) @font-lock-warning-face))
-  "Tree-sitter font-lock rules for `tf-ts-mode'.")
-
-(defvar tf-ts-mode--inline-code-settings
-  (treesit-font-lock-rules
-   :language 'tfmd :feature 'code :override 'append
-   '((inline_code) @tf-ts-code-face))
-  "Font-lock rule for `inline code', kept apart: a grammar built before it knew the node would
-make the whole query fail.")
-
-(defun tf-ts-mode--font-lock-settings ()
-  "Font-lock settings fitting the installed grammar."
-  (append tf-ts-mode--font-lock-settings
-          (when (treesit-query-valid-p 'tfmd '((inline_code) @x))
-            tf-ts-mode--inline-code-settings)))
-
-;;;; Format violations
-
-(defun tf-ts-mode--fontify-code-blocks (limit)
-  "Paint every fenced block up to LIMIT with `tf-ts-code-face', whole lines.
-The band runs from the start of the opening fence's line to the end of the closing fence's line,
-so the indent carries the background too; `tf-ts-mode--update-folds' ends or extends it."
-  (let ((beg (point)))
-    (dolist (node (treesit-query-capture (treesit-buffer-root-node 'tfmd)
-                                         '((code_block) @block) beg limit t))
-      (save-excursion
-        (goto-char (treesit-node-start node))
-        (let ((from (line-beginning-position)))
-          ;; the node may end after its last newline, on the next line's start
-          (goto-char (max from (1- (treesit-node-end node))))
-          (add-face-text-property from (line-end-position) 'tf-ts-code-face t))))
-    (goto-char limit)
-    nil))
-
-;; Highlight of the labels of `C :', `A :', `J :' and `L :' fields
-
-(defun tf-ts-mode--field-band (node)
-  "Return (FACE FIRST LAST) for the field NODE if it is a `C :', `A :', `J :' or `L :' field, else nil.
-FIRST is the beginning of the label's line and LAST the position after the `:' of the label."
-  (let* ((label (tf-ts-mode--child node "field_label"))
-         (face (and label
-                    (pcase (aref (string-trim (treesit-node-text label)) 0)
-                      (?C 'tf-ts-comment-face)
-                      (?A 'tf-ts-agent-face)
-                      (?J 'tf-ts-job-face)
-                      (?L 'tf-ts-link-face)))))
-    (when face
-      (save-excursion
-        (goto-char (treesit-node-start label))
-        (let ((first (line-beginning-position)))
-          (search-forward ":" (treesit-node-end label) t)
-          (list face first (point)))))))
-
-(defun tf-ts-mode--fontify-fields (limit)
-  "Paint the label of every `C :', `A :', `J :' and `L :' field up to LIMIT, from the line start to `:'."
-  (let ((beg (point)))
-    (dolist (node (treesit-query-capture (treesit-buffer-root-node 'tfmd)
-                                         '((field) @f) beg limit t))
-      (pcase (tf-ts-mode--field-band node)
-        (`(,face ,first ,last)
-         (add-face-text-property first last face t))))
-    (goto-char limit)
-    nil))
+(defun tf-ts-mode--first-char ()
+  "Position of the first non-blank character of the current line."
+  (save-excursion (beginning-of-line) (skip-chars-forward " \t") (point)))
 
 (defun tf-ts-mode--text-indent ()
   "Indentation of the current line counted from its text.
@@ -262,39 +183,302 @@ Unlike `current-indentation' it ignores overlays: a line hidden by a fold is not
       (skip-chars-forward " \t")
       (- (point) bol))))
 
+(defun tf-ts-mode--all-tasks ()
+  "All tasks of the buffer, in order, as `tf-ts-mode--task' structs.
+START is the beginning of the header line, END the end of the task's last nonblank line and
+HEADING the heading of its section (`# todo' ...)."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (let (tasks heading cur last)
+        (while (not (eobp))
+          (unless (looking-at "[ \t]*$")
+            (when (looking-at "[^ \t]")
+              (when cur
+                (setf (tf-ts-mode--t-end cur) last)
+                (push cur tasks)
+                (setq cur nil))
+              (cond ((looking-at tf-ts-mode--heading-regexp)
+                     (setq heading (string-trim-right (match-string-no-properties 0))))
+                    ((looking-at tf-ts-mode--header-regexp)
+                     (setq cur (tf-ts-mode--make-task :start (point) :heading heading)))))
+            (setq last (line-end-position)))
+          (forward-line 1))
+        (when cur
+          (setf (tf-ts-mode--t-end cur) last)
+          (push cur tasks))
+        (nreverse tasks)))))
+
+(defun tf-ts-mode--task-at-point ()
+  "The task at point, or the one just above point (point on a blank line or a separator)."
+  (let ((pos (point)) found)
+    (dolist (task (tf-ts-mode--all-tasks) found)
+      (when (<= (tf-ts-mode--t-start task) pos) (setq found task)))))
+
+(defun tf-ts-mode--task-or-error ()
+  "The task at point; a `user-error' when there is none."
+  (or (tf-ts-mode--task-at-point) (user-error "Not in a task")))
+
+(defun tf-ts-mode--task-starting-at (pos)
+  "The task whose header starts at POS."
+  (seq-find (lambda (task) (= (tf-ts-mode--t-start task) pos)) (tf-ts-mode--all-tasks)))
+
+(defun tf-ts-mode--task-state (task)
+  "State of TASK: `open', `split', `done' or `cancelled'."
+  (save-excursion
+    (goto-char (tf-ts-mode--t-start task))
+    (cond ((looking-at "- \\[ \\] ") 'open)
+          ((looking-at "- \\[x\\] ") 'done)
+          ((looking-at "- ~~\\[ \\] ") 'cancelled)
+          (t 'split))))
+
+(defun tf-ts-mode--task-stage (task)
+  "Stage of TASK: `backlog', `todo', `done', `cancelled' or `jobs'."
+  (let ((state (tf-ts-mode--task-state task))
+        (heading (tf-ts-mode--t-heading task)))
+    (cond ((equal heading "# jobs") 'jobs)
+          ((eq state 'cancelled) 'cancelled)
+          ((eq state 'done) 'done)
+          ((equal heading "# todo") 'todo)
+          ((equal heading "# backlog") 'backlog)
+          (t 'done))))
+
+(defun tf-ts-mode--layout (task)
+  "Layout of the header of TASK: (TITLE-END . PROPERTIES).
+TITLE-END is the end of the last title line; PROPERTIES lists the property lines in buffer order
+as (RANK BOL EOL VALUE-BEG).  The header ends at a blank line or the first field."
+  (save-excursion
+    (goto-char (tf-ts-mode--t-start task))
+    (let ((title-end (line-end-position))
+          (limit (tf-ts-mode--t-end task))
+          props)
+      (while (and (zerop (forward-line 1))
+                  (< (point) limit)
+                  (not (looking-at "[ \t]*$"))
+                  (not (looking-at "  \\*\\*")))
+        (cond ((looking-at tf-ts-mode--property-regexp)
+               (push (list (cl-position (match-string 1) tf-ts-mode--property-names
+                                        :test #'equal)
+                           (point) (line-end-position) (match-beginning 2))
+                     props))
+              ((null props) (setq title-end (line-end-position)))))
+      (cons title-end (nreverse props)))))
+
+(defun tf-ts-mode--property-line (task rank)
+  "The header line of TASK with the property of RANK, as (RANK BOL EOL VALUE-BEG), or nil."
+  (assq rank (cdr (tf-ts-mode--layout task))))
+
+(defun tf-ts-mode--property-value (task rank)
+  "The value of the property of RANK in TASK, or nil."
+  (when-let* ((line (tf-ts-mode--property-line task rank)))
+    (string-trim (buffer-substring-no-properties (nth 3 line) (nth 2 line)))))
+
+(defun tf-ts-mode--property-anchor (layout rank)
+  "End of the line after which a property line of RANK goes, given the header LAYOUT."
+  (or (car (last (mapcar #'caddr (seq-filter (lambda (p) (< (car p) rank)) (cdr layout)))))
+      (car layout)))
+
+(defun tf-ts-mode--property-text (rank value)
+  "The property line of RANK with VALUE: the label padded so that the `:' lines up."
+  (format "  - %-8s : %s" (nth rank tf-ts-mode--property-names) value))
+
+(defun tf-ts-mode--set-property (start rank value)
+  "Set the property of RANK of the task whose header starts at START to VALUE.
+The property line is added in its place if the task has none."
+  (let* ((task (tf-ts-mode--task-starting-at start))
+         (layout (tf-ts-mode--layout task))
+         (line (assq rank (cdr layout))))
+    (save-excursion
+      (if line
+          (progn (goto-char (nth 3 line))
+                 (delete-region (point) (nth 2 line))
+                 (insert value))
+        (goto-char (tf-ts-mode--property-anchor layout rank))
+        (insert "\n" (tf-ts-mode--property-text rank value))))))
+
+(defun tf-ts-mode--task-id (task)
+  "The id of TASK as a string, or nil."
+  (tf-ts-mode--property-value task 0))
+
+(defun tf-ts-mode--task-tags (task)
+  "The tags of TASK, a list of strings."
+  (split-string (or (tf-ts-mode--property-value task 4) "") " +" t))
+
+(defun tf-ts-mode--fields (task &optional label)
+  "The fields of TASK as (CHAR START END), in order; only those labelled LABEL (a string) if given.
+START is the beginning of the label's line, END the end of the field's last nonblank line."
+  (save-excursion
+    (let ((limit (tf-ts-mode--t-end task)) starts fields)
+      (goto-char (tf-ts-mode--t-start task))
+      (while (and (zerop (forward-line 1)) (<= (point) limit))
+        (when (looking-at tf-ts-mode--field-regexp)
+          (push (cons (aref (match-string 1) 0) (point)) starts)))
+      (setq starts (nreverse starts))
+      (while starts
+        (let* ((this (pop starts))
+               (stop (if starts (cdar starts) (1+ limit)))
+               (end (progn (goto-char (min stop (point-max)))
+                           (skip-chars-backward " \t\n")
+                           (min (point) limit))))
+          (when (or (null label) (eq (car this) (aref label 0)))
+            (push (list (car this) (cdr this) end) fields))))
+      (nreverse fields))))
+
+(defun tf-ts-mode--field-end (field)
+  "End of the FIELD, as `tf-ts-mode--fields' returns it."
+  (nth 2 field))
+
+(defun tf-ts-mode--new-id ()
+  "A task id for now: the unix time, raised until no task of the buffer has it."
+  (let ((id (floor (float-time))))
+    (while (save-excursion
+             (goto-char (point-min))
+             (re-search-forward (format "^  - id +: %d$" id) nil t))
+      (setq id (1+ id)))
+    id))
+
+(defun tf-ts-mode--id-date (id)
+  "RFC3339 UTC date of the unix time ID."
+  (format-time-string "%Y-%m-%dT%H:%M:%SZ" id t))
+
+;;;; Fenced blocks
+
+(defvar-local tf-ts-mode--fence-cache nil
+  "(TICK . BLOCKS) of the last `tf-ts-mode--fence-blocks'.")
+
+(defun tf-ts-mode--fence-blocks ()
+  "The fenced blocks of the buffer as (FROM LAST-EOL CLOSED), in order.
+FROM is the start of the opening fence's line, LAST-EOL the end of the closing fence's line (the
+end of the last line for an unclosed block), CLOSED whether the closing fence exists."
+  (let ((tick (buffer-chars-modified-tick)))
+    (if (eql (car tf-ts-mode--fence-cache) tick)
+        (cdr tf-ts-mode--fence-cache)
+      (let (blocks open)
+        (save-excursion
+          (save-restriction
+            (widen)
+            (goto-char (point-min))
+            (while (re-search-forward tf-ts-mode--fence-regexp nil t)
+              (if open
+                  (progn (push (list open (line-end-position) t) blocks) (setq open nil))
+                (setq open (line-beginning-position))))
+            (when open
+              (goto-char (point-max))
+              (push (list open (line-end-position) nil) blocks))))
+        (setq blocks (nreverse blocks))
+        (setq tf-ts-mode--fence-cache (cons tick blocks))
+        blocks))))
+
+(defun tf-ts-mode--fences-above ()
+  "Number of fence lines above the current line.
+An odd number means the current line is inside (or closes) a fenced block.  This is counted on
+the text because a block being typed has no closing fence yet."
+  (save-excursion
+    (beginning-of-line)
+    (let ((count 0))
+      (while (re-search-backward tf-ts-mode--fence-regexp nil t)
+        (setq count (1+ count)))
+      count)))
+
+(defun tf-ts-mode--opening-fence-indentation ()
+  "Indentation of the nearest fence line above the current line."
+  (save-excursion
+    (beginning-of-line)
+    (when (re-search-backward tf-ts-mode--fence-regexp nil t)
+      (current-indentation))))
+
+;;;; Font lock
+
+(defun tf-ts-mode--fontify-code-blocks (limit)
+  "Paint every fenced block up to LIMIT with `tf-ts-code-face', whole lines.
+The band runs from the start of the opening fence's line to the end of the closing fence's line,
+so the indent carries the background too; `tf-ts-mode--update-folds' ends or extends it."
+  (let ((beg (point)))
+    (dolist (block (tf-ts-mode--fence-blocks))
+      (when (and (< (car block) limit) (> (cadr block) beg))
+        (add-face-text-property (car block) (cadr block) 'tf-ts-code-face t)))
+    (goto-char limit)
+    nil))
+
+(defun tf-ts-mode--title-line-p ()
+  "Non-nil if the current line is a task header or a wrapped title line (indented 6)."
+  (save-excursion
+    (beginning-of-line)
+    (or (looking-at tf-ts-mode--header-regexp)
+        (and (looking-at "      [^ \t\n]")
+             (progn
+               (while (and (zerop (forward-line -1)) (looking-at "      [^ \t\n]")))
+               (looking-at tf-ts-mode--header-regexp))))))
+
+(defun tf-ts-mode--face-line-region (beg limit)
+  "Apply the line faces to every line from BEG to LIMIT."
+  (save-excursion
+    (goto-char beg)
+    (beginning-of-line)
+    (while (< (point) limit)
+      (cond
+       ((looking-at tf-ts-mode--header-regexp)
+        (let* ((cancelled (string-prefix-p "- ~~" (match-string 0)))
+               (tb (match-end 0))
+               (te (line-end-position)))
+          (add-face-text-property tb te (if cancelled 'tf-ts-cancelled-face 'tf-ts-title-face) t)
+          (tf-ts-mode--warn-fences tb te)))
+       ((looking-at "      [^ \t\n]")
+        (when (tf-ts-mode--title-line-p)
+          (add-face-text-property (point) (line-end-position) 'tf-ts-title-face t)
+          (tf-ts-mode--warn-fences (point) (line-end-position))))
+       ((looking-at tf-ts-mode--property-regexp)
+        (let ((label (match-string 1)) (lb (match-beginning 1)) (vb (match-beginning 2)))
+          (add-face-text-property lb (match-end 1) 'font-lock-variable-name-face)
+          (add-face-text-property
+           vb (line-end-position)
+           (pcase label
+             ("id" 'font-lock-number-face)
+             ("project" 'font-lock-string-face)
+             ("priority" 'font-lock-number-face)
+             ("type" 'font-lock-type-face)
+             (_ 'font-lock-constant-face)))))
+       ((looking-at tf-ts-mode--field-regexp)
+        (when-let* ((face (pcase (aref (match-string 1) 0)
+                            (?C 'tf-ts-comment-face)
+                            (?A 'tf-ts-agent-face)
+                            (?J 'tf-ts-job-face)
+                            (?L 'tf-ts-link-face))))
+          (add-face-text-property (point) (match-end 0) face t))))
+      (forward-line 1))))
+
+(defun tf-ts-mode--warn-fences (beg end)
+  "Warn about triple backticks between BEG and END: a title has no fenced block."
+  (save-excursion
+    (goto-char beg)
+    (while (search-forward "```" end t)
+      (add-face-text-property (- (point) 3) (point) 'font-lock-warning-face))))
+
+(defun tf-ts-mode--fontify-lines-matcher (limit)
+  "Font-lock matcher: paint the lines from point to LIMIT, then move point to LIMIT."
+  (tf-ts-mode--face-line-region (point) limit)
+  (goto-char limit)
+  nil)
+
 (defun tf-ts-mode--fontify-code-indent (limit)
   "Warn about misindented lines of fenced blocks up to LIMIT.
 A code line is at least 4 columns deeper than the opening fence, the closing fence is at its
 column."
   (let ((beg (point)))
-    (dolist (block (treesit-query-capture (treesit-buffer-root-node 'tfmd)
-                                          '((code_block) @block) beg limit t))
-      (let* ((open (tf-ts-mode--child block "fence_open"))
-             (col (and open (save-excursion
-                              (goto-char (treesit-node-start open))
-                              (tf-ts-mode--text-indent)))))
-        (when col
-          (dolist (node (treesit-node-children block))
-            (let ((type (treesit-node-type node)))
-              (when (member type '("code_line" "fence_close"))
-                (save-excursion
-                  (goto-char (treesit-node-start node))
-                  (let ((indent (tf-ts-mode--text-indent)))
-                    (when (if (equal type "code_line") (< indent (+ col 4)) (/= indent col))
-                      (add-face-text-property (line-beginning-position) (line-end-position)
-                                              'font-lock-warning-face))))))))))
-    (goto-char limit)
-    nil))
-
-(defun tf-ts-mode--fontify-title-fences (limit)
-  "Warn about triple backticks in titles up to LIMIT: a title has no fenced block."
-  (let ((beg (point)))
-    (dolist (node (treesit-query-capture (treesit-buffer-root-node 'tfmd)
-                                         '((title) @t (title_continuation) @t) beg limit t))
-      (save-excursion
-        (goto-char (treesit-node-start node))
-        (while (search-forward "```" (treesit-node-end node) t)
-          (add-face-text-property (- (point) 3) (point) 'font-lock-warning-face))))
+    (dolist (block (tf-ts-mode--fence-blocks))
+      (when (and (< (car block) limit) (> (cadr block) beg))
+        (save-excursion
+          (goto-char (car block))
+          (let ((col (tf-ts-mode--text-indent))
+                (last (cadr block)))
+            (while (and (zerop (forward-line 1)) (<= (point) last))
+              (unless (looking-at "[ \t]*$")
+                (let ((indent (tf-ts-mode--text-indent))
+                      (closing (and (nth 2 block) (= (line-end-position) last))))
+                  (when (if closing (/= indent col) (< indent (+ col 4)))
+                    (add-face-text-property (line-beginning-position) (line-end-position)
+                                            'font-lock-warning-face)))))))))
     (goto-char limit)
     nil))
 
@@ -310,26 +494,23 @@ column."
     found))
 
 (defun tf-ts-mode--violation-keywords ()
-  "Font-lock keywords for the code band and what the format forbids.
+  "Font-lock keywords for the code band, the line faces and what the format forbids.
 The band comes first so the overflow rule can see it: text past the limit, trailing space, tabs."
   `((tf-ts-mode--fontify-code-blocks)
-    (tf-ts-mode--fontify-fields)
+    (tf-ts-mode--fontify-lines-matcher)
     (tf-ts-mode--fontify-code-indent)
-    (tf-ts-mode--fontify-title-fences)
     (tf-ts-mode--fontify-overflow 1 'tf-ts-overflow-face t)
     ("[ \t]+$" 0 'trailing-whitespace t)
     ("\t" 0 'tf-ts-tab-face t)))
 
 ;;;; Cross references (`M-.')
 
-(require 'xref)
-
 (defun tf-ts-mode--project-at-point ()
-  "The project path under point on a `/ :' header line, or nil."
+  "The project path under point on a `project' header line, or nil."
   (save-excursion
     (let ((pt (point)))
       (beginning-of-line)
-      (when (looking-at "    / \\(.*\\)$")
+      (when (looking-at "  - project *: ?\\(.*\\)$")
         (let ((beg (match-beginning 1))
               (end (match-end 1)))
           (when (and (>= pt beg) (<= pt end))
@@ -340,15 +521,26 @@ The band comes first so the overflow rule can see it: text past the limit, trail
               (when (> (point) word-beg)
                 (buffer-substring-no-properties word-beg (point))))))))))
 
+(defun tf-ts-mode--link-at-point ()
+  "The task id of the `**L :**' list item at point, or nil."
+  (save-excursion
+    (beginning-of-line)
+    (when (looking-at "^ +[*-] +\\([0-9]+\\) *$")
+      (let ((id (match-string 1)))
+        (while (and (zerop (forward-line -1))
+                    (not (looking-at "[^ \t\n]"))
+                    (not (looking-at tf-ts-mode--field-regexp))))
+        (and (looking-at "  \\*\\*L :\\*\\*") id)))))
+
 (defun tf-ts-mode--xref-id-at-point ()
-  "The identifier at point for the xref backend: `project:PATH' on a `/ :' path, or `link:ID'
-on an `L :' item."
+  "The identifier at point for the xref backend: `project:PATH' on a `project' line, or `link:ID'
+on an `**L :**' item."
   (or (when-let* ((path (tf-ts-mode--project-at-point))) (concat "project:" path))
       (when-let* ((id (tf-ts-mode--link-at-point))) (concat "link:" id))))
 
 (defun tf-ts-mode--xref-backend ()
-  "Xref backend of `tf-ts-mode': `M-.' on a project path of `/ :' or an id of an `L :' field
-jumps to it.  On any other place it declines."
+  "Xref backend of `tf-ts-mode': `M-.' on a project path of `project' or an id of an `**L :**'
+field jumps to it.  On any other place it declines."
   (and (tf-ts-mode--xref-id-at-point) 'tf-ts-refs))
 
 (cl-defmethod xref-backend-identifier-at-point ((_backend (eql tf-ts-refs)))
@@ -436,29 +628,25 @@ Lines past the limit are folded behind `...', shorter ones padded, so the band e
 the ruler.  The block holding point is shown whole, its band running to the window edge."
   (with-current-buffer (or buffer (current-buffer))
     (tf-ts-mode--clear-folds)
-    (when (treesit-ready-p 'tfmd t)
-      (save-excursion
-        (let ((pos (point)))
-          (dolist (node (treesit-query-capture (treesit-buffer-root-node 'tfmd)
-                                               '((code_block) @block) nil nil t))
-            (let* ((from (treesit-node-start node))
-                   ;; the node may end after its last newline, on the next line's start
-                   (last-eol (progn (goto-char (max from (1- (treesit-node-end node))))
-                                    (line-end-position)))
-                   (more t))
-              (if (and (>= pos from) (<= pos last-eol))
-                  (tf-ts-mode--overlay from (min (point-max) (1+ last-eol))
-                                       'face 'tf-ts-code-band-face)
-                (let ((folded (tf-ts-mode--fold-lines from last-eol)))
-                  (goto-char from)
-                  (beginning-of-line)
-                  (while more
-                    (let ((eol (line-end-position)))
-                      (if (and folded (= (point) (car folded)))
-                          (progn (goto-char (cadr folded)) ; skip the folded lines
-                                 (setq eol (line-end-position)))
-                        (tf-ts-mode--shape-line eol))
-                      (setq more (and (< eol last-eol) (zerop (forward-line 1)))))))))))))))
+    (save-excursion
+      (let ((pos (point)))
+        (dolist (block (tf-ts-mode--fence-blocks))
+          (let* ((from (car block))
+                 (last-eol (cadr block))
+                 (more t))
+            (if (and (>= pos from) (<= pos last-eol))
+                (tf-ts-mode--overlay from (min (point-max) (1+ last-eol))
+                                     'face 'tf-ts-code-band-face)
+              (let ((folded (tf-ts-mode--fold-lines from last-eol)))
+                (goto-char from)
+                (beginning-of-line)
+                (while more
+                  (let ((eol (line-end-position)))
+                    (if (and folded (= (point) (car folded)))
+                        (progn (goto-char (cadr folded)) ; skip the folded lines
+                               (setq eol (line-end-position)))
+                      (tf-ts-mode--shape-line eol))
+                    (setq more (and (< eol last-eol) (zerop (forward-line 1))))))))))))))
 
 (defvar-local tf-ts-mode--fold-timer nil)
 
@@ -475,100 +663,44 @@ the ruler.  The block holding point is shown whole, its band running to the wind
                    (setq tf-ts-mode--fold-timer nil)
                    (tf-ts-mode--update-folds)))))))))
 
-;;;; Tree helpers
-
-(defconst tf-ts-mode--containers
-  '("source_file" "task_section" "task" "field" "stray_field" "code_block" "separator_line")
-  "Node types that span several lines; the line-level node is the child below one of them.")
-
-(defconst tf-ts-mode--field-types
-  '("field_label" "stray_label" "text_line" "list_item"
-    "fence_open" "fence_close" "code_line")
-  "Line kinds that belong to the body of a field.")
-
-(defconst tf-ts-mode--header-types
-  '("task_header" "title_continuation" "id" "priority" "type" "tags")
-  "Line kinds of a task between its header and its first field.")
-
-(defun tf-ts-mode--blank-line-p ()
-  "Non-nil if the current line has only whitespace."
-  (save-excursion (beginning-of-line) (looking-at-p "[ \t]*$")))
-
-(defun tf-ts-mode--first-char ()
-  "Position of the first non-blank character of the current line."
-  (save-excursion (beginning-of-line) (skip-chars-forward " \t") (point)))
-
-(defun tf-ts-mode--line-node ()
-  "Line-level node of the current (nonblank) line, or nil."
-  (when-let* ((node (treesit-node-at (tf-ts-mode--first-char) 'tfmd)))
-    (let ((parent (treesit-node-parent node)))
-      (while (and parent (not (member (treesit-node-type parent) tf-ts-mode--containers)))
-        (setq node parent
-              parent (treesit-node-parent node))))
-    node))
-
-(defun tf-ts-mode--child (node type)
-  "First child of NODE whose type is TYPE."
-  (car (treesit-filter-child node (lambda (c) (equal (treesit-node-type c) type)))))
-
-(defun tf-ts-mode--column-at (pos)
-  "Column of buffer position POS."
-  (save-excursion (goto-char pos) (current-column)))
-
-(defun tf-ts-mode--text-column (node)
-  "Column where the text of the line NODE starts, as a following line should align to it.
-Returns nil for NODE nil."
-  (when node
-    (let ((type (treesit-node-type node)))
-      (cond
-       ((equal type "task_header")
-        (tf-ts-mode--column-at (treesit-node-start (tf-ts-mode--child node "title"))))
-       ((member type '("title_continuation" "text_line" "list_item"))
-        (tf-ts-mode--column-at (treesit-node-start (tf-ts-mode--child node "text"))))
-       ((member type '("field_label" "stray_label")) 6)
-       ((member type '("id" "priority" "type" "tags")) 2)
-       ((equal type "fence_open")
-        (+ 4 (save-excursion (goto-char (treesit-node-start node)) (tf-ts-mode--text-indent))))
-       ((equal type "code_line")
-        (save-excursion (goto-char (treesit-node-start node)) (tf-ts-mode--text-indent)))
-       ((equal type "fence_close") 6)
-       (t 0)))))
-
-(defun tf-ts-mode--previous-line-node ()
-  "Line node of the nearest nonblank line above the current one, with a flag for a gap.
-Returns (NODE . GAP) where GAP is non-nil when blank lines lie in between."
-  (save-excursion
-    (let ((gap nil) node)
-      (forward-line -1)
-      (while (and (not (bobp)) (tf-ts-mode--blank-line-p))
-        (setq gap t)
-        (forward-line -1))
-      (unless (tf-ts-mode--blank-line-p)
-        (setq node (tf-ts-mode--line-node)))
-      (cons node gap))))
-
-(defconst tf-ts-mode--fence-regexp "^[ \t]*```"
-  "A line that opens or closes a fenced block.")
-
-(defun tf-ts-mode--fences-above ()
-  "Number of fence lines above the current line.
-An odd number means the current line is inside (or closes) a fenced block.  This is counted on
-the text because a block being typed has no closing fence yet and the tree is not reliable."
-  (save-excursion
-    (beginning-of-line)
-    (let ((count 0))
-      (while (re-search-backward tf-ts-mode--fence-regexp nil t)
-        (setq count (1+ count)))
-      count)))
-
-(defun tf-ts-mode--opening-fence-indentation ()
-  "Indentation of the nearest fence line above the current line."
-  (save-excursion
-    (beginning-of-line)
-    (when (re-search-backward tf-ts-mode--fence-regexp nil t)
-      (current-indentation))))
-
 ;;;; Indentation
+
+(defun tf-ts-mode--previous-line ()
+  "Beginning of the nearest nonblank line above the current one, as (POS . GAP), or nil.
+GAP is non-nil when blank lines lie in between."
+  (save-excursion
+    (let ((gap nil))
+      (beginning-of-line)
+      (catch 'done
+        (while (zerop (forward-line -1))
+          (if (looking-at "[ \t]*$")
+              (setq gap t)
+            (throw 'done (cons (point) gap))))
+        nil))))
+
+(defun tf-ts-mode--context ()
+  "Where the current line lies: `field' (after a field label), `header' (after a task header and
+before any field), or nil (outside a task)."
+  (save-excursion
+    (beginning-of-line)
+    (catch 'done
+      (while (zerop (forward-line -1))
+        (cond ((looking-at tf-ts-mode--field-regexp) (throw 'done 'field))
+              ((looking-at tf-ts-mode--header-regexp) (throw 'done 'header))
+              ((looking-at "[^ \t\n]") (throw 'done nil))))
+      nil)))
+
+(defun tf-ts-mode--text-column (pos)
+  "Column where the text of the line at POS starts, as a following line aligns to it."
+  (save-excursion
+    (goto-char pos)
+    (cond ((looking-at tf-ts-mode--header-regexp) 6)
+          ((looking-at (concat tf-ts-mode--field-regexp " ?"))
+           (if (= (match-end 0) (line-end-position)) 4 (- (match-end 0) (match-beginning 0))))
+          ((looking-at tf-ts-mode--property-regexp) 2)
+          ((looking-at "^ *\\(?:[*-]\\|[0-9]+\\.\\) +")
+           (- (match-end 0) (match-beginning 0)))
+          (t (current-indentation)))))
 
 (defun tf-ts-mode--list-items-above ()
   "List items directly above the current line, nearest first, as (MARKER-COLUMN TEXT-COLUMN).
@@ -578,25 +710,20 @@ Stops at the first line that is not part of a list in a field."
       (catch 'done
         (while (and (not (bobp)) (zerop (forward-line -1)))
           (unless (tf-ts-mode--blank-line-p)
-            (let* ((node (tf-ts-mode--line-node))
-                   (type (and node (treesit-node-type node))))
-              (cond ((equal type "list_item")
-                     (push (list (current-indentation) (tf-ts-mode--text-column node)) items))
-                    ((equal type "text_line"))
-                    (t (throw 'done nil)))))))
+            (cond ((looking-at "^\\( *\\)\\(?:[*-]\\|[0-9]+\\.\\) +")
+                   (push (list (length (match-string 1))
+                               (- (match-end 0) (match-beginning 0)))
+                         items))
+                  ((looking-at "    +[^ \t\n]"))
+                  (t (throw 'done nil))))))
       (nreverse items))))
 
 (defun tf-ts-mode--indent-column ()
   "Column the current line should be indented to."
   (let* ((blank (tf-ts-mode--blank-line-p))
-         (node (unless blank (tf-ts-mode--line-node)))
-         (type (and node (treesit-node-type node)))
-         (prev (tf-ts-mode--previous-line-node))
-         (pnode (car prev))
-         (ptype (and pnode (treesit-node-type pnode)))
+         (prev (tf-ts-mode--previous-line))
          (gap (cdr prev))
-         (in-field (and ptype (member ptype tf-ts-mode--field-types)))
-         (in-header (and ptype (member ptype tf-ts-mode--header-types)))
+         (ctx (tf-ts-mode--context))
          (code (cl-oddp (tf-ts-mode--fences-above)))
          (text (unless blank
                  (buffer-substring-no-properties (tf-ts-mode--first-char) (line-end-position)))))
@@ -613,104 +740,68 @@ Stops at the first line that is not part of a list in a field."
             (t (max (current-indentation) (+ 4 (tf-ts-mode--opening-fence-indentation))))))
      ;; blank line: where the paragraph above puts its text
      (blank
-      (cond ((null pnode) 0)
-            ((and gap (or in-field in-header)) 6)
-            (t (tf-ts-mode--text-column pnode))))
-     ((string-match-p "\\`# \\(todo\\|backlog\\|done\\|jobs\\|tags\\|commands\\) *\\'" text) 0)
+      (cond ((or (null prev) (null ctx)) 0)
+            (gap (if (eq ctx 'field) 4 2))
+            (t (tf-ts-mode--text-column (car prev)))))
+     ((string-match-p "\\`# \\(todo\\|backlog\\|done\\|jobs\\) *\\'" text) 0)
      ((string-match-p (concat "\\`" tf-ts-mode--separator "\\'") text) 0)
      ((and (string-match-p "\\`- \\(\\[[ x0-9]+\\]\\|~~\\[ \\]\\) " text)
-           (or (not in-field) (zerop (current-indentation))))
+           (or (null ctx) (zerop (current-indentation))))
       0)
-     ((string-match-p "\\`[DCAJLR] :\\( \\|\\'\\)" text) 2)
-     ((and in-header (string-match-p "\\`[./!;:] " text)) 4)
-     ((string-match-p "\\``\\{3\\}" text) (if in-field 6 0))
+     ((string-match-p "\\`\\*\\*[DCAJL] :\\*\\*" text) 2)
+     ((and (eq ctx 'header)
+           (string-match-p "\\`- \\(id\\|project\\|priority\\|type\\|tags\\) *:" text))
+      2)
+     ((string-match-p "\\``\\{3\\}" text) (if ctx 4 0))
      ((string-match-p "\\`\\([*-]\\|[0-9]+\\.\\) " text)
-      (if (not in-field)
+      (if (null ctx)
           0
         ;; a marker goes where an item above has its marker (sibling) or its text (child)
         (let* ((items (tf-ts-mode--list-items-above))
-               (valid (cons 6 (apply #'append items)))
+               (valid (cons 4 (apply #'append items)))
                (here (current-indentation)))
-          (if (member here valid) here (or (car (car items)) 6)))))
+          (if (member here valid) here (or (car (car items)) 4)))))
      ;; plain text: continues the paragraph above
-     ((null pnode) 0)
-     ((and gap (or in-field in-header)) 6)
-     ((or in-field in-header) (tf-ts-mode--text-column pnode))
-     (t 0))))
+     ((or (null prev) (null ctx)) 0)
+     (gap (if (eq ctx 'field) 4 2))
+     (t (tf-ts-mode--text-column (car prev))))))
 
-(defun tf-ts-mode--indent-offset (_node _parent _bol &rest _)
-  "Indentation offset; the anchor is the line start, column 0 (BOL is the indentation start)."
-  (tf-ts-mode--indent-column))
-
-(defvar tf-ts-mode--indent-rules
-  `((tfmd ((lambda (&rest _) t)
-           (lambda (_n _p bol &rest _)
-             (save-excursion (goto-char bol) (line-beginning-position)))
-           tf-ts-mode--indent-offset)))
-  "Indentation rules: one rule that asks `tf-ts-mode--indent-column'.")
+(defun tf-ts-mode--indent-line ()
+  "Indent the current line as `tf-ts-mode--indent-column' says."
+  (let ((col (tf-ts-mode--indent-column))
+        (offset (- (current-column) (current-indentation))))
+    (indent-line-to col)
+    (when (> offset 0) (forward-char offset))))
 
 ;;;; Auto fill
 
 (defun tf-ts-mode--auto-fill ()
   "Wrap the line, giving the next one the indentation of the paragraph's text."
-  (let ((node (tf-ts-mode--line-node)))
-    (unless (member (and node (treesit-node-type node)) '("code_line" "fence_open" "fence_close"))
-      (let ((fill-prefix (make-string (or (tf-ts-mode--text-column node) 0) ?\s))
-            (adaptive-fill-mode nil))
-        (do-auto-fill)))))
+  (unless (cl-oddp (tf-ts-mode--fences-above))
+    (let ((fill-prefix (make-string (tf-ts-mode--text-column (line-beginning-position)) ?\s))
+          (adaptive-fill-mode nil)
+          ;; the markdown mode looks for paragraphs in its tree, which is not needed here
+          (fill-forward-paragraph-function #'forward-paragraph))
+      (do-auto-fill))))
 
 ;;;; Navigation and editing commands
-
-(defconst tf-ts-mode--header-regexp "^- \\(\\[[ x0-9]+\\] \\|~~\\[ \\] \\)"
-  "Start of a task header line.")
-
-(defun tf-ts-mode--header-at-p (pos)
-  "Non-nil if a real task header (not text in a code block) starts at POS."
-  (member (treesit-node-type (treesit-node-at pos 'tfmd))
-          '("state_open" "state_split" "state_done" "state_cancelled")))
 
 (defun tf-ts-mode-next-task ()
   "Move to the next task header."
   (interactive)
-  (let ((start (point)) found)
-    (end-of-line)
-    (while (and (not found) (re-search-forward tf-ts-mode--header-regexp nil t))
-      (when (tf-ts-mode--header-at-p (match-beginning 0))
-        (setq found (match-beginning 0))))
-    (if found (goto-char found) (goto-char start) (user-error "No next task"))))
+  (if-let* ((next (seq-find (lambda (task) (> (tf-ts-mode--t-start task) (point)))
+                            (tf-ts-mode--all-tasks))))
+      (goto-char (tf-ts-mode--t-start next))
+    (user-error "No next task")))
 
 (defun tf-ts-mode-previous-task ()
   "Move to the previous task header."
   (interactive)
-  (let ((start (point)) found)
-    (beginning-of-line)
-    (while (and (not found) (re-search-backward tf-ts-mode--header-regexp nil t))
-      (when (tf-ts-mode--header-at-p (point))
-        (setq found (point))))
-    (if found (goto-char found) (goto-char start) (user-error "No previous task"))))
-
-(defun tf-ts-mode--task-node ()
-  "The task node at point, or the one just above point (point on a blank line or a separator)."
-  (or (treesit-parent-until
-       (treesit-node-at (point) 'tfmd)
-       (lambda (n) (equal (treesit-node-type n) "task")) t)
-      (save-excursion
-        (when (re-search-backward tf-ts-mode--header-regexp nil t)
-          (treesit-parent-until
-           (treesit-node-at (point) 'tfmd)
-           (lambda (n) (equal (treesit-node-type n) "task")) t)))))
-
-(defun tf-ts-mode--last-line-end (node)
-  "End of the last nonblank line of NODE."
-  (save-excursion
-    (goto-char (treesit-node-end node))
-    (skip-chars-backward " \t\n")
-    (point)))
-
-(defun tf-ts-mode--end-of-task ()
-  "Position where the current task's text ends, or error."
-  (let ((task (or (tf-ts-mode--task-node) (user-error "Not in a task"))))
-    (tf-ts-mode--last-line-end task)))
+  (if-let* ((prev (car (last (seq-filter (lambda (task) (< (tf-ts-mode--t-start task)
+                                                           (line-beginning-position)))
+                                         (tf-ts-mode--all-tasks))))))
+      (goto-char (tf-ts-mode--t-start prev))
+    (user-error "No previous task")))
 
 (defun tf-ts-mode--known-values (rank)
   "The distinct values of the property of RANK over the tasks of the buffer, as a list."
@@ -767,15 +858,12 @@ On a task of `# todo' the new task goes below it, divided by a separator; anywhe
 top of the section.  Without a TITLE (from Lisp) the title is left empty for typing; PATH is a
 string or nil, TAGS a list of strings."
   (interactive (tf-ts-mode--read-new))
-  (let* ((task (tf-ts-mode--task-node))
-         (section (and task (treesit-node-parent task)))
+  (let* ((task (tf-ts-mode--task-at-point))
          (head (if title (tf-ts-mode--wrap-title title) "- [ ] "))
          (props (tf-ts-mode--new-header-lines path tags)))
-    (if (and section
-             (equal (treesit-node-type section) "task_section")
-             (equal (tf-ts-mode--section-heading section) "# todo"))
+    (if (and task (equal (tf-ts-mode--t-heading task) "# todo"))
         (progn
-          (goto-char (tf-ts-mode--last-line-end task))
+          (goto-char (tf-ts-mode--t-end task))
           (insert "\n\n" tf-ts-mode--separator "\n\n" head)
           (save-excursion (insert props)))
       (let ((pos (atomic-change-group
@@ -785,27 +873,20 @@ string or nil, TAGS a list of strings."
 (defun tf-ts-mode--new-header-lines (&optional path tags)
   "Property lines of a new task: its id (the unix time now), PATH and TAGS if given.
 The rest is implied by defaults."
-  (concat (format "\n    . %d" (tf-ts-mode--new-id))
-          (if path (format "\n    / %s" path) "")
-          (if tags (format "\n    : %s" (string-join tags " ")) "")))
+  (concat "\n" (tf-ts-mode--property-text 0 (tf-ts-mode--new-id))
+          (if path (concat "\n" (tf-ts-mode--property-text 1 path)) "")
+          (if tags (concat "\n" (tf-ts-mode--property-text 4 (string-join tags " "))) "")))
 
 (defun tf-ts-mode--change-priority (delta)
   "Add DELTA to the priority of the current task, within 0 to 100.
 A task without a priority line gets one, from the default 50."
-  (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task")))
-         (line (tf-ts-mode--property-line task 2))
-         (value (if line
+  (let* ((task (tf-ts-mode--task-or-error))
+         (value (if (tf-ts-mode--property-line task 2)
                     (string-to-number (tf-ts-mode--property-value task 2))
                   50))
          (new (max 0 (min 100 (+ value delta)))))
     (atomic-change-group
-      (if line
-          (progn (goto-char (+ 6 (car line)))
-                 (delete-region (point) (cadr line)))
-        (goto-char (tf-ts-mode--property-anchor
-                    (tf-ts-mode--header-layout (treesit-node-start task) nil) 2))
-        (insert "\n    ! "))
-      (insert (number-to-string new)))
+      (tf-ts-mode--set-property (tf-ts-mode--t-start task) 2 (number-to-string new)))
     (message "Priority %d" new)))
 
 (defun tf-ts-mode-priority-up ()
@@ -821,8 +902,8 @@ A task without a priority line gets one, from the default 50."
 (defun tf-ts-mode-show-id-date ()
   "Show the id of the current task as an RFC3339 UTC date."
   (interactive)
-  (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task")))
-         (id (tf-ts-mode--property-value task 0)))
+  (let* ((task (tf-ts-mode--task-or-error))
+         (id (tf-ts-mode--task-id task)))
     (unless (and id (string-match-p "\\`[0-9]+\\'" id)) (user-error "The task has no id"))
     (message "%s = %s" id (tf-ts-mode--id-date (string-to-number id)))))
 
@@ -839,10 +920,10 @@ A task without a priority line gets one, from the default 50."
 
 (defun tf-ts-mode--root ()
   "The home folder of the `.tf' of the buffer, with a trailing slash: the base of the project
-paths of `/ :'.  It is the folder that contains the nearest `.tf/tasks.tfmd' walking up from the
+paths of `project'.  It is the folder that contains the nearest `.tf/tf.md' walking up from the
 buffer file; for a buffer outside any `.tf', `tf-ts-mode-home'."
   (if-let* ((file buffer-file-name)
-            (dir (locate-dominating-file file ".tf/tasks.tfmd")))
+            (dir (locate-dominating-file file ".tf/tf.md")))
       (file-name-as-directory (expand-file-name dir))
     (tf-ts-mode--service-root)))
 
@@ -854,110 +935,93 @@ title of the task linked at point."
         (if task (cadr task) "No such task"))
     (save-excursion
       (beginning-of-line)
-      (cond ((looking-at "    \\. \\([0-9]+\\)$")
+      (cond ((looking-at "  - id *: *\\([0-9]+\\)$")
              (tf-ts-mode--id-date (string-to-number (match-string 1))))
-            ((looking-at "    / \\(.+\\)$")
+            ((looking-at "  - project *: ?\\(.+\\)$")
              (let ((root (tf-ts-mode--root)))
                (mapconcat (lambda (path) (abbreviate-file-name (expand-file-name path root)))
                           (split-string (match-string 1)) " ")))))))
 
-(defun tf-ts-mode--fields (task label)
-  "Field nodes of TASK whose label is LABEL (\"D\", \"C\" or \"A\"), or all fields when nil."
-  (seq-filter
-   (lambda (f)
-     (or (null label)
-         (string-match-p (concat "\\`[ ]*" label " :")
-                         (treesit-node-text (tf-ts-mode--child f "field_label")))))
-   (treesit-filter-child task (lambda (c) (equal (treesit-node-type c) "field")))))
-
 (defun tf-ts-mode-add-description ()
-  "Add a `D :' field to the current task, or a new paragraph to the existing one."
+  "Add a `**D :**' field to the current task, or a new paragraph to the existing one."
   (interactive)
-  (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task")))
-         (existing (car (tf-ts-mode--fields task "D"))))
+  (let* ((task (tf-ts-mode--task-or-error))
+         (existing (car (tf-ts-mode--fields task "D")))
+         (fields (tf-ts-mode--fields task)))
     (cond
      (existing
-      (goto-char (tf-ts-mode--last-line-end existing))
-      (insert "\n\n      "))
-     ((tf-ts-mode--fields task nil)
-      (goto-char (treesit-node-start (car (tf-ts-mode--fields task nil))))
-      (insert "  D : \n\n")
+      (goto-char (tf-ts-mode--field-end existing))
+      (insert "\n\n    "))
+     (fields
+      (goto-char (nth 1 (car fields)))
+      (insert "  **D :** \n\n")
       (backward-char 2))
      (t
-      (goto-char (tf-ts-mode--last-line-end task))
-      (insert "\n\n  D : ")))))
+      (goto-char (tf-ts-mode--t-end task))
+      (insert "\n\n  **D :** ")))))
 
 (defun tf-ts-mode-add-comment ()
-  "Add a `C :' field after the last field of the current task."
+  "Add a `**C :**' field after the last field of the current task."
   (interactive)
-  (let ((task (or (tf-ts-mode--task-node) (user-error "Not in a task"))))
-    (goto-char (tf-ts-mode--last-line-end task))
-    (insert "\n\n  C : ")))
+  (let ((task (tf-ts-mode--task-or-error)))
+    (goto-char (tf-ts-mode--t-end task))
+    (insert "\n\n  **C :** ")))
 
 (defconst tf-ts-mode--job-template
-  "  J : \n\n      Parameters:\n\n      * \n\n      Steps:\n\n      1. "
-  "Template of the `J :' field of a job: a summary line, `Parameters:' and `Steps:'.")
+  "  **J :** \n\n    Parameters:\n\n    * \n\n    Steps:\n\n    1. "
+  "Template of the `**J :**' field of a job: a summary line, `Parameters:' and `Steps:'.")
 
 (defun tf-ts-mode-add-job-instructions ()
-  "Add a `J :' field from the job template to the current task, or go to its existing one.
+  "Add a `**J :**' field from the job template to the current task, or go to its existing one.
 The field has a summary line, a `Parameters:' list and a `Steps:' list; point is left on the
 summary line."
   (interactive)
-  (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task")))
+  (let* ((task (tf-ts-mode--task-or-error))
          (existing (car (tf-ts-mode--fields task "J"))))
     (if existing
-        (progn (goto-char (treesit-node-start existing))
+        (progn (goto-char (nth 1 existing))
                (end-of-line))
-      (goto-char (tf-ts-mode--last-line-end task))
+      (goto-char (tf-ts-mode--t-end task))
       (insert "\n\n")
       (let ((start (point)))
         (insert tf-ts-mode--job-template)
-        (goto-char (+ start (length "  J : ")))))))
+        (goto-char (+ start (length "  **J :** ")))))))
 
-;;;; Links (`L :')
+;;;; Links (`**L :**')
 
-(defun tf-ts-mode--scan-tasks (text)
-  "The tasks in TEXT of a tfmd file, as a list of (ID TITLE LINE): the id, the first line of the
-title and the line number of the id line."
+(defun tf-ts-mode--linkable-tasks ()
+  "The tasks a task of this buffer may link to, as a list of (ID TITLE LINE): the id, the first
+line of the title and the line number of the id line.  Tasks without an id are left out."
   (let (tasks)
-    (with-temp-buffer
-      (insert text)
-      (goto-char (point-min))
-      (while (re-search-forward
-              "^- \\(?:\\[[ x0-9]+\\]\\|~~\\[ \\]\\) \\(.*\\)\\(?:\n    [^./!;:\n][^\n]*\\)*\n    \\. \\([0-9]+\\)$"
-              nil t)
-        (push (list (match-string 2) (string-trim-right (match-string 1) "~*")
-                    (line-number-at-pos (match-end 0)))
+    (dolist (task (tf-ts-mode--all-tasks))
+      (when-let* ((line (tf-ts-mode--property-line task 0))
+                  (id (tf-ts-mode--task-id task)))
+        (push (list id
+                    (save-excursion
+                      (goto-char (tf-ts-mode--t-start task))
+                      (looking-at tf-ts-mode--header-regexp)
+                      (string-trim-right
+                       (buffer-substring-no-properties (match-end 0) (line-end-position)) "~*"))
+                    (line-number-at-pos (nth 1 line)))
               tasks)))
     (nreverse tasks)))
 
-(defun tf-ts-mode--linkable-tasks ()
-  "The tasks a task of this buffer may link to, as a list of (ID TITLE LINE): the tasks of this
-buffer."
-  (tf-ts-mode--scan-tasks (buffer-substring-no-properties (point-min) (point-max))))
-
-(defun tf-ts-mode--link-field (task)
-  "The `L :' field of TASK, or nil."
-  (car (tf-ts-mode--fields task "L")))
-
-(defun tf-ts-mode--task-id (task)
-  "The id of TASK as a string, or nil."
-  (tf-ts-mode--property-value task 0))
-
 (defun tf-ts-mode--linked-ids (task)
-  "The ids in the `L :' field of TASK."
-  (when-let* ((field (tf-ts-mode--link-field task)))
+  "The ids in the `**L :**' field of TASK."
+  (when-let* ((field (car (tf-ts-mode--fields task "L"))))
     (let (ids)
-      (dolist (item (treesit-filter-child field (lambda (n) (equal (treesit-node-type n) "list_item"))))
-        (let ((text (string-trim (treesit-node-text (tf-ts-mode--child item "text")))))
-          (when (string-match-p "\\`[0-9]+\\'" text) (push text ids))))
+      (save-excursion
+        (goto-char (nth 1 field))
+        (while (and (zerop (forward-line 1)) (<= (point) (nth 2 field)))
+          (when (looking-at "^ +[*-] +\\([0-9]+\\) *$")
+            (push (match-string 1) ids))))
       (nreverse ids))))
 
 (defun tf-ts-mode-add-link (&optional id)
-  "Link the current task to the task ID: add it to the `L :' field, which is created if needed.
+  "Link the current task to the task ID: add it to the `**L :**' field, which is created if needed.
 Interactively ID is chosen with completion from the tasks of this file. "
   (interactive)
-  (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task")))
+  (let* ((task (tf-ts-mode--task-or-error))
          (own (tf-ts-mode--task-id task))
          (linked (tf-ts-mode--linked-ids task))
          (id (or id
@@ -968,26 +1032,15 @@ Interactively ID is chosen with completion from the tasks of this file. "
                                        cands)))
                    (unless alist (user-error "No task to link to"))
                    (cdr (assoc (completing-read "Link to task: " alist nil t) alist)))))
-         (field (tf-ts-mode--link-field task)))
+         (field (car (tf-ts-mode--fields task "L"))))
     (when (member id linked) (user-error "Task %s is already linked" id))
     (cond
      (field
-      (goto-char (tf-ts-mode--last-line-end field))
-      (insert (if (tf-ts-mode--linked-ids task) "\n" "\n\n") "      * " id))
+      (goto-char (tf-ts-mode--field-end field))
+      (insert (if linked "\n" "\n\n") "    * " id))
      (t
-      (goto-char (tf-ts-mode--last-line-end task))
-      (insert "\n\n  L :\n\n      * " id)))))
-
-(defun tf-ts-mode--link-at-point ()
-  "The task id of the `L :' list item at point, or nil."
-  (when-let* ((node (treesit-node-at (max (tf-ts-mode--first-char) (1- (line-end-position))) 'tfmd))
-              (item (treesit-parent-until node (lambda (n) (equal (treesit-node-type n) "list_item")) t))
-              (field (treesit-node-parent item))
-              ((equal (treesit-node-type field) "field"))
-              ((string-match-p "\\`[ ]*L :" (treesit-node-text (tf-ts-mode--child field "field_label"))))
-              (text (string-trim (treesit-node-text (tf-ts-mode--child item "text"))))
-              ((string-match-p "\\`[0-9]+\\'" text)))
-    text))
+      (goto-char (tf-ts-mode--t-end task))
+      (insert "\n\n  **L :**\n\n    * " id)))))
 
 ;;;; Worktree
 
@@ -1004,7 +1057,7 @@ A folder of `$HOME/.tf/.worktrees/' is named by the ids of its tasks joined by `
 (defun tf-ts-mode-visit-worktree ()
   "Open the worktree folder of the task at point in dired, or say that there is none."
   (interactive)
-  (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task")))
+  (let* ((task (tf-ts-mode--task-or-error))
          (id (tf-ts-mode--task-id task))
          (dir (and id (tf-ts-mode--worktree-dir id))))
     (cond ((not id) (message "The task has no id"))
@@ -1026,7 +1079,7 @@ A folder of `$HOME/.tf/.worktrees/' is named by the ids of its tasks joined by `
 (defun tf-ts-mode-separator-below ()
   "Add a separator below the current task."
   (interactive)
-  (goto-char (tf-ts-mode--end-of-task))
+  (goto-char (tf-ts-mode--t-end (tf-ts-mode--task-or-error)))
   (insert "\n\n" tf-ts-mode--separator)
   (unless (or (looking-at-p "\n\n") (looking-at-p "\n?\\'")) (insert "\n"))
   (forward-line 1))
@@ -1034,8 +1087,8 @@ A folder of `$HOME/.tf/.worktrees/' is named by the ids of its tasks joined by `
 (defun tf-ts-mode-separator-above ()
   "Add a separator above the current task."
   (interactive)
-  (let ((task (or (tf-ts-mode--task-node) (user-error "Not in a task"))))
-    (goto-char (treesit-node-start task))
+  (let ((task (tf-ts-mode--task-or-error)))
+    (goto-char (tf-ts-mode--t-start task))
     (insert tf-ts-mode--separator "\n\n")
     (forward-line -2)
     (unless (save-excursion (and (not (bobp)) (progn (forward-line -1) (tf-ts-mode--blank-line-p))))
@@ -1045,38 +1098,26 @@ A folder of `$HOME/.tf/.worktrees/' is named by the ids of its tasks joined by `
 
 ;;;; Moving tasks between stages
 
-(defun tf-ts-mode--section-heading (section)
-  "Text of the heading node of SECTION, a task_section node."
-  (treesit-node-text (tf-ts-mode--child section "heading") t))
-
 (defun tf-ts-mode--next-stage (heading state &optional type)
   "The stage after the one of a task in section HEADING with STATE, as (HEADING . STATE).
 The loop is backlog, todo, done, cancelled (kept in done), back to backlog.  A job (TYPE `j')
 leaves todo for `# jobs' as `- [1]' and stays there."
   (cond
    ((equal heading "# jobs") (user-error "Jobs stay in # jobs"))
-   ((and (equal heading "# todo") (equal type "j") (equal state "state_open"))
-    '("# jobs" . "state_job"))
-   ((equal state "state_cancelled") '("# backlog" . "state_open"))
-   ((equal state "state_done") '("# done" . "state_cancelled"))
-   ((equal heading "# backlog") '("# todo" . "state_open"))
-   ((equal heading "# todo") '("# done" . "state_done"))
+   ((and (equal heading "# todo") (equal type "j") (eq state 'open))
+    '("# jobs" . job))
+   ((eq state 'cancelled) '("# backlog" . open))
+   ((eq state 'done) '("# done" . cancelled))
+   ((equal heading "# backlog") '("# todo" . open))
+   ((equal heading "# todo") '("# done" . done))
    (t (user-error "Cannot advance an open task in %s" heading))))
 
 (defun tf-ts-mode--cut-task (task)
   "Delete TASK with the separator next to it and return its text and last title line end.
 The second value is the offset in the text where the title ends."
-  (let* ((start (treesit-node-start task))
-         (end (tf-ts-mode--last-line-end task))
-         (title-end (save-excursion
-                      (goto-char (treesit-node-end
-                                  (or (car (last (treesit-filter-child
-                                                  task (lambda (c) (equal (treesit-node-type c)
-                                                                          "title_continuation")))))
-                                      (tf-ts-mode--child (tf-ts-mode--child task "task_header")
-                                                         "title"))))
-                      (skip-chars-backward "\n")
-                      (point)))
+  (let* ((start (tf-ts-mode--t-start task))
+         (end (tf-ts-mode--t-end task))
+         (title-end (car (tf-ts-mode--layout task)))
          (text (buffer-substring-no-properties start end))
          (sep-after (concat "\n+" tf-ts-mode--separator "\n+"))
          (sep-before (concat "^" tf-ts-mode--separator "\n+\\="))
@@ -1100,91 +1141,62 @@ The second value is the offset in the text where the title ends."
     (cons text (- title-end start))))
 
 (defun tf-ts-mode--restate (text title-end from to)
-  "TEXT of a task with its state changed from the node type FROM to TO.
+  "TEXT of a task with its state changed from the state FROM to TO.
 TITLE-END is the offset where its last title line ends.  A split epic leaves its counter."
-  (let ((prefix (cond ((equal from "state_cancelled") 8)
-                      ((equal from "state_split")
+  (let ((prefix (cond ((eq from 'cancelled) 8)
+                      ((eq from 'split)
                        (string-match "\\`- \\[[0-9]+\\] " text)
                        (match-end 0))
                       (t 6)))
         (rest (substring text title-end)))
     (concat (pcase to
-              ("state_open" "- [ ] ")
-              ("state_done" "- [x] ")
-              ("state_job" "- [1] ")
+              ('open "- [ ] ")
+              ('done "- [x] ")
+              ('job "- [1] ")
               (_ "- ~~[ ] "))
             (let ((title (substring text prefix title-end)))
-              (if (equal from "state_cancelled") (string-remove-suffix "~~" title) title))
-            (if (equal to "state_cancelled") "~~" "")
+              (if (eq from 'cancelled) (string-remove-suffix "~~" title) title))
+            (if (eq to 'cancelled) "~~" "")
             rest)))
 
 (defun tf-ts-mode--insert-task-at-top (heading text)
   "Insert TEXT as the first task of the section HEADING, with a separator after it.
 Returns the position of TEXT."
-  (let* ((section (or (seq-find (lambda (n) (and (equal (treesit-node-type n) "task_section")
-                                                 (equal (tf-ts-mode--section-heading n) heading)))
-                                (treesit-node-children (treesit-buffer-root-node 'tfmd)))
-                      (user-error "No %s section" heading)))
-         (has-tasks (treesit-filter-child
-                     section (lambda (c)
-                               (member (treesit-node-type c) '("task" "separator_line")))))
-         (from (treesit-node-end (tf-ts-mode--child section "heading")))
-         (to (save-excursion
-               (goto-char from)
-               (skip-chars-forward " \t\n")
-               (point))))
-    (delete-region from to)
-    (goto-char from)
-    (insert "\n\n")
-    (prog1 (point)
-      (insert text
-              (cond (has-tasks (concat "\n\n" tf-ts-mode--separator "\n\n"))
-                    ((eobp) "\n")
-                    (t "\n\n"))))))
+  (save-restriction
+    (widen)
+    (goto-char (point-min))
+    (unless (re-search-forward (concat "^" (regexp-quote heading) "[ \t]*$") nil t)
+      (user-error "No %s section" heading))
+    (let* ((from (point))
+           (next (save-excursion (if (re-search-forward "^# " nil t) (match-beginning 0) (point-max))))
+           (has-tasks (save-excursion
+                        (re-search-forward (concat "^\\(?:- [[~]\\|" tf-ts-mode--separator "\\)")
+                                           next t)))
+           (to (save-excursion (goto-char from) (skip-chars-forward " \t\n") (point))))
+      (delete-region from to)
+      (goto-char from)
+      (insert "\n\n")
+      (prog1 (point)
+        (insert text
+                (cond (has-tasks (concat "\n\n" tf-ts-mode--separator "\n\n"))
+                      ((eobp) "\n")
+                      (t "\n\n")))))))
 
 ;;;; Epics
-
-(defun tf-ts-mode--all-tasks ()
-  "All task nodes of the buffer, in buffer order."
-  (let (tasks)
-    (dolist (section (treesit-node-children (treesit-buffer-root-node 'tfmd)))
-      (when (equal (treesit-node-type section) "task_section")
-        (dolist (c (treesit-node-children section))
-          (when (equal (treesit-node-type c) "task") (push c tasks)))))
-    (nreverse tasks)))
-
-(defun tf-ts-mode--task-state (task)
-  "Node type of the state of TASK: state_open, state_split, state_done or state_cancelled."
-  (treesit-node-type (treesit-node-child (tf-ts-mode--child task "task_header") 0)))
-
-(defun tf-ts-mode--task-stage (task)
-  "Stage of TASK: `backlog', `todo', `done', `cancelled' or `jobs'."
-  (let ((state (tf-ts-mode--task-state task))
-        (heading (tf-ts-mode--section-heading (treesit-node-parent task))))
-    (cond ((equal heading "# jobs") 'jobs)
-          ((equal state "state_cancelled") 'cancelled)
-          ((equal state "state_done") 'done)
-          ((equal heading "# todo") 'todo)
-          ((equal heading "# backlog") 'backlog)
-          (t 'done))))
-
-(defun tf-ts-mode--task-tags (task)
-  "The tags of TASK, a list of strings."
-  (split-string (or (tf-ts-mode--property-value task 4) "") " +" t))
 
 (defun tf-ts-mode--epic-id (task)
   "Id of TASK if its type is `e' and it has an id, else nil."
   (and (equal (tf-ts-mode--property-value task 3) "e")
-       (let ((id (tf-ts-mode--property-value task 0)))
+       (let ((id (tf-ts-mode--task-id task)))
          (and id (string-match-p "\\`[0-9]+\\'" id) id))))
 
 (defun tf-ts-mode--task-by-id (id)
-  "The task node with the id ID, or nil."
-  (seq-find (lambda (task) (equal (tf-ts-mode--property-value task 0) id))
+  "The task with the id ID, or nil."
+  (seq-find (lambda (task) (equal (tf-ts-mode--task-id task) id))
             (tf-ts-mode--all-tasks)))
 
 (defun tf-ts-mode--subtasks (id)
-  "Task nodes tagged `e<ID>', in buffer order."
+  "Tasks tagged `e<ID>', in buffer order."
   (let ((tag (concat "e" id)))
     (seq-filter (lambda (task) (member tag (tf-ts-mode--task-tags task)))
                 (tf-ts-mode--all-tasks))))
@@ -1196,17 +1208,18 @@ subtask does not change it.  An open epic with subtasks becomes `- [<n>]'; a don
 one is left alone."
   (when-let* ((epic (tf-ts-mode--task-by-id id))
               (subs (tf-ts-mode--subtasks id)))
-    (when (and (member (tf-ts-mode--task-state epic) '("state_open" "state_split"))
+    (when (and (memq (tf-ts-mode--task-state epic) '(open split))
                (memq (tf-ts-mode--task-stage epic) '(todo backlog)))
       (let ((n (length subs)))
         (save-excursion
-          (goto-char (treesit-node-start epic))
+          (goto-char (tf-ts-mode--t-start epic))
           (when (looking-at "- \\(?:\\[ \\]\\|\\[[0-9]+\\]\\) ")
             (replace-match (format "- [%d] " n) t t)))))))
 
 (defun tf-ts-mode--move-tasks (ids heading state)
   "Move the tasks with the ids IDS, in order, to the top of the section HEADING as STATE.
-STATE is a node type.  Returns the position of the first task."
+STATE is a symbol (`open', `done', `cancelled' or `job').  Returns the position of the first
+task."
   (let (pos)
     (dolist (id (reverse ids))
       (let* ((task (tf-ts-mode--task-by-id id))
@@ -1217,26 +1230,26 @@ STATE is a node type.  Returns the position of the first task."
     pos))
 
 (defun tf-ts-mode--advance-epic (epic subs)
-  "Move the epic node EPIC with its subtasks SUBS one stage on, or refuse.
+  "Move the epic EPIC with its subtasks SUBS one stage on, or refuse.
 Backlog: all to todo.  Todo: all to done when every subtask is in todo; the epic alone to done
 when no subtask is open; otherwise refuse.  Done: all to cancelled.  Cancelled: all to backlog.
 Returns the position of the epic."
   (let* ((stage (tf-ts-mode--task-stage epic))
          (stages (mapcar #'tf-ts-mode--task-stage subs))
-         (ids (mapcar (lambda (task) (tf-ts-mode--property-value task 0)) (cons epic subs)))
+         (ids (mapcar #'tf-ts-mode--task-id (cons epic subs)))
          (all (lambda (st) (seq-every-p (lambda (x) (eq x st)) stages))))
     (when (memq nil ids) (user-error "A subtask of the epic has no id"))
     (pcase stage
       ('backlog (unless (funcall all 'backlog) (user-error "Not all subtasks are in backlog"))
-                (tf-ts-mode--move-tasks ids "# todo" "state_open"))
-      ('todo (cond ((funcall all 'todo) (tf-ts-mode--move-tasks ids "# done" "state_done"))
+                (tf-ts-mode--move-tasks ids "# todo" 'open))
+      ('todo (cond ((funcall all 'todo) (tf-ts-mode--move-tasks ids "# done" 'done))
                    ((seq-some (lambda (x) (memq x '(todo backlog))) stages)
                     (user-error "The epic has open subtasks: finish or move them first"))
-                   (t (tf-ts-mode--move-tasks (list (car ids)) "# done" "state_done"))))
+                   (t (tf-ts-mode--move-tasks (list (car ids)) "# done" 'done))))
       ('done (unless (funcall all 'done) (user-error "Not all subtasks are done"))
-             (tf-ts-mode--move-tasks ids "# done" "state_cancelled"))
+             (tf-ts-mode--move-tasks ids "# done" 'cancelled))
       (_ (unless (funcall all 'cancelled) (user-error "Not all subtasks are cancelled"))
-         (tf-ts-mode--move-tasks ids "# backlog" "state_open")))))
+         (tf-ts-mode--move-tasks ids "# backlog" 'open)))))
 
 (defun tf-ts-mode-advance-task ()
   "Move the current task one stage on: backlog, todo, done, cancelled, and back to backlog.
@@ -1246,19 +1259,18 @@ move.  An epic moves together with its subtasks, only when they are all in the s
 (backlog, done or cancelled), or all in todo; an epic of which no subtask is open moves alone to done; with some
 subtasks open and some not, nothing moves.  An epic is never closed by its last subtask."
   (interactive)
-  (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task")))
-         (section (treesit-node-parent task))
+  (let* ((task (tf-ts-mode--task-or-error))
          (state (tf-ts-mode--task-state task))
          (epic-id (tf-ts-mode--epic-id task))
          (subs (and epic-id (tf-ts-mode--subtasks epic-id))))
-    (unless (equal (treesit-node-type section) "task_section") (user-error "Not in a task"))
-    (if (and epic-id (or subs (equal state "state_split")))
+    (unless (tf-ts-mode--t-heading task) (user-error "Not in a task"))
+    (if (and epic-id (or subs (eq state 'split)))
         (let (pos)
           (atomic-change-group
             (setq pos (tf-ts-mode--advance-epic task subs))
             (tf-ts-mode--sync-epic epic-id))
           (goto-char pos))
-      (let* ((next (tf-ts-mode--next-stage (tf-ts-mode--section-heading section) state
+      (let* ((next (tf-ts-mode--next-stage (tf-ts-mode--t-heading task) state
                                            (tf-ts-mode--property-value task 3)))
              (links (delq nil (mapcar (lambda (tag)
                                         (and (string-match "\\`e\\([0-9]+\\)\\'" tag)
@@ -1272,19 +1284,6 @@ subtasks open and some not, nothing moves.  An epic is never closed by its last 
                                     (tf-ts-mode--restate (car cut) (cdr cut) state (cdr next))))))
           (mapc #'tf-ts-mode--sync-epic links))
         (goto-char pos)))))
-
-(defun tf-ts-mode--set-property (start rank value)
-  "Set the property of RANK of the task whose header starts at START to VALUE.
-The property line is added in its place if the task has none."
-  (let* ((layout (tf-ts-mode--header-layout start nil))
-         (line (cdr (assq rank (cdr layout)))))
-    (save-excursion
-      (if line
-          (progn (goto-char (+ 6 (car line)))
-                 (delete-region (point) (cadr line))
-                 (insert value))
-        (goto-char (tf-ts-mode--property-anchor layout rank))
-        (insert (format "\n    %c %s" (aref "./!;:" rank) value))))))
 
 (defun tf-ts-mode--wrap-title (title)
   "TITLE as header text: wrapped at the column limit, continuation lines indented to 6."
@@ -1312,16 +1311,16 @@ becomes an epic: its type is `e', it gets an id if it has none, and its header r
 `- [<n>]', n the number of its subtasks.  The subtasks go right below it, tagged `e<id>'
 and with the epic's path and tags.  Any open task can be split; a split epic gets more subtasks."
   (interactive (list (tf-ts-mode--read-subtask-titles)))
-  (let* ((task (or (tf-ts-mode--task-node) (user-error "Not in a task"))))
+  (let* ((task (tf-ts-mode--task-or-error)))
     (unless titles (user-error "No subtasks"))
     (when (seq-some (lambda (title) (string-search "```" title)) titles)
       (user-error "A title cannot contain triple backticks"))
-    (unless (member (tf-ts-mode--task-state task) '("state_open" "state_split"))
+    (unless (memq (tf-ts-mode--task-state task) '(open split))
       (user-error "Only an open task can be split"))
-    (let ((start (copy-marker (treesit-node-start task)))
+    (let ((start (copy-marker (tf-ts-mode--t-start task)))
           id path tags)
       (atomic-change-group
-        (setq id (or (tf-ts-mode--property-value task 0)
+        (setq id (or (tf-ts-mode--task-id task)
                      (let ((new (number-to-string (tf-ts-mode--new-id))))
                        (tf-ts-mode--set-property start 0 new)
                        new)))
@@ -1329,12 +1328,12 @@ and with the epic's path and tags.  Any open task can be split; a split epic get
         (setq task (tf-ts-mode--task-by-id id)
               path (tf-ts-mode--property-value task 1)
               tags (string-join (cons (concat "e" id) (tf-ts-mode--task-tags task)) " "))
-        (goto-char (tf-ts-mode--last-line-end task))
+        (goto-char (tf-ts-mode--t-end task))
         (dolist (title titles)
           (insert "\n\n" tf-ts-mode--separator "\n\n" (tf-ts-mode--wrap-title title)
-                  (format "\n    . %d%s\n    : %s" (tf-ts-mode--new-id)
-                          (if (member path '(nil "")) "" (format "\n    / %s" path))
-                          tags)))
+                  "\n" (tf-ts-mode--property-text 0 (tf-ts-mode--new-id))
+                  (if (member path '(nil "")) "" (concat "\n" (tf-ts-mode--property-text 1 path)))
+                  "\n" (tf-ts-mode--property-text 4 tags)))
         (tf-ts-mode--sync-epic id))
       (goto-char start))))
 
@@ -1377,7 +1376,7 @@ Return non-nil when the upgrade ran.  A failure is only reported, the update goe
 (defun tf-ts-mode-update ()
   "After a confirmation, upgrade the package and run `~/.tf/update.sh' and `update-grammar.sh'.
 First `package-vc-upgrade' updates `tf-ts-mode' itself (when installed as a vc package);
-`.tf/update.sh' updates the agent instructions; `update-grammar.sh' rebuilds the `tfmd' grammar
+`.tf/update.sh' updates the agent instructions; `update-grammar.sh' builds the markdown grammars
 for Emacs.  The output of the scripts is shown in the `*tf update*' buffer."
   (interactive)
   (let* ((root (tf-ts-mode--service-root))
@@ -1399,97 +1398,22 @@ for Emacs.  The output of the scripts is shown in the `*tf update*' buffer."
 
 ;;;; Typing helpers
 
-(defconst tf-ts-mode--property-regexp "^    \\([./!;:]\\) "
-  "A property line of a task header: id, path, priority, type or tags.")
-
-(defconst tf-ts-mode--header-end-regexp
-  (concat "^\\(?:[ \t]*$\\|  [DCAJLR] :\\|#\\|- \\|" (make-string 32 ?-) "\\)")
-  "A line that ends the header region of a task: blank, a field, a heading, a task or a separator.")
-
-(defun tf-ts-mode--property-rank (char)
-  "Place of the property line with the marker CHAR in the header.
-The order is id, path, priority, type, tags."
-  (pcase char (?. 0) (?/ 1) (?! 2) (?\; 3) (?: 4)))
-
-(defun tf-ts-mode--header-start ()
-  "Start of the task header line above the current line, or nil.
-Only lines of the header region may lie in between: no blank lines, fields or headings."
-  (save-excursion
-    (beginning-of-line)
-    (catch 'found
-      (while (zerop (forward-line -1))
-        (cond ((looking-at tf-ts-mode--header-regexp) (throw 'found (point)))
-              ((looking-at tf-ts-mode--header-end-regexp) (throw 'found nil)))))))
-
-(defun tf-ts-mode--header-layout (start skip)
-  "Layout of the header region of the task whose header line starts at START.
-Returns (TITLE-END . PROPERTIES): the end of the last title line, and the property lines as
-\(RANK BOL EOL) in buffer order.  The line starting at SKIP, if any, is left out."
-  (save-excursion
-    (goto-char start)
-    (let ((title-end (line-end-position)) props)
-      (while (and (zerop (forward-line 1))
-                  (not (looking-at tf-ts-mode--header-end-regexp)))
-        (cond ((eql (point) skip))
-              ((looking-at tf-ts-mode--property-regexp)
-               (push (list (tf-ts-mode--property-rank (char-after (+ (point) 4)))
-                           (point) (line-end-position))
-                     props))
-              ((null props) (setq title-end (line-end-position)))))
-      (cons title-end (nreverse props)))))
-
-(defun tf-ts-mode--property-anchor (layout rank)
-  "End of the line after which a property line of RANK goes, given the header LAYOUT."
-  (or (car (last (mapcar #'caddr (seq-filter (lambda (p) (< (car p) rank)) (cdr layout)))))
-      (car layout)))
-
-(defun tf-ts-mode--snap-property ()
-  "Put the line to where its property belongs once its marker is typed.
-The header lines go in the order id, path, priority, type, tags, after the title.  After RET
-under a title the cursor sits at the title text, so a marker typed there would read as a wrapped
-title line; the line moves after the properties of lower rank (or the title) and is indented to
-4.  A kind the task already has stays where it is, only indented."
-  (when (and (eq last-command-event ?\s)
-             (string-match "\\`[ \t]*\\([./!;:]\\) \\'"
-                           (buffer-substring-no-properties (line-beginning-position) (point))))
-    (let* ((char (aref (match-string 1 (buffer-substring-no-properties
-                                        (line-beginning-position) (point)))
-                       0))
-           (rank (tf-ts-mode--property-rank char))
-           (bol (line-beginning-position))
-           (start (tf-ts-mode--header-start))
-           (layout (and start (tf-ts-mode--header-layout start bol))))
-      (if (or (null layout)
-              (assq rank (cdr layout))
-              (= (1+ (tf-ts-mode--property-anchor layout rank)) bol))
-          (indent-according-to-mode)
-        (let ((anchor (copy-marker (tf-ts-mode--property-anchor layout rank))))
-          (delete-region (if (eobp) (1- bol) bol) (if (eobp) (point) (1+ (line-end-position))))
-          (goto-char anchor)
-          (set-marker anchor nil)
-          (insert "\n    " char " "))))))
-
-(defun tf-ts-mode--property-line (task rank)
-  "The header line of TASK (a node) with the property of RANK, as (BOL EOL), or nil."
-  (cdr (assq rank (cdr (tf-ts-mode--header-layout (treesit-node-start task) nil)))))
-
-(defun tf-ts-mode--property-value (task rank)
-  "Text after the marker of the property of RANK in TASK, or nil."
-  (when-let* ((line (tf-ts-mode--property-line task rank)))
-    (string-trim (buffer-substring-no-properties (+ 6 (car line)) (cadr line)))))
-
-(defun tf-ts-mode--new-id ()
-  "A task id for now: the unix time, raised until no task of the buffer has it."
-  (let ((id (floor (float-time))))
-    (while (save-excursion
-             (goto-char (point-min))
-             (re-search-forward (format "^    \\. %d$" id) nil t))
-      (setq id (1+ id)))
-    id))
-
-(defun tf-ts-mode--id-date (id)
-  "RFC3339 UTC date of the unix time ID."
-  (format-time-string "%Y-%m-%dT%H:%M:%SZ" id t))
+(defun tf-ts-mode--align-property ()
+  "Pad the label of a property line once its `:' is typed, so the colons line up.
+`- id:' typed at the end of a line in a task header becomes `  - id       : '."
+  (when (and (eq last-command-event ?:)
+             (eolp)
+             (not (cl-oddp (tf-ts-mode--fences-above)))
+             (save-excursion
+               (beginning-of-line)
+               (looking-at "[ \t]*- \\(id\\|project\\|priority\\|type\\|tags\\) *:\\'"))
+             (eq (tf-ts-mode--context) 'header))
+    (let ((label (save-excursion
+                   (beginning-of-line)
+                   (looking-at "[ \t]*- \\([a-z]+\\)")
+                   (match-string-no-properties 1))))
+      (delete-region (line-beginning-position) (point))
+      (insert (format "  - %-8s : " label)))))
 
 ;;;; Backticks
 
@@ -1546,32 +1470,25 @@ a fenced block: the fences on their own lines, the code line between them 4 colu
   "C-c S-SPC" #'tf-ts-mode-separator-above)
 
 ;;;###autoload
-(define-derived-mode tf-ts-mode prog-mode "TF"
-  "Major mode for tf task files, using the `tfmd' tree-sitter grammar."
-  (unless (treesit-ready-p 'tfmd)
-    (error "The tfmd tree-sitter grammar is not available"))
-  (treesit-parser-create 'tfmd)
-  (setq-local treesit-font-lock-settings (tf-ts-mode--font-lock-settings))
-  (setq-local treesit-font-lock-feature-list
-              '((heading separator state) (title property field list code) (error)))
-  (setq-local treesit-simple-indent-rules tf-ts-mode--indent-rules)
+(define-derived-mode tf-ts-mode markdown-ts-mode "TF"
+  "Major mode for tf task files (`tf.md'): GFM markdown with tf's faces, indentation and keys."
   (setq-local indent-tabs-mode nil)
   (setq-local fill-column tf-ts-mode-column-limit)
+  (setq-local indent-line-function #'tf-ts-mode--indent-line)
   (setq-local normal-auto-fill-function #'tf-ts-mode--auto-fill)
   (setq-local display-fill-column-indicator-column (tf-ts-mode--band-width))
-  (treesit-major-mode-setup)
   (font-lock-add-keywords nil (tf-ts-mode--violation-keywords) 'append)
   (add-hook 'eldoc-documentation-functions #'tf-ts-mode--eldoc nil t)
   (add-hook 'xref-backend-functions #'tf-ts-mode--xref-backend nil t)
   (add-hook 'post-command-hook #'tf-ts-mode--schedule-folds nil t)
   (add-hook 'change-major-mode-hook #'tf-ts-mode--clear-folds nil t)
-  (add-hook 'post-self-insert-hook #'tf-ts-mode--snap-property nil t)
+  (add-hook 'post-self-insert-hook #'tf-ts-mode--align-property nil t)
   (add-hook 'post-self-insert-hook #'tf-ts-mode--electric-backtick nil t)
   (auto-fill-mode 1)
   (display-fill-column-indicator-mode 1))
 
 ;;;###autoload
-(add-to-list 'auto-mode-alist '("\\.tfmd\\'" . tf-ts-mode))
+(add-to-list 'auto-mode-alist '("/\\.tf/tf\\.md\\'" . tf-ts-mode))
 
 (provide 'tf-ts-mode)
 

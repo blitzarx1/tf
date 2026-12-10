@@ -1,6 +1,6 @@
 ---
 name: tf-followup
-description: Close a finished item of tasks.tfmd of the nearest .tf, offer the numbered options (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
+description: Close a finished item of tf.md of the nearest .tf, offer the numbered options (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
 ---
 
 # tf-followup
@@ -9,7 +9,7 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 
 ## Closing
 
-5. When the work is finished and verified, do not touch `tasks.tfmd` yet: the owner may be
+5. When the work is finished and verified, do not touch `tf.md` yet: the owner may be
    writing in it. Report in chat and offer the options of rule 8 (close the task, commit,
    push, and their combinations), so the owner answers with digits.
 
@@ -59,7 +59,7 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    run, writing an epic split, after a follow-up), build the numbered list from the context and
    what was done, never from a fixed template, and present it once, in one message, so that one
    answer with digits settles everything. Enumerate every sensible combination of the independent
-   actions that apply here: record the item in `tasks.tfmd` (close, run, split, follow-up note),
+   actions that apply here: record the item in `tf.md` (close, run, split, follow-up note),
    commit, push, each commit and push per repository when several changed, and doing nothing
    more. Leave out what is impossible, and say in one line what was left out and why (not a git
    repository, no changes, no remote, nothing to record). Several digits

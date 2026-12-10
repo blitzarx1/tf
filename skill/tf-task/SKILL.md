@@ -1,6 +1,6 @@
 ---
 name: tf-task
-description: Work a question, task or bug item of tasks.tfmd of the nearest .tf picked by `tf` (type q, no type, or type j being worked as a task). Loaded by the tf skill.
+description: Work a question, task or bug item of tf.md of the nearest .tf picked by `tf` (type q, no type, or type j being worked as a task). Loaded by the tf skill.
 ---
 
 # tf-task
@@ -18,7 +18,7 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 3. Task or job (no type, or type `j`; find the root cause of a bug first): its `D : `
    and `C : ` fields are the spec (`A : ` holds earlier agent notes). Project files are
    changed only as `## projects` says: on a feature branch in the project folder, or in the
-   task's worktree folder (which project or projects it needs, from its `/ :` or the spec,
+   task's worktree folder (which project or projects it needs, from its `project :` or the spec,
    and which of the two ways applies, is part of the plan).
    Plan (plan mode, rule 3) the implementation and ask about anything they leave open;
    implement only after the owner approves the plan. For a job, doing the work includes

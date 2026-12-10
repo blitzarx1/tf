@@ -1,6 +1,6 @@
 ---
 name: tf-job
-description: Run a job from the "# jobs" section of tasks.tfmd of the nearest .tf (`tf -j <ref>`). Loaded by the tf skill.
+description: Run a job from the "# jobs" section of tf.md of the nearest .tf (`tf -j <ref>`). Loaded by the tf skill.
 ---
 
 # tf-job
@@ -13,7 +13,7 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    notes. Take the values of its parameters from the text the owner gave after the job's
    reference, and ask the owner explicitly for every parameter that has no value and no
    default. Plan (plan mode, rule 3) the run, naming the parameter values, ask about anything
-   else left open (a job starts in the folder of its `/ :`), run it after the owner approves
+   else left open (a job starts in the folder of its `project :`), run it after the owner approves
    the plan, and refine the instructions
    the run showed to be wrong or missing, the parameter list included.
    Then, as in `tf-followup`, report and offer the options of rule 8, with "record the run" in

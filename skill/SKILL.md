@@ -5,7 +5,7 @@ description: Work the task file of the nearest .tf (walking up from the current 
 
 # tf
 
-Read `$HOME/.tf/skill/base.md` (the format, tags and types) and the `tasks.tfmd` of the nearest
+Read `$HOME/.tf/skill/base.md` (the format, tags and types) and the `tf.md` of the nearest
 `.tf` (rule 1) from disk before acting. A command is typed by the owner and run by the agent. The
 work of each kind of item is described in its own skill, which you load with the Skill tool when
 step 1 below sends you there: `tf-task` (questions, tasks, bugs), `tf-epic`, `tf-job`,
@@ -18,17 +18,17 @@ Plans are made in plan mode (rule 3), also in auto mode.
 Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`.
 
 1. The service files of tf (skills, `base.md`, `VERSION`, `update.sh`, `.worktrees`) are always in
-   `$HOME/.tf`. The task file is the `tasks.tfmd` of the nearest `.tf`: the first `.tf/tasks.tfmd`
+   `$HOME/.tf`. The task file is the `tf.md` of the nearest `.tf`: the first `.tf/tf.md`
    found walking up from the current directory (a project's own `.tf`, or `$HOME/.tf` for a
-   folder with none above it); outside `$HOME`, `$HOME/.tf/tasks.tfmd`. Never search below the
-   current directory. Tell the owner which `tasks.tfmd` you work. Read `base.md` and that
-   `tasks.tfmd` from disk, even if you read them earlier in the session: the owner edits them
-   between commands, so a remembered state is stale. Load `tasks.tfmd` in full (all sections)
+   folder with none above it); outside `$HOME`, `$HOME/.tf/tf.md`. Never search below the
+   current directory. Tell the owner which `tf.md` you work. Read `base.md` and that
+   `tf.md` from disk, even if you read them earlier in the session: the owner edits them
+   between commands, so a remembered state is stale. Load `tf.md` in full (all sections)
    into context, so you know all the tasks and jobs while working the current one.
 
 2. Touch only the items the command works on. Keep the owner's wording and the other items as they
    are; reflow only to stay within the format. Never cancel an item (`~~...~~`) yourself.
-   Edit a `tasks.tfmd` only after the owner explicitly approves that edit, since the owner may
+   Edit a `tf.md` only after the owner explicitly approves that edit, since the owner may
    be writing in it: say what you are about to write and wait for the answer. An approved plan is
    not that approval. In the session of a task, the options chosen as rule 8 says cover the
    follow-ups on it.
@@ -61,7 +61,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    above.
 
 9. Links: before planning a task (`tf-task`, `tf-epic`, `tf-job`, and every item of `tf <n>`), read the
-   tasks its `L : ` links to (by id, in any section of the loaded `tasks.tfmd`, or of a `.tf` below its home folder; a link
+   tasks its `L : ` links to (by id, in any section of the loaded `tf.md`, or of a `.tf` below its home folder; a link
    to an id that is not found is skipped) to expand the context. While analysing and planning, if
    other tasks are clearly connected to it, advise the owner to link them in the plan; the
    link is written after approval (rule 2).
@@ -83,7 +83,7 @@ Work the first open item of `# todo`, or the one `-t` names (rule 5), or run the
    through) and not blank (skip empty placeholders); with `-t`, the open item of `# todo`
    that `<ref>` names. With `-j`, go to `tf-job` instead. Never pick from `# backlog` or
    `# jobs` otherwise. If no open item is left in `# todo`, say so and stop. Every open item
-   of the loaded `tasks.tfmd` counts; there is no filter by the current folder. A split
+   of the loaded `tf.md` counts; there is no filter by the current folder. A split
    epic `[<n>]` is not worked itself:
 
    * if some of its tasks (tagged `e<id>`) are open in `# todo`, ask the owner whether
@@ -125,13 +125,13 @@ Create a task from the owner's words and work it in one go. The description is n
 (not a number, not `update`, not starting with `-t`/`-j`); rule 7 applies (one `tf` per session).
 The new task is not picked from `# todo`; it is made by this command.
 
-1. Read `base.md` and the nearest `tasks.tfmd` (rule 1). Read the tasks that look connected, and
+1. Read `base.md` and the nearest `tf.md` (rule 1). Read the tasks that look connected, and
    propose links in the plan (rule 9).
 2. Enter plan mode (rule 3) and investigate. The first item of the plan is always "create the
    task": the title (one sentence, lowercase start, wrapped at 100 columns), the id (a unix
    timestamp, unique in the file), the type inferred from the words (`q` question, `e` epic, none
    for a task or bug; a job is not created this way) and `D : ` with the owner's words kept as
-   they are. It also names the `.tf` that gets it and its `/ :` (`## projects`), and puts it at
+   they are. It also names the `.tf` that gets it and its `project :` (`## projects`), and puts it at
    the end of `# todo`.
    The next items are the plan of the matching skill (`tf-task`, `tf-epic`).
 3. The owner's approval of the plan is the approval to write that task (the exception to rule 2:

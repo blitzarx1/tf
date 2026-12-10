@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Updates tf in $HOME/.tf: replaces skill/ (AGENTS.md, SKILL.md, base.md and the sub-skills), VERSION and update.sh with
 # the latest versions and makes sure the skill links exist. Run it as ~/.tf/update.sh.
-# Never touches tasks.tfmd or .worktrees.
+# Never touches tf.md, tasks.tfmd or .worktrees.
 set -euo pipefail
 
 # write_version REPO OUT: writes the tf version of the clone REPO to OUT. Line 1 is the release
@@ -25,7 +25,7 @@ show_version() {
 
 repo="${TF_REPO:-https://github.com/blitzarx1/tf}"
 tf="$HOME/.tf"
-[ -f "$tf/tasks.tfmd" ] || { echo "no $tf/tasks.tfmd; install first" >&2; exit 1; }
+[ -d "$tf" ] || { echo "no $tf; install first" >&2; exit 1; }
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -67,6 +67,10 @@ for dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
 	done
 done
 
+# tf.md is plain GFM markdown; a leftover tasks.tfmd is the old format and must be migrated.
+for old_file in "$tf/tasks.tfmd"; do
+	[ -f "$old_file" ] && echo "note: $old_file is in the old format; tf now reads tf.md (migrate it)"
+done
 if [ "$old" = "$new" ]; then
 	echo "tf $new in $tf (already up to date)"
 else

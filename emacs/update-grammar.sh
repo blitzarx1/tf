@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Builds the tfmd tree-sitter grammar and installs it for Emacs, so it matches tf-ts-mode.
-# Needs a C compiler (cc). Run it after every package-vc-upgrade of tf-ts-mode; `C-c C-u` in a
-# .tfmd buffer runs it after .tf/update.sh.
-# The grammar is taken from tree-sitter-tfmd/ next to this script's folder when it is there (a
-# clone or the package-vc checkout), otherwise from a fresh clone of $TF_REPO.
-# The library goes to $TF_TS_DIR. Default: ~/.emacs.d/tree-sitter if ~/.emacs.d exists, else
+# Builds the markdown tree-sitter grammars (`markdown' and `markdown-inline') and installs them for
+# Emacs: tf-ts-mode derives from markdown-ts-mode, which needs both. Needs git and a C compiler
+# (cc). Run it once after installing tf-ts-mode and again when you want newer grammars; `C-c C-u`
+# in a tf.md buffer runs it after .tf/update.sh.
+# The grammars are taken from a fresh clone of $TF_MD_REPO at $TF_MD_REF.
+# The libraries go to $TF_TS_DIR. Default: ~/.emacs.d/tree-sitter if ~/.emacs.d exists, else
 # ~/.config/emacs/tree-sitter when that dir exists (XDG), else ~/.emacs.d/tree-sitter.
 # Emacs keeps a loaded library: restart it afterwards.
 set -euo pipefail
 
-repo="${TF_REPO:-https://github.com/blitzarx1/tf}"
+repo="${TF_MD_REPO:-https://github.com/tree-sitter-grammars/tree-sitter-markdown}"
+ref="${TF_MD_REF:-v0.5.4}"
 if [ -z "${TF_TS_DIR:-}" ]; then
 	# Emacs uses ~/.emacs.d when it exists, else the XDG dir: never create ~/.emacs.d next to it.
 	xdg="${XDG_CONFIG_HOME:-$HOME/.config}/emacs"
@@ -26,30 +27,27 @@ case "$(uname)" in
 	*) ext=so ;;
 esac
 
-here="$(cd "$(dirname "$0")" && pwd)"
-if [ -f "$here/../tree-sitter-tfmd/src/parser.c" ]; then
-	src="$here/../tree-sitter-tfmd"
-else
-	tmp="$(mktemp -d)"
-	trap 'rm -rf "$tmp"' EXIT
-	git clone -q --depth 1 "$repo" "$tmp/tf"
-	src="$tmp/tf/tree-sitter-tfmd"
-fi
-echo "grammar source: $src"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+git clone -q --depth 1 --branch "$ref" "$repo" "$tmp/md"
+echo "grammar source: $repo $ref"
 
-files=("$src/src/parser.c")
-[ -f "$src/src/scanner.c" ] && files+=("$src/src/scanner.c")
 mkdir -p "$dest"
-out="$dest/libtree-sitter-tfmd.$ext"
-# Replaced by a rename, never rewritten in place: a running Emacs may have it mapped.
-cc -shared -fPIC -O2 -I "$src/src" "${files[@]}" -o "$out.new"
-if [ -f "$out" ] && cmp -s "$out.new" "$out"; then
-	rm "$out.new"
-	echo "$out: unchanged"
-else
-	status=created
-	[ -f "$out" ] && status=updated
-	mv "$out.new" "$out"
-	echo "$out: $status"
-fi
-echo "Restart Emacs to load the grammar."
+for name in markdown markdown-inline; do
+	src="$tmp/md/tree-sitter-$name"
+	files=("$src/src/parser.c")
+	[ -f "$src/src/scanner.c" ] && files+=("$src/src/scanner.c")
+	out="$dest/libtree-sitter-$name.$ext"
+	# Replaced by a rename, never rewritten in place: a running Emacs may have it mapped.
+	cc -shared -fPIC -O2 -I "$src/src" "${files[@]}" -o "$out.new"
+	if [ -f "$out" ] && cmp -s "$out.new" "$out"; then
+		rm "$out.new"
+		echo "$out: unchanged"
+	else
+		status=created
+		[ -f "$out" ] && status=updated
+		mv "$out.new" "$out"
+		echo "$out: $status"
+	fi
+done
+echo "Restart Emacs to load the grammars."

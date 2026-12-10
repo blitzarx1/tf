@@ -8,7 +8,7 @@ set -euo pipefail
 
 target="$HOME/.tf"
 tf_dir="$(cd "$(dirname "$0")" && pwd)"
-[ -f "$tf_dir/tasks.tfmd" ] || { echo "run it from the tf clone: git clone ... ~/.tf && ~/.tf/install.sh" >&2; exit 1; }
+[ -f "$tf_dir/tf.md" ] || { echo "run it from the tf clone: git clone ... ~/.tf && ~/.tf/install.sh" >&2; exit 1; }
 if [ "$tf_dir" != "$target" ]; then
 	[ -e "$target" ] && { echo "$target already exists; remove it or run $target/update.sh" >&2; exit 1; }
 	mv "$tf_dir" "$target"
@@ -71,7 +71,7 @@ add_line() {
 add_line CLAUDE.md "@.tf/skill/AGENTS.md"                             # Claude Code imports it
 add_line AGENTS.md "Tasks: follow .tf/skill/AGENTS.md (tf task flow)." # Codex reads only the root AGENTS.md
 
-# Only tasks.tfmd, skill/, update.sh and VERSION stay.
+# Only tf.md, skill/, update.sh and VERSION stay.
 rm -f .tf/README.md .tf/install.sh
 rm -rf .tf/emacs .tf/tree-sitter-tfmd .tf/.agents .tf/.claude .tf/CLAUDE.md .tf/AGENTS.md .tf/.gitignore
-echo "tf $(show_version .tf/VERSION) installed in $HOME/.tf: tasks in .tf/tasks.tfmd; use '/tf' with claude or codex from any folder."
+echo "tf $(show_version .tf/VERSION) installed in $HOME/.tf: tasks in .tf/tf.md; use '/tf' with claude or codex from any folder."
