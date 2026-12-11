@@ -1,54 +1,3 @@
-## ⬜ two kinds of job: a script job with its script in `.tf/.jobs`, and an agent job
-`1796901682` `jobs`\
-`<1796901678` `>1796901681` `>1796916241`
-
-A job is not deterministic today: its instructions are read anew on every run, and the
-reading depends on the agent. A job that can be scripted becomes a script that any agent
-runs the same way.
-
-Decided:
-
-* there are two kinds of job: a script job is deterministic and has a script; an agent job is
-  not, the agent does it relying only on the body of the job;
-* creating a script job produces its folder: `.tf/.jobs/<job id>/` with `job.py` (a simple
-  Python script that gets the job done), `requirements.txt` and `.venv/`;
-* the folder lives in the `.tf` whose `tf.md` holds the job;
-* the venv is never committed: it is built on the first run from the pinned versions of
-  `requirements.txt`, so nothing is installed into the system;
-* the kind is picked when the job is created, by the agent in plan mode, as for any other work:
-  the plan says which kind, and approving the plan approves it;
-* to run a job the agent first looks for `.tf/.jobs/<job id>/job.py`; when there is none, the
-  job is an agent job and the agent does it as it sees fit; when there is one, the agent only
-  gets the required parameters from the owner and starts the script with them;
-* the script is started through the cli, by the owner and by the agent alike (task 1796916241);
-  until the cli can do it the agent starts `.venv/bin/python job.py` itself. It does not
-  activate the venv, because an activated venv does not survive between the commands of an
-  agent;
-* a script that writes is a dry run by default and writes only with `--apply`;
-* when the script fails the agent reports it and never does the job by hand; the fix of the
-  script is a task;
-* the `D:` of a script job says what the script does and lists its parameters; the script is
-  what gets refined, not the `D:`.
-
-To decide in the plan:
-
-* what keeps a script job from being done by hand when its folder is missing (a fresh clone, a
-  deleted folder): the task file does not say which kind a job is; proposed: the `D:` of a
-  script job names `job.py`, and an agent that finds the name but no file stops and reports.
-
-Where the rules go: the skill `tf-job`. It exists and today only runs a job, so it is modified,
-not created:
-
-* a new section for creating a job: the kind, and for a script job its folder, with one verified
-  dry run before the job is recorded;
-* the run section: the look for the script, the two ways from there, the parameters, and the
-  rule for a failed script;
-* recording a run: one more in `#<runs>` and an `A:` note; the `D:` of a script job is not
-  rewritten after a run;
-* `skill/base.md` keeps only the layout of `.tf/.jobs`.
-
-The first job to get a script is 1796901681.
-
 ## ❔ can the cli replace the skills, or how do the two live together
 `1796916243` `cli`\
 `>1796916239`
@@ -220,6 +169,73 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ two kinds of job: a script job with its script in `.tf/.jobs`, and an agent job
+`1796901682` `jobs`\
+`<1796901678` `>1796901681` `>1796916241`
+
+A job is not deterministic today: its instructions are read anew on every run, and the
+reading depends on the agent. A job that can be scripted becomes a script that any agent
+runs the same way.
+
+Decided:
+
+* there are two kinds of job: a script job is deterministic and has a script; an agent job is
+  not, the agent does it relying only on the body of the job;
+* creating a script job produces its folder: `.tf/.jobs/<job id>/` with `job.py` (a simple
+  Python script that gets the job done), `requirements.txt` and `.venv/`;
+* the folder lives in the `.tf` whose `tf.md` holds the job;
+* the venv is never committed: it is built on the first run from the pinned versions of
+  `requirements.txt`, so nothing is installed into the system;
+* the kind is picked when the job is created, by the agent in plan mode, as for any other work:
+  the plan says which kind, and approving the plan approves it;
+* to run a job the agent first looks for `.tf/.jobs/<job id>/job.py`; when there is none, the
+  job is an agent job and the agent does it as it sees fit; when there is one, the agent only
+  gets the required parameters from the owner and starts the script with them;
+* the script is started through the cli, by the owner and by the agent alike (task 1796916241);
+  until the cli can do it the agent starts `.venv/bin/python job.py` itself. It does not
+  activate the venv, because an activated venv does not survive between the commands of an
+  agent;
+* a script that writes is a dry run by default and writes only with `--apply`;
+* when the script fails the agent reports it and never does the job by hand; the fix of the
+  script is a task;
+* the `D:` of a script job says what the script does and lists its parameters; the script is
+  what gets refined, not the `D:`.
+
+To decide in the plan:
+
+* what keeps a script job from being done by hand when its folder is missing (a fresh clone, a
+  deleted folder): the task file does not say which kind a job is; proposed: the `D:` of a
+  script job names `job.py`, and an agent that finds the name but no file stops and reports.
+
+Where the rules go: the skill `tf-job`. It exists and today only runs a job, so it is modified,
+not created:
+
+* a new section for creating a job: the kind, and for a script job its folder, with one verified
+  dry run before the job is recorded;
+* the run section: the look for the script, the two ways from there, the parameters, and the
+  rule for a failed script;
+* recording a run: one more in `#<runs>` and an `A:` note; the `D:` of a script job is not
+  rewritten after a run;
+* `skill/base.md` keeps only the layout of `.tf/.jobs`.
+
+The first job to get a script is 1796901681.
+
+<details><summary>A</summary>
+
+A: The rules of both kinds of job are in the skill `tf-job` (new section "Create a job", the run
+   section looks for `.tf/.jobs/<job id>/job.py` first) and a short layout note is in
+   `skill/base.md`. `.gitignore` keeps `.tf/.jobs/*/.venv/` out of git.
+
+   Committed in e5b36be on the branch `two-kinds-of-job-script-and-agent`, pushed there:
+   https://github.com/blitzarx1/tf/compare/two-kinds-of-job-script-and-agent?expand=1
+
+   Decision on the open point: a description that names `job.py` while the file is missing stops
+   the agent with a report; it never does the job by hand.
+
+   Deploy: run `$HOME/.tf/update.sh` to get the new skill files.
+
+</details>
 
 ## ✅ a project path starts with `/` and stays inside the home folder of its `.tf`
 `1796979494` `skill`
