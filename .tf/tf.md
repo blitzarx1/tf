@@ -224,8 +224,8 @@ The first job to get a script is 1796901681.
 <details><summary>A</summary>
 
 A: The rules of both kinds of job are in the skill `tf-job` (new section "Create a job", the run
-   section looks for `.tf/.jobs/<job id>/job.py` first) and a short layout note is in `skill/base.md`.
-   `.gitignore` keeps `.tf/.jobs/*/.venv/` out of git.
+   section looks for `.tf/.jobs/<job id>/job.py` first) and a short layout note is in
+   `skill/base.md`. `.gitignore` keeps `.tf/.jobs/*/.venv/` out of git.
 
    Committed in e5b36be on the branch `two-kinds-of-job-script-and-agent`, pushed there:
    https://github.com/blitzarx1/tf/compare/two-kinds-of-job-script-and-agent?expand=1
