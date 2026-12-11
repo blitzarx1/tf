@@ -217,6 +217,11 @@ they are drafted and refined by the runs.
   refer to a parameter by its backticked name. A job without that paragraph takes no parameters.
   Refine the list when a run shows a parameter is missing.
 * Refine a job by editing its description and by adding `A:` notes of the runs.
+* There are two kinds of job: an agent job has only its description and the agent does the work
+  from it; a script job has a script that any agent runs the same way. The script lives in
+  `.tf/.jobs/<job id>/`, in the `.tf` whose `tf.md` holds the job, with `job.py`,
+  `requirements.txt` and `.venv/`; the venv is never committed. A job without that folder is an
+  agent job. The rules of both kinds are in the skill `tf-job`.
 
 ```
 Write the release notes for a version.
