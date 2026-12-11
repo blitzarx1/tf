@@ -93,6 +93,14 @@ To decide in the plan:
   dropped;
 * the root of a git worktree or of a submodule: its own root, as `git rev-parse --show-toplevel`
   gives it, or the root of the main repository.
+  
+## ⬜ `tf new <task title> -d <optional task description>`
+`1796993935` `cli`\
+`<1796916238`
+
+The first task of the cli (task 1796916239): the project, the place of the binary and one
+command that works from end to end.
+  
 
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
