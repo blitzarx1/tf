@@ -46,7 +46,8 @@ property, and the lines go in this order:
    (`1792321201` is `2026-10-18T11:00:01Z`). A job has its run counter `#<runs>` right after the id,
    so a tag may not start with `#`; a job that has never run has no counter.
 2. The projects, each path with a leading `/`, relative to the `home folder` of the `.tf` that holds
-   the task (the folder that contains that `.tf`).
+   the task (the folder that contains that `.tf`). The path is that folder's content or below, never
+   above it: no `..`, no `~`, no absolute path outside it.
 3. The links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`).
 
 A line that has nothing to say is left out; the first one always exists. Every header line but the
@@ -241,6 +242,9 @@ The service files of tf (`skill/`, `VERSION`, `update.sh`) and the worktrees liv
 only. The `.tf` of a session is the nearest one walking up from the current directory (rule 1 of
 `tf`). A task's projects name its folders, relative to the home folder of its `.tf`
 (`/hmr`, `/exness/hmr`); a task about the whole home folder has no project chip.
+A path always starts with `/` and goes down from the home folder; it never leaves it. A project
+outside the tree of the current `.tf` is not written with `..`: its task goes to the corresponding
+upper `.tf` whose home folder contains the project, at most the root `.tf` in `$HOME`.
 
 A task goes to the `.tf` of its project; one that spans several projects goes to the `.tf` of
 their nearest common ancestor folder if it has one, else to `$HOME/.tf`; a task whose project folder
