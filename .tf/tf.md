@@ -213,6 +213,31 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ a project path starts with `/` and stays inside the home folder of its `.tf`
+`1796979494` `skill`
+
+Project path can start only from `/` and should represent relative path from current .tf to the
+project. this means that it should be in the sybling or below the `.tf` in the file tree.
+It should be explained in the relevenat skill.
+This also implies that if the project is outside the current `.tf` tree, the tasks should be
+put to corresponding upper `.tf`. Max is the root `.tf` in `$HOME`
+
+<details><summary>A</summary>
+
+A: A project path now starts with `/` and stays inside the home folder of its `.tf`.
+
+   `base.md` says so in `## task header` (item 2) and in `## projects`: no `..`, no `~`, no
+   absolute path outside it; a project outside the tree goes to the upper `.tf` that contains it,
+   at most the root `.tf` in `$HOME`.
+
+   Committed in 5c331eb on the branch `a-project-path-stays-inside-the-home-folder`, pushed (close,
+   commit and push).
+
+   Deploy: `$HOME/.tf/skill/base.md` is already updated; other machines get it with `tf update`
+   after the branch is merged.
+
+</details>
+
 ## ✅ the description of a task has no `D:` label: it is the body text outside the fold
 `1796932324` `format`\
 `>1796901683`
