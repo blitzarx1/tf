@@ -69,5 +69,6 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    may be answered (`1,3`). After the answer do all the chosen actions and nothing else; never
    leave an action of the list for a later question. The three-way
    `close` / `close and commit` / `close, commit and push` is only the minimal case. Every push
-   option names its branch (`push to <branch>`); none pushes to the default branch unless rule 10's
+   option names its branch (`push to <branch>`) and is followed by the merge request link;
+   none pushes to the default branch unless rule 10's
    exception applies. Say in the "left out" line when that rule removed an option.

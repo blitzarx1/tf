@@ -126,15 +126,14 @@ From the first description of the cli:
 * `tf version` shows the version.
 
 ## ✅ `tf init` starts the new `tf.md` with a completed task that explains tf
-`1797245528` `cli`\
-`/cli`
+`1797245528` `cli`
 
 Replace the stub root `tf.md` by this: `tf init` writes the first task of the new `tf.md`,
 already ✅, titled "set up `tf` in this project", with its id from the time of the init, and
 `A:` follow-ups that say how to write a task and how to use the cli and the commands in the
 agent. Short. The root `tf.md` of the repo is removed.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: `tf init` now writes a first, already done task into the new `tf.md`, and the root `tf.md` is
    removed.
@@ -149,6 +148,19 @@ A: `tf init` now writes a first, already done task into the new `tf.md`, and the
 
    Deploy: run the install one-liner to get the new `tf` binary; `install.sh` still creates an empty
    `~/.tf/tf.md`.
+
+A: Follow-up: the skills now give the merge request link after a push, and tie a project path to
+   a git repository root.
+
+   * `skill/tf-followup/SKILL.md`: the link comes right after every push, in the reply and in the
+     `A:` note, and the push options are followed by it;
+   * `skill/base.md` and `README.md`: a project path is the root of a git repository; a task about
+     the home folder has no chip, a subfolder is a chip only when it is a repository root itself,
+     also inside a repository; a plain subfolder never is. This task lost its `/cli` chip.
+
+   Committed and pushed on the same branch.
+
+   Deploy: run the install one-liner to get the changed skills.
 
 </details>
 
