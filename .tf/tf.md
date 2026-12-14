@@ -172,6 +172,31 @@ A: `tf init` and the Rust project `cli/` (std only) are in; `install.sh` is now 
    Deploy: run the install one-liner from the README (`update.sh` no longer exists) and put
    `$HOME/.tf/bin` on the `PATH`.
 
+A: Follow-up: `install.sh` adds `$HOME/.tf/bin` to the `PATH` itself.
+
+   The installer appends `export PATH="$HOME/.tf/bin:$PATH"` once to the startup file of the login
+   shell (`~/.zshenv` for zsh, `~/.bashrc` for bash, else `~/.profile`). Committed in b60da70 and
+   a61b5a9 on `the-cli-starts-in-rust`; checked by running the installer twice on the real home.
+
+   Deploy: open a new shell to get `tf` on the `PATH`.
+
+A: Follow-up: `install.sh` takes `TF_REF` and checks that `cli/` is there.
+
+   The one-liner from a feature branch cloned `main`, which had no `cli/`, and failed in `cargo`.
+   `TF_REF` picks the branch or tag to install; without `cli/` the installer stops before
+   changing anything. A script piped to `bash` cannot know the URL it came from, so the ref is
+   given by hand. Committed in dbfd131 on `the-cli-starts-in-rust`.
+
+   Note: `raw.githubusercontent.com` caches branch URLs for about 5 minutes.
+
+A: Follow-up: `install.sh` always reports the shell startup file and its other edits.
+
+   The `PATH` line was skipped when the caller had `~/.tf/bin` on its `PATH` already, and the
+   lines of `CLAUDE.md` and `AGENTS.md` were silent when present. Now `add_line` prints `added` or
+   `unchanged` for each file, and the `PATH` line is checked on every run. Committed in 509d819 on
+   the branch `install-reports-the-shell-startup-file`, pushed there:
+   https://github.com/blitzarx1/tf/compare/install-reports-the-shell-startup-file?expand=1
+
 </details>
 
 ## ✅ can the cli replace the skills, or how do the two live together

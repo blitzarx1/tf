@@ -83,10 +83,11 @@ for dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
 	for name in $subskills; do link_skill "$dir" "$name" "$tf/skill/$name"; done
 done
 
-# add_line FILE LINE: appends LINE to FILE (created if missing) unless it is already there.
+# add_line FILE LINE: appends LINE to FILE (created if missing) unless it is already there; says
+# which of the two happened.
 add_line() {
 	touch "$1"
-	grep -qxF "$2" "$1" && return
+	grep -qxF "$2" "$1" && { echo "  $1: unchanged"; return; }
 	[ -s "$1" ] && [ -n "$(tail -c1 "$1")" ] && echo >> "$1"
 	# Instructions files get a blank line first, so the line isn't glued to the last section.
 	case "$1" in *.md) [ -s "$1" ] && echo >> "$1" ;; esac
@@ -104,17 +105,15 @@ if [ "$old" = "$new" ]; then
 else
 	echo "tf $old -> $new in $tf"
 fi
-# The cli on the PATH: the line goes into the startup file of the login shell, once. It takes
-# effect in new shells.
+# The cli on the PATH: the line goes into the startup file of the login shell, once, whatever the
+# PATH of this run holds (a caller may have inherited it).
+case "$(basename "${SHELL:-}")" in
+zsh) rc="$HOME/.zshenv" ;;
+bash) rc="$HOME/.bashrc" ;;
+*) rc="$HOME/.profile" ;;
+esac
+add_line "$rc" 'export PATH="$HOME/.tf/bin:$PATH"'
 case ":$PATH:" in
 *":$tf/bin:"*) ;;
-*)
-	case "$(basename "${SHELL:-}")" in
-	zsh) rc="$HOME/.zshenv" ;;
-	bash) rc="$HOME/.bashrc" ;;
-	*) rc="$HOME/.profile" ;;
-	esac
-	add_line "$rc" 'export PATH="$HOME/.tf/bin:$PATH"'
-	echo "open a new shell (or: source $rc) to get tf on the PATH"
-	;;
+*) echo "open a new shell (or: source $rc) to get tf on the PATH" ;;
 esac
