@@ -49,9 +49,10 @@ The installer adds `export PATH="$HOME/.tf/bin:$PATH"` to the startup file of yo
 
 ## cli
 
-`tf init` creates the `.tf` folder of the current project with an empty `tf.md`: in the root of the
-git repository it is run in (from whichever folder of it), outside one in the current folder. It
-fails, and writes nothing, if the `.tf` exists already.
+`tf init` creates the `.tf` folder of the current project with a `tf.md` whose first task, already
+done, explains how to use tf: in the root of the git repository it is run in (from whichever folder
+of it), outside one in the current folder. It fails, and writes nothing, if the `.tf` exists
+already.
 
 ## Use
 
@@ -163,7 +164,9 @@ is closed last. Here the goal 900 has three tasks behind it, 903 only through 90
 ## Projects
 
 A `.tf` serves the file tree of the folder that holds it. A task's project chips (`/path`) name its projects,
-relative to that folder. A task of one project lives in the `.tf` of the project; one that spans
+relative to that folder. A project is a git repository and its path is the root of that repository:
+a task about the home folder itself has no chip, and a subfolder is a chip only when it is the root
+of a git repository itself, also inside a repository; a plain subfolder never is. A task of one project lives in the `.tf` of the project; one that spans
 several projects in the `.tf` of their nearest common folder (else `~/.tf`); one whose project folder
 does not exist stays in `~/.tf`.
 
