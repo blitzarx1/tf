@@ -47,7 +47,8 @@ property, and the lines go in this order:
    so a tag may not start with `#`; a job that has never run has no counter.
 2. The projects, each path with a leading `/`, relative to the `home folder` of the `.tf` that holds
    the task (the folder that contains that `.tf`). The path is that folder's content or below, never
-   above it: no `..`, no `~`, no absolute path outside it.
+   above it: no `..`, no `~`, no absolute path outside it. A project is a git repository, and its
+   path is the root of that repository; a plain subfolder is not a project (see `## projects`).
 3. The links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`).
 
 A line that has nothing to say is left out; the first one always exists. Every header line but the
@@ -245,8 +246,15 @@ it, and it serves the file tree of that folder: a project has its own `.tf` (`<p
 `$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds only `tf.md`.
 The service files of tf (`skill/`, `bin/`, `VERSION`) and the worktrees live in `$HOME/.tf`
 only. The `.tf` of a session is the nearest one walking up from the current directory (rule 1 of
-`tf`). A task's projects name its folders, relative to the home folder of its `.tf`
-(`/hmr`, `/exness/hmr`); a task about the whole home folder has no project chip.
+`tf`). A project is tied to a git repository: its path is the root of that repository. A task's
+projects name those roots, relative to the home folder of its `.tf` (`/hmr`, `/exness/hmr`):
+
+* a task about the home folder itself has no project chip, whether the home folder is a git
+  repository (a project `.tf`) or not (`$HOME`);
+* a subfolder gets a project chip only when it is the root of a git repository itself, also when
+  the home folder is a repository too (a submodule, a nested clone);
+* a plain subfolder never gets a chip, whatever the task changes there: say it in the description.
+
 A path always starts with `/` and goes down from the home folder; it never leaves it. A project
 outside the tree of the current `.tf` is not written with `..`: its task goes to the corresponding
 upper `.tf` whose home folder contains the project, at most the root `.tf` in `$HOME`.

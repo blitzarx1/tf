@@ -16,7 +16,9 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    Only after the answer (digits or the options' words), turn the pic of the task to ✅ (a task is
    closed only when all its `<` tasks are ✅), add a short `A:` summary (commit hash if any, and
    which option the owner chose) inside the fold, and move the task to the top of the ✅ group,
-   then commit and push as chosen (to the feature branch, rule 10). A 🔁 job is never closed: it
+   then commit and push as chosen (to the feature branch, rule 10). Right after every push give
+   the link to create the merge request, in the same reply and in the `A:` note, as `tf-task`
+   says in `## After the push`; never cut the push output so that the link is lost. A 🔁 job is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
    `#1`). Each task of a chain is closed on its own, with its own `A:`; when the chain was cut
    short, the goal stays open. Later follow-ups (rule 6) keep the last choice unless the owner
