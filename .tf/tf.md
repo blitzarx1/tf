@@ -154,6 +154,8 @@ A: Done on the branch `cleanup-pre-1-0-policy-migration-scripts-agent-setup-comp
       `~/CLAUDE.md` and `~/AGENTS.md`; projects under `$HOME` inherit it, and the skills are
       model-neutral, so no per-project or model-specific paths were added.
 
+   Merge request: https://github.com/blitzarx1/tf/pull/new/cleanup-pre-1-0-policy-migration-scripts-agent-setup-compatibility
+
    Deploy: run `tf update` to get the new binary.
 
 </details>
