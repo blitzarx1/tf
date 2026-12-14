@@ -1,10 +1,23 @@
-## ⬜ `tf new <task title> -d <optional task description>`
+## ⬜ `tf new <task title> -t <space separated list of tags> -d <optional task description>`
 `1796993935` `cli`\
 `<1796916238`
 
-The first task of the cli (task 1796916239): the project, the place of the binary and one
-command that works from end to end.
-  
+Command for creating task, which automatically creates it with valid id in todo status.
+
+Also add other lifecycle commands:
+
+* todo <task_ids>
+* done <task_ids>
+* backlog <task_ids>
+* rip <task_ids>
+
+where <task_ids> is a list separated by whitespaces.
+
+Teach agent to use these commands when operating with task, to make it more deterministic and avoid
+different interpretation by different agents.
+
+Also plan the next task for handling comments and agentic follow ups the same way and implementing
+corresponding commands for the cli.
 
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
@@ -124,6 +137,52 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ support for custom `/tf` skills
+`1797258750` `customization`
+
+We need to make sure that use can define custom per project set of skills to be used during `tf`
+sessions. Maybe we can define format and place where to put custom tf skills inside the `.tf`
+folder so they would be used along with the original `/tf` and would have pririty over them,
+allowing, beside extending, `flavoring` or patching the `/tf` agentic functionalities.
+
+For example I would like to add to `~/dev/exness/.tf` the skill that instructs agent to always tie
+agent created tasks to jira tickets, which are available for him via `jira` skill.
+I would also instruct it how to create merge requests in exness gitlab and I would also
+instruct him how to generate api endpoint tester for emacs for specific exness service in
+`~/exness/.http`.
+And also skill for glab usage.
+
+In this task let me add this new skill which u will help me to create and we will test the
+new `customization` functionality with these set of custom skills.
+
+The upper `./tf` skills are available for all inner `.tf` agents. This corresponds with current
+setup when skills from `$HOME/.tf` are instructing all internal `.tf` agents.
+
+<details><summary>A</summary>
+
+A: Custom skills are in: a `.tf` may hold `skill/<name>/SKILL.md`, and `tf` finds and applies them.
+
+   * rule 11 of `skill/SKILL.md`: `tf` walks up from the current folder to `~/.tf`, lists the custom
+     skills of every `.tf` it passes and loads those that fit the step; the nearest `.tf` wins, all
+     win over the shipped skills; rules 2, 3, 7, 10 and the format cannot be overridden;
+   * `skill/base.md` (`## custom skills`), `tf-task`, `tf-job`, `tf-followup` and `README.md`
+     (`## Customization`: custom skills, and plain `AGENTS.md` / `CLAUDE.md` for always-on rules)
+     say so; no cli or installer change;
+   * four skills in `~/dev/exness/.tf/skill/` (not a git repo): `exness-jira-tasks`,
+     `exness-gitlab-mr`, `glab`, `exness-http-tester`.
+
+   Committed in 75be12c on the branch `support-for-custom-tf-skills` (options 1,2,3), pushed:
+   https://github.com/blitzarx1/tf/compare/support-for-custom-tf-skills?expand=1
+
+   Deploy: run `tf update` after the merge to get rule 11; the live test of the exness skills (Jira
+   chip, `glab` merge request, nearer `.tf` overriding a farther one) is still to do in a fresh
+   session under `~/dev/exness`.
+
+   Note: the auth token of `~/dev/exness/.http/env.json` was printed once into this session's
+   output while reading the file format.
+
+</details>
 
 ## ✅ cleanup: pre-1.0 policy, migration scripts, agent setup compatibility
 `1797251042` `cleanup`
