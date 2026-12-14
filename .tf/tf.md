@@ -64,6 +64,14 @@ To decide in the plan:
 * when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
   and the editor runs it on save.
 
+## ⬜ implement `tf update`, the built-in replacement of update.sh
+`1797246482` `cli`
+
+implement `tf update` - replacement for update.sh. It can have the update.sh in the repo, but no
+need to pull it to ~/.tf. better to have update.sh baked to the cli. it should explicitly list the
+files which were touched. it should updatte VERSION file in the repo, if there are version
+updates.
+
 ## 💤 tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
