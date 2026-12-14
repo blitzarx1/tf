@@ -37,13 +37,13 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    * a last, separate paragraph `Deploy: ...` and/or `Note: ...`, only when needed. Deploy is meant
      broadly: whatever the owner must do to make the change take effect and be visible and working
      for the end user (build and release, restart a service or editor, upgrade or reload a
-     package, run `update.sh` or a migration, rebuild a library, clear a cache), not just a
+     package, run the installer or a migration, rebuild a library, clear a cache), not just a
      release to prod or test. `Note:` is anything non-obvious the owner should know. If the steps
      are obvious or there are none, leave the paragraph out. The same goes for the `A:` summary
      of a closed item.
 
    ```
-   A: Follow-up: `update.sh` now prints a status per destination.
+   A: Follow-up: the installer now prints a status per destination.
 
       Statuses:
 
@@ -53,7 +53,7 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 
       Committed in 3352895.
 
-      Deploy: run `$HOME/.tf/update.sh` to get the new output.
+      Deploy: run the install one-liner to get the new output.
    ```
 
 8. Options: whenever the owner has to choose what happens next (closing a task, recording a job

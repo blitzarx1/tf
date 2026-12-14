@@ -1,6 +1,6 @@
 # tf base
 
-Belongs to tf: `$HOME/.tf/update.sh` replaces it. The format of `tf.md` and the built-in commands.
+Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in commands.
 
 ## format
 
@@ -243,7 +243,7 @@ Steps:
 A `.tf` is a folder `.tf` with a `tf.md` in it. Its `home folder` is the folder that contains
 it, and it serves the file tree of that folder: a project has its own `.tf` (`<project>/.tf`), and
 `$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds only `tf.md`.
-The service files of tf (`skill/`, `VERSION`, `update.sh`) and the worktrees live in `$HOME/.tf`
+The service files of tf (`skill/`, `bin/`, `VERSION`) and the worktrees live in `$HOME/.tf`
 only. The `.tf` of a session is the nearest one walking up from the current directory (rule 1 of
 `tf`). A task's projects name its folders, relative to the home folder of its `.tf`
 (`/hmr`, `/exness/hmr`); a task about the whole home folder has no project chip.

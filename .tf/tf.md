@@ -1,48 +1,3 @@
-## ❔ can the cli replace the skills, or how do the two live together
-`1796916243` `cli`\
-`>1796916239`
-
-From the first description of the cli (task 1796916239): "We can ship only cli, which has
-all the needed logic and scripts baked. User gets only `.tf/tf.md` after he runs
-`tf init`", and "think how cli co-lives with commands functionality, maybe one can be
-replaced with other".
-
-* what stays with the agent (the plan, the work, the notes) and what moves to the cli (reading,
-  ordering and changing `tf.md`, running a script job);
-* whether the skills are baked into the binary and written by `tf init`, or stay files of
-  `$HOME/.tf/skill`;
-* whether `install.sh` and `update.sh` stay scripts or become commands of the cli.
-
-## ⬜ the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
-`1796916238` `cli`\
-`>1796901684` `>1796916239` `>1796916241` `>1796916242`
-
-The first task of the cli (task 1796916239): the project, the place of the binary and one
-command that works from end to end.
-
-Decided:
-
-* the cli is written in Rust; this replaces the C with `flag.h` of the first description of the
-  cli, and the Zig project that `cli/` holds today (untracked, the generated start only);
-* the binary is named `tf` and lives in `.tf/bin/tf`;
-* the first command is `tf init`: it creates the `.tf` folder of the current project. Inside a
-  git repository the folder is created in the root of the repository, from whichever folder of
-  it the command is started; outside one, in the current folder.
-
-To decide in the plan:
-
-* which `.tf` holds `bin/`; proposed: `$HOME/.tf/bin/tf`, because the service files of tf live
-  only in `$HOME/.tf` and a project `.tf` has to exist before anything can be in it;
-* how the binary gets there and onto the `PATH`: `install.sh` and `update.sh` build it with
-  `cargo` (every user needs the Rust toolchain) or fetch a released binary;
-* what `tf init` writes; proposed: only `.tf/tf.md`, from the template;
-* a `.tf` that exists already; proposed: nothing is written, the command says where the `.tf` is
-  and fails;
-* `tf init --ignore` of the first description, which adds `.tf` to `.gitignore`: kept or
-  dropped;
-* the root of a git worktree or of a submodule: its own root, as `git rev-parse --show-toplevel`
-  gives it, or the root of the main repository.
-  
 ## ⬜ `tf new <task title> -d <optional task description>`
 `1796993935` `cli`\
 `<1796916238`
@@ -169,6 +124,93 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
+`1796916238` `cli`\
+`>1796901684` `>1796916239` `>1796916241` `>1796916242`
+
+The first task of the cli (task 1796916239): the project, the place of the binary and one
+command that works from end to end.
+
+Decided:
+
+* the cli is written in Rust; this replaces the C with `flag.h` of the first description of the
+  cli, and the Zig project that `cli/` holds today (untracked, the generated start only);
+* the binary is named `tf` and lives in `.tf/bin/tf`;
+* the first command is `tf init`: it creates the `.tf` folder of the current project. Inside a
+  git repository the folder is created in the root of the repository, from whichever folder of
+  it the command is started; outside one, in the current folder.
+
+To decide in the plan:
+
+* which `.tf` holds `bin/`; proposed: `$HOME/.tf/bin/tf`, because the service files of tf live
+  only in `$HOME/.tf` and a project `.tf` has to exist before anything can be in it;
+* how the binary gets there and onto the `PATH`: `install.sh` and `update.sh` build it with
+  `cargo` (every user needs the Rust toolchain) or fetch a released binary;
+* what `tf init` writes; proposed: only `.tf/tf.md`, from the template;
+* a `.tf` that exists already; proposed: nothing is written, the command says where the `.tf` is
+  and fails;
+* `tf init --ignore` of the first description, which adds `.tf` to `.gitignore`: kept or
+  dropped;
+* the root of a git worktree or of a submodule: its own root, as `git rev-parse --show-toplevel`
+  gives it, or the root of the main repository.
+
+<details><summary>A</summary>
+
+A: `tf init` and the Rust project `cli/` (std only) are in; `install.sh` is now the only installer,
+   fetched by the one-liner in the README, and `update.sh` is gone. The installer needs `git` and
+   `cargo` and fails with an install link if one is missing; it builds `cli/` and installs
+   `~/.tf/bin/tf`, copies `skill/` and `VERSION`, never makes `~/.tf` a git repo and never touches
+   `tf.md`. Running it again is the update. Options chosen: close, commit, push.
+
+   Committed in 94cc256 on the branch `the-cli-starts-in-rust`, pushed there:
+   https://github.com/blitzarx1/tf/compare/the-cli-starts-in-rust?expand=1
+
+   Decisions: `.tf` that exists is left alone (exit 1); `--ignore` dropped; the root is
+   `git rev-parse --show-toplevel`; prebuilt binaries from GitHub Releases are left for later.
+
+   Deploy: run the install one-liner from the README (`update.sh` no longer exists) and put
+   `$HOME/.tf/bin` on the `PATH`.
+
+</details>
+
+## ✅ can the cli replace the skills, or how do the two live together
+`1796916243` `cli`\
+`>1796916239`
+
+From the first description of the cli (task 1796916239): "We can ship only cli, which has
+all the needed logic and scripts baked. User gets only `.tf/tf.md` after he runs
+`tf init`", and "think how cli co-lives with commands functionality, maybe one can be
+replaced with other".
+
+* what stays with the agent (the plan, the work, the notes) and what moves to the cli (reading,
+  ordering and changing `tf.md`, running a script job);
+* whether the skills are baked into the binary and written by `tf init`, or stay files of
+  `$HOME/.tf/skill`;
+* whether `install.sh` and `update.sh` stay scripts or become commands of the cli.
+
+<details><summary>A</summary>
+
+A: The cli replaces the mechanical half of the skills, not the agent half.
+
+   * to the cli: reading `tf.md` and picking the next task by the graph (`tf list`), changing
+     it (`tf new`, `tf todo|backlog|done|rip`), `tf fmt` and `tf lint`, `tf job` for script jobs,
+     `tf init`, `tf update`, `tf version`;
+   * stays with the agent (skills): plan mode, investigation and implementation, the `A:`
+     notes, proposing links, the follow-up options, agent jobs, and the owner's approval before
+     a `tf.md` edit. `base.md` shrinks to the rules the cli enforces plus a pointer to
+     `tf lint`;
+   * the skills stay files in `$HOME/.tf/skill` for now: the agents load them through symlinks
+     in `~/.claude/skills` and `~/.agents/skills`. Later `tf update` may extract them from the
+     binary;
+   * `install.sh` and `update.sh` stay scripts at first, since they deliver the binary; later
+     `tf update` calls the script, which shrinks to fetching the binary. A released binary is
+     better for users than `cargo`, which needs the Rust toolchain on every machine (task
+     1796916242);
+   * order: `init`, `list`, `fmt` and `lint`, the changing commands, `job`; a skill switches
+     to a command only once it exists.
+
+</details>
 
 ## ✅ two kinds of job: a script job with its script in `.tf/.jobs`, and an agent job
 `1796901682` `jobs`\
