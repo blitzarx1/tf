@@ -156,13 +156,6 @@ pub fn install_from(
         _ => ".profile",
     };
     add_line(&home.join(rc), "export PATH=\"$HOME/.tf/bin:$PATH\"", r)?;
-
-    // The script this command replaced is not kept in `~/.tf`.
-    let old = tf.join("update.sh");
-    if old.is_file() {
-        fs::remove_file(&old)?;
-        r.touch(&old, "removed (replaced by `tf update`)");
-    }
     Ok(())
 }
 
@@ -317,7 +310,6 @@ mod tests {
         let (src, bin) = fake_clone(&d);
         let home = d.join("home");
         fs::create_dir_all(home.join(".tf")).unwrap();
-        fs::write(home.join(".tf/update.sh"), "old").unwrap();
         fs::write(home.join(".tf/tf.md"), "mine").unwrap();
 
         let mut r = Report::default();
@@ -328,11 +320,7 @@ mod tests {
         assert!(paths.contains(&home.join(".tf/skill/tf-task/SKILL.md")));
         assert!(paths.contains(&home.join(".claude/skills/tf")));
         assert!(paths.contains(&home.join(".zshenv")));
-        assert!(r.touched.contains(&(
-            home.join(".tf/update.sh"),
-            "removed (replaced by `tf update`)"
-        )));
-        assert!(!home.join(".tf/update.sh").exists());
+        assert!(!home.join(".tf/.git").exists());
         assert_eq!(fs::read_to_string(home.join(".tf/tf.md")).unwrap(), "mine");
         let mode = fs::metadata(home.join(".tf/bin/tf")).unwrap().permissions().mode();
         assert_eq!(mode & 0o111, 0o111);
