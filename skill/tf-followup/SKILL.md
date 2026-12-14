@@ -9,6 +9,9 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 
 ## Closing
 
+Custom skills (rule 11 of `tf`) may refine the closing and the push (for example how the merge
+request is made); the options of rule 8 and rule 10 stay.
+
 5. When the work is finished and verified, do not touch `tf.md` yet: the owner may be
    writing in it. Report in chat and offer the options of rule 8 (close the task, commit,
    push, and their combinations), so the owner answers with digits.

@@ -243,7 +243,7 @@ Steps:
 
 A `.tf` is a folder `.tf` with a `tf.md` in it. Its `home folder` is the folder that contains
 it, and it serves the file tree of that folder: a project has its own `.tf` (`<project>/.tf`), and
-`$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds only `tf.md`.
+`$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds `tf.md` and, if the owner wants, `skill/` (`## custom skills`).
 The service files of tf (`skill/`, `bin/`, `VERSION`) and the worktrees live in `$HOME/.tf`
 only. The `.tf` of a session is the nearest one walking up from the current directory (rule 1 of
 `tf`). A project is tied to a git repository: its path is the root of that repository. A task's
@@ -285,6 +285,20 @@ does not exist stays in `$HOME/.tf`.
   (`git push -u origin <branch>`); rule 10 of `tf` forbids the default one.
 * Not covered: edits of `tf.md` and the other files of `.tf` (bookkeeping), and work that
   changes no project file (a question, ❔).
+
+## custom skills
+
+The owner flavors tf with skills of their own, in any `.tf`: `<.tf>/skill/<name>/SKILL.md`, the
+layout and the frontmatter (`name`, `description`) of the shipped skills. No link or install step: the
+agent finds them by walking up (rule 11 of `tf`).
+
+* a `.tf` serves its file tree, so its custom skills apply to every `.tf` below it, as the shipped
+  skills of `$HOME/.tf` apply to all;
+* the priority: the nearest `.tf`, then the farther ones up to `$HOME/.tf`, then the shipped skills;
+  a custom skill named like a shipped one replaces it;
+* the `description` says when the skill applies (the step of the flow); the agent loads it only then;
+* a custom skill may extend, flavor or patch the behavior of the shipped skills; it cannot override
+  rules 2, 3, 7 and 10 of `tf` or the format of this file.
 
 ## commands
 

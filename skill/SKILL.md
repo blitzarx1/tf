@@ -15,10 +15,11 @@ Plans are made in plan mode (rule 3), also in auto mode.
 
 ## rules
 
-Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`.
+Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`. Custom skills
+(rule 11) may refine any step below, except as rule 11 says.
 
 1. The service files of tf (skills, `base.md`, `VERSION`, `bin/tf`, `.worktrees`) are always in
-   `$HOME/.tf`. The task file is the `tf.md` of the nearest `.tf`: the first `.tf/tf.md`
+   `$HOME/.tf`; the custom skills of the owner are in the `.tf` folders (rule 11). The task file is the `tf.md` of the nearest `.tf`: the first `.tf/tf.md`
    found walking up from the current directory (a project's own `.tf`, or `$HOME/.tf` for a
    folder with none above it); outside `$HOME`, `$HOME/.tf/tf.md`. Never search below the
    current directory. Tell the owner which `tf.md` you work. Read `base.md` and that
@@ -71,6 +72,18 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     (`## projects`, Branches). Exception: the task's description or `C:` explicitly requires a push to
     the default branch; then the plan and the option label name it. An approved plan or an earlier
     choice of "push" is not that requirement.
+
+11. Custom skills: the owner flavors tf with skills of their own in `<.tf>/skill/<name>/SKILL.md`
+    (`base.md`, `## custom skills`). Right after rule 1, look for them: every `skill/*/SKILL.md`
+    in the nearest `.tf` and in each `.tf` above it up to `$HOME/.tf` (`$HOME/.tf/skill` is the
+    shipped set, not custom). Read their frontmatter (`name`, `description`) from disk, tell the
+    owner which ones you found and where, and load the ones whose description fits the step you
+    are on (the plan, writing a task, a branch, the merge request, the close). They have priority
+    over the shipped skills: on a conflict the custom skill wins, the nearest `.tf` over the
+    farther ones, and a custom skill named like a shipped one replaces it. Exception: rules 2, 3,
+    7 and 10 (the owner's approval before a `tf.md` edit, plan mode, one `tf` per session, no push
+    to the default branch) cannot be overridden by a custom skill. A custom skill never changes
+    the format of `base.md`.
 
 ## the chain
 

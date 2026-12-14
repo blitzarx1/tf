@@ -15,6 +15,8 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 
 ## Task or bug (⬜)
 
+Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to the branch.
+
 3. Task (⬜; find the root cause of a bug first): its description and its `C:` are the spec (`A:` holds
    earlier agent notes). Project files are changed only as `## projects` says: on a feature
    branch in the project folder, or in the task's worktree folder (which project or projects it
@@ -36,6 +38,7 @@ the pushed branch:
 * GitHub: `https://github.com/<owner>/<repo>/compare/<branch>?expand=1`
 * GitLab: `https://<host>/<group>/<project>/-/merge_requests/new?merge_request[source_branch]=<branch>`
 
-For another host say that no link could be built. The agent does not open the merge request itself.
+For another host say that no link could be built. The agent does not open the merge request itself, unless a custom skill (rule 11) says how, for
+the repositories it names.
 
 When the work is finished and verified, load `tf-followup` to report and close.
