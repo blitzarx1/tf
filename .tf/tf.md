@@ -125,6 +125,33 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ `tf init` starts the new `tf.md` with a completed task that explains tf
+`1797245528` `cli`\
+`/cli`
+
+Replace the stub root `tf.md` by this: `tf init` writes the first task of the new `tf.md`,
+already ✅, titled "set up `tf` in this project", with its id from the time of the init, and
+`A:` follow-ups that say how to write a task and how to use the cli and the commands in the
+agent. Short. The root `tf.md` of the repo is removed.
+
+<details><summary>A</summary>
+
+A: `tf init` now writes a first, already done task into the new `tf.md`, and the root `tf.md` is
+   removed.
+
+   * `cli/src/init.rs` holds the template; its id is the unix time of the init;
+   * the task explains how to write a task and how to use `tf`, `tf <n>`, `tf -t`, `tf -j` and
+     `tf update`;
+   * two new tests check the shape of the template and the current id; `README.md` is updated.
+
+   Committed and pushed on the branch `tf-init-starts-the-new-tf-md-with-a-completed-task` (option
+   3).
+
+   Deploy: run the install one-liner to get the new `tf` binary; `install.sh` still creates an empty
+   `~/.tf/tf.md`.
+
+</details>
+
 ## ✅ the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
 `1796916238` `cli`\
 `>1796901684` `>1796916239` `>1796916241` `>1796916242`

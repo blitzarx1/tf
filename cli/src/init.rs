@@ -2,10 +2,47 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
-/// The template of a new `tf.md`: no tasks yet.
-const TEMPLATE: &str = "";
+/// The first task of a new `tf.md`: already done, it explains how to use tf. `{id}` is the id.
+const TEMPLATE: &str = r##"## ✅ set up `tf` in this project
+`{id}` `tf`
+
+`tf init` made this `.tf` folder and this file. Tasks live here as plain markdown and your agent
+works them.
+
+<details><summary>A · A · A</summary>
+
+A: Done: `tf init` wrote this file. Keep it in git: its log is your task history.
+
+A: Follow-up: how to write a task.
+
+   Add a `##` heading with a pic (⬜ a task, ❔ a question), a line with its id in backticks (a
+   unix timestamp in seconds), a blank line and what you want. Or type `tf <what you want>` in
+   your agent and let it write the task after you approve its plan.
+
+A: Follow-up: how to work the tasks. Type in your agent (Claude Code, Codex):
+
+   * `tf` works the first open task and offers to close it, commit and push the feature branch;
+   * `tf <n>` works the first `n` open tasks in one plan;
+   * `tf -t <ref>` works the task with that id or description, `tf -j <ref>` runs a 🔁 job;
+   * `tf update` updates tf itself.
+
+   Note: one `tf` per session; start a fresh session for the next task. The format is in
+   `~/.tf/skill/base.md`.
+
+</details>
+"##;
+
+/// The text of a new `tf.md`; `now` is the time of the init in unix seconds, the id of its task.
+fn template(now: u64) -> String {
+    TEMPLATE.replace("{id}", &now.to_string())
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
 
 /// What `init_in` did, or why it did nothing.
 #[derive(Debug, PartialEq)]
@@ -43,7 +80,7 @@ pub fn init_in(dir: &Path) -> std::io::Result<Outcome> {
         return Ok(Outcome::Exists(tf));
     }
     fs::create_dir(&tf)?;
-    fs::write(tf.join("tf.md"), TEMPLATE)?;
+    fs::write(tf.join("tf.md"), template(unix_now()))?;
     Ok(Outcome::Created(tf))
 }
 
@@ -104,6 +141,32 @@ mod tests {
         let dir = tmp("plain");
         assert_eq!(init_in(&dir).unwrap(), Outcome::Created(dir.join(".tf")));
         assert!(dir.join(".tf/tf.md").is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn template_is_a_valid_done_task() {
+        let t = template(1797245528);
+        let mut lines = t.lines();
+        assert_eq!(lines.next(), Some("## ✅ set up `tf` in this project"));
+        assert_eq!(lines.next(), Some("`1797245528` `tf`"));
+        assert!(t.ends_with("</details>\n"));
+        for (i, l) in t.lines().enumerate().skip(1) {
+            assert!(l.chars().count() <= 100, "line {} is too long", i + 1);
+            assert_eq!(l, l.trim_end(), "line {} has trailing whitespace", i + 1);
+        }
+        let fields = t.lines().filter(|l| l.starts_with("A: ")).count();
+        assert_eq!(fields, 3);
+        assert!(t.contains("<summary>A · A · A</summary>"));
+    }
+
+    #[test]
+    fn init_writes_the_template_with_a_current_id() {
+        let dir = tmp("template");
+        init_in(&dir).unwrap();
+        let t = fs::read_to_string(dir.join(".tf/tf.md")).unwrap();
+        let id: u64 = t.lines().nth(1).unwrap().split('`').nth(1).unwrap().parse().unwrap();
+        assert!(id.abs_diff(unix_now()) < 60);
         fs::remove_dir_all(&dir).unwrap();
     }
 

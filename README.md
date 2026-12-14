@@ -49,9 +49,10 @@ The installer adds `export PATH="$HOME/.tf/bin:$PATH"` to the startup file of yo
 
 ## cli
 
-`tf init` creates the `.tf` folder of the current project with an empty `tf.md`: in the root of the
-git repository it is run in (from whichever folder of it), outside one in the current folder. It
-fails, and writes nothing, if the `.tf` exists already.
+`tf init` creates the `.tf` folder of the current project with a `tf.md` whose first task, already
+done, explains how to use tf: in the root of the git repository it is run in (from whichever folder
+of it), outside one in the current folder. It fails, and writes nothing, if the `.tf` exists
+already.
 
 ## Use
 
