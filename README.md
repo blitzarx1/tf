@@ -42,7 +42,8 @@ holds nothing else); the agent works the nearest `.tf` walking up from where it 
   in a project below read those parent files too;
 - creates `~/.tf/tf.md` if there is none; an existing `tf.md` is never touched.
 
-The installer adds `export PATH="$HOME/.tf/bin:$PATH"` to the startup file of your shell (`~/.zshenv`, `~/.bashrc` or `~/.profile`), once; open a new shell to get `tf`.
+The installer adds `export PATH="$HOME/.tf/bin:$PATH"` to the startup file of your shell
+(`~/.zshenv`, `~/.bashrc` or `~/.profile`), once; open a new shell to get `tf`.
 
 `.tf/` is not a git repository; keep your own backup of `tf.md` if you want its history.
 
