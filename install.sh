@@ -101,7 +101,17 @@ if [ "$old" = "$new" ]; then
 else
 	echo "tf $old -> $new in $tf"
 fi
+# The cli on the PATH: the line goes into the startup file of the login shell, once. It takes
+# effect in new shells.
 case ":$PATH:" in
 *":$tf/bin:"*) ;;
-*) echo "add the cli to your PATH:  export PATH=\"\$HOME/.tf/bin:\$PATH\"" ;;
+*)
+	case "$(basename "${SHELL:-}")" in
+	zsh) rc="$HOME/.zshenv" ;;
+	bash) rc="$HOME/.bashrc" ;;
+	*) rc="$HOME/.profile" ;;
+	esac
+	add_line "$rc" 'export PATH="$HOME/.tf/bin:$PATH"'
+	echo "open a new shell (or: source $rc) to get tf on the PATH"
+	;;
 esac

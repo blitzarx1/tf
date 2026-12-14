@@ -14,4 +14,4 @@ one is missing.
    `curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash`
 2. Report its output: the old and new version, what was installed, and the status of the skill links.
 3. Tell the owner what is left to do by hand, if anything: restart the agent so it re-reads the
-   skills; put `$HOME/.tf/bin` on the `PATH` if the installer said so.
+   skills; open a new shell so the `PATH` line the installer added to the shell startup file takes effect.
