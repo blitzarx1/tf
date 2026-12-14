@@ -31,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 
 `$HOME/.tf` holds the service files of tf (skills, the cli in `bin/`, `VERSION`, `.worktrees`).
 Tasks live in the `tf.md` of the `.tf` of their project: `<project>/.tf/tf.md` (a project `.tf`
-holds nothing else); the agent works the nearest `.tf` walking up from where it was started, and
+holds `skill/` too, if you add custom skills); the agent works the nearest `.tf` walking up from where it was started, and
 `$HOME/.tf/tf.md` holds the tasks of no project in particular. The installer asks nothing:
 - clones the repository into a temporary folder, builds the cli from `cli/` and installs it as
   `~/.tf/bin/tf`; copies `skill/` and writes `VERSION`. Nothing else is copied: `~/.tf` is not a git
@@ -177,6 +177,47 @@ A task that needs several projects, or one whose folder has uncommitted changes,
 `~/.tf/.worktrees/<task id>/` (`<id1>-<id2>/` when several tasks share it) with a fresh clone of
 each project it needs (`<task id>/<project>/`, link from the project's `origin`, or the agent asks
 for it).
+
+## Customization
+
+Two ways to make the agent work your way, for different things.
+
+**Custom skills**, for a procedure at a step of the tf flow (how a task is written, how a branch or a
+merge request is made, how a job runs). Put a skill in any `.tf`, in the layout of the shipped ones:
+
+```
+~/dev/work/.tf/skill/work-jira-tasks/SKILL.md
+```
+
+```markdown
+---
+name: work-jira-tasks
+description: Use when creating a task in a tf.md under ~/dev/work: tie it to a Jira ticket.
+---
+
+Every task you create gets the Jira key as a tag chip (`TOMS-123`). Find the ticket with the `jira`
+skill, or ask the owner for the key. Put the key in the branch name too.
+```
+
+* no link and no install step: `tf` walks up from the current folder, reads the `name` and the
+  `description` of every `.tf/skill/*/SKILL.md` it passes (up to `~/.tf`), says which it found, and
+  loads those whose description fits the step it is on;
+* a `.tf` serves its file tree: a skill in `~/dev/work/.tf` works for every project below it, as
+  the shipped skills of `~/.tf` work everywhere;
+* the priority: the nearest `.tf`, then the ones above, then the shipped skills. A custom skill
+  extends, flavors or patches the shipped behavior; named like a shipped skill it replaces it;
+* it cannot override the owner's approval before a `tf.md` edit, plan mode, one `tf` per session
+  and the ban of a push to the default branch, nor the format of `tf.md`.
+
+**A plain `AGENTS.md` or `CLAUDE.md`**, for short rules that always hold (code style, conventions,
+commands), in every session and not only under `tf`. tf has no part in it: the agent loads them
+itself from the folder it was started in and from the folders above. `CLAUDE.md` is read by Claude
+Code, `AGENTS.md` by the other agents (Codex and others); keep one and import it from the other
+(`@AGENTS.md` in `CLAUDE.md`). They sit in the project folder, not in `.tf`. The installer adds its
+own lines to `~/CLAUDE.md` and `~/AGENTS.md`; write yours above or below them.
+
+Rule of thumb: always on and short, `AGENTS.md` or `CLAUDE.md`; a procedure for a step of `tf`, a
+custom skill.
 
 ## Update
 
