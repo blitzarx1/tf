@@ -3,7 +3,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 # Running it again is the update. Needs git and cargo; asks nothing. Never touches an existing
 # tf.md or .worktrees, and never makes $HOME/.tf a git repository.
-# TF_REPO overrides the repository to clone.
+# TF_REPO overrides the repository to clone, TF_REF the branch or tag of it (default: the default
+# branch). To try a feature branch, give both the script and the ref of that branch:
+#   curl -fsSL .../<branch>/install.sh | TF_REF=<branch> bash
 set -euo pipefail
 
 # A missing dependency fails with an error and a link, before anything is changed.
@@ -38,7 +40,8 @@ show_version() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # No --depth: describe needs the tags and history (blobs of old versions are still skipped).
-git clone -q --filter=blob:none "$repo" "$tmp/tf"
+git clone -q --filter=blob:none ${TF_REF:+--branch "$TF_REF"} "$repo" "$tmp/tf"
+[ -f "$tmp/tf/cli/Cargo.toml" ] || { echo "tf install: no cli/ in ${TF_REF:-the default branch} of $repo" >&2; exit 1; }
 write_version "$tmp/tf" "$tmp/tf/VERSION"
 old="$(show_version "$tf/VERSION")"
 new="$(show_version "$tmp/tf/VERSION")"
