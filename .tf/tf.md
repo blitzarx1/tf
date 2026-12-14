@@ -125,6 +125,41 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ cleanup: pre-1.0 policy, migration scripts, agent setup compatibility
+`1797251042` `cleanup`
+
+cleanup task:
+
+1. I see some .py srcripts. Why?
+2. During last `tf update` i got message saying about removal update.sh in favor of `tf update`.
+   You should create some local AGENTS.md (for current dev/tf) where u state that versions prior
+   1.0.0 (first stable version) should not have any backward compatible code or clean up code,
+   unless explicitly required by task. (these parts should be done manually or by agent only
+   once).
+3. Think about compatibility with local agents setup, in user home folder and in projects folder.
+   Does tf account for it? maybe we shall specify this somewhere in skills? or use some model
+   specific pathing?
+
+<details><summary>A</summary>
+
+A: Done on the branch `cleanup-pre-1-0-policy-migration-scripts-agent-setup-compatibility`;
+   the owner chose to close, commit and push.
+
+   1. The `.py` files were `migrate-md.py` and `migrate-tf.py`, one-off converters already applied
+      (backups in `~/.tf-backup-20261210-*`); removed from `~/.tf`.
+   2. `AGENTS.md` (imported by `CLAUDE.md`) states that versions before 1.0.0 carry no
+      backward-compatible or cleanup code unless a task requires it. `tf update` no longer
+      removes `update.sh`, and a test checks that `~/.tf` never gets a `.git`.
+   3. Home setup links the skills into `~/.claude/skills` and `~/.agents/skills` and wires
+      `~/CLAUDE.md` and `~/AGENTS.md`; projects under `$HOME` inherit it, and the skills are
+      model-neutral, so no per-project or model-specific paths were added.
+
+   Merge request: https://github.com/blitzarx1/tf/pull/new/cleanup-pre-1-0-policy-migration-scripts-agent-setup-compatibility
+
+   Deploy: run `tf update` to get the new binary.
+
+</details>
+
 ## ✅ implement `tf update`, the built-in replacement of update.sh
 `1797246482` `cli`
 

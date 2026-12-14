@@ -185,7 +185,7 @@ tf update
 ```
 
 Works from any folder. It builds the latest cli from the repository and replaces `skill/`, `bin/tf`
-and `VERSION` of `~/.tf`, makes sure the skill links exist, removes the old `update.sh` and prints
+and `VERSION` of `~/.tf`, makes sure the skill links exist and prints
 every file it touched and the version change (`VERSION` is rewritten only when the version moved).
 It never touches `tf.md` or `.worktrees`. Needs `git` and `cargo`. Without `tf` on the PATH, run the
 installer again:
