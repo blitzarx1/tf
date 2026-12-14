@@ -125,6 +125,30 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ implement `tf update`, the built-in replacement of update.sh
+`1797246482` `cli`
+
+implement `tf update` - replacement for update.sh. It can have the update.sh in the repo, but no
+need to pull it to ~/.tf. better to have update.sh baked to the cli. it should explicitly list the
+files which were touched. it should updatte VERSION file in the repo, if there are version
+updates.
+
+<details><summary>A</summary>
+
+A: Done: `tf update` is a cli command (`cli/src/update.rs`) that replaces `update.sh`.
+
+   * works from any folder: it uses `$HOME` and a temporary clone only;
+   * lists every file it touched with its full path and the action; untouched files are counted;
+   * rewrites `~/.tf/VERSION` only when the version changed;
+   * removes the old `~/.tf/update.sh` and lists it; `update.sh` is not kept in `~/.tf` anymore.
+
+   Branch `tf-update-replaces-update-sh`, committed and pushed (option 3). Tested with a temporary
+   `$HOME`.
+
+   Deploy: run the install one-liner once to get the new `bin/tf`; later `tf update` is enough.
+
+</details>
+
 ## ✅ `tf init` starts the new `tf.md` with a completed task that explains tf
 `1797245528` `cli`
 

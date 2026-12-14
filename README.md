@@ -181,11 +181,18 @@ for it).
 ## Update
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
+tf update
 ```
 
-The same command: it replaces `skill/`, `bin/tf` and `VERSION` with the latest versions, makes sure
-the skill links exist and prints the version change. It never touches `tf.md` or `.worktrees`.
+Works from any folder. It builds the latest cli from the repository and replaces `skill/`, `bin/tf`
+and `VERSION` of `~/.tf`, makes sure the skill links exist, removes the old `update.sh` and prints
+every file it touched and the version change (`VERSION` is rewritten only when the version moved).
+It never touches `tf.md` or `.worktrees`. Needs `git` and `cargo`. Without `tf` on the PATH, run the
+installer again:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
+```
 
 ## Files
 
@@ -196,5 +203,5 @@ the skill links exist and prints the version change. It never touches `tf.md` or
 | `skill/AGENTS.md` | Points the agent to `skill/base.md` and `tf.md` |
 | `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
 | `skill/tf-task/`, `tf-job/`, `tf-followup/`, `tf-update/` | The skills `tf` loads for a task, a job, closing and follow-ups, and `tf update`; each is linked next to `tf` in the skills folders |
-| `VERSION` | Installed tf version: the release tag, then the commit hash (written by install and update) |
+| `VERSION` | Installed tf version: the release tag, then the commit hash (written by the installer and `tf update`) |
 | `bin/tf` | The cli, built by the installer from `cli/` of the repository |
