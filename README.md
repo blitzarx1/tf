@@ -22,26 +22,35 @@ your llm: while the agent works, you plan the next moves.
 
 ## Install
 
-tf lives in one place, `$HOME/.tf`, wherever you start the agent:
+tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git` and `cargo`
+(https://rustup.rs); the installer fails with a link if one is missing.
 
 ```bash
-git clone https://github.com/blitzarx1/tf ~/.tf && ~/.tf/install.sh
+curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 ```
 
-`$HOME/.tf` holds the service files of tf (skills, `update.sh`, `VERSION`, `.worktrees`). Tasks live
-in the `tf.md` of the `.tf` of their project: `<project>/.tf/tf.md` (a project `.tf` holds nothing
-else); the
-agent works the nearest `.tf` walking up from where it was started, and `$HOME/.tf/tf.md`
-holds the tasks of no project in particular. `install.sh` asks nothing:
-- turns `.tf` into a plain folder by deleting `.tf/.git` (from a clone elsewhere it first moves the
-  clone to `$HOME/.tf`);
+`$HOME/.tf` holds the service files of tf (skills, the cli in `bin/`, `VERSION`, `.worktrees`).
+Tasks live in the `tf.md` of the `.tf` of their project: `<project>/.tf/tf.md` (a project `.tf`
+holds nothing else); the agent works the nearest `.tf` walking up from where it was started, and
+`$HOME/.tf/tf.md` holds the tasks of no project in particular. The installer asks nothing:
+- clones the repository into a temporary folder, builds the cli from `cli/` and installs it as
+  `~/.tf/bin/tf`; copies `skill/` and writes `VERSION`. Nothing else is copied: `~/.tf` is not a git
+  repository and has no `install.sh`;
 - links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original, and
   each sub-skill (`tf-task`, `tf-job`, `tf-followup`, `tf-update`) to `~/.tf/skill/<name>`;
 - adds `@.tf/skill/AGENTS.md` to `~/CLAUDE.md` and a pointer line to `~/AGENTS.md`; agents started
   in a project below read those parent files too;
-- deletes `README.md` and itself from `.tf`, leaving `tf.md`, `update.sh`, `VERSION` and `skill/`.
+- creates `~/.tf/tf.md` if there is none; an existing `tf.md` is never touched.
+
+Put the cli on your `PATH`: `export PATH="$HOME/.tf/bin:$PATH"`.
 
 `.tf/` is not a git repository; keep your own backup of `tf.md` if you want its history.
+
+## cli
+
+`tf init` creates the `.tf` folder of the current project with an empty `tf.md`: in the root of the
+git repository it is run in (from whichever folder of it), outside one in the current folder. It
+fails, and writes nothing, if the `.tf` exists already.
 
 ## Use
 
@@ -168,12 +177,11 @@ for it).
 ## Update
 
 ```bash
-~/.tf/update.sh
+curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 ```
 
-It is the update of the agent instructions. It replaces `skill/`, `VERSION` and `update.sh` with the latest
-versions, makes sure the skill links exist and prints the version change. It never touches
-`tf.md` or `.worktrees`.
+The same command: it replaces `skill/`, `bin/tf` and `VERSION` with the latest versions, makes sure
+the skill links exist and prints the version change. It never touches `tf.md` or `.worktrees`.
 
 ## Files
 
@@ -185,5 +193,4 @@ versions, makes sure the skill links exist and prints the version change. It nev
 | `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
 | `skill/tf-task/`, `tf-job/`, `tf-followup/`, `tf-update/` | The skills `tf` loads for a task, a job, closing and follow-ups, and `tf update`; each is linked next to `tf` in the skills folders |
 | `VERSION` | Installed tf version: the release tag, then the commit hash (written by install and update) |
-| `update.sh` | Updates `skill/`, `VERSION` and itself |
-| `install.sh` | Setup; deletes itself |
+| `bin/tf` | The cli, built by the installer from `cli/` of the repository |

@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Installs tf into $HOME/.tf, the only place tf lives: tasks, skill, worktrees. Run it right after
-# cloning:
-#   git clone https://github.com/blitzarx1/tf ~/.tf && ~/.tf/install.sh
-# From a clone elsewhere it moves the clone to $HOME/.tf (refusing if that exists). Asks nothing.
-# It deletes itself when done; later updates go through update.sh.
+# Installs or updates tf in $HOME/.tf. It is not kept there: fetch and run it from the repository.
+#   curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
+# Running it again is the update. Needs git and cargo; asks nothing. Never touches an existing
+# tf.md or .worktrees, and never makes $HOME/.tf a git repository.
+# TF_REPO overrides the repository to clone.
 set -euo pipefail
 
-target="$HOME/.tf"
-tf_dir="$(cd "$(dirname "$0")" && pwd)"
-[ -f "$tf_dir/tf.md" ] || { echo "run it from the tf clone: git clone ... ~/.tf && ~/.tf/install.sh" >&2; exit 1; }
-if [ "$tf_dir" != "$target" ]; then
-	[ -e "$target" ] && { echo "$target already exists; remove it or run $target/update.sh" >&2; exit 1; }
-	mv "$tf_dir" "$target"
-fi
-cd "$HOME"
+# A missing dependency fails with an error and a link, before anything is changed.
+need() {
+	command -v "$1" >/dev/null 2>&1 || { echo "tf install: $1 is required, install it: $2" >&2; exit 1; }
+}
+need git https://git-scm.com
+need cargo https://rustup.rs
+
+repo="${TF_REPO:-https://github.com/blitzarx1/tf}"
+tf="$HOME/.tf"
 
 # write_version REPO OUT: writes the tf version of the clone REPO to OUT. Line 1 is the release
 # tag of the commit (no leading "v"), or the nearest earlier tag plus "-dev", or empty if there are
@@ -34,28 +35,49 @@ show_version() {
 	echo "${tag:+$tag }(${hash:0:7})"
 }
 
-# A plain folder you edit in place, not a clone: updates go through .tf/update.sh. The version is
-# read from git first, while .tf/.git is still there.
-[ -d .tf/.git ] && write_version .tf .tf/VERSION
-rm -rf .tf/.git
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+# No --depth: describe needs the tags and history (blobs of old versions are still skipped).
+git clone -q --filter=blob:none "$repo" "$tmp/tf"
+write_version "$tmp/tf" "$tmp/tf/VERSION"
+old="$(show_version "$tf/VERSION")"
+new="$(show_version "$tmp/tf/VERSION")"
 
-# link_skill DIR: DIR/tf is a symlink to .tf/skill (an old copy or link there is replaced).
-link_skill() {
-	mkdir -p "$1"
-	rm -rf "$1/tf"
-	ln -s "$HOME/.tf/skill" "$1/tf"
-	echo "  $1/tf -> $HOME/.tf/skill"
-}
-link_skill .claude/skills
-link_skill .agents/skills
-# The sub-skills: DIR/<name> is a symlink to .tf/skill/<name>.
-for d in .tf/skill/*/; do
+# Build first: if it fails, nothing in $tf has changed.
+cargo build -q --release --manifest-path "$tmp/tf/cli/Cargo.toml"
+
+mkdir -p "$tf/bin" "$tf/skill"
+# Each file is replaced by a rename, never rewritten in place: a running binary or script may be
+# reading it.
+put() { cp "$1" "$2.new" && mv "$2.new" "$2"; }
+put "$tmp/tf/cli/target/release/tf" "$tf/bin/tf"
+chmod +x "$tf/bin/tf"
+echo "  $tf/bin/tf: installed"
+put "$tmp/tf/VERSION" "$tf/VERSION"
+
+# The skills: every file of skill/ (AGENTS.md, SKILL.md, base.md and the sub-skills).
+subskills=""
+for d in "$tmp/tf/skill"/*/; do
+	[ -f "$d/SKILL.md" ] || continue
 	name="$(basename "$d")"
-	for dir in .claude/skills .agents/skills; do
-		rm -rf "$dir/$name"
-		ln -s "$HOME/.tf/skill/$name" "$dir/$name"
-		echo "  $dir/$name -> $HOME/.tf/skill/$name"
-	done
+	subskills="$subskills $name"
+	mkdir -p "$tf/skill/$name"
+	put "$d/SKILL.md" "$tf/skill/$name/SKILL.md"
+done
+for f in AGENTS.md SKILL.md base.md; do put "$tmp/tf/skill/$f" "$tf/skill/$f"; done
+echo "  $tf/skill: updated"
+
+# link_skill DIR NAME TARGET: DIR/NAME is a symlink to TARGET (a copy or a wrong link is replaced).
+link_skill() {
+	if [ -L "$1/$2" ] && [ "$(readlink "$1/$2")" = "$3" ]; then return; fi
+	mkdir -p "$1"
+	rm -rf "$1/$2"
+	ln -s "$3" "$1/$2"
+	echo "  $1/$2 -> $3"
+}
+for dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+	link_skill "$dir" tf "$tf/skill"
+	for name in $subskills; do link_skill "$dir" "$name" "$tf/skill/$name"; done
 done
 
 # add_line FILE LINE: appends LINE to FILE (created if missing) unless it is already there.
@@ -68,10 +90,18 @@ add_line() {
 	echo "$2" >> "$1"
 	echo "  $1: added $2"
 }
-add_line CLAUDE.md "@.tf/skill/AGENTS.md"                             # Claude Code imports it
-add_line AGENTS.md "Tasks: follow .tf/skill/AGENTS.md (tf task flow)." # Codex reads only the root AGENTS.md
+add_line "$HOME/CLAUDE.md" "@.tf/skill/AGENTS.md"                             # Claude Code imports it
+add_line "$HOME/AGENTS.md" "Tasks: follow .tf/skill/AGENTS.md (tf task flow)." # Codex reads only the root AGENTS.md
 
-# Only tf.md, skill/, update.sh and VERSION stay.
-rm -f .tf/README.md .tf/install.sh
-rm -rf .tf/.agents .tf/.claude .tf/CLAUDE.md .tf/AGENTS.md .tf/.gitignore
-echo "tf $(show_version .tf/VERSION) installed in $HOME/.tf: tasks in .tf/tf.md; use '/tf' with claude or codex from any folder."
+# The task file is the owner's: created only when there is none.
+[ -e "$tf/tf.md" ] || { : > "$tf/tf.md"; echo "  $tf/tf.md: created"; }
+
+if [ "$old" = "$new" ]; then
+	echo "tf $new in $tf (already up to date)"
+else
+	echo "tf $old -> $new in $tf"
+fi
+case ":$PATH:" in
+*":$tf/bin:"*) ;;
+*) echo "add the cli to your PATH:  export PATH=\"\$HOME/.tf/bin:\$PATH\"" ;;
+esac
