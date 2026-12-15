@@ -57,18 +57,17 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    session, decline a new one. Warn the owner that this breaks the session-per-task flow, name
    the task of the session, and ask them to start a fresh session (`/clear` or a new one) and
    type `tf` there. Don't work the next item; you can't clear your own context. Exception: if
-   the session's last `tf` stopped before the end of a chain of linked tasks (the plan said where
-   it proposed to stop), a new `tf` is allowed when the task it picks is the goal of that chain or
-   another task of it; any other item is declined as above.
+   the session's last `tf` stopped before the end of its deps (the plan said where
+   it proposed to stop), a new `tf` is allowed when the task it picks is the goal of those deps or
+   another task of them; any other item is declined as above.
 
 9. Links: the `<` and `>` chips of a task (`base.md`, `## links`) tie it to tasks of the same
    `tf.md`. Before planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
    its chips name (by id; an id that is not found is skipped) to expand the context. While
    analysing and planning, if other tasks are clearly connected to it, propose the links in the
    plan: approving the plan approves them (rule 2). A link is written on one task only, `<id` on the
-   blocked one (`base.md`, `## links`); never write the other side. To see a whole chain run
-   `tf chain <id>` (one line, `[state]` after each id, `*` marks the task; `-f` includes closed tasks,
-   `-r` reverses, `-v` is vertical) instead of following the chips by hand.
+   blocked one (`base.md`, `## links`); never write the other side. To see the deps of a task, and
+   what it affects, run `tf deps` (`## deps`) instead of following the chips by hand.
 
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> [-t
    <tag>...] [-d <description>]`, `tf todo|backlog|done|rip <id>...`. They move the task to its
@@ -93,20 +92,36 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
-## the chain
+## deps
 
-The links order the work (`base.md`, `## links`). For the task `tf` picks:
+The links order the work (`base.md`, `## links`). The deps of a task are its upper cone: the tasks
+that block it, directly or through others. Whenever you work a task (`tf`, `tf <n>`, `tf
+<description>`, `-t`) or answer a question about one, run `tf deps` for it instead of following the
+chips by hand; it is the way to know what comes before the task and what the task affects.
 
-* check its `<` chips, and theirs in turn. Every open task behind it (⬜, ❔ or 💤) is planned in
-  the same plan: the deepest first, in the order of the `<` chips, then the task itself. The plan
-  says so explicitly and names every task it covers and the order;
-* a 🪦 task among them is named in the plan: it unblocks, but the task it blocked may make no sense
-  any more; a 💤 task is named as promoted by the plan; a `<` to a 🔁 job means the job is run
-  as part of the work (`tf-job`);
+* the dependencies, what must be done first: `tf deps <id>` prints the open tasks behind it
+  (⬜ ❔ 💤) in a valid order, the task last and marked `*`; `tf deps -f <id>` adds the closed ones,
+  for the picture. Run it at the start of the plan;
+* the impact, what the task affects: `tf deps -r <id>` prints the tasks it blocks, directly or
+  through others, the task first (`-f` for the closed ones too). Name them in the plan: what waits
+  for this task, what its close unblocks, and, when a change touches what those tasks assume, what
+  to look at in them. Run it before closing too, to name in the options what the close unblocks;
+* `tf deps -t <id>` (a tree, `-tv` downwards) when the shape matters: which tasks are independent,
+  where the branches rejoin (a task shown as `(above)` or `(below)` is planned once), where to
+  stop. The line is one valid order of a graph that may have several.
+
+For the task `tf` picks, the plan follows the output of `tf deps <id>`:
+
+* every open task behind it (⬜, ❔ or 💤) is planned in the same plan, in the order of the output,
+  the deepest first, then the task itself. The plan says so explicitly and names every task it
+  covers and the order;
+* a 🪦 task among them (`tf deps -f`) is named in the plan: it unblocks, but the task it blocked
+  may make no sense any more; a 💤 task is named as promoted by the plan; a `<` to a 🔁 job means
+  the job is run as part of the work (`tf-job`);
 * each task of the plan is closed on its own (`tf-followup`), and never before all its `<` tasks
   are ✅;
-* when the chain is too much for one go, the plan still lists all of it and says where it proposes
-  to stop; the tasks that get finished are closed and the goal stays open.
+* when the deps are too much for one go, the plan still lists all of them and says where it
+  proposes to stop; the tasks that get finished are closed and the goal stays open.
 
 ## commands
 
@@ -117,7 +132,7 @@ Work the first open task, or the one `-t` names (rule 5), or run the job `-j` na
 1. Take the first task in the file that is ⬜ or ❔ (not ✅, 🪦, 💤 or 🔁); with `-t`, the open task
    that `<ref>` names. With `-j`, go to `tf-job` instead. Never pick a 💤 or 🔁 task otherwise.
    If no open task is left, say so and stop. Every open task of the loaded `tf.md` counts; there
-   is no filter by the current folder. Work it with the tasks behind it, as `## the chain` says.
+   is no filter by the current folder. Work it with the tasks behind it, as `## deps` says.
 
 Then, by the pic:
 
@@ -129,7 +144,7 @@ Then, by the pic:
 ### `tf <n>`
 
 Work the first `<n>` open tasks together (`tf` is `tf 1`). Pick them as step 1 of `tf` does; the
-tasks behind them (`## the chain`) are part of their plans and are not counted. If fewer are
+tasks behind them (`## deps`) are part of their plans and are not counted. If fewer are
 open, take those and say so.
 
 1. Questions (❔) among them: answer in the same reply and close them as `tf-task` and `tf-followup`

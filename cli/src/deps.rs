@@ -1,0 +1,316 @@
+//! `tf deps <id> [-f] [-r] [-v] [-t]`: the upper cone of a task, the tasks that block it directly
+//! or through others, in the order of the work with the task last: `1[done]>*2[todo]*`. `-r` is
+//! the lower cone, the tasks it blocks, with the task first. `-v` puts a task on each line (`v`
+//! between), `-t` draws a tree (a column per level; with `-v` a task per line), `-f` includes the
+//! closed tasks.
+
+use crate::tfmd::graph::{Dir, Graph, Node};
+use crate::tfmd::{self, parser::Document};
+use std::process::ExitCode;
+
+/// The flags of `tf deps`.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Opts {
+    full: bool,
+    reverse: bool,
+    vertical: bool,
+    tree: bool,
+}
+
+const USAGE: &str = "usage: tf deps <task_id> [-f] [-r] [-v] [-t]";
+
+/// `-f -r -v -t` or any of them in one block (`-vrf`); the rest is the id.
+fn parse_args(args: &[String]) -> Result<(u64, Opts), ()> {
+    let mut o = Opts::default();
+    let mut id = None;
+    for a in args {
+        if a.len() > 1 && a.starts_with('-') {
+            for c in a[1..].chars() {
+                match c {
+                    'f' => o.full = true,
+                    'r' => o.reverse = true,
+                    'v' => o.vertical = true,
+                    't' => o.tree = true,
+                    _ => return Err(()),
+                }
+            }
+        } else {
+            match a.parse::<u64>() {
+                Ok(n) if id.is_none() => id = Some(n),
+                _ => return Err(()),
+            }
+        }
+    }
+    id.map(|id| (id, o)).ok_or(())
+}
+
+/// The cone of `id` as text, and whether a cycle was met.
+fn deps_text(doc: &Document, id: u64, o: &Opts) -> Result<(String, bool), String> {
+    if doc.find(id).is_none() {
+        return Err(format!("no task with id {id}"));
+    }
+    let g = Graph::new(doc);
+    let keep = |t: u64| o.full || g.pic(t).is_some_and(|p| p.is_open());
+    let dir = if o.reverse {
+        Dir::Blocking
+    } else {
+        Dir::BlockedBy
+    };
+    let item = |t: u64| {
+        let state = g.pic(t).map_or("?", |p| p.name());
+        if t == id {
+            format!("*{t}[{state}]*")
+        } else {
+            format!("{t}[{state}]")
+        }
+    };
+    if !o.tree {
+        let (ids, cyclic) = g.cone(id, dir, keep);
+        let items: Vec<String> = ids.into_iter().map(item).collect();
+        let sep = if o.vertical { "\nv\n" } else { ">" };
+        return Ok((items.join(sep), cyclic));
+    }
+    let (root, cyclic) = g.tree(id, dir, keep);
+    // The first place of a task is above its repetitions, except when the drawing is flipped.
+    let flipped = o.vertical && !o.reverse;
+    let again = if flipped { "(below)" } else { "(above)" };
+    let label = |n: &Node| {
+        if n.again {
+            format!("{} {again}", item(n.id))
+        } else {
+            item(n.id)
+        }
+    };
+    let text = if o.vertical {
+        vertical_tree(&root, &label, flipped)
+    } else {
+        horizontal_tree(&root, &label, !o.reverse)
+    };
+    Ok((text, cyclic))
+}
+
+/// A task per line, the children under their task: `+-`, `` `- `` and `|`. Flipped: the root at
+/// the bottom, the lines in the opposite order and the corner `,-`.
+fn vertical_tree(root: &Node, label: &dyn Fn(&Node) -> String, flipped: bool) -> String {
+    fn kids(
+        n: &Node,
+        indent: &str,
+        label: &dyn Fn(&Node) -> String,
+        out: &mut Vec<(String, String)>,
+    ) {
+        for (i, k) in n.kids.iter().enumerate() {
+            let last = i + 1 == n.kids.len();
+            out.push((
+                format!("{indent}{}", if last { "`- " } else { "+- " }),
+                label(k),
+            ));
+            kids(
+                k,
+                &format!("{indent}{}", if last { "   " } else { "|  " }),
+                label,
+                out,
+            );
+        }
+    }
+    let mut rows = vec![(String::new(), label(root))];
+    kids(root, "", label, &mut rows);
+    if flipped {
+        rows.reverse();
+    }
+    let lines: Vec<String> = rows
+        .into_iter()
+        .map(|(p, l)| format!("{}{l}", if flipped { p.replace('`', ",") } else { p }))
+        .collect();
+    lines.join("\n")
+}
+
+/// A column per level, the leaves one per line; a task stands on the line of its first child and
+/// the other children on lines under it. `root_right`: the root is the last column.
+fn horizontal_tree(root: &Node, label: &dyn Fn(&Node) -> String, root_right: bool) -> String {
+    fn place(
+        n: &Node,
+        depth: usize,
+        next: &mut usize,
+        label: &dyn Fn(&Node) -> String,
+        cells: &mut Vec<(usize, usize, String)>,
+    ) -> usize {
+        let mut first = None;
+        for k in &n.kids {
+            let r = place(k, depth + 1, next, label, cells);
+            first.get_or_insert(r);
+        }
+        let row = first.unwrap_or_else(|| {
+            *next += 1;
+            *next - 1
+        });
+        cells.push((row, depth, label(n)));
+        row
+    }
+    let mut cells = Vec::new();
+    let mut rows = 0;
+    place(root, 0, &mut rows, label, &mut cells);
+    let depth = cells.iter().map(|c| c.1).max().unwrap_or(0);
+    let col = |d: usize| if root_right { depth - d } else { d };
+    let mut grid = vec![vec![String::new(); depth + 1]; rows];
+    for (r, d, l) in cells {
+        grid[r][col(d)] = l;
+    }
+    let width: Vec<usize> = (0..=depth)
+        .map(|c| {
+            grid.iter()
+                .map(|row| row[c].chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let lines: Vec<String> = grid
+        .iter()
+        .map(|row| {
+            let mut line = String::new();
+            for c in 0..=depth {
+                line.push_str(&format!("{:<w$}", row[c], w = width[c]));
+                if c < depth {
+                    // The arrow goes into the task on its right (root left), or out of the task
+                    // on its left towards the root (root right).
+                    let arrow = if root_right {
+                        !row[c].is_empty()
+                    } else {
+                        !row[c + 1].is_empty()
+                    };
+                    line.push_str(if arrow { " > " } else { "   " });
+                }
+            }
+            line.trim_end().to_string()
+        })
+        .collect();
+    lines.join("\n")
+}
+
+pub fn run(args: &[String]) -> ExitCode {
+    let Ok((id, opts)) = parse_args(args) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (_, doc) = match tfmd::load("deps") {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match deps_text(&doc, id, &opts) {
+        Ok((text, cyclic)) => {
+            println!("{text}");
+            if cyclic {
+                eprintln!("tf deps: the links of {id} make a cycle");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("tf deps: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 1 is done; 2 (backlog) and 3 are blocked by 1; 4 is blocked by 2 and 3.
+    fn doc() -> Document {
+        Document::parse(
+            "## ✅ a\n`1`\n\n## 💤 b\n`2`\\\n`<1`\n\n## ⬜ c\n`3`\\\n`<1`\n\n## ⬜ d\n`4`\\\n`<2` `<3`\n",
+        )
+    }
+
+    fn text(flags: &str, id: u64) -> String {
+        let args = [flags.to_string(), id.to_string()];
+        let args: Vec<String> = args.into_iter().filter(|a| !a.is_empty()).collect();
+        deps_text(&doc(), id, &parse_args(&args).unwrap().1)
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn upper_cone_ends_with_the_task() {
+        assert_eq!(text("", 4), "2[backlog]>3[todo]>*4[todo]*");
+        assert_eq!(text("", 2), "*2[backlog]*");
+        assert_eq!(text("-f", 4), "1[done]>2[backlog]>3[todo]>*4[todo]*");
+    }
+
+    #[test]
+    fn r_is_the_lower_cone_with_the_task_first() {
+        assert_eq!(text("-fr", 2), "*2[backlog]*>4[todo]");
+        assert_eq!(text("-fr", 1), "*1[done]*>2[backlog]>3[todo]>4[todo]");
+        assert_eq!(text("-r", 3), "*3[todo]*>4[todo]");
+    }
+
+    #[test]
+    fn vertical_line() {
+        assert_eq!(text("-v", 2), "*2[backlog]*");
+        assert_eq!(
+            text("-fv", 4),
+            "1[done]\nv\n2[backlog]\nv\n3[todo]\nv\n*4[todo]*"
+        );
+        assert_eq!(text("-rv", 3), "*3[todo]*\nv\n4[todo]");
+    }
+
+    #[test]
+    fn horizontal_tree() {
+        assert_eq!(
+            text("-frt", 1),
+            "*1[done]* > 2[backlog] > 4[todo]\n          > 3[todo]    > 4[todo] (above)"
+        );
+        assert_eq!(
+            text("-ft", 4),
+            "1[done]         > 2[backlog] > *4[todo]*\n1[done] (above) > 3[todo]    >"
+        );
+    }
+
+    #[test]
+    fn vertical_tree() {
+        assert_eq!(
+            text("-frtv", 1),
+            "*1[done]*\n+- 2[backlog]\n|  `- 4[todo]\n`- 3[todo]\n   `- 4[todo] (above)"
+        );
+        assert_eq!(
+            text("-ftv", 4),
+            "   ,- 1[done] (below)\n,- 3[todo]\n|  ,- 1[done]\n+- 2[backlog]\n*4[todo]*"
+        );
+    }
+
+    #[test]
+    fn flags_in_one_block_or_apart() {
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let all = Opts {
+            full: true,
+            reverse: true,
+            vertical: true,
+            tree: true,
+        };
+        assert_eq!(parse_args(&s(&["-vrft", "7"])).unwrap(), (7, all));
+        assert_eq!(
+            parse_args(&s(&["7", "-f", "-r", "-v", "-t"])).unwrap().1,
+            all
+        );
+        assert_eq!(parse_args(&s(&["-fr", "7", "-vt"])).unwrap().1, all);
+        assert!(parse_args(&s(&["-x", "7"])).is_err());
+        assert!(parse_args(&s(&["7", "8"])).is_err());
+        assert!(parse_args(&s(&["-f"])).is_err());
+    }
+
+    #[test]
+    fn unknown_id_and_cycle() {
+        assert!(deps_text(&doc(), 9, &Opts::default()).is_err());
+        let d = Document::parse("## ⬜ a\n`1`\\\n`<2`\n\n## ⬜ b\n`2`\\\n`<1`\n");
+        assert!(deps_text(&d, 1, &Opts::default()).unwrap().1);
+    }
+
+    #[test]
+    fn a_missing_state_is_a_question_mark() {
+        let d = Document::parse("## ⬜ a\n`1`\n");
+        assert_eq!(deps_text(&d, 1, &Opts::default()).unwrap().0, "*1[todo]*");
+    }
+}
