@@ -1,24 +1,3 @@
-## ⬜ `tf new <task title> -t <space separated list of tags> -d <optional task description>`
-`1796993935` `cli`\
-`<1796916238`
-
-Command for creating task, which automatically creates it with valid id in todo status.
-
-Also add other lifecycle commands:
-
-* todo <task_ids>
-* done <task_ids>
-* backlog <task_ids>
-* rip <task_ids>
-
-where <task_ids> is a list separated by whitespaces.
-
-Teach agent to use these commands when operating with task, to make it more deterministic and avoid
-different interpretation by different agents.
-
-Also plan the next task for handling comments and agentic follow ups the same way and implementing
-corresponding commands for the cli.
-
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
@@ -66,8 +45,8 @@ The linter reports, and each of these is a violation that fails the run:
 * a task without an id: the id is required, and the formatter never invents one; it is written
   by whoever creates the task (the agent, `tf new`, the editor);
 * a paragraph indented 4 or more inside a field: it would turn into a code block;
-* a link that has only one end or names an id that does not exist, a cycle of links, and a
-  duplicate id;
+* a link that names an id that does not exist, a cycle of links, and a duplicate id (a link
+  written on one side only is valid);
 * an unknown pic or a chip on the wrong header line, and a rip title that is not struck through.
 
 To decide in the plan:
@@ -76,6 +55,14 @@ To decide in the plan:
   owner and the editors share one implementation;
 * when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
   and the editor runs it on save.
+
+## ⬜ the cli records `C:` comments and agent follow-ups
+`1797336596` `cli`\
+`<1796993935`
+
+Commands for the two fields of a task, so that every agent writes them the same way: add an `A:`
+note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
+its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
 ## 💤 tf cli
 `1796916239` `cli`\
@@ -137,6 +124,114 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ `tf new <task title> -t <space separated list of tags> -d <optional task description>`
+`1796993935` `cli`\
+`<1796916238`
+
+Command for creating task, which automatically creates it with valid id in todo status.
+
+Also add other lifecycle commands:
+
+* todo <task_ids>
+* done <task_ids>
+* backlog <task_ids>
+* rip <task_ids>
+
+where <task_ids> is a list separated by whitespaces.
+
+Teach agent to use these commands when operating with task, to make it more deterministic and avoid
+different interpretation by different agents.
+
+Also plan the next task for handling comments and agentic follow ups the same way and implementing
+corresponding commands for the cli.
+
+<details><summary>A · A</summary>
+
+A: `tf new <title> [-t <tag>...] [-d <description>]` and `tf todo|backlog|done|rip <id>...` are in,
+   with a lexer and parser of the tfmd format under `cli/src/tfmd/` (source spans, diagnostics,
+   byte-identical write-back) for the linter task to extend.
+
+   * `new` writes a ⬜ task with a fresh id after the last open task and prints the id; a tag may
+     not be all digits or start with `#`, `<`, `>`, `/`;
+   * the state commands move the task to its group (closed ones to the top), `rip` strikes the
+     title, `done` refuses while a `<` task is open, a 🔁 job never changes, and a `tf.md` that has
+     parse problems is never written; all ids are checked before anything is written;
+   * `skill/SKILL.md` (rule 9) and `tf-followup` tell the agent to use them.
+
+   Committed in 62b2bc2 on the branch `tf-new-and-chain-cli`, pushed there:
+   https://github.com/blitzarx1/tf/compare/tf-new-and-chain-cli?expand=1
+
+   The planned follow-up task is 1797336596 (comments and agent follow-ups in the cli). Options
+   chosen: close, commit, push.
+
+   Deploy: run the install one-liner (`TF_REF=tf-new-and-chain-cli` until it is merged).
+
+A: Follow-up: a worktree is now only for work that spans several repositories.
+
+   For one project the agent works a feature branch in the project folder, never a clone. If the
+   working tree has uncommitted changes, the plan, in plan mode, asks you what to do with them:
+
+   * take them into the task (they come to the feature branch and are committed with it);
+   * commit them first, as a separate commit on the feature branch;
+   * stash them and restore them after the work;
+   * work in a clone, which leaves them out of the branch.
+
+   Changes in `.tf` alone are bookkeeping and never trigger the question: they go with the closing
+   commit. Changed in `skill/base.md` (`## projects`), `skill/tf-task/SKILL.md` and the README, on
+   the same branch `tf-new-and-chain-cli`, which holds every change of this session, your earlier
+   uncommitted `tf.md` edits included.
+
+   Deploy: run the install one-liner (`TF_REF=tf-new-and-chain-cli` until it is merged).
+
+</details>
+
+## ✅ `tf chain <task_id>` cli command, shows full dependency chain for task_id
+`1797321893` `cli`
+
+By default shows chain for tasks in status todo or backlog (open tasks).
+If optional parameter `-f` is passed it shows full chain including closed tasks.
+
+Chain is shown in 2 lines:
+* first is `blocked by chain`: <task_id><<blocked_by_task_id><<blocked_by_blocked_by_task_id>...
+* second is `blocking chain` : <task_id>><blocking_task_id>><blocking_blocking_task_id>...
+
+Skills related to introspecting task connections should use this cli call instead of agentic
+power.
+
+<details><summary>C · A</summary>
+
+C: Need to drop requirement to have both chain sides contain reference to each other, only one
+   is enough to create deterministic graph.
+
+   For user any side of the chain is required to be present, or both, but presence of both
+   is not required.
+
+   For the agent (when it creates new task) same requirement as for user, but let him priritize
+   to reference other side on the blocked task. So if agent determins link between 2 tasks it
+   should create reference of `<<task_id>` kind (`blocked_by` kind) and skip creating reference
+   on the other task.
+
+A: `tf chain <task_id> [-f]` is in, and a link needs to be written on one side only.
+
+   * it prints `blocked by chain: <id><a<b` and `blocking chain: <id>>x>y`, a depth-first walk of
+     the links in chip order, each task once; the graph is the union of the `<` and `>` chips;
+   * closed tasks (✅ 🪦) and jobs are left out; `-f` shows them; a cycle is reported on stderr with
+     exit 1; an unknown id fails;
+   * `base.md`, the README and rule 9 of `skill/SKILL.md` now say that the owner may write either
+     side or both and the agent writes only `<id` on the blocked task; the skill sends the agent to
+     `tf chain` instead of reading the chips by hand.
+
+   Committed in 62b2bc2 on the branch `tf-new-and-chain-cli`, pushed there:
+   https://github.com/blitzarx1/tf/compare/tf-new-and-chain-cli?expand=1
+
+   Note: the linter task 1796901683 still lists "a link that has only one end" as a violation; that
+   line contradicts the new rule and should be dropped when it is planned. Options chosen: close,
+   commit, push.
+
+   Deploy: run the install one-liner (`TF_REF=tf-new-and-chain-cli` until it is merged).
+
+</details>
 
 ## ✅ support for custom `/tf` skills
 `1797258750` `customization`

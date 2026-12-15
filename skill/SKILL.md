@@ -65,7 +65,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    `tf.md`. Before planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
    its chips name (by id; an id that is not found is skipped) to expand the context. While
    analysing and planning, if other tasks are clearly connected to it, propose the links in the
-   plan, written on both tasks: approving the plan approves them (rule 2).
+   plan: approving the plan approves them (rule 2). A link is written on one task only, `<id` on the
+   blocked one (`base.md`, `## links`); never write the other side. To see a whole chain run
+   `tf chain <id>` (`-f` includes closed tasks) instead of following the chips by hand.
+
+   State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> [-t
+   <tag>...] [-d <description>]`, `tf todo|backlog|done|rip <id>...`. They move the task to its
+   group, strike a rip title and refuse a `done` while a `<` task is open. Rule 2 still holds: ask
+   before running them on `tf.md`.
 
 10. Pushes: never push to the default branch of a repository (`main`, `master`, or what
     `origin/HEAD` points to), and never force-push it. A push goes only to a feature branch

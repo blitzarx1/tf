@@ -54,6 +54,18 @@ done, explains how to use tf: in the root of the git repository it is run in (fr
 of it), outside one in the current folder. It fails, and writes nothing, if the `.tf` exists
 already.
 
+The other commands read and edit the `tf.md` of the nearest `.tf`; the agent uses them so that every
+agent does the same thing:
+
+* `tf new <title> [-t <tag>...] [-d <description>]` writes a ⬜ task with a fresh id after the last
+  open task and prints the id;
+* `tf todo|backlog|done|rip <id>...` moves tasks to a state and to its group; `rip` strikes the
+  title, `done` refuses while a `<` task is open, a 🔁 job never changes;
+* `tf chain <id> [-f]` prints two lines, `blocked by chain: <id><a<b` and
+  `blocking chain: <id>>x>y`, following the links of both sides; closed tasks only with `-f`.
+
+A file that does not parse cleanly is never written.
+
 ## Use
 
 | You type | The agent |
@@ -114,8 +126,9 @@ blocked by.
 * `>123` is "next": task 123 is done after, and this task blocks it;
 * a chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and 857
   last; 857 is blocked by 345, and 345 is blocked by 123;
-* a link is written on both tasks, on the links line of the header, the `<` chips before the `>`
-  chips; links join tasks of the same `tf.md`;
+* a link is written on one task, or on both, on the links line of the header, the `<` chips before
+  the `>` chips: `>345` on 123 and `<123` on 345 are the same link. The agent writes only the `<`
+  on the blocked task. Links join tasks of the same `tf.md`;
 * a task lists only the tasks directly behind it; the deeper ones are reached through them;
 * `tf` takes the first ⬜ and follows its `<` chips back: the plan covers every open task behind
   it, the deepest first, in the order of the chips, and the task itself is closed last;
@@ -170,10 +183,12 @@ of a git repository itself, also inside a repository; a plain subfolder never is
 several projects in the `.tf` of their nearest common folder (else `~/.tf`); one whose project folder
 does not exist stays in `~/.tf`.
 
-A task that changes the files of one project whose folder is a clean git repository is worked on a
-feature branch in the project folder itself.
+A task that changes the files of one project is worked on a feature branch in the project folder
+itself. If the working tree has uncommitted changes, the plan asks you what to do with them: take
+them into the task, commit them first as a separate commit, stash them and restore them, or work in
+a clone.
 
-A task that needs several projects, or one whose folder has uncommitted changes, gets a folder in
+Only a task that needs several projects (several git repositories) gets a folder in
 `~/.tf/.worktrees/<task id>/` (`<id1>-<id2>/` when several tasks share it) with a fresh clone of
 each project it needs (`<task id>/<project>/`, link from the project's `origin`, or the agent asks
 for it).

@@ -64,8 +64,9 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 * `>123` is "next": task 123 is done after, and this task blocks it.
 * A chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and 857
   last.
-* Every link has a direction and is written on both tasks: `>345` on task 123 means `<123` on task
-  345.
+* Every link has a direction, and one side is enough: `>345` on task 123 and `<123` on task 345 are
+  the same link, and the graph is the union of both. The owner may write either side or both; the
+  agent writes only `<123` on the blocked task 345 and leaves task 123 alone.
 * A task lists only its direct links; the deeper ones are reached through them.
 * Links join tasks of the same `tf.md` only.
 * Nothing else ties tasks together: there are no epics, no splits and no priority.
@@ -263,22 +264,29 @@ A task goes to the `.tf` of its project; one that spans several projects goes to
 their nearest common ancestor folder if it has one, else to `$HOME/.tf`; a task whose project folder
 does not exist stays in `$HOME/.tf`.
 
-* A task that changes files of a project is worked in one of two ways:
+* A task that changes files of a project is worked in one of two ways, and a worktree is only for
+  work that spans several repositories:
 
-  * one project whose folder is a git repository with a clean working tree: no clone; the agent
-    makes a feature branch in the project folder (named from the task title, lowercase words joined
-    by `-`, or by the project's own branch convention), changes the code and commits only there. It
-    records the branch in an `A:` note of the task. No worktree;
-  * several projects, or one whose folder has uncommitted changes (the agent never touches them): a
-    worktree, always in `$HOME/.tf/.worktrees`, whichever `.tf` holds the task and never anywhere
-    else. The agent makes sure it exists, creates in it a folder named by
-    the task id (`.worktrees/<id>`) and clones each project it needs into that folder, as
-    `<id>/<project>/`; the code is changed there. A folder worked by several tasks (`tf <n>`, or a
-    later task that reuses it) is named by all their ids, ascending, joined by `-`
-    (`.worktrees/<id1>-<id2>`); the agent creates it so from the start, or renames the existing
-    folder when a task joins it, and fixes the paths in the earlier `A:` notes. The clone link is
-    the `origin` of the project folder; if there is none, the agent asks the owner for it. The
-    folder's path is recorded in an `A:` note of the task.
+  * one project (one git repository): no clone and no worktree; the agent makes a feature branch
+    in the project folder (named from the task title, lowercase words joined by `-`, or by the
+    project's own branch convention), changes the code and commits only there. It records the
+    branch in an `A:` note of the task. When the working tree has uncommitted changes (other than
+    in `.tf`, which is bookkeeping and goes with the closing commit), the agent never touches them
+    on its own: the plan, in plan mode, asks the owner what to do with them, with the options built
+    from the context, for example: take them into the task (they come to the feature branch and
+    are committed with it); commit them first, as a separate commit on the feature branch; stash
+    them and restore them after the work; or work in a clone (the worktree below), which leaves
+    them out of the branch. The answer is part of the approved plan and is recorded in the `A:`
+    note;
+  * several projects, that is several git repositories: a worktree, always in
+    `$HOME/.tf/.worktrees`, whichever `.tf` holds the task and never anywhere else. The agent
+    makes sure it exists, creates in it a folder named by the task id (`.worktrees/<id>`) and
+    clones each project it needs into that folder, as `<id>/<project>/`; the code is changed
+    there. A folder worked by several tasks (`tf <n>`, or a later task that reuses it) is named by
+    all their ids, ascending, joined by `-` (`.worktrees/<id1>-<id2>`); the agent creates it so
+    from the start, or renames the existing folder when a task joins it, and fixes the paths in the
+    earlier `A:` notes. The clone link is the `origin` of the project folder; if there is none, the
+    agent asks the owner for it. The folder's path is recorded in an `A:` note of the task.
 * Branches: when the work starts (project folder), or right after cloning (worktree), the agent
   creates a feature branch (named from the task title, lowercase words joined by `-`, or by the
   project's own branch convention) and commits only there. It pushes only that branch

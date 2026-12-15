@@ -1,4 +1,7 @@
+mod chain;
 mod init;
+mod task;
+mod tfmd;
 mod update;
 
 use std::process::ExitCode;
@@ -7,6 +10,10 @@ const USAGE: &str = r#"usage: tf <command>
 
 commands:
   init    create the .tf folder of the current project
+  new     create a task: tf new <title> [-t <tag>...] [-d <description>]
+  todo|backlog|done|rip <task_id>...
+          move tasks to a state (done refuses while a blocking task is open)
+  chain   show the chain of blocked-by and blocking tasks: tf chain <task_id> [-f]
   update  update tf in ~/.tf to the latest version and list the files touched
 "#;
 
@@ -22,6 +29,17 @@ fn main() -> ExitCode {
         Some("update") => {
             eprintln!("tf update takes no arguments\n\n{USAGE}");
             ExitCode::from(2)
+        }
+        Some("new") => task::run_new(&args[1..]),
+        Some("chain") => chain::run(&args[1..]),
+        Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
+            let state = match c {
+                "todo" => task::State::Todo,
+                "backlog" => task::State::Backlog,
+                "done" => task::State::Done,
+                _ => task::State::Rip,
+            };
+            task::run_state(c, state, &args[1..])
         }
         Some(other) => {
             eprintln!("tf: unknown command `{other}`\n\n{USAGE}");
