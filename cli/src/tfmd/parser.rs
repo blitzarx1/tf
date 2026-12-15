@@ -1,0 +1,238 @@
+//! The parser of `tf.md`: a file is a preamble and a flat list of tasks. Every task keeps its
+//! source lines, so a file is written back as it was read, except for the edits of a command.
+
+use super::lexer::{lex, Kind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pic {
+    Todo,
+    Question,
+    Done,
+    Rip,
+    Backlog,
+    Job,
+}
+
+impl Pic {
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Pic::Todo => "⬜",
+            Pic::Question => "❔",
+            Pic::Done => "✅",
+            Pic::Rip => "🪦",
+            Pic::Backlog => "💤",
+            Pic::Job => "🔁",
+        }
+    }
+
+    pub fn from_glyph(s: &str) -> Option<Pic> {
+        [Pic::Todo, Pic::Question, Pic::Done, Pic::Rip, Pic::Backlog, Pic::Job]
+            .into_iter()
+            .find(|p| p.glyph() == s)
+    }
+
+    /// The group of the file order: open, backlog, closed, jobs.
+    pub fn group(self) -> u8 {
+        match self {
+            Pic::Todo | Pic::Question => 0,
+            Pic::Backlog => 1,
+            Pic::Done | Pic::Rip => 2,
+            Pic::Job => 3,
+        }
+    }
+
+    /// Todo or backlog: it holds back the tasks it blocks.
+    pub fn is_open(self) -> bool {
+        self.group() <= 1
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    /// 1-based line in the source.
+    pub line: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Task {
+    /// 1-based line of the heading in the source it was parsed from.
+    pub line: usize,
+    /// The lines of the task, from the heading, without trailing blank lines.
+    pub lines: Vec<String>,
+    pub pic: Option<Pic>,
+    pub title: String,
+    pub id: Option<u64>,
+    pub runs: Option<u64>,
+    pub tags: Vec<String>,
+    pub projects: Vec<String>,
+    /// The `<` chips: the tasks this one is blocked by.
+    pub blocked_by: Vec<u64>,
+    /// The `>` chips: the tasks this one blocks.
+    pub blocking: Vec<u64>,
+    pub has_fold: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Document {
+    /// The lines before the first heading, without trailing blank lines.
+    pub preamble: Vec<String>,
+    pub tasks: Vec<Task>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Task {
+    /// Parses the lines of one task; `line` is the 1-based line of its heading.
+    pub fn parse(line: usize, mut lines: Vec<String>, diags: &mut Vec<Diagnostic>) -> Task {
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        let heading = lines.first().map(|l| l.trim_start_matches("## ")).unwrap_or("");
+        let (glyph, rest) = heading.split_once(' ').unwrap_or((heading, ""));
+        let pic = Pic::from_glyph(glyph);
+        if pic.is_none() {
+            diags.push(Diagnostic { line, message: format!("unknown pic `{glyph}`") });
+        }
+        let mut task = Task {
+            line,
+            pic,
+            title: if pic.is_some() { rest.to_string() } else { heading.to_string() },
+            id: None,
+            runs: None,
+            tags: vec![],
+            projects: vec![],
+            blocked_by: vec![],
+            blocking: vec![],
+            has_fold: false,
+            lines: vec![],
+        };
+        // The header: the lines right under the heading that start with a backtick.
+        for text in lines.iter().skip(1).take_while(|l| l.starts_with('`')) {
+            for chip in text.split('`').skip(1).step_by(2) {
+                task.add_chip(chip, line, diags);
+            }
+        }
+        if task.id.is_none() {
+            diags.push(Diagnostic { line, message: "the task has no id".into() });
+        }
+        let tokens = lex(&lines);
+        let opens = tokens.iter().filter(|t| t.kind == Kind::DetailsOpen).count();
+        let closes = tokens.iter().filter(|t| t.kind == Kind::DetailsClose).count();
+        if opens != closes {
+            diags.push(Diagnostic { line, message: "unbalanced `<details>`".into() });
+        }
+        task.has_fold = opens > 0;
+        task.lines = lines;
+        task
+    }
+
+    fn add_chip(&mut self, chip: &str, line: usize, diags: &mut Vec<Diagnostic>) {
+        let number = |s: &str| s.parse::<u64>().ok();
+        if let Some(id) = number(chip) {
+            if self.id.is_none() {
+                self.id = Some(id);
+            }
+        } else if let Some(n) = chip.strip_prefix('#').and_then(number) {
+            self.runs = Some(n);
+        } else if chip.starts_with('/') {
+            self.projects.push(chip.to_string());
+        } else if let Some(rest) = chip.strip_prefix('<') {
+            match number(rest) {
+                Some(id) => self.blocked_by.push(id),
+                None => diags.push(Diagnostic { line, message: format!("bad link `{chip}`") }),
+            }
+        } else if let Some(rest) = chip.strip_prefix('>') {
+            match number(rest) {
+                Some(id) => self.blocking.push(id),
+                None => diags.push(Diagnostic { line, message: format!("bad link `{chip}`") }),
+            }
+        } else {
+            self.tags.push(chip.to_string());
+        }
+    }
+}
+
+impl Document {
+    pub fn parse(src: &str) -> Document {
+        let all: Vec<String> = src.lines().map(str::to_string).collect();
+        let tokens = lex(&all);
+        let starts: Vec<usize> =
+            tokens.iter().filter(|t| t.kind == Kind::Heading).map(|t| t.line).collect();
+        let mut doc = Document::default();
+        let first = starts.first().copied().unwrap_or(all.len());
+        doc.preamble = all[..first].to_vec();
+        while doc.preamble.last().is_some_and(|l| l.trim().is_empty()) {
+            doc.preamble.pop();
+        }
+        if !doc.preamble.is_empty() {
+            doc.diagnostics.push(Diagnostic { line: 1, message: "text before the first task".into() });
+        }
+        let mut diags = vec![];
+        for (i, &start) in starts.iter().enumerate() {
+            let end = starts.get(i + 1).copied().unwrap_or(all.len());
+            doc.tasks.push(Task::parse(start + 1, all[start..end].to_vec(), &mut diags));
+        }
+        doc.diagnostics.extend(diags);
+        let mut seen = std::collections::HashSet::new();
+        for t in &doc.tasks {
+            if let Some(id) = t.id {
+                if !seen.insert(id) {
+                    doc.diagnostics.push(Diagnostic { line: t.line, message: format!("duplicate id {id}") });
+                }
+            }
+        }
+        doc
+    }
+
+    pub fn render(&self) -> String {
+        let mut blocks: Vec<String> = vec![];
+        if !self.preamble.is_empty() {
+            blocks.push(self.preamble.join("\n"));
+        }
+        blocks.extend(self.tasks.iter().map(|t| t.lines.join("\n")));
+        let mut s = blocks.join("\n\n");
+        s.push('\n');
+        s
+    }
+
+    pub fn find(&self, id: u64) -> Option<usize> {
+        self.tasks.iter().position(|t| t.id == Some(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = "## ⬜ deploy the new schema\n`1790000003` `db`\\\n`/backend`\\\n`<1790000002` `>1790000004`\n\nApply it.\n\n```\n## ⬜ not a task\n```\n\n## 🪦 ~~old~~\n`1790000001`\n\nx\n";
+
+    #[test]
+    fn parses_header_chips() {
+        let d = Document::parse(SAMPLE);
+        assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+        assert_eq!(d.tasks.len(), 2);
+        let t = &d.tasks[0];
+        assert_eq!(t.pic, Some(Pic::Todo));
+        assert_eq!(t.title, "deploy the new schema");
+        assert_eq!(t.id, Some(1790000003));
+        assert_eq!(t.tags, ["db"]);
+        assert_eq!(t.projects, ["/backend"]);
+        assert_eq!(t.blocked_by, [1790000002]);
+        assert_eq!(t.blocking, [1790000004]);
+        assert_eq!(d.tasks[1].pic, Some(Pic::Rip));
+    }
+
+    #[test]
+    fn round_trips() {
+        assert_eq!(Document::parse(SAMPLE).render(), SAMPLE);
+    }
+
+    #[test]
+    fn reports_problems() {
+        let d = Document::parse("## ? a\n`1`\n\n## ⬜ b\n\n## ⬜ c\n`1`\n");
+        let msgs: Vec<&str> = d.diagnostics.iter().map(|x| x.message.as_str()).collect();
+        assert!(msgs.iter().any(|m| m.contains("unknown pic")));
+        assert!(msgs.iter().any(|m| m.contains("no id")));
+        assert!(msgs.iter().any(|m| m.contains("duplicate id 1")));
+    }
+}

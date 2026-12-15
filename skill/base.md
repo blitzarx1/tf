@@ -64,8 +64,9 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 * `>123` is "next": task 123 is done after, and this task blocks it.
 * A chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and 857
   last.
-* Every link has a direction and is written on both tasks: `>345` on task 123 means `<123` on task
-  345.
+* Every link has a direction, and one side is enough: `>345` on task 123 and `<123` on task 345 are
+  the same link, and the graph is the union of both. The owner may write either side or both; the
+  agent writes only `<123` on the blocked task 345 and leaves task 123 alone.
 * A task lists only its direct links; the deeper ones are reached through them.
 * Links join tasks of the same `tf.md` only.
 * Nothing else ties tasks together: there are no epics, no splits and no priority.

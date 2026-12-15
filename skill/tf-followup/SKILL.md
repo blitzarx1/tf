@@ -16,7 +16,7 @@ request is made); the options of rule 8 and rule 10 stay.
    writing in it. Report in chat and offer the options of rule 8 (close the task, commit,
    push, and their combinations), so the owner answers with digits.
 
-   Only after the answer (digits or the options' words), turn the pic of the task to ✅ (a task is
+   Only after the answer (digits or the options' words), turn the pic of the task to ✅ (with `tf done <id>` when the cli is there; a task is
    closed only when all its `<` tasks are ✅), add a short `A:` summary (commit hash if any, and
    which option the owner chose) inside the fold, and move the task to the top of the ✅ group,
    then commit and push as chosen (to the feature branch, rule 10). Right after every push give
