@@ -147,6 +147,7 @@ A: `tf deps <id> [-f] [-r] [-v] [-t]` replaces `tf chain`.
 
    Committed in a7c50d8 on the branch `tf-deps-replaces-tf-chain`. Options chosen: close, commit,
    push.
+   https://github.com/blitzarx1/tf/pull/new/tf-deps-replaces-tf-chain
 
    Deploy: after the merge run `tf update`.
 
