@@ -61,8 +61,10 @@ agent does the same thing:
   open task and prints the id;
 * `tf todo|backlog|done|rip <id>...` moves tasks to a state and to its group; `rip` strikes the
   title, `done` refuses while a `<` task is open, a 🔁 job never changes;
-* `tf chain <id> [-f]` prints two lines, `blocked by chain: <id><a<b` and
-  `blocking chain: <id>>x>y`, following the links of both sides; closed tasks only with `-f`.
+* `tf chain <id> [-f] [-r] [-v]` prints the chain of both sides on one line in the order of the
+  work, `1[done]>*2[todo]*>3[backlog]`: each task with its state, the task asked for marked with
+  `*`. Closed tasks only with `-f`; `-r` reverses the order (`<`); `-v` puts a task on each line
+  with `v` between (`^` when reversed). The flags go apart or in one block: `-f -r -v`, `-vrf`.
 
 A file that does not parse cleanly is never written.
 

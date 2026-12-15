@@ -25,6 +25,18 @@ impl Pic {
         }
     }
 
+    /// The word of the state, as the cli commands name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Pic::Todo => "todo",
+            Pic::Question => "question",
+            Pic::Done => "done",
+            Pic::Rip => "rip",
+            Pic::Backlog => "backlog",
+            Pic::Job => "job",
+        }
+    }
+
     pub fn from_glyph(s: &str) -> Option<Pic> {
         [Pic::Todo, Pic::Question, Pic::Done, Pic::Rip, Pic::Backlog, Pic::Job]
             .into_iter()

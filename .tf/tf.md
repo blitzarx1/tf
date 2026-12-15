@@ -125,6 +125,30 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ tf chain: one line, states, current mark, flags -r and -v
+`1797340778` `cli`
+
+Follow-up on the closed task `tf chain`: both chains on one line in the order of the work, the state
+after each id (`1797336596[todo]`), the task asked for marked with `*`; `-r` reverses (`<`, `^`),
+`-v` is vertical (`v` between tasks); the flags go apart or in one block (`-vrf`).
+
+<details><summary>A</summary>
+
+A: `tf chain <id> [-f] [-r] [-v]` prints both chains on one line in the order of the work.
+
+   * each task is `id[state]` (`todo`, `question`, `done`, `rip`, `backlog`), the task asked for
+     is `*id[state]*`, a link to a missing id gives `[?]`;
+   * `-r` reverses the order (`<` between tasks, `^` when vertical), `-v` puts a task on each
+     line with `v` between; flags go apart or in one block (`-vrf`), an unknown one exits 2;
+   * the README, the help line and rule 9 of `skill/SKILL.md` describe the new output.
+
+   Committed in d768d0b on the branch `tf-chain-one-line`. Options chosen: close, commit, push.
+   https://github.com/blitzarx1/tf/pull/new/tf-chain-one-line
+
+   Note: a probe `tf new --help` made a stray task by mistake; it was reverted before this one.
+
+</details>
+
 ## ✅ `tf new <task title> -t <space separated list of tags> -d <optional task description>`
 `1796993935` `cli`\
 `<1796916238`

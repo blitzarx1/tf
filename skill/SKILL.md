@@ -67,7 +67,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    analysing and planning, if other tasks are clearly connected to it, propose the links in the
    plan: approving the plan approves them (rule 2). A link is written on one task only, `<id` on the
    blocked one (`base.md`, `## links`); never write the other side. To see a whole chain run
-   `tf chain <id>` (`-f` includes closed tasks) instead of following the chips by hand.
+   `tf chain <id>` (one line, `[state]` after each id, `*` marks the task; `-f` includes closed tasks,
+   `-r` reverses, `-v` is vertical) instead of following the chips by hand.
 
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> [-t
    <tag>...] [-d <description>]`, `tf todo|backlog|done|rip <id>...`. They move the task to its
