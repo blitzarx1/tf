@@ -1,0 +1,22 @@
+[package]
+name = "tf-live"
+version = "0.1.0"
+edition = "2021"
+description = "the live picture of the task graph of tf.md: an egui app for the browser"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+egui_graphs = { git = "https://github.com/blitzarx1/egui_graphs", branch = "v1" }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement"] }
+getrandom = { version = "0.3", features = ["wasm_js"] }

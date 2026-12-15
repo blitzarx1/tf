@@ -1,5 +1,6 @@
 mod deps;
 mod init;
+mod live_assets;
 mod task;
 mod tfmd;
 mod update;

@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>tf live</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; }
+      canvas { width: 100vw; height: 100vh; display: block; outline: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="tf_live"></canvas>
+    <script type="module">
+      import init, { start, set_graph, set_highlight } from "./tf_live.js";
+      await init();
+      await start("tf_live");
+      set_graph(await (await fetch("graph.json")).text());
+      const h = await fetch("highlight.json");
+      if (h.ok) set_highlight(await h.text());
+    </script>
+  </body>
+</html>
