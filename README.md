@@ -17,8 +17,21 @@ your llm: while the agent works, you plan the next moves.
   💤 backlog is never touched unless a plan promotes a task.
 - **Human-first.** You write tasks in your own words; the agent records what it did and why.
   Commit `tf.md` and its git log is your task history.
-- **Minimal setup.** No server, no database, no CLI: one folder and two lines of config. Any model
-  that can read files can follow it.
+- **Minimal setup.** No server, no database to run; the cli is one binary. Any model that can read
+  files can follow it.
+
+## Values
+
+Three values guide tf, in order of priority:
+
+1. **Deterministic.** The same input gives the same result in every agentic flow: the cli, the
+   scripts of jobs and the skills. Flows repeat, any agent can run them, and the agent spends
+   tokens on the work, not on what a command can answer by rule.
+2. **Approachable.** Simple, modular, customizable: readable code, custom skills
+   (`## Customization`) and, later, extensions of the cli, so tf fits the flows you already have,
+   also the complex ones.
+3. **Local.** Your files on your disk. Any cache or index, a sqlite one for example, stays inside
+   the cli, is rebuilt from `tf.md` and never changes what a command returns. Security and speed.
 
 ## Install
 

@@ -125,6 +125,37 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ the agents of this project keep three values in mind: deterministic, approachable, local
+`1797343881` `docs`
+
+modify projects agents instructions.
+
+I want agents to focus on 3 main values during working on the tasks in this project. It need to
+always keep them in mind and remind owner about them if what he wants contradicts wiht them, and use
+as guidelines during planning or feature proposals (order is priority):
+
+1. deterministic: developing `tf` cli, scripting feature for jobs, etc. -> guarantees repetability
+   during agentic flows, making agent agnostic, token economy;
+2. approachable (simplicity, modularity, customization): human readable code, custom tf skills,
+   pausible user extension for tf cli -> ease of integration in the existing agentic flows,
+   customization for better fit into complex flows.
+3. local: local filesystem, maybe sqlite or some caching layers in the future -> security, speed;
+
+Please proofread it and give your estimate. After it we will update the skills and add it to README
+
+<details><summary>A</summary>
+
+A: The three values are in `AGENTS.md` (`## core values`), in the `README.md` (`## Values`) and
+   in the custom skill `.tf/skill/tf-core-values` of this repository, which is not shipped.
+
+   Work on the branch `core-values-in-agents-instructions`, committed and pushed (option 1,2,3).
+   `skill/tf-job/SKILL.md` got the preference for a script job; the other shipped skills are
+   unchanged. The README line "no CLI" is fixed.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/core-values-in-agents-instructions?expand=1
+
+</details>
+
 ## ✅ tf deps replaces tf chain: the upper cone of a task
 `1797342879` `cli`
 
