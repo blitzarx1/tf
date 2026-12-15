@@ -64,9 +64,6 @@ Commands for the two fields of a task, so that every agent writes them the same 
 note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
 its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
-## ⬜ `tf version` command replaces VERSION file
-`1797347620`
-
 ## 💤 tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -127,6 +124,24 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ `tf version` command replaces VERSION file
+`1797347620`
+
+<details><summary>A</summary>
+
+A: `tf version` prints the version baked into the binary; the `VERSION` file is gone.
+
+   `cli/build.rs` bakes the tag and the commit hash in at build time. `tf update` and `install.sh`
+   take the old and new version from `tf version` of the old and the new binary. The docs no
+   longer mention `VERSION`.
+
+   Branch `tf-version-command-replaces-version-file`, commits 011ecf0 and b4e5463. Options chosen:
+   close, commit, push to the branch.
+
+   Deploy: run `tf update` after the merge, and delete the stale `~/.tf/VERSION` by hand.
+
+</details>
 
 ## ✅ tf deps: a human layout with -H, the arrow ->, no above/below markers
 `1797346422` `cli`\
