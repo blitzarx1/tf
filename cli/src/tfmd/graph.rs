@@ -130,9 +130,11 @@ impl Graph {
                 } else if seen.insert(c) {
                     kids.push(go(g, c, start, dir, keep, seen, cyclic));
                 } else {
+                    let more = g.next(c, dir).iter().any(|&k| k != start && keep(k));
                     kids.push(Node {
                         id: c,
                         again: true,
+                        more,
                         kids: Vec::new(),
                     });
                 }
@@ -140,6 +142,7 @@ impl Graph {
             Node {
                 id,
                 again: false,
+                more: false,
                 kids,
             }
         }
@@ -155,6 +158,8 @@ impl Graph {
 pub struct Node {
     pub id: u64,
     pub again: bool,
+    /// A task met again that has blockers (kept by the filter), drawn where it was met first.
+    pub more: bool,
     pub kids: Vec<Node>,
 }
 
@@ -213,6 +218,7 @@ mod tests {
             [Node {
                 id: 4,
                 again: false,
+                more: false,
                 kids: vec![]
             }]
         );
@@ -221,6 +227,7 @@ mod tests {
             [Node {
                 id: 4,
                 again: true,
+                more: false,
                 kids: vec![]
             }]
         );

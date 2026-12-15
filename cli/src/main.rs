@@ -13,7 +13,7 @@ commands:
   new     create a task: tf new <title> [-t <tag>...] [-d <description>]
   todo|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open)
-  deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t]
+  deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H]
   update  update tf in ~/.tf to the latest version and list the files touched
 "#;
 

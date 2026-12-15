@@ -1,8 +1,8 @@
-//! `tf deps <id> [-f] [-r] [-v] [-t]`: the upper cone of a task, the tasks that block it directly
-//! or through others, in the order of the work with the task last: `1[done]>*2[todo]*`. `-r` is
-//! the lower cone, the tasks it blocks, with the task first. `-v` puts a task on each line (`v`
-//! between), `-t` draws a tree (a column per level; with `-v` a task per line), `-f` includes the
-//! closed tasks.
+//! `tf deps <id> [-f] [-r] [-v] [-t] [-H]`: the upper cone of a task, the tasks that block it
+//! directly or through others, in the order of the work with the task last: `1[done]->*2[todo]*`.
+//! `-r` is the lower cone, the tasks it blocks, with the task first. `-v` puts a task on each line
+//! (`v` between), `-t` draws a tree (a column per level; with `-v` a task per line), `-f` includes
+//! the closed tasks. `-H` is the human layout: titles, spaces around the arrow, spacer lines.
 
 use crate::tfmd::graph::{Dir, Graph, Node};
 use crate::tfmd::{self, parser::Document};
@@ -15,22 +15,26 @@ struct Opts {
     reverse: bool,
     vertical: bool,
     tree: bool,
+    human: bool,
 }
 
-const USAGE: &str = "usage: tf deps <task_id> [-f] [-r] [-v] [-t]";
+const USAGE: &str = "usage: tf deps <task_id> [-f] [-r] [-v] [-t] [-H]";
 
-/// `-f -r -v -t` or any of them in one block (`-vrf`); the rest is the id.
+/// `-f -r -v -t -H`, `--human`, or the short ones in one block (`-vrf`); the rest is the id.
 fn parse_args(args: &[String]) -> Result<(u64, Opts), ()> {
     let mut o = Opts::default();
     let mut id = None;
     for a in args {
-        if a.len() > 1 && a.starts_with('-') {
+        if a == "--human" {
+            o.human = true;
+        } else if a.len() > 1 && a.starts_with('-') {
             for c in a[1..].chars() {
                 match c {
                     'f' => o.full = true,
                     'r' => o.reverse = true,
                     'v' => o.vertical = true,
                     't' => o.tree = true,
+                    'H' => o.human = true,
                     _ => return Err(()),
                 }
             }
@@ -64,46 +68,93 @@ fn deps_text(doc: &Document, id: u64, o: &Opts) -> Result<(String, bool), String
             format!("{t}[{state}]")
         }
     };
+    let title = |t: u64| {
+        if o.human {
+            doc.find(t)
+                .map_or(String::new(), |i| doc.tasks[i].title.clone())
+        } else {
+            String::new()
+        }
+    };
     if !o.tree {
         let (ids, cyclic) = g.cone(id, dir, keep);
-        let items: Vec<String> = ids.into_iter().map(item).collect();
-        let sep = if o.vertical { "\nv\n" } else { ">" };
-        return Ok((items.join(sep), cyclic));
+        let rows: Vec<(String, String)> = ids.into_iter().map(|t| (item(t), title(t))).collect();
+        let text = match (o.vertical, o.human) {
+            (true, false) => rows
+                .iter()
+                .map(|r| r.0.as_str())
+                .collect::<Vec<_>>()
+                .join("\nv\n"),
+            (true, true) => {
+                let w = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
+                let lines: Vec<String> = rows.iter().map(|r| titled(&r.0, &r.1, w)).collect();
+                lines.join("\nv\n")
+            }
+            (false, false) => rows
+                .iter()
+                .map(|r| r.0.as_str())
+                .collect::<Vec<_>>()
+                .join("->"),
+            (false, true) => {
+                let cells: Vec<String> = rows.iter().map(|r| titled(&r.0, &r.1, 0)).collect();
+                cells.join(" -> ")
+            }
+        };
+        return Ok((text, cyclic));
     }
     let (root, cyclic) = g.tree(id, dir, keep);
-    // The first place of a task is above its repetitions, except when the drawing is flipped.
-    let flipped = o.vertical && !o.reverse;
-    let again = if flipped { "(below)" } else { "(above)" };
+    // A task met again has its blockers drawn elsewhere: `...`.
     let label = |n: &Node| {
-        if n.again {
-            format!("{} {again}", item(n.id))
+        if n.more {
+            format!("{} ...", item(n.id))
         } else {
             item(n.id)
         }
     };
     let text = if o.vertical {
-        vertical_tree(&root, &label, flipped)
+        // The first place of a task is above its repetitions, except when the drawing is flipped.
+        let flipped = !o.reverse;
+        vertical_tree(&root, &label, &title, flipped, o.human)
     } else {
-        horizontal_tree(&root, &label, !o.reverse)
+        horizontal_tree(&root, &label, &title, !o.reverse, o.human)
     };
     Ok((text, cyclic))
 }
 
-/// A task per line, the children under their task: `+-`, `` `- `` and `|`. Flipped: the root at
-/// the bottom, the lines in the opposite order and the corner `,-`.
-fn vertical_tree(root: &Node, label: &dyn Fn(&Node) -> String, flipped: bool) -> String {
+/// `label`, padded to `width`, then the title after two spaces; no title, no padding.
+fn titled(label: &str, title: &str, width: usize) -> String {
+    if title.is_empty() {
+        label.to_string()
+    } else {
+        let pad = width.saturating_sub(label.chars().count());
+        format!("{label}{}  {title}", " ".repeat(pad))
+    }
+}
+
+/// A task per line, the children under their task: `+-` and `|`. Flipped: the root at the bottom
+/// and the lines in the opposite order. Human: a `|` line between the lines, and the titles in a
+/// column.
+fn vertical_tree(
+    root: &Node,
+    label: &dyn Fn(&Node) -> String,
+    title: &dyn Fn(u64) -> String,
+    flipped: bool,
+    human: bool,
+) -> String {
+    struct Row {
+        prefix: String,
+        label: String,
+        title: String,
+    }
     fn kids(
         n: &Node,
         indent: &str,
         label: &dyn Fn(&Node) -> String,
-        out: &mut Vec<(String, String)>,
+        out: &mut Vec<(String, u64, String)>,
     ) {
         for (i, k) in n.kids.iter().enumerate() {
             let last = i + 1 == n.kids.len();
-            out.push((
-                format!("{indent}{}", if last { "`- " } else { "+- " }),
-                label(k),
-            ));
+            out.push((format!("{indent}+- "), k.id, label(k)));
             kids(
                 k,
                 &format!("{indent}{}", if last { "   " } else { "|  " }),
@@ -112,27 +163,57 @@ fn vertical_tree(root: &Node, label: &dyn Fn(&Node) -> String, flipped: bool) ->
             );
         }
     }
-    let mut rows = vec![(String::new(), label(root))];
-    kids(root, "", label, &mut rows);
+    let mut flat = vec![(String::new(), root.id, label(root))];
+    kids(root, "", label, &mut flat);
+    let mut rows: Vec<Row> = flat
+        .into_iter()
+        .map(|(prefix, id, label)| Row {
+            prefix,
+            label,
+            title: title(id),
+        })
+        .collect();
     if flipped {
         rows.reverse();
     }
-    let lines: Vec<String> = rows
-        .into_iter()
-        .map(|(p, l)| format!("{}{l}", if flipped { p.replace('`', ",") } else { p }))
-        .collect();
+    let width = rows
+        .iter()
+        .map(|r| r.prefix.chars().count() + r.label.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut lines = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        if human && i > 0 {
+            // The bar of the connector of the child's row, between it and the next row.
+            let child = if flipped { &rows[i - 1] } else { r };
+            let bar = &child.prefix[..child.prefix.len() - 3];
+            lines.push(format!("{bar}|"));
+        }
+        let own = format!("{}{}", r.prefix, r.label);
+        lines.push(if human {
+            titled(&own, &r.title, width)
+        } else {
+            own
+        });
+    }
     lines.join("\n")
 }
 
 /// A column per level, the leaves one per line; a task stands on the line of its first child and
 /// the other children on lines under it. `root_right`: the root is the last column.
-fn horizontal_tree(root: &Node, label: &dyn Fn(&Node) -> String, root_right: bool) -> String {
+fn horizontal_tree(
+    root: &Node,
+    label: &dyn Fn(&Node) -> String,
+    title: &dyn Fn(u64) -> String,
+    root_right: bool,
+    human: bool,
+) -> String {
     fn place(
         n: &Node,
         depth: usize,
         next: &mut usize,
         label: &dyn Fn(&Node) -> String,
-        cells: &mut Vec<(usize, usize, String)>,
+        cells: &mut Vec<(usize, usize, String, u64)>,
     ) -> usize {
         let mut first = None;
         for k in &n.kids {
@@ -143,7 +224,7 @@ fn horizontal_tree(root: &Node, label: &dyn Fn(&Node) -> String, root_right: boo
             *next += 1;
             *next - 1
         });
-        cells.push((row, depth, label(n)));
+        cells.push((row, depth, label(n), n.id));
         row
     }
     let mut cells = Vec::new();
@@ -151,9 +232,14 @@ fn horizontal_tree(root: &Node, label: &dyn Fn(&Node) -> String, root_right: boo
     place(root, 0, &mut rows, label, &mut cells);
     let depth = cells.iter().map(|c| c.1).max().unwrap_or(0);
     let col = |d: usize| if root_right { depth - d } else { d };
+    let mut label_width = vec![0; depth + 1];
+    for (_, d, l, _) in &cells {
+        label_width[col(*d)] = label_width[col(*d)].max(l.chars().count());
+    }
     let mut grid = vec![vec![String::new(); depth + 1]; rows];
-    for (r, d, l) in cells {
-        grid[r][col(d)] = l;
+    for (r, d, l, id) in cells {
+        let w = if human { label_width[col(d)] } else { 0 };
+        grid[r][col(d)] = if human { titled(&l, &title(id), w) } else { l };
     }
     let width: Vec<usize> = (0..=depth)
         .map(|c| {
@@ -177,7 +263,7 @@ fn horizontal_tree(root: &Node, label: &dyn Fn(&Node) -> String, root_right: boo
                     } else {
                         !row[c + 1].is_empty()
                     };
-                    line.push_str(if arrow { " > " } else { "   " });
+                    line.push_str(if arrow { " -> " } else { "    " });
                 }
             }
             line.trim_end().to_string()
@@ -235,16 +321,16 @@ mod tests {
 
     #[test]
     fn upper_cone_ends_with_the_task() {
-        assert_eq!(text("", 4), "2[backlog]>3[todo]>*4[todo]*");
+        assert_eq!(text("", 4), "2[backlog]->3[todo]->*4[todo]*");
         assert_eq!(text("", 2), "*2[backlog]*");
-        assert_eq!(text("-f", 4), "1[done]>2[backlog]>3[todo]>*4[todo]*");
+        assert_eq!(text("-f", 4), "1[done]->2[backlog]->3[todo]->*4[todo]*");
     }
 
     #[test]
     fn r_is_the_lower_cone_with_the_task_first() {
-        assert_eq!(text("-fr", 2), "*2[backlog]*>4[todo]");
-        assert_eq!(text("-fr", 1), "*1[done]*>2[backlog]>3[todo]>4[todo]");
-        assert_eq!(text("-r", 3), "*3[todo]*>4[todo]");
+        assert_eq!(text("-fr", 2), "*2[backlog]*->4[todo]");
+        assert_eq!(text("-fr", 1), "*1[done]*->2[backlog]->3[todo]->4[todo]");
+        assert_eq!(text("-r", 3), "*3[todo]*->4[todo]");
     }
 
     #[test]
@@ -261,11 +347,11 @@ mod tests {
     fn horizontal_tree() {
         assert_eq!(
             text("-frt", 1),
-            "*1[done]* > 2[backlog] > 4[todo]\n          > 3[todo]    > 4[todo] (above)"
+            "*1[done]* -> 2[backlog] -> 4[todo]\n          -> 3[todo]    -> 4[todo]"
         );
         assert_eq!(
             text("-ft", 4),
-            "1[done]         > 2[backlog] > *4[todo]*\n1[done] (above) > 3[todo]    >"
+            "1[done] -> 2[backlog] -> *4[todo]*\n1[done] -> 3[todo]    ->"
         );
     }
 
@@ -273,11 +359,65 @@ mod tests {
     fn vertical_tree() {
         assert_eq!(
             text("-frtv", 1),
-            "*1[done]*\n+- 2[backlog]\n|  `- 4[todo]\n`- 3[todo]\n   `- 4[todo] (above)"
+            "*1[done]*\n+- 2[backlog]\n|  +- 4[todo]\n+- 3[todo]\n   +- 4[todo]"
         );
         assert_eq!(
             text("-ftv", 4),
-            "   ,- 1[done] (below)\n,- 3[todo]\n|  ,- 1[done]\n+- 2[backlog]\n*4[todo]*"
+            "   +- 1[done]\n+- 3[todo]\n|  +- 1[done]\n+- 2[backlog]\n*4[todo]*"
+        );
+    }
+
+    /// 1 is blocked by 2 and 3, both blocked by 4, which is blocked by 5.
+    fn diamond() -> Document {
+        Document::parse(
+            "## ⬜ pick the database\n`5`\n\n## ⬜ design the schema\n`4`\\\n`<5`\n\n## ⬜ ship the ui\n`3`\\\n`<4`\n\n## ⬜ ship the api\n`2`\\\n`<4`\n\n## 💤 release the new login\n`1`\\\n`<2` `<3`\n",
+        )
+    }
+
+    fn human(flags: &str, id: u64) -> String {
+        let args = [flags.to_string(), id.to_string()];
+        deps_text(&diamond(), id, &parse_args(&args).unwrap().1)
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn a_repeat_has_dots_only_with_blockers() {
+        assert_eq!(
+            human("-t", 1),
+            "5[todo] -> 4[todo]     -> 2[todo] -> *1[backlog]*\n           4[todo] ... -> 3[todo] ->"
+        );
+        // Blockers filtered out: the repeat looks like a leaf.
+        let d = Document::parse("## ✅ a\n`1`\n\n## ⬜ b\n`2`\\\n`<1`\n\n## ⬜ c\n`3`\\\n`<1`\n\n## ⬜ d\n`4`\\\n`<2` `<3`\n");
+        assert_eq!(
+            deps_text(&d, 4, &parse_args(&["-tv".into(), "4".into()]).unwrap().1)
+                .unwrap()
+                .0,
+            "+- 3[todo]\n+- 2[todo]\n*4[todo]*"
+        );
+    }
+
+    #[test]
+    fn human_layout() {
+        assert_eq!(
+            human("-H", 1),
+            "5[todo]  pick the database -> 4[todo]  design the schema -> 2[todo]  ship the api -> 3[todo]  ship the ui -> *1[backlog]*  release the new login"
+        );
+        assert_eq!(
+            human("-vH", 4),
+            "5[todo]    pick the database\nv\n*4[todo]*  design the schema"
+        );
+        assert_eq!(
+            human("-tH", 4),
+            "5[todo]  pick the database -> *4[todo]*  design the schema"
+        );
+        assert_eq!(
+            human("-tvH", 1),
+            "   +- 4[todo] ...  design the schema\n   |\n+- 3[todo]         ship the ui\n|\n|     +- 5[todo]   pick the database\n|     |\n|  +- 4[todo]      design the schema\n|  |\n+- 2[todo]         ship the api\n|\n*1[backlog]*       release the new login"
+        );
+        assert_eq!(
+            human("-rtvH", 5),
+            "*5[todo]*            pick the database\n|\n+- 4[todo]           design the schema\n   |\n   +- 3[todo]        ship the ui\n   |  |\n   |  +- 1[backlog]  release the new login\n   |\n   +- 2[todo]        ship the api\n      |\n      +- 1[backlog]  release the new login"
         );
     }
 
@@ -289,13 +429,16 @@ mod tests {
             reverse: true,
             vertical: true,
             tree: true,
+            human: true,
         };
-        assert_eq!(parse_args(&s(&["-vrft", "7"])).unwrap(), (7, all));
+        assert_eq!(parse_args(&s(&["-vrftH", "7"])).unwrap(), (7, all));
         assert_eq!(
-            parse_args(&s(&["7", "-f", "-r", "-v", "-t"])).unwrap().1,
+            parse_args(&s(&["7", "-f", "-r", "-v", "-t", "--human"]))
+                .unwrap()
+                .1,
             all
         );
-        assert_eq!(parse_args(&s(&["-fr", "7", "-vt"])).unwrap().1, all);
+        assert_eq!(parse_args(&s(&["-fr", "7", "-vtH"])).unwrap().1, all);
         assert!(parse_args(&s(&["-x", "7"])).is_err());
         assert!(parse_args(&s(&["7", "8"])).is_err());
         assert!(parse_args(&s(&["-f"])).is_err());
