@@ -9,7 +9,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-egui_graphs = { git = "https://github.com/blitzarx1/egui_graphs", branch = "v1" }
+egui_graphs = { git = "https://github.com/blitzarx1/egui_graphs", branch = "layered-layout" }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

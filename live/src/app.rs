@@ -2,8 +2,8 @@
 
 use crate::model::{self, Input, TaskGraph};
 use egui_graphs::{
-    set_layout_state, GraphView, LayoutHierarchical, LayoutHierarchicalOrientation,
-    LayoutStateHierarchical, SettingsNavigation, SettingsStyle,
+    set_layout_state, GraphView, LayoutHierarchicalOrientation, LayoutLayered, LayoutStateLayered,
+    SettingsNavigation, SettingsStyle,
 };
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -62,18 +62,17 @@ impl eframe::App for App {
         self.take_messages();
         if self.relayout {
             // the work reads left to right: a blocking task stands left of the one it blocks
-            let state = LayoutStateHierarchical {
+            let state = LayoutStateLayered {
                 triggered: false,
-                row_dist: 160.0,
-                col_dist: 70.0,
-                center_parent: true,
+                row_dist: 220.0,
+                col_dist: 60.0,
                 orientation: LayoutHierarchicalOrientation::LeftRight,
             };
             set_layout_state(ui, state, None);
             self.relayout = false;
         }
         eframe::egui::CentralPanel::default().show(ui, |ui| {
-            GraphView::<LayoutStateHierarchical, LayoutHierarchical>::new()
+            GraphView::<LayoutStateLayered, LayoutLayered>::new()
                 .with_navigations(&SettingsNavigation::new().with_fit_to_screen_enabled(true))
                 .with_styles(&SettingsStyle::new().with_labels_always(true))
                 .show(ui, &mut self.graph);

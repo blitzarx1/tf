@@ -429,7 +429,7 @@ dependencies = [
 [[package]]
 name = "egui_graphs"
 version = "0.33.0"
-source = "git+https://github.com/blitzarx1/egui_graphs?branch=v1#3bf34661c8c7f8e4d3c9bea6faf0c8f348a189f9"
+source = "git+https://github.com/blitzarx1/egui_graphs?branch=layered-layout#d251e9e55b7258d32131e67276a551a73b3e9667"
 dependencies = [
  "egui",
  "getrandom 0.3.4",

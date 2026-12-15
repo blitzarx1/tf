@@ -75,7 +75,7 @@ pub fn build(input: &Input) -> TaskGraph {
     }
     for (from, to) in &input.edges {
         if let (Some(a), Some(b)) = (index.get(from), index.get(to)) {
-            g.add_edge(*a, *b, ());
+            g.add_edge_with_label(*a, *b, (), String::new());
         }
     }
     paint(&mut g, input, &HashSet::new());

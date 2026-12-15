@@ -64,39 +64,6 @@ Commands for the two fields of a task, so that every agent writes them the same 
 note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
 its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
-## ⬜ the live ui crate: an egui app that draws the task graph with egui_graphs
-`1797368576` `live` `graph`\
-`>1797368577`
-
-A new crate `live/` of this repository, built for `wasm32-unknown-unknown`: an eframe web app that
-draws the graph of `tf.md` with `egui_graphs` (the owner's crate, `../egui_graphs`, a git
-dependency on its branch `v1`, with a local `[patch]` while developing).
-
-* it takes the graph (tasks and links) and a set of highlighted ids as JSON; the tasks are nodes
-  coloured by the state pic, the links are edges, a label is the id and the title;
-* the cli computes the graph and the cone; the page only draws what it is given;
-* `egui_graphs` stays a separate abstract graph visualization package: what tf needs and the crate
-  lacks (styling and highlight sets, focus on nodes, layout of a larger graph, wasm) is added to it
-  as generic features, never as tf structs or behaviour;
-* in `../egui_graphs`: create the branch `v1` from `main` and push it; it is the default branch
-  for all tf related merges, and the first stable tag of `egui_graphs` comes together with the
-  first stable tf; add `AGENTS.md` (and a `CLAUDE.md` with `@AGENTS.md`) on `v1` that tells an agent
-  how to work on the crate for tf under that contract;
-* the `A:` note records the generic gaps found and the changes made in `egui_graphs`.
-
-## ⬜ build the live ui into the tf binary
-`1797368577` `live` `graph`\
-`<1797368576` `>1797368579`
-
-`build.rs` builds the `live/` crate for `wasm32-unknown-unknown`, runs `wasm-bindgen` on it, and
-the page, the js and the wasm are embedded in the binary with `include_bytes!`.
-
-* `install.sh` checks for the target and for `wasm-bindgen-cli` and prints the exact commands to
-  install them when they are missing; the build fails with the same hint;
-* the wasm build makes the install heavier: this is the owner's decision, recorded in the `A:`
-  note with what it trades away (approachable);
-* the `README.md` says what the install needs.
-
 ## ⬜ `tf.md` is read from a git ref, not from the checkout
 `1797368578` `git` `cli`\
 `>1797368579` `>1797368581`
@@ -234,6 +201,82 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ build the live ui into the tf binary
+`1797368577` `live` `graph`\
+`<1797368576` `>1797368579`
+
+`build.rs` builds the `live/` crate for `wasm32-unknown-unknown`, runs `wasm-bindgen` on it, and
+the page, the js and the wasm are embedded in the binary with `include_bytes!`.
+
+* `install.sh` checks for the target and for `wasm-bindgen-cli` and prints the exact commands to
+  install them when they are missing; the build fails with the same hint;
+* the wasm build makes the install heavier: this is the owner's decision, recorded in the `A:`
+  note with what it trades away (approachable);
+* the `README.md` says what the install needs.
+
+<details><summary>A</summary>
+
+A: the live ui is built into the tf binary.
+
+   * `cli/build.rs` builds `live/` for `wasm32-unknown-unknown`, runs `wasm-bindgen` and puts the
+     page, the js and the wasm in `OUT_DIR`; `cli/src/live_assets.rs` embeds them, a test checks
+     them; 44 cli tests pass;
+   * without the target or with a `wasm-bindgen-cli` of another version the build stops before
+     anything is installed and prints the command to run; `README.md` and `install.sh` say what
+     the install needs;
+   * the trade-off, chosen by the owner: a heavier install (about 5.5 MB more in the binary, the
+     wasm toolchain required) for a page that needs nothing else (approachable).
+
+   Same branch and merge request as task 1797368576.
+
+   Deploy: install the toolchain once: `rustup target add wasm32-unknown-unknown` and `cargo
+   install wasm-bindgen-cli --version 0.2.130 --locked`, then run the installer.
+
+</details>
+
+## ✅ the live ui crate: an egui app that draws the task graph with egui_graphs
+`1797368576` `live` `graph`\
+`>1797368577`
+
+A new crate `live/` of this repository, built for `wasm32-unknown-unknown`: an eframe web app that
+draws the graph of `tf.md` with `egui_graphs` (the owner's crate, `../egui_graphs`, a git
+dependency on its branch `v1`, with a local `[patch]` while developing).
+
+* it takes the graph (tasks and links) and a set of highlighted ids as JSON; the tasks are nodes
+  coloured by the state pic, the links are edges, a label is the id and the title;
+* the cli computes the graph and the cone; the page only draws what it is given;
+* `egui_graphs` stays a separate abstract graph visualization package: what tf needs and the crate
+  lacks (styling and highlight sets, focus on nodes, layout of a larger graph, wasm) is added to it
+  as generic features, never as tf structs or behaviour;
+* in `../egui_graphs`: create the branch `v1` from `main` and push it; it is the default branch
+  for all tf related merges, and the first stable tag of `egui_graphs` comes together with the
+  first stable tf; add `AGENTS.md` (and a `CLAUDE.md` with `@AGENTS.md`) on `v1` that tells an agent
+  how to work on the crate for tf under that contract;
+* the `A:` note records the generic gaps found and the changes made in `egui_graphs`.
+
+<details><summary>A</summary>
+
+A: the live ui crate `live/` draws the task graph with `egui_graphs`.
+
+   * `live/` is an eframe web app for `wasm32-unknown-unknown`; the page calls `start`,
+     `set_graph(json)` and `set_highlight(json)`; tasks are nodes coloured by state, links are
+     edges, the highlighted ids stay bright and the others are dimmed; 3 model tests pass;
+   * checked in a browser on the graph of this `tf.md`: it draws, highlights and fits the screen;
+   * `egui_graphs`: branch `v1` created and pushed with `AGENTS.md` and `CLAUDE.md`; a generic
+     layered layout for directed graphs (the tree layout crossed every join) is on the branch
+     `layered-layout`, 5 tests, merge request:
+     https://github.com/blitzarx1/egui_graphs/pull/new/layered-layout
+   * gaps found, to do in `egui_graphs` before v1: edges are bright and do not dim with a
+     highlight set, labels are tiny at the zoom of a full graph, no focus on a set of nodes.
+
+   Branch `live-ui-crate`, closed with commit and push (options 1, 2, 3).
+   Merge request: https://github.com/blitzarx1/tf/pull/new/live-ui-crate
+
+   Note: `live/Cargo.toml` depends on `egui_graphs` `branch = "layered-layout"` until that merge
+   request is merged into `v1`; then switch it back to `v1`, or the build breaks for others.
+
+</details>
 
 ## ✅ `tf new` keeps the markdown of the description and sets the links and the state
 `1797368575` `cli`

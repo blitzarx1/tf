@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs or updates tf in $HOME/.tf. It is not kept there: fetch and run it from the repository.
 #   curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
-# Running it again is the update. Needs git and cargo; asks nothing. Never touches an existing
+# Running it again is the update. Needs git and cargo, and for the live ui the wasm32 target and
+# wasm-bindgen-cli (the build fails with the commands to install them); asks nothing. Never touches an existing
 # tf.md or .worktrees, and never makes $HOME/.tf a git repository.
 # TF_REPO overrides the repository to clone, TF_REF the branch or tag of it (default: the default
 # branch). To try a feature branch, give both the script and the ref of that branch:
