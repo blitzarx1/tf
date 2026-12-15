@@ -1,11 +1,17 @@
-//! The egui app: one central panel with the graph.
+//! The egui app: the graph in the middle, the details of a task in a panel on the right.
+//!
+//! A click on a task selects it and highlights its cone, a click on the background clears it; a
+//! highlight sent by the cli (`set_highlight`) wins while it is not empty, then the selection,
+//! then the search box. The page only draws: the tasks to show and their order come from the cli.
 
+use crate::card::{H, W};
 use crate::model::{self, Input, TaskGraph};
+use eframe::egui::{self, Color32, RichText};
 use egui_graphs::{
-    set_layout_state, GraphView, LayoutHierarchicalOrientation, LayoutLayered, LayoutStateLayered,
-    SettingsNavigation, SettingsStyle,
+    set_layout_state, GraphChange, GraphView, LayoutHierarchicalOrientation, LayoutLayered,
+    LayoutStateLayered, SettingsInteraction, SettingsNavigation, SettingsStyle,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 /// What the page tells the app.
@@ -16,6 +22,7 @@ pub enum Msg {
 
 thread_local! {
     static INBOX: RefCell<Vec<Msg>> = const { RefCell::new(Vec::new()) };
+    static ALL: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Queues a message for the app; it is taken on the next frame.
@@ -23,21 +30,41 @@ pub fn send(m: Msg) {
     INBOX.with(|i| i.borrow_mut().push(m));
 }
 
+/// Whether the closed tasks are asked for too; the page reads it to pick the url of the graph.
+pub fn wants_all() -> bool {
+    ALL.with(Cell::get)
+}
+
+/// The frames after a change of the tree in which the view is fitted to the screen, so that the
+/// layout has settled when the fit is done.
+const FIT_FRAMES: u8 = 5;
+
 pub struct App {
     input: Input,
-    highlight: HashSet<u64>,
+    cli_highlight: HashSet<u64>,
+    selected: Option<u64>,
+    query: String,
     graph: TaskGraph,
     relayout: bool,
+    fit_frames: u8,
+}
+
+fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
+    (i.nodes.iter().map(|t| t.id).collect(), i.edges.clone())
 }
 
 impl App {
-    pub fn new(_: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let input = Input::default();
         Self {
             graph: model::build(&input),
             input,
-            highlight: HashSet::new(),
+            cli_highlight: HashSet::new(),
+            selected: None,
+            query: String::new(),
             relayout: true,
+            fit_frames: FIT_FRAMES,
         }
     }
 
@@ -46,36 +73,141 @@ impl App {
         for m in msgs {
             match m {
                 Msg::Graph(input) => {
+                    if shape(&input) != shape(&self.input) {
+                        self.fit_frames = FIT_FRAMES;
+                    }
                     self.input = input;
                     self.graph = model::build(&self.input);
                     self.relayout = true;
+                    if self.selected.is_some_and(|id| !self.input.nodes.iter().any(|t| t.id == id)) {
+                        self.selected = None;
+                    }
                 }
-                Msg::Highlight(h) => self.highlight = h,
+                Msg::Highlight(h) => self.cli_highlight = h,
             }
-            model::paint(&mut self.graph, &self.input, &self.highlight);
+        }
+    }
+
+    fn highlight(&self) -> HashSet<u64> {
+        if !self.cli_highlight.is_empty() {
+            self.cli_highlight.clone()
+        } else if let Some(id) = self.selected {
+            model::cone(&self.input, id)
+        } else {
+            model::search(&self.input, &self.query)
+        }
+    }
+
+    /// Colours the cards and marks the selected one.
+    fn paint(&mut self) {
+        let hl = self.highlight();
+        model::paint(&mut self.graph, &self.input, &hl);
+        let ids: Vec<_> = self.graph.nodes_iter().map(|(i, n)| (i, n.payload().0)).collect();
+        for (i, id) in ids {
+            if let Some(n) = self.graph.node_mut(i) {
+                n.set_selected(self.selected == Some(id));
+            }
+        }
+    }
+
+    fn panel(&mut self, ui: &mut egui::Ui) {
+        let mut all = wants_all();
+        ui.heading("tf live");
+        let trees = self.input.nodes.iter().filter(|t| t.size > 0).map(|t| 1.0 / t.size as f32).sum::<f32>();
+        ui.label(format!("{} tasks, {} trees", self.input.nodes.len(), trees.round() as usize));
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut all, "show closed").changed() {
+                ALL.with(|a| a.set(all));
+            }
+            if ui.button("fit").clicked() {
+                self.fit_frames = FIT_FRAMES;
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("search");
+            ui.text_edit_singleline(&mut self.query);
+        });
+        ui.separator();
+        let Some(task) = self.selected.and_then(|id| self.input.nodes.iter().find(|t| t.id == id)) else {
+            ui.label("click a task to see it, its blockers and what waits for it");
+            return;
+        };
+        let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
+        ui.label(RichText::new(format!("{id}  {}", state.name())).color(state.color()).monospace());
+        ui.label(RichText::new(title).size(16.0));
+        if !tags.is_empty() {
+            ui.label(RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)));
+        }
+        let mut jump = None;
+        for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
+            ui.add_space(8.0);
+            ui.label(RichText::new(heading).strong());
+            let ids: Vec<u64> = self
+                .input
+                .edges
+                .iter()
+                .filter_map(|(a, b)| if from_to { (*a == id).then_some(*b) } else { (*b == id).then_some(*a) })
+                .collect();
+            if ids.is_empty() {
+                ui.label("none");
+            }
+            for other in ids {
+                if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
+                    let text = RichText::new(format!("{}  {}", t.id, t.title)).color(t.state.color());
+                    if ui.link(text).clicked() {
+                        jump = Some(other);
+                    }
+                }
+            }
+        }
+        if jump.is_some() {
+            self.selected = jump;
         }
     }
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut eframe::egui::Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
         if self.relayout {
             // the work reads left to right: a blocking task stands left of the one it blocks
             let state = LayoutStateLayered {
                 triggered: false,
-                row_dist: 220.0,
-                col_dist: 60.0,
+                row_dist: W + 110.0,
+                col_dist: H + 40.0,
                 orientation: LayoutHierarchicalOrientation::LeftRight,
             };
             set_layout_state(ui, state, None);
             self.relayout = false;
         }
-        eframe::egui::CentralPanel::default().show(ui, |ui| {
-            GraphView::<LayoutStateLayered, LayoutLayered>::new()
-                .with_navigations(&SettingsNavigation::new().with_fit_to_screen_enabled(true))
+        egui::Panel::right("details").default_size(320.0).show(ui, |ui| self.panel(ui));
+        self.paint();
+        egui::CentralPanel::default().show(ui, |ui| {
+            let fit = self.fit_frames > 0;
+            self.fit_frames = self.fit_frames.saturating_sub(1);
+            let out = GraphView::<LayoutStateLayered, LayoutLayered>::new()
+                .with_navigations(
+                    &SettingsNavigation::new()
+                        .with_fit_to_screen_enabled(fit)
+                        .with_zoom_and_pan_enabled(true),
+                )
+                .with_interactions(
+                    &SettingsInteraction::new()
+                        .with_dragging_enabled(true)
+                        .with_node_clicking_enabled(true),
+                )
                 .with_styles(&SettingsStyle::new().with_labels_always(true))
                 .show(ui, &mut self.graph);
+            let mut clicked = false;
+            for c in &out.changes {
+                if let GraphChange::NodeClicked { node } = c {
+                    clicked = true;
+                    self.selected = self.graph.node(*node).map(|n| n.payload().0);
+                }
+            }
+            if !clicked && out.response.clicked() && self.graph.hovered_node().is_none() {
+                self.selected = None;
+            }
         });
     }
 }

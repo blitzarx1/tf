@@ -2,8 +2,10 @@
 //! graph of `egui_graphs` built from them. No rule of tf is decided here: the cli computes the
 //! graph and the cone, this only draws what it is given.
 
+use crate::card::Card;
 use eframe::egui::Color32;
-use egui_graphs::Graph;
+use egui_graphs::{DefaultEdgeShape, Graph};
+use petgraph::{stable_graph::DefaultIx, Directed};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
@@ -20,14 +22,25 @@ pub enum State {
 }
 
 impl State {
-    fn color(self) -> Color32 {
+    pub fn name(self) -> &'static str {
         match self {
-            State::Todo => Color32::from_rgb(86, 156, 214),
-            State::Question => Color32::from_rgb(230, 180, 60),
-            State::Done => Color32::from_rgb(106, 176, 76),
-            State::Rip => Color32::from_rgb(120, 120, 120),
-            State::Backlog => Color32::from_rgb(160, 120, 200),
-            State::Job => Color32::from_rgb(64, 190, 180),
+            State::Todo => "todo",
+            State::Question => "question",
+            State::Done => "done",
+            State::Rip => "rip",
+            State::Backlog => "backlog",
+            State::Job => "job",
+        }
+    }
+
+    pub fn color(self) -> Color32 {
+        match self {
+            State::Todo => Color32::from_rgb(96, 165, 250),
+            State::Question => Color32::from_rgb(250, 204, 21),
+            State::Done => Color32::from_rgb(94, 190, 120),
+            State::Rip => Color32::from_rgb(128, 128, 128),
+            State::Backlog => Color32::from_rgb(167, 139, 250),
+            State::Job => Color32::from_rgb(45, 212, 191),
         }
     }
 }
@@ -37,6 +50,11 @@ pub struct Task {
     pub id: u64,
     pub title: String,
     pub state: State,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The number of tasks of its tree.
+    #[serde(default)]
+    pub size: usize,
 }
 
 /// The graph as JSON: `{"nodes":[{"id":1,"title":"..","state":"todo"}],"edges":[[1,2]]}`, an edge
@@ -52,9 +70,9 @@ pub struct Input {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Payload(pub u64);
 
-pub type TaskGraph = Graph<Payload, ()>;
+pub type TaskGraph = Graph<Payload, (), Directed, DefaultIx, Card, DefaultEdgeShape>;
 
-const TITLE_CHARS: usize = 28;
+const TITLE_CHARS: usize = 64;
 
 fn label(t: &Task) -> String {
     let mut chars = t.title.chars();
@@ -63,6 +81,42 @@ fn label(t: &Task) -> String {
         title.push('…');
     }
     format!("{}\n{title}", t.id)
+}
+
+/// The tasks a task waits for and the tasks that wait for it, through any number of links, and the
+/// task itself: plain reachability along the edges, nothing of the rules of tf.
+pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
+    let mut out = HashSet::from([id]);
+    for forward in [true, false] {
+        let mut stack = vec![id];
+        let mut seen = HashSet::from([id]);
+        while let Some(at) = stack.pop() {
+            for (a, b) in &input.edges {
+                let (from, to) = if forward { (a, b) } else { (b, a) };
+                if *from == at && seen.insert(*to) {
+                    stack.push(*to);
+                }
+            }
+        }
+        out.extend(seen);
+    }
+    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+    out.retain(|t| known.contains(t));
+    out
+}
+
+/// The tasks whose id or title holds `query`, ignoring case; none for an empty query.
+pub fn search(input: &Input, query: &str) -> HashSet<u64> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return HashSet::new();
+    }
+    input
+        .nodes
+        .iter()
+        .filter(|t| t.title.to_lowercase().contains(&q) || t.id.to_string().contains(&q))
+        .map(|t| t.id)
+        .collect()
 }
 
 /// The graph of `input`; an edge with an unknown end is skipped.
@@ -108,9 +162,9 @@ mod tests {
     fn input() -> Input {
         serde_json::from_str(
             r#"{"nodes":[
-                {"id":1,"title":"first","state":"done"},
+                {"id":1,"title":"first","state":"done","tags":["t"],"size":2},
                 {"id":2,"title":"second","state":"todo"},
-                {"id":3,"title":"a title that is much longer than the limit of the label","state":"backlog"}],
+                {"id":3,"title":"a title that is much longer than the limit of the label of a card, so it is cut","state":"backlog"}],
                 "edges":[[1,2],[2,3],[2,99]]}"#,
         )
         .unwrap()
@@ -128,6 +182,17 @@ mod tests {
         let i = input();
         assert_eq!(label(&i.nodes[0]), "1\nfirst");
         assert!(label(&i.nodes[2]).ends_with('…'));
+    }
+
+    #[test]
+    fn cone_goes_both_ways_and_search_matches_titles_and_ids() {
+        let i = input();
+        assert_eq!(cone(&i, 2), HashSet::from([1, 2, 3]));
+        assert_eq!(cone(&i, 1), HashSet::from([1, 2, 3]));
+        assert_eq!(cone(&i, 3), HashSet::from([1, 2, 3]));
+        assert_eq!(search(&i, "SEC"), HashSet::from([2]));
+        assert_eq!(search(&i, "3"), HashSet::from([3]));
+        assert!(search(&i, "  ").is_empty());
     }
 
     #[test]
