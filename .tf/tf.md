@@ -64,20 +64,6 @@ Commands for the two fields of a task, so that every agent writes them the same 
 note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
 its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
-## ⬜ `tf.md` is read from a git ref, not from the checkout
-`1797368578` `git` `cli`\
-`>1797368579` `>1797368581`
-
-While the work goes push, merge, switch to main, pull, the working tree shows older states of
-`tf.md`, and a live view over it jumps from state to state. The tasks are solved continuously and
-monotonously, so the view must not.
-
-* `--ref <ref>` of `tf deps` and of `tf live`: the file is read with `git show <ref>:<path>`, by
-  default the tip of the default branch of the repository, never the checkout;
-* the same git objects give the same picture, whatever is checked out (deterministic);
-* it reads only local refs, no network (local);
-* decide in the plan: what the non-git `.tf` (`$HOME/.tf`) does (it reads the file on disk).
-
 ## ⬜ `tf live`: a local server for the live graph of `tf.md`
 `1797368579` `live` `graph`\
 `<1797368577` `<1797368578` `>1797368580` `>1797368583`
@@ -201,6 +187,42 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ `tf.md` is read from a git ref, not from the checkout
+`1797368578` `git` `cli`\
+`>1797368579` `>1797368581`
+
+While the work goes push, merge, switch to main, pull, the working tree shows older states of
+`tf.md`, and a live view over it jumps from state to state. The tasks are solved continuously and
+monotonously, so the view must not.
+
+* `--ref <ref>` of `tf deps` and of `tf live`: the file is read with `git show <ref>:<path>`, by
+  default the tip of the default branch of the repository, never the checkout;
+* the same git objects give the same picture, whatever is checked out (deterministic);
+* it reads only local refs, no network (local);
+* decide in the plan: what the non-git `.tf` (`$HOME/.tf`) does (it reads the file on disk).
+
+<details><summary>A</summary>
+
+A: `tf deps --ref <ref>` reads `tf.md` from a git ref instead of the checkout.
+
+   * `--ref <ref>` and `--ref=<ref>`: `git show <ref>:<path>`, local refs only; a missing ref or
+     file is an error that names both;
+   * decided in the plan: without `--ref`, `tf deps` still reads the checkout; the default branch
+     tip as the default is for `tf live` only (task 1797368579), which takes it from
+     `tfmd::default_branch_ref` (`origin/HEAD`, else `main`, else `master`);
+   * decided in the plan: a `.tf` outside git ignores `--ref`, reads the disk and says so on
+     stderr;
+   * `tfmd::load_ref` is the shared reader; usage, `README.md` and `skill/SKILL.md` follow; 48
+     cli tests pass (4 new).
+
+   Branch `tf-md-is-read-from-a-git-ref`, closed with commit, push and merge into `main` (options
+   1-4, the owner's choice, rule 10). Merge request:
+   https://github.com/blitzarx1/tf/compare/tf-md-is-read-from-a-git-ref?expand=1
+
+   Deploy: run `tf update` to get `--ref`.
+
+</details>
 
 ## ✅ tf update and the installer show their progress
 `1797372259` `cli`

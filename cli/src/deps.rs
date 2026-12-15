@@ -3,30 +3,37 @@
 //! `-r` is the lower cone, the tasks it blocks, with the task first. `-v` puts a task on each line
 //! (`v` between), `-t` draws a tree (a column per level; with `-v` a task per line), `-f` includes
 //! the closed tasks. `-H` is the human layout: titles, spaces around the arrow, spacer lines.
+//! `--ref <ref>` reads `tf.md` from that git ref instead of the checkout.
 
 use crate::tfmd::graph::{Dir, Graph, Node};
 use crate::tfmd::{self, parser::Document};
 use std::process::ExitCode;
 
 /// The flags of `tf deps`.
-#[derive(Debug, Default, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 struct Opts {
     full: bool,
     reverse: bool,
     vertical: bool,
     tree: bool,
     human: bool,
+    git_ref: Option<String>,
 }
 
-const USAGE: &str = "usage: tf deps <task_id> [-f] [-r] [-v] [-t] [-H]";
+const USAGE: &str = "usage: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]";
 
 /// `-f -r -v -t -H`, `--human`, or the short ones in one block (`-vrf`); the rest is the id.
 fn parse_args(args: &[String]) -> Result<(u64, Opts), ()> {
     let mut o = Opts::default();
     let mut id = None;
-    for a in args {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
         if a == "--human" {
             o.human = true;
+        } else if a == "--ref" {
+            o.git_ref = Some(it.next().ok_or(())?.clone());
+        } else if let Some(r) = a.strip_prefix("--ref=") {
+            o.git_ref = Some(r.to_string());
         } else if a.len() > 1 && a.starts_with('-') {
             for c in a[1..].chars() {
                 match c {
@@ -277,7 +284,7 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let (_, doc) = match tfmd::load("deps") {
+    let (_, doc) = match tfmd::load_ref("deps", opts.git_ref.as_deref()) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -317,6 +324,15 @@ mod tests {
         deps_text(&doc(), id, &parse_args(&args).unwrap().1)
             .unwrap()
             .0
+    }
+
+    #[test]
+    fn ref_flag_forms() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&["--ref", "main", "7"]).unwrap().1.git_ref.as_deref(), Some("main"));
+        assert_eq!(a(&["7", "--ref=origin/main", "-f"]).unwrap().1.git_ref.as_deref(), Some("origin/main"));
+        assert_eq!(a(&["7"]).unwrap().1.git_ref, None);
+        assert!(a(&["7", "--ref"]).is_err());
     }
 
     #[test]
@@ -430,8 +446,9 @@ mod tests {
             vertical: true,
             tree: true,
             human: true,
+            git_ref: None,
         };
-        assert_eq!(parse_args(&s(&["-vrftH", "7"])).unwrap(), (7, all));
+        assert_eq!(parse_args(&s(&["-vrftH", "7"])).unwrap(), (7, all.clone()));
         assert_eq!(
             parse_args(&s(&["7", "-f", "-r", "-v", "-t", "--human"]))
                 .unwrap()

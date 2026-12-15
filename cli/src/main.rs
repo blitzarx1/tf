@@ -15,7 +15,7 @@ commands:
   new     create a task: tf new <title> [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
   todo|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open)
-  deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H]
+  deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   update  update tf in ~/.tf to the latest version and list the files touched
   version print the version of this tf: tag and commit
 "#;

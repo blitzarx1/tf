@@ -81,7 +81,10 @@ agent does the same thing:
   ids and cycles are refused), `-b` creates the task in the backlog and `-q` as a question;
 * `tf todo|backlog|done|rip <id>...` moves tasks to a state and to its group; `rip` strikes the
   title, `done` refuses while a `<` task is open, a 🔁 job never changes;
-* `tf deps <id> [-f] [-r] [-v] [-t]` shows the deps of a task, see `## deps` below.
+* `tf deps <id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]` shows the deps of a task, see `## deps`
+  below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
+  instead of the checkout, so the same commit gives the same picture whatever is checked out; a
+  `.tf` outside a git repository ignores it, with a note on stderr.
 
 A file that does not parse cleanly is never written.
 

@@ -107,6 +107,8 @@ chips by hand; it is the way to know what comes before the task and what the tas
   through others, the task first (`-f` for the closed ones too). Name them in the plan: what waits
   for this task, what its close unblocks, and, when a change touches what those tasks assume, what
   to look at in them. Run it before closing too, to name in the options what the close unblocks;
+* `tf deps --ref <ref> <id>` reads `tf.md` from a git ref (`main`) instead of the checkout, for the
+  state of the default branch while another branch is checked out;
 * `tf deps -t <id>` (a tree, `-tv` downwards) when the shape matters: which tasks are independent,
   where the branches rejoin (a task drawn again is planned once; `...` after it means its blockers
   are drawn elsewhere), where to stop. The line is one valid order of a graph that may have
