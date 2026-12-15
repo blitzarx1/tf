@@ -107,12 +107,12 @@ checks that the server answers, and posts the cone, with `-r` and `-f` as given,
 `1797368581` `git` `cli`\
 `<1797368578`
 
-One command for the end of the work of a task: it pushes the feature branch (rule 10 of `tf`
-stays: never the default branch) and prints the merge request link; after the merge it updates
-the local default branch with `git fetch origin <default>:<default>`, so that nobody has to switch
-to an old checkout and pull.
+One command for the end of the work of a task: it pushes the feature branch and prints the merge
+request link; when the owner chose it (rule 10 of `tf`) it also merges the branch into the default
+one and pushes it; then it updates the local default branch with `git fetch origin
+<default>:<default>`, so that nobody has to switch to an old checkout and pull.
 
-* the merge itself is the owner's, in the merge request, or by a command the owner types;
+* the merge into the default branch happens only on the owner's choice, never by default;
 * a branch of a repository that is not the project of the task is refused, with the reason.
 
 ## ⬜ the live view freezes while git is in a transient state
@@ -201,6 +201,50 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ rule 10 of tf lets the owner choose a merge to the default branch
+`1797370162` `git` `skill`\
+`>1797368581`
+
+Rule 10 of `tf` forbids a push or a merge to the default branch of a repository, unless the task
+explicitly requires it. It limits the git flow of the tasks that come (`tf ship`, the live view of
+how tasks close and merge), so the ban goes.
+
+The new rule 10:
+
+* an agent works on feature branches, as before (`base.md`, `## projects`, Branches);
+* a push or a merge to the default branch happens only when the owner chose that option in the
+  options of rule 8: the option names the branch (`merge into main and push`); an approved plan or
+  an earlier choice is not that choice;
+* never force-push the default branch;
+* rule 10 stays in the list of rules that a custom skill cannot override.
+
+This task itself requires the merges of this session: in `egui_graphs` the branch `layered-layout`
+into `v1`, in tf the branch `live-ui-crate` and the branch of this task into `main`, pushed. `gh` is
+not installed, so the merges are local and pushed.
+
+The text of the skills, the README and the init text that name the ban, and the tasks that quote it,
+get the new wording.
+
+<details><summary>A</summary>
+
+A: rule 10 of `tf` no longer forbids a merge to the default branch: it is the owner's choice.
+
+   * a push or a merge to the default branch happens only when the owner chose that option of
+     rule 8, named by branch (`merge into main and push`); force-push of it stays forbidden;
+   * `skill/SKILL.md`, `skill/base.md`, `tf-followup`, `tf-job`, `README.md` and the text of
+     `tf init` have the new wording; the options of rule 8 offer the merge; `tf ship` (task
+     1797368581) is reworded; 44 cli tests pass;
+   * `egui_graphs`: `layered-layout` and the `AGENTS.md` change are merged into `v1` and pushed;
+     `live/Cargo.toml` follows `v1` again;
+   * delivered to `main` as this task requires: `live-ui-crate` and
+     `rule-10-owner-chooses-the-merge` merged with `--no-ff` and pushed. `gh` is not installed, so
+     the merges are local.
+
+   Note: the agent does not offer a merge to the default branch unasked: it is an option the owner
+   picks.
+
+</details>
 
 ## ✅ build the live ui into the tf binary
 `1797368577` `live` `graph`\

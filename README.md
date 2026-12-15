@@ -308,7 +308,7 @@ skill, or ask the owner for the key. Put the key in the branch name too.
 * the priority: the nearest `.tf`, then the ones above, then the shipped skills. A custom skill
   extends, flavors or patches the shipped behavior; named like a shipped skill it replaces it;
 * it cannot override the owner's approval before a `tf.md` edit, plan mode, one `tf` per session
-  and the ban of a push to the default branch, nor the format of `tf.md`.
+  and the owner's choice before a push to the default branch, nor the format of `tf.md`.
 
 **A plain `AGENTS.md` or `CLAUDE.md`**, for short rules that always hold (code style, conventions,
 commands), in every session and not only under `tf`. tf has no part in it: the agent loads them

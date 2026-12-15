@@ -62,7 +62,7 @@ Prefer a script job for a mechanical, repeatable step: it is deterministic and s
    Only after the answer, raise the run counter `#<runs>` of the job by one (a job that has never
    run gets `#1`), put the refined instructions of an agent job in its description and a short `A:`
    note of the run (commit hash if any, and the option chosen) inside the fold, then commit and
-   push as chosen (to the feature branch, rule 10). The job stays 🔁 where it is. The session
+   push and merge as chosen (rule 10). The job stays 🔁 where it is. The session
    belongs to the job (rules 6 and 7).
 
 A task that has a job as a `<` link is worked by running that job (as above, in the plan of the
