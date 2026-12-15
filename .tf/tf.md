@@ -64,6 +64,116 @@ Commands for the two fields of a task, so that every agent writes them the same 
 note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
 its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
+## ⬜ the live ui crate: an egui app that draws the task graph with egui_graphs
+`1797368576` `live` `graph`\
+`>1797368577`
+
+A new crate `live/` of this repository, built for `wasm32-unknown-unknown`: an eframe web app that
+draws the graph of `tf.md` with `egui_graphs` (the owner's crate, `../egui_graphs`, a git
+dependency on its branch `v1`, with a local `[patch]` while developing).
+
+* it takes the graph (tasks and links) and a set of highlighted ids as JSON; the tasks are nodes
+  coloured by the state pic, the links are edges, a label is the id and the title;
+* the cli computes the graph and the cone; the page only draws what it is given;
+* `egui_graphs` stays a separate abstract graph visualization package: what tf needs and the crate
+  lacks (styling and highlight sets, focus on nodes, layout of a larger graph, wasm) is added to it
+  as generic features, never as tf structs or behaviour;
+* in `../egui_graphs`: create the branch `v1` from `main` and push it; it is the default branch
+  for all tf related merges, and the first stable tag of `egui_graphs` comes together with the
+  first stable tf; add `AGENTS.md` (and a `CLAUDE.md` with `@AGENTS.md`) on `v1` that tells an agent
+  how to work on the crate for tf under that contract;
+* the `A:` note records the generic gaps found and the changes made in `egui_graphs`.
+
+## ⬜ build the live ui into the tf binary
+`1797368577` `live` `graph`\
+`<1797368576` `>1797368579`
+
+`build.rs` builds the `live/` crate for `wasm32-unknown-unknown`, runs `wasm-bindgen` on it, and
+the page, the js and the wasm are embedded in the binary with `include_bytes!`.
+
+* `install.sh` checks for the target and for `wasm-bindgen-cli` and prints the exact commands to
+  install them when they are missing; the build fails with the same hint;
+* the wasm build makes the install heavier: this is the owner's decision, recorded in the `A:`
+  note with what it trades away (approachable);
+* the `README.md` says what the install needs.
+
+## ⬜ `tf.md` is read from a git ref, not from the checkout
+`1797368578` `git` `cli`\
+`>1797368579` `>1797368581`
+
+While the work goes push, merge, switch to main, pull, the working tree shows older states of
+`tf.md`, and a live view over it jumps from state to state. The tasks are solved continuously and
+monotonously, so the view must not.
+
+* `--ref <ref>` of `tf deps` and of `tf live`: the file is read with `git show <ref>:<path>`, by
+  default the tip of the default branch of the repository, never the checkout;
+* the same git objects give the same picture, whatever is checked out (deterministic);
+* it reads only local refs, no network (local);
+* decide in the plan: what the non-git `.tf` (`$HOME/.tf`) does (it reads the file on disk).
+
+## ⬜ `tf live`: a local server for the live graph of `tf.md`
+`1797368579` `live` `graph`\
+`<1797368577` `<1797368578` `>1797368580` `>1797368583`
+
+New `cli/src/live.rs`. A server written on `std::net`, bound to `127.0.0.1` only, that serves the
+page, the wasm and the js of the embedded ui.
+
+* `/graph` is the JSON of the graph built from `tfmd::graph::Graph`; the page follows the changes
+  of the file (the server polls it and pushes by server-sent events);
+* the port and the pid go to `.tf/.live`, so that other commands find the server; a fixed default
+  port, `--port` changes it;
+* it opens the browser when it starts;
+* it never writes `tf.md`.
+
+## ⬜ `tf deps --live`: highlight the cone in the live page and bring the browser to front
+`1797368580` `live` `graph`\
+`<1797368579`
+
+A new flag of `tf deps` (`parse_args` and `Opts` in `cli/src/deps.rs`). It looks for `.tf/.live`,
+checks that the server answers, and posts the cone, with `-r` and `-f` as given, to `/highlight`.
+
+* it brings the browser to front: `open <url>` on macOS, `xdg-open` on Linux; a page cannot
+  reliably focus itself;
+* with no server it says so, still prints the usual text and exits with a failure code.
+
+## ⬜ `tf ship`: push the feature branch and print the merge request link
+`1797368581` `git` `cli`\
+`<1797368578`
+
+One command for the end of the work of a task: it pushes the feature branch (rule 10 of `tf`
+stays: never the default branch) and prints the merge request link; after the merge it updates
+the local default branch with `git fetch origin <default>:<default>`, so that nobody has to switch
+to an old checkout and pull.
+
+* the merge itself is the owner's, in the merge request, or by a command the owner types;
+* a branch of a repository that is not the project of the task is refused, with the reason.
+
+## ⬜ the live view freezes while git is in a transient state
+`1797368582` `git` `live`\
+`<1797368578`
+
+A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
+of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
+picture until it ends, saying so on the page.
+
+## ⬜ the live view shows how the tasks close and what gets unblocked
+`1797368583` `live` `graph` `git`\
+`<1797368576` `<1797368578` `<1797368579`
+
+The state of the flow of a task comes from git: ⬜ open, in progress (its feature branch exists),
+in review (the branch is pushed, a merge request is open), ✅ merged into the default branch. It
+is an overlay: only the default branch turns a task into ✅.
+
+* the changes are applied forward only, in the order of the commit graph, so a stale read is
+  never drawn;
+* a task that a close unblocks is highlighted for a moment.
+
+## 💤 live: controls in the page: pan to the cone, dim the rest, click a task to show it
+`1797368584` `live` `graph`\
+`<1797368579`
+
+The first version of the page only draws and highlights. The controls wait for the owner.
+
 ## 💤 tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -124,6 +234,46 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ `tf new` keeps the markdown of the description and sets the links and the state
+`1797368575` `cli`
+
+`tf new` flattened the bullets of a description into one paragraph: `run_new` joins the `-d`
+words with spaces and `wrap` splits on whitespace, so every newline is lost. It has no way to set
+links either, so an agent that creates linked tasks writes `tf.md` by hand. The agent must be able
+to create any task with `tf new`, without a workaround.
+
+* `-d` is markdown and keeps its structure: prose paragraphs are wrapped at 100 columns, list
+  items are wrapped with a hanging indent, fenced code blocks and blank lines are kept as given;
+* `-d -` reads the description from stdin, so that an agent passes it with a heredoc, without
+  shell quoting;
+* `--after <id>...` writes `<id` chips (the new task is blocked by them), `--before <id>...`
+  writes `>id` chips (it blocks them); an unknown id and a cycle are refused;
+* `-b` creates the task in the backlog (💤), `-q` a question (❔), each in its group;
+* the wrapper is the one the formatter of task 1796901683 needs: one implementation of the rules
+  of the format;
+* the same input gives the same bytes; the output stays `created <id>`.
+
+Fold the 💤 task 1796916240 (the cli creates a task and moves it between the states) into this
+one when it is closed, or say in the `A:` note what is left of it.
+
+<details><summary>A</summary>
+
+A: `tf new` keeps the markdown of a description and sets links and state.
+
+   * `-d` is markdown: paragraphs and list items are wrapped at 100 columns (items hang under
+     their text), code blocks and blank lines are kept; `-d -` reads it from stdin;
+   * `--after` and `--before` write the `<` and `>` chips, unknown ids and cycles are refused;
+     `-b` and `-q` create a backlog task or a question;
+   * the wrapper is `cli/src/tfmd/wrap.rs`, for the formatter of task 1796901683 to reuse;
+   * `README.md`, `skill/SKILL.md` and the usage text are updated; 43 cli tests pass.
+
+   Branch `tf-new-keeps-the-markdown-of-the-description`, closed with commit and push (options 1, 2, 3).
+   Merge request: https://github.com/blitzarx1/tf/pull/new/tf-new-keeps-the-markdown-of-the-description
+
+   Note: the 💤 task 1796916240 is mostly covered by this one; left as it is.
+
+</details>
 
 ## ✅ `tf version` command replaces VERSION file
 `1797347620`

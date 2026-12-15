@@ -2,37 +2,13 @@
 
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{Document, Pic, Task};
+use crate::tfmd::wrap::{markdown, wrap_words};
 use crate::tfmd::{self};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const WIDTH: usize = 100;
-
 fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// Wraps paragraphs (split by blank lines) at `WIDTH` columns.
-fn wrap(text: &str) -> Vec<String> {
-    let mut out = vec![];
-    for para in text.split("\n\n") {
-        let mut line = String::new();
-        for w in para.split_whitespace() {
-            if !line.is_empty() && line.chars().count() + 1 + w.chars().count() > WIDTH {
-                out.push(std::mem::take(&mut line));
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(w);
-        }
-        if !line.is_empty() {
-            out.push(line);
-        }
-        out.push(String::new());
-    }
-    out.pop();
-    out
 }
 
 fn check_tag(tag: &str) -> Result<(), String> {
@@ -58,27 +34,81 @@ fn insert_at(doc: &Document, group: u8, top: bool) -> usize {
     }
 }
 
-/// Adds a new open task after the last open one; returns its id.
-pub fn new_task(doc: &mut Document, title: &str, tags: &[String], desc: &str, now: u64) -> Result<u64, String> {
+/// What `tf new` writes besides the title.
+#[derive(Debug, Clone)]
+pub struct NewTask {
+    pub tags: Vec<String>,
+    pub desc: String,
+    /// The tasks that block the new one (`<id` chips).
+    pub after: Vec<u64>,
+    /// The tasks the new one blocks (`>id` chips).
+    pub before: Vec<u64>,
+    pub pic: Pic,
+}
+
+impl Default for NewTask {
+    fn default() -> Self {
+        NewTask { tags: vec![], desc: String::new(), after: vec![], before: vec![], pic: Pic::Todo }
+    }
+}
+
+/// The links must name tasks of the file and must not make a cycle: the new task is blocked by
+/// `after` and blocks `before`, so a cycle is an `after` task that `before` already blocks.
+fn check_links(doc: &Document, n: &NewTask) -> Result<(), String> {
+    for id in n.after.iter().chain(&n.before) {
+        if doc.find(*id).is_none() {
+            return Err(format!("no task with id {id}"));
+        }
+    }
+    let g = Graph::new(doc);
+    for b in &n.before {
+        let (cone, _) = g.cone(*b, Dir::Blocking, |_| true);
+        if let Some(a) = n.after.iter().find(|a| cone.contains(a)) {
+            return Err(format!("the links make a cycle: {b} already leads to {a}"));
+        }
+    }
+    Ok(())
+}
+
+/// Adds a new task to the group of its pic, after the last task of the group; returns its id.
+pub fn new_task(doc: &mut Document, title: &str, n: &NewTask, now: u64) -> Result<u64, String> {
     let title = title.trim();
     if title.is_empty() || title.contains('\n') {
         return Err("the title is one non-empty line".into());
     }
-    tags.iter().try_for_each(|t| check_tag(t))?;
+    if !matches!(n.pic, Pic::Todo | Pic::Question | Pic::Backlog) {
+        return Err("a new task is open, a question or in the backlog".into());
+    }
+    n.tags.iter().try_for_each(|t| check_tag(t))?;
+    check_links(doc, n)?;
     let mut id = now;
     while doc.find(id).is_some() {
         id += 1;
     }
     let mut chips = vec![format!("`{id}`")];
-    chips.extend(tags.iter().map(|t| format!("`{t}`")));
-    let mut text = format!("## {} {title}\n{}", Pic::Todo.glyph(), chips.join(" "));
-    if !desc.trim().is_empty() {
+    chips.extend(n.tags.iter().map(|t| format!("`{t}`")));
+    let mut header = vec![chips.join(" ")];
+    let links: Vec<String> = n
+        .after
+        .iter()
+        .map(|i| format!("`<{i}`"))
+        .chain(n.before.iter().map(|i| format!("`>{i}`")))
+        .collect();
+    if !links.is_empty() {
+        header.push(wrap_words("", "", &links.join(" ")).join("\n"));
+    }
+    let last = header.len() - 1;
+    let header: Vec<String> =
+        header.into_iter().enumerate().map(|(i, h)| if i < last { format!("{h}\\") } else { h }).collect();
+    let mut text = format!("## {} {title}\n{}", n.pic.glyph(), header.join("\n"));
+    let desc = markdown(&n.desc);
+    if !desc.is_empty() {
         text.push_str("\n\n");
-        text.push_str(&wrap(desc).join("\n"));
+        text.push_str(&desc.join("\n"));
     }
     let mut diags = vec![];
     let task = Task::parse(0, text.lines().map(str::to_string).collect(), &mut diags);
-    let at = insert_at(doc, 0, false);
+    let at = insert_at(doc, n.pic.group(), false);
     doc.tasks.insert(at, task);
     Ok(id)
 }
@@ -166,22 +196,70 @@ fn edit_file(cmd: &str, edit: impl FnOnce(&mut Document) -> Result<String, Strin
     }
 }
 
-pub fn run_new(args: &[String]) -> ExitCode {
-    const USAGE: &str = "usage: tf new <title> [-t <tag>...] [-d <description>]";
-    let (mut title, mut tags, mut desc) = (vec![], vec![], vec![]);
-    let mut cur = 0; // 0 title, 1 tags, 2 description
+const NEW_USAGE: &str = "usage: tf new <title> [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
+  -d -      read the description (markdown) from stdin
+  --after   the new task is blocked by these tasks (`<id` chips)
+  --before  the new task blocks these tasks (`>id` chips)
+  -b, -q    create it in the backlog (💤), or as a question (❔)";
+
+/// The title and the options of `tf new` from its arguments; `stdin` gives the description of `-d -`.
+fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Result<(String, NewTask), String> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum In {
+        Title,
+        Tags,
+        Desc,
+        After,
+        Before,
+        Nothing,
+    }
+    let (mut title, mut n, mut cur) = (vec![], NewTask::default(), In::Title);
+    let mut desc: Vec<&str> = vec![];
     for a in args {
         match a.as_str() {
-            "-t" => cur = 1,
-            "-d" => cur = 2,
-            s => [&mut title, &mut tags, &mut desc][cur].push(s.to_string()),
+            "-t" => cur = In::Tags,
+            "-d" => cur = In::Desc,
+            "--after" => cur = In::After,
+            "--before" => cur = In::Before,
+            "-b" | "-q" => {
+                let pic = if a == "-b" { Pic::Backlog } else { Pic::Question };
+                if n.pic != Pic::Todo {
+                    return Err("-b and -q do not combine".into());
+                }
+                n.pic = pic;
+                cur = In::Nothing;
+            }
+            s => match cur {
+                In::Title => title.push(s),
+                In::Tags => n.tags.push(s.to_string()),
+                In::Desc => desc.push(s),
+                In::After | In::Before => {
+                    let id = s.parse::<u64>().map_err(|_| format!("`{s}` is not a task id"))?;
+                    if cur == In::After { n.after.push(id) } else { n.before.push(id) }
+                }
+                In::Nothing => return Err(format!("unexpected `{s}`")),
+            },
         }
     }
     if title.is_empty() {
-        return fail(USAGE);
+        return Err("the title is missing".into());
     }
+    n.desc = if desc == ["-"] { stdin()? } else { desc.join(" ") };
+    Ok((title.join(" "), n))
+}
+
+pub fn run_new(args: &[String]) -> ExitCode {
+    let stdin = || {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map_err(|e| format!("stdin: {e}"))?;
+        Ok(s)
+    };
+    let (title, n) = match parse_new(args, stdin) {
+        Ok(x) => x,
+        Err(e) => return fail(&format!("tf new: {e}\n{NEW_USAGE}")),
+    };
     edit_file("new", |doc| {
-        let id = new_task(doc, &title.join(" "), &tags, &desc.join(" "), unix_now())?;
+        let id = new_task(doc, &title, &n, unix_now())?;
         Ok(format!("created {id}"))
     })
 }
@@ -211,11 +289,13 @@ mod tests {
     #[test]
     fn new_goes_after_the_last_open() {
         let mut d = Document::parse(DOC);
-        let id = new_task(&mut d, "fresh one", &["cli".into()], "some words", 100).unwrap();
+        let n = NewTask { tags: vec!["cli".into()], desc: "some words".into(), ..NewTask::default() };
+        let id = new_task(&mut d, "fresh one", &n, 100).unwrap();
         assert_eq!(order(&d), [1, 2, id, 3, 4, 5]);
         assert_eq!(d.tasks[2].lines, ["## ⬜ fresh one", "`100` `cli`", "", "some words"]);
-        assert!(new_task(&mut d, "x", &["123".into()], "", 100).is_err());
-        assert_eq!(new_task(&mut d, "y", &[], "", 100).unwrap(), 101);
+        let bad = NewTask { tags: vec!["123".into()], ..NewTask::default() };
+        assert!(new_task(&mut d, "x", &bad, 100).is_err());
+        assert_eq!(new_task(&mut d, "y", &NewTask::default(), 100).unwrap(), 101);
     }
 
     #[test]
@@ -249,9 +329,58 @@ mod tests {
         assert!(set_state(&mut d, &[5], State::Done).is_err());
     }
 
+    fn args(s: &str) -> Vec<String> {
+        s.split(' ').map(str::to_string).collect()
+    }
+
     #[test]
-    fn wraps_at_the_width() {
-        let text = "word ".repeat(60);
-        assert!(wrap(&text).iter().all(|l| l.chars().count() <= WIDTH));
+    fn new_keeps_a_markdown_description_and_writes_links() {
+        let mut d = Document::parse(DOC);
+        let n = NewTask {
+            desc: "Words\n\n* one\n* two".into(),
+            after: vec![1],
+            before: vec![3],
+            ..NewTask::default()
+        };
+        new_task(&mut d, "linked", &n, 100).unwrap();
+        assert_eq!(
+            d.tasks[2].lines,
+            ["## ⬜ linked", "`100`\\", "`<1` `>3`", "", "Words", "", "* one", "* two"]
+        );
+    }
+
+    #[test]
+    fn new_in_the_backlog_and_as_a_question() {
+        let mut d = Document::parse(DOC);
+        let b = NewTask { pic: Pic::Backlog, ..NewTask::default() };
+        let q = NewTask { pic: Pic::Question, ..NewTask::default() };
+        let (bid, qid) = (new_task(&mut d, "b", &b, 100).unwrap(), new_task(&mut d, "q", &q, 100).unwrap());
+        assert_eq!(order(&d), [1, 2, qid, 3, bid, 4, 5]);
+        assert_eq!(d.tasks[2].lines[0], "## ❔ q");
+        assert_eq!(d.tasks[4].lines[0], "## 💤 b");
+    }
+
+    #[test]
+    fn new_refuses_unknown_ids_and_cycles() {
+        let mut d = Document::parse("## ⬜ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n");
+        let unknown = NewTask { after: vec![9], ..NewTask::default() };
+        assert!(new_task(&mut d, "x", &unknown, 100).unwrap_err().contains("no task with id 9"));
+        // 1 blocks 2: a task blocked by 2 cannot block 1
+        let cycle = NewTask { after: vec![2], before: vec![1], ..NewTask::default() };
+        assert!(new_task(&mut d, "x", &cycle, 100).unwrap_err().contains("cycle"));
+        assert_eq!(d.tasks.len(), 2);
+    }
+
+    #[test]
+    fn arguments_of_new() {
+        let none = || Err("no stdin".to_string());
+        let (t, n) = parse_new(&args("my title -t a b -d some words --after 1 2 --before 3 -b"), none).unwrap();
+        assert_eq!((t.as_str(), n.tags, n.desc.as_str()), ("my title", vec!["a".to_string(), "b".into()], "some words"));
+        assert_eq!((n.after, n.before, n.pic), (vec![1, 2], vec![3], Pic::Backlog));
+        assert!(parse_new(&args("t -b stray"), none).is_err());
+        assert!(parse_new(&args("t --after x"), none).is_err());
+        assert!(parse_new(&args("t -b -q"), none).is_err());
+        let (_, n) = parse_new(&args("t -d -"), || Ok("from\nstdin".into())).unwrap();
+        assert_eq!(n.desc, "from\nstdin");
     }
 }
