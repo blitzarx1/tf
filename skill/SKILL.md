@@ -107,8 +107,9 @@ chips by hand; it is the way to know what comes before the task and what the tas
   for this task, what its close unblocks, and, when a change touches what those tasks assume, what
   to look at in them. Run it before closing too, to name in the options what the close unblocks;
 * `tf deps -t <id>` (a tree, `-tv` downwards) when the shape matters: which tasks are independent,
-  where the branches rejoin (a task shown as `(above)` or `(below)` is planned once), where to
-  stop. The line is one valid order of a graph that may have several.
+  where the branches rejoin (a task drawn again is planned once; `...` after it means its blockers
+  are drawn elsewhere), where to stop. The line is one valid order of a graph that may have
+  several.
 
 For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 

@@ -91,9 +91,9 @@ this order, and a branching cone has more than one valid order: the one printed 
 
 ```
 $ tf deps 4
-2[backlog]>3[todo]>*4[todo]*
+2[backlog]->3[todo]->*4[todo]*
 $ tf deps -f 4
-1[done]>2[backlog]>3[todo]>*4[todo]*
+1[done]>2[backlog]->3[todo]->*4[todo]*
 ```
 
 Flags, alone or in one block (`-vrf`, `-f -r -v`):
@@ -101,15 +101,16 @@ Flags, alone or in one block (`-vrf`, `-f -r -v`):
 * `-f` includes the closed tasks (✅ 🪦) and the jobs;
 * `-r` is the mirror, the lower cone: the tasks the task blocks, directly or through others, with
   the asked task first; it shows what a close or a rip unblocks: `tf deps -r 1` prints
-  `*1[done]*>2[backlog]>3[todo]>4[todo]`;
+  `*1[done]*->2[backlog]->3[todo]->4[todo]`;
 * `-v` is vertical: a task per line with a `v` line between;
 * `-t` is a tree: the asked task is the root and its blockers are its branches, one column per
-  level, a task met again is repeated as `(above)` with its branches shown once:
+  level. A task met again is drawn again with `...` after its state when its blockers are drawn
+  elsewhere, and as a plain leaf when it has none:
 
   ```
   $ tf deps -ft 4
-  1[done]         > 2[backlog] > *4[todo]*
-  1[done] (above) > 3[todo]    >
+  1[done] -> 2[backlog] -> *4[todo]*
+  1[done] -> 3[todo]    ->
   ```
 
   With `-v` the tree is drawn downwards, a task per line; the root stands at the bottom, and with
@@ -119,9 +120,28 @@ Flags, alone or in one block (`-vrf`, `-f -r -v`):
   $ tf deps -frtv 1
   *1[done]*
   +- 2[backlog]
-  |  `- 4[todo]
-  `- 3[todo]
-     `- 4[todo] (above)
+  |  +- 4[todo]
+  +- 3[todo]
+     +- 4[todo]
+  ```
+
+* `-H` (`--human`) is the layout for a human, with every form: the title follows the id and the
+  state, in one column, the arrow gets spaces, and a vertical tree has a `|` line between its
+  lines. Without it the output is compact, for agents:
+
+  ```
+  $ tf deps -tvH 1
+     +- 4[todo] ...  design the schema
+     |
+  +- 3[todo]         ship the ui
+  |
+  |     +- 5[todo]   pick the database
+  |     |
+  |  +- 4[todo]      design the schema
+  |  |
+  +- 2[todo]         ship the api
+  |
+  *1[backlog]*       release the new login
   ```
 
 A cycle is reported on stderr and the exit status is 1; an unknown id or flag fails (2 for a flag).
