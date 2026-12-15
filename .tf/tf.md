@@ -139,6 +139,8 @@ A: `tf version` prints the version baked into the binary; the `VERSION` file is 
    Branch `tf-version-command-replaces-version-file`, commits 011ecf0 and b4e5463. Options chosen:
    close, commit, push to the branch.
 
+   Merge request: https://github.com/blitzarx1/tf/pull/new/tf-version-command-replaces-version-file
+
    Deploy: run `tf update` after the merge, and delete the stale `~/.tf/VERSION` by hand.
 
 </details>
