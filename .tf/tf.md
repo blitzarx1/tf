@@ -146,7 +146,7 @@ different interpretation by different agents.
 Also plan the next task for handling comments and agentic follow ups the same way and implementing
 corresponding commands for the cli.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: `tf new <title> [-t <tag>...] [-d <description>]` and `tf todo|backlog|done|rip <id>...` are in,
    with a lexer and parser of the tfmd format under `cli/src/tfmd/` (source spans, diagnostics,
@@ -164,6 +164,23 @@ A: `tf new <title> [-t <tag>...] [-d <description>]` and `tf todo|backlog|done|r
 
    The planned follow-up task is 1797336596 (comments and agent follow-ups in the cli). Options
    chosen: close, commit, push.
+
+   Deploy: run the install one-liner (`TF_REF=tf-new-and-chain-cli` until it is merged).
+
+A: Follow-up: a worktree is now only for work that spans several repositories.
+
+   For one project the agent works a feature branch in the project folder, never a clone. If the
+   working tree has uncommitted changes, the plan, in plan mode, asks you what to do with them:
+
+   * take them into the task (they come to the feature branch and are committed with it);
+   * commit them first, as a separate commit on the feature branch;
+   * stash them and restore them after the work;
+   * work in a clone, which leaves them out of the branch.
+
+   Changes in `.tf` alone are bookkeeping and never trigger the question: they go with the closing
+   commit. Changed in `skill/base.md` (`## projects`), `skill/tf-task/SKILL.md` and the README, on
+   the same branch `tf-new-and-chain-cli`, which holds every change of this session, your earlier
+   uncommitted `tf.md` edits included.
 
    Deploy: run the install one-liner (`TF_REF=tf-new-and-chain-cli` until it is merged).
 

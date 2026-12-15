@@ -19,9 +19,12 @@ Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to th
 
 3. Task (⬜; find the root cause of a bug first): its description and its `C:` are the spec (`A:` holds
    earlier agent notes). Project files are changed only as `## projects` says: on a feature
-   branch in the project folder, or in the task's worktree folder (which project or projects it
-   needs, from its project chips or the spec, and which of the two ways applies, is part of the
-   plan).
+   branch in the project folder, or, only when the task spans several repositories, in the task's
+   worktree folder (which project or projects it needs, from its project chips or the spec, and
+   which of the two ways applies, is part of the plan). With one project whose working tree has
+   uncommitted changes, ask the owner in the plan (`AskUserQuestion` in plan mode) what to do with
+   them, giving the options of `## projects`; never decide it, and never touch them before the
+   answer.
    Plan (plan mode, rule 3) the implementation and ask about anything it leaves open;
    implement only after the owner approves the plan. The plan covers the open tasks behind the
    task as the skill `tf` says (`## the chain`): the order, any 🪦 task, any 💤 task it promotes, a
