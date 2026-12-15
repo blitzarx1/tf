@@ -125,6 +125,62 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ tf deps: a human layout with -H, the arrow ->, no above/below markers
+`1797346422` `cli`\
+`<1797342879`
+
+Follow-up on `tf deps`: the default output stays compact, one task per line, for agents; a flag
+gives a human layout. The values apply: deterministic first, so the same flags give the same
+output.
+
+* `-H`, `--human`, works with every form (flat, `-v`, `-t`, `-tv`). Titles follow the id and the
+  state, in one aligned column; the arrow gets spaces (`a -> b`); a tree gets a spacer line `|`
+  between its lines, so that a task takes two lines;
+* the arrow of the flat line and of the horizontal tree is `->` instead of `>`;
+* the markers `(above)` and `(below)` are removed. A repeated task, that is one already drawn
+  with its blockers, ends with `...` after its state, and only when it has open blockers drawn
+  elsewhere; a repeat without blockers looks like any leaf;
+* the tree glyphs are `+-` and `|` only: no `,-` and no `` `- ``, so `vertical_tree` has no
+  first-or-last case;
+* the README (`### deps`), the tests and the examples in the skills follow.
+
+Example of `-tv -H`, with a task 4 that blocks 2 and 3, and a task 5 that blocks 4:
+
+```
+       +- 1790000004[todo] ...  design the schema
+       |
+    +- 1790000003[todo]         ship the ui
+    |
+    |     +- 1790000005[todo]   pick the database
+    |     |
+    |  +- 1790000004[todo]      design the schema
+    |  |
+    +- 1790000002[todo]         ship the api
+    |
+    *1790000001[backlog]*       release the new login
+```
+
+<details><summary>A</summary>
+
+A: `tf deps` has the human layout `-H` (`--human`), the arrow `->` and `...` instead of the
+   `(above)`/`(below)` markers.
+
+   * `-H` works with every form: titles in one column, spaces around the arrow, `|` spacer lines
+     in the vertical trees (`-v` flat has titles only); the horizontal tree gets titles but no
+     spacer lines;
+   * the arrow is `->` (`a->b` compact, `a -> b` human); a repeated task ends with ` ...` only
+     when its open blockers are drawn elsewhere (`Node.more` in `graph.rs`); the glyphs are
+     `+-` and `|` only;
+   * the README (`### deps`), the tests and `skill/SKILL.md` follow. The output of `-tvH` equals
+     the example above, without its 4-space display indent.
+
+   Branch `tf-deps-human-layout`, code committed in 28a065a. Options chosen: close, commit, push.
+   https://github.com/blitzarx1/tf/pull/new/tf-deps-human-layout
+
+   Deploy: after the merge run `tf update`, and rebuild the cli.
+
+</details>
+
 ## ✅ tf deps replaces tf chain: the upper cone of a task
 `1797342879` `cli`
 
