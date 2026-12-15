@@ -3,6 +3,7 @@ mod init;
 mod task;
 mod tfmd;
 mod update;
+mod version;
 
 use std::process::ExitCode;
 
@@ -15,6 +16,7 @@ commands:
           move tasks to a state (done refuses while a blocking task is open)
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H]
   update  update tf in ~/.tf to the latest version and list the files touched
+  version print the version of this tf: tag and commit
 "#;
 
 fn main() -> ExitCode {
@@ -28,6 +30,11 @@ fn main() -> ExitCode {
         Some("update") if args.len() == 1 => update::run(),
         Some("update") => {
             eprintln!("tf update takes no arguments\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+        Some("version") if args.len() == 1 => version::run(),
+        Some("version") => {
+            eprintln!("tf version takes no arguments\n\n{USAGE}");
             ExitCode::from(2)
         }
         Some("new") => task::run_new(&args[1..]),

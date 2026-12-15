@@ -248,7 +248,7 @@ Steps:
 A `.tf` is a folder `.tf` with a `tf.md` in it. Its `home folder` is the folder that contains
 it, and it serves the file tree of that folder: a project has its own `.tf` (`<project>/.tf`), and
 `$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds `tf.md` and, if the owner wants, `skill/` (`## custom skills`).
-The service files of tf (`skill/`, `bin/`, `VERSION`) and the worktrees live in `$HOME/.tf`
+The service files of tf (`skill/`, `bin/`) and the worktrees live in `$HOME/.tf`
 only. The `.tf` of a session is the nearest one walking up from the current directory (rule 1 of
 `tf`). A project is tied to a git repository: its path is the root of that repository. A task's
 projects name those roots, relative to the home folder of its `.tf` (`/hmr`, `/exness/hmr`):

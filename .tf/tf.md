@@ -74,6 +74,7 @@ and this one is closed when they are.
 
 * `tf init`: task 1796916238, which also starts the project (Rust, the binary `.tf/bin/tf`);
 * `tf list`: task 1796901684;
+* `tf version`
 * `tf fmt` and `tf lint`: task 1796901683;
 * `tf new` and `tf todo|backlog|done|rip`: task 1796916240;
 * `tf job`: task 1796916241;

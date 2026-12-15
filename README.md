@@ -42,12 +42,12 @@ tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git`
 curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 ```
 
-`$HOME/.tf` holds the service files of tf (skills, the cli in `bin/`, `VERSION`, `.worktrees`).
+`$HOME/.tf` holds the service files of tf (skills, the cli in `bin/`, `.worktrees`).
 Tasks live in the `tf.md` of the `.tf` of their project: `<project>/.tf/tf.md` (a project `.tf`
 holds `skill/` too, if you add custom skills); the agent works the nearest `.tf` walking up from where it was started, and
 `$HOME/.tf/tf.md` holds the tasks of no project in particular. The installer asks nothing:
 - clones the repository into a temporary folder, builds the cli from `cli/` and installs it as
-  `~/.tf/bin/tf`; copies `skill/` and writes `VERSION`. Nothing else is copied: `~/.tf` is not a git
+  `~/.tf/bin/tf`; copies `skill/`. Nothing else is copied: `~/.tf` is not a git
   repository and has no `install.sh`;
 - links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original, and
   each sub-skill (`tf-task`, `tf-job`, `tf-followup`, `tf-update`) to `~/.tf/skill/<name>`;
@@ -321,8 +321,8 @@ tf update
 ```
 
 Works from any folder. It builds the latest cli from the repository and replaces `skill/`, `bin/tf`
-and `VERSION` of `~/.tf`, makes sure the skill links exist and prints
-every file it touched and the version change (`VERSION` is rewritten only when the version moved).
+of `~/.tf`, makes sure the skill links exist and prints
+every file it touched and the version change (`tf version` prints the version of the cli).
 It never touches `tf.md` or `.worktrees`. Needs `git` and `cargo`. Without `tf` on the PATH, run the
 installer again:
 
@@ -339,5 +339,4 @@ curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 | `skill/AGENTS.md` | Points the agent to `skill/base.md` and `tf.md` |
 | `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
 | `skill/tf-task/`, `tf-job/`, `tf-followup/`, `tf-update/` | The skills `tf` loads for a task, a job, closing and follow-ups, and `tf update`; each is linked next to `tf` in the skills folders |
-| `VERSION` | Installed tf version: the release tag, then the commit hash (written by the installer and `tf update`) |
-| `bin/tf` | The cli, built by the installer from `cli/` of the repository |
+| `bin/tf` | The cli, built by the installer from `cli/` of the repository; `tf version` prints its version: the release tag and the commit hash |

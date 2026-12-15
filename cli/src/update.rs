@@ -22,32 +22,6 @@ impl Report {
     }
 }
 
-/// The text of the file `VERSION`: the release tag of the commit (no leading `v`), or the nearest
-/// earlier tag plus `-dev`, or empty without tags; then the commit hash.
-fn version_text(repo: &Path) -> Result<String, String> {
-    let git = |args: &[&str]| -> Option<String> {
-        let out = Command::new("git").arg("-C").arg(repo).args(args).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    let tag = git(&["describe", "--tags", "--exact-match"])
-        .or_else(|| git(&["describe", "--tags", "--abbrev=0"]).map(|t| format!("{t}-dev")))
-        .unwrap_or_default();
-    let hash = git(&["rev-parse", "HEAD"]).ok_or("cannot read the commit of the clone")?;
-    Ok(format!("{}\n{hash}\n", tag.strip_prefix('v').unwrap_or(&tag)))
-}
-
-/// `0.1.0 (a4ac87d)` from the text of a `VERSION` file.
-fn show_version(text: &str) -> String {
-    let mut lines = text.lines();
-    let tag = lines.next().unwrap_or("");
-    let hash: String = lines.next().unwrap_or("").chars().take(7).collect();
-    if tag.is_empty() {
-        format!("({hash})")
-    } else {
-        format!("{tag} ({hash})")
-    }
-}
-
 /// Writes `data` to `dst` by a rename, never in place: a running binary may be reading it. Does
 /// nothing and counts it as unchanged when `dst` has the same bytes.
 fn put(data: &[u8], dst: &Path, mode: Option<u32>, r: &mut Report) -> std::io::Result<()> {
@@ -113,18 +87,15 @@ fn add_line(file: &Path, line: &str, r: &mut Report) -> std::io::Result<()> {
 }
 
 /// Installs the clone `src` (with its built cli `bin`) into `tf` (`$HOME/.tf`) and wires `home`.
-/// `version` is the new text of `VERSION`.
 pub fn install_from(
     src: &Path,
     bin: &Path,
-    version: &str,
     home: &Path,
     shell: &str,
     r: &mut Report,
 ) -> std::io::Result<()> {
     let tf = home.join(".tf");
     put(&fs::read(bin)?, &tf.join("bin/tf"), Some(0o755), r)?;
-    put(version.as_bytes(), &tf.join("VERSION"), None, r)?;
 
     let mut subskills = Vec::new();
     for e in fs::read_dir(src.join("skill"))? {
@@ -181,6 +152,13 @@ fn sh(cmd: &mut Command, what: &str) -> Result<(), String> {
     }
 }
 
+/// The output of `tf version` of the binary `bin`, if it runs and answers.
+fn version_of(bin: &Path) -> Option<String> {
+    let out = Command::new(bin).arg("version").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
 fn update() -> Result<(), String> {
     let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
     let tf = home.join(".tf");
@@ -207,9 +185,7 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
         git.args(["--branch", &r]);
     }
     sh(git.arg(repo).arg(&clone), "git clone")?;
-    let version = version_text(&clone)?;
-    let old = fs::read_to_string(tf.join("VERSION")).map(|t| show_version(&t));
-    let old = old.unwrap_or_else(|_| "unknown".into());
+    let old = version_of(&tf.join("bin/tf")).unwrap_or_else(|| "unknown".into());
 
     // Build first: if it fails, nothing in `~/.tf` has changed.
     let manifest = clone.join("cli/Cargo.toml");
@@ -223,13 +199,14 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
         "cargo build",
     )?;
 
+    let new = version_of(&clone.join("cli/target/release/tf")).unwrap_or_else(|| "unknown".into());
+
     let shell = env::var("SHELL").unwrap_or_default();
     let shell = Path::new(&shell).file_name().map(|s| s.to_string_lossy().into_owned());
     let mut r = Report::default();
     install_from(
         &clone,
         &clone.join("cli/target/release/tf"),
-        &version,
         home,
         shell.as_deref().unwrap_or(""),
         &mut r,
@@ -240,7 +217,6 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
         println!("  {}: {what}", path.display());
     }
     println!("  {} files and links unchanged", r.unchanged);
-    let new = show_version(&version);
     if r.touched.is_empty() {
         println!("tf {new} in {} (already up to date)", tf.display());
     } else if old == new {
@@ -284,12 +260,6 @@ mod tests {
     }
 
     #[test]
-    fn shows_versions() {
-        assert_eq!(show_version("0.3.0\nb63fe36b6b9093c4\n"), "0.3.0 (b63fe36)");
-        assert_eq!(show_version("\nabcdef0123\n"), "(abcdef0)");
-    }
-
-    #[test]
     fn put_touches_only_changed_files() {
         let d = tmp("put");
         let f = d.join("a/b.txt");
@@ -313,10 +283,9 @@ mod tests {
         fs::write(home.join(".tf/tf.md"), "mine").unwrap();
 
         let mut r = Report::default();
-        install_from(&src, &bin, "1.0\nabc\n", &home, "zsh", &mut r).unwrap();
+        install_from(&src, &bin, &home, "zsh", &mut r).unwrap();
         let paths: Vec<_> = r.touched.iter().map(|(p, _)| p.clone()).collect();
         assert!(paths.contains(&home.join(".tf/bin/tf")));
-        assert!(paths.contains(&home.join(".tf/VERSION")));
         assert!(paths.contains(&home.join(".tf/skill/tf-task/SKILL.md")));
         assert!(paths.contains(&home.join(".claude/skills/tf")));
         assert!(paths.contains(&home.join(".zshenv")));
@@ -326,15 +295,15 @@ mod tests {
         assert_eq!(mode & 0o111, 0o111);
 
         let mut again = Report::default();
-        install_from(&src, &bin, "1.0\nabc\n", &home, "zsh", &mut again).unwrap();
+        install_from(&src, &bin, &home, "zsh", &mut again).unwrap();
         assert!(again.touched.is_empty(), "{:?}", again.touched);
 
-        // One changed skill file is the only one touched; VERSION too when the version moves.
+        // One changed skill file is the only one touched.
         fs::write(src.join("skill/base.md"), "new base").unwrap();
         let mut third = Report::default();
-        install_from(&src, &bin, "1.1\ndef\n", &home, "zsh", &mut third).unwrap();
+        install_from(&src, &bin, &home, "zsh", &mut third).unwrap();
         let paths: Vec<_> = third.touched.iter().map(|(p, _)| p.clone()).collect();
-        assert_eq!(paths, vec![home.join(".tf/VERSION"), home.join(".tf/skill/base.md")]);
+        assert_eq!(paths, vec![home.join(".tf/skill/base.md")]);
         fs::remove_dir_all(&d).unwrap();
     }
 
