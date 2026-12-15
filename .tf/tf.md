@@ -107,12 +107,6 @@ is an overlay: only the default branch turns a task into ✅.
   never drawn;
 * a task that a close unblocks is highlighted for a moment.
 
-## 💤 live: controls in the page: pan to the cone, dim the rest, click a task to show it
-`1797368584` `live` `graph`\
-`<1797368579`
-
-The first version of the page only draws and highlights. The controls wait for the owner.
-
 ## 💤 tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -174,6 +168,21 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: controls in the page: pan to the cone, dim the rest, click a task to show it
+`1797368584` `live` `graph`\
+`<1797368579`
+
+The first version of the page only draws and highlights. The controls wait for the owner.
+
+<details><summary>A</summary>
+
+A: done with the follow-up of task 1797368579: click a task to light its cone and dim the rest,
+   zoom and pan, a side panel. Not done: centring the view on a task.
+
+   Branch `tf-live-readable-interactive`, commit c823232, merged into `main` with it.
+
+</details>
+
 ## ✅ `tf live`: a local server for the live graph of `tf.md`
 `1797368579` `live` `graph`\
 `<1797368577` `<1797368578` `>1797368580` `>1797368583`
@@ -188,7 +197,7 @@ page, the wasm and the js of the embedded ui.
 * it opens the browser when it starts;
 * it never writes `tf.md`.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: `tf live` serves the live graph of `tf.md` on `127.0.0.1`.
 
@@ -205,6 +214,21 @@ A: `tf live` serves the live graph of `tf.md` on `127.0.0.1`.
    https://github.com/blitzarx1/tf/compare/tf-live-a-local-server?expand=1
 
    Deploy: run `tf update` to get `tf live`.
+
+   A: Follow-up: the page is readable and interactive.
+
+   * `/graph` gives only the trees that hold an open task; `/graph?all=1` and the "show closed"
+     box give all; the trees come biggest first, then by place in the file;
+   * a card per task (`live/src/card.rs`) in a larger font and softer colours;
+   * zoom (pinch or Ctrl+wheel), pan, drag; a click selects a task and lights its cone, a click on
+     the background clears; a side panel with the task, its blockers and blocked tasks, a search
+     box and the closed toggle;
+   * not done: hover tooltip, double click to fit the cone, centring on a task from the panel;
+   * branch `tf-live-readable-interactive`, commit c823232, closed with commit, push and merge into
+     `main` (option 4, the owner's choice, rule 10). Merge request:
+     https://github.com/blitzarx1/tf/compare/tf-live-readable-interactive?expand=1
+
+   Deploy: run `tf update` (it rebuilds the wasm, which takes a while).
 
 </details>
 
