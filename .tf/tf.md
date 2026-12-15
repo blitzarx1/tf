@@ -143,6 +143,7 @@ A: `tf chain <id> [-f] [-r] [-v]` prints both chains on one line in the order of
    * the README, the help line and rule 9 of `skill/SKILL.md` describe the new output.
 
    Committed in d768d0b on the branch `tf-chain-one-line`. Options chosen: close, commit, push.
+   https://github.com/blitzarx1/tf/pull/new/tf-chain-one-line
 
    Note: a probe `tf new --help` made a stray task by mistake; it was reverted before this one.
 
