@@ -1,4 +1,4 @@
-mod chain;
+mod deps;
 mod init;
 mod task;
 mod tfmd;
@@ -13,7 +13,7 @@ commands:
   new     create a task: tf new <title> [-t <tag>...] [-d <description>]
   todo|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open)
-  chain   show the chain of blocked-by and blocking tasks: tf chain <task_id> [-f] [-r] [-v]
+  deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t]
   update  update tf in ~/.tf to the latest version and list the files touched
 "#;
 
@@ -31,7 +31,7 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Some("new") => task::run_new(&args[1..]),
-        Some("chain") => chain::run(&args[1..]),
+        Some("deps") => deps::run(&args[1..]),
         Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
             let state = match c {
                 "todo" => task::State::Todo,

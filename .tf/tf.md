@@ -125,6 +125,34 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ tf deps replaces tf chain: the upper cone of a task
+`1797342879` `cli`
+
+Follow-up on the closed tasks `tf chain`: `tf deps <id>` shows the upper cone of a task (the tasks
+that block it, directly or through others) in a valid order of the work with the task last, `-r` the
+lower cone (what it blocks) with the task first, `-v` vertical, `-t` a tree (`-tv` downwards), `-f`
+closed tasks too. `tf chain` and the word "chain" are dropped. The README describes the cone, and
+the skills tell the agent to run `tf deps` for the dependencies and the impact of a task.
+
+<details><summary>A</summary>
+
+A: `tf deps <id> [-f] [-r] [-v] [-t]` replaces `tf chain`.
+
+   * the upper cone as one line in a valid work order (a post-order walk of the `<` links), the
+     task last and marked `*`, each task as `id[state]`; `-r` is the lower cone with the task
+     first; `-v` a task per line; `-t` a tree, `-tv` downwards; `-f` closed tasks too;
+   * the README has a `### deps` section with the definition and an example per flag; the skills
+     send the agent to `tf deps` for the dependencies and `tf deps -r` for the impact (`tf`,
+     `tf-task`, `tf-followup`); the word "chain" is gone from the code, the README and the skills.
+
+   Committed in a7c50d8 on the branch `tf-deps-replaces-tf-chain`. Options chosen: close, commit,
+   push.
+   https://github.com/blitzarx1/tf/pull/new/tf-deps-replaces-tf-chain
+
+   Deploy: after the merge run `tf update`.
+
+</details>
+
 ## ✅ tf chain: one line, states, current mark, flags -r and -v
 `1797340778` `cli`
 

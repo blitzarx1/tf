@@ -14,7 +14,8 @@ request is made); the options of rule 8 and rule 10 stay.
 
 5. When the work is finished and verified, do not touch `tf.md` yet: the owner may be
    writing in it. Report in chat and offer the options of rule 8 (close the task, commit,
-   push, and their combinations), so the owner answers with digits.
+   push, and their combinations), so the owner answers with digits. Run `tf deps -r <id>` first
+   and name in the report the tasks that the close unblocks (`## deps` of `tf`).
 
    Only after the answer (digits or the options' words), turn the pic of the task to ✅ (with `tf done <id>` when the cli is there; a task is
    closed only when all its `<` tasks are ✅), add a short `A:` summary (commit hash if any, and
@@ -23,7 +24,7 @@ request is made); the options of rule 8 and rule 10 stay.
    the link to create the merge request, in the same reply and in the `A:` note, as `tf-task`
    says in `## After the push`; never cut the push output so that the link is lost. A 🔁 job is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
-   `#1`). Each task of a chain is closed on its own, with its own `A:`; when the chain was cut
+   `#1`). Each task of the deps is closed on its own, with its own `A:`; when the deps were cut
    short, the goal stays open. Later follow-ups (rule 6) keep the last choice unless the owner
    says otherwise.
 

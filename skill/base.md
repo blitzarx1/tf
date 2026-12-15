@@ -62,8 +62,11 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 
 * `<123` is "previous": task 123 is done first, and this task is blocked by it.
 * `>123` is "next": task 123 is done after, and this task blocks it.
-* A chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and 857
-  last.
+* A line of links reads in the order of the work: in `123 > 345 > 857` the task 123 is done first
+  and 857 last.
+* The deps of a task are its upper cone: the tasks that block it, directly or through others,
+  along the links of either side. It branches and rejoins, so it is a graph, not a line; `tf deps
+  <id>` prints it in a valid order of the work (`tf`, rule 9).
 * Every link has a direction, and one side is enough: `>345` on task 123 and `<123` on task 345 are
   the same link, and the graph is the union of both. The owner may write either side or both; the
   agent writes only `<123` on the blocked task 345 and leaves task 123 alone.
@@ -87,7 +90,7 @@ The graph of links orders the work:
   open. It is the same link as any other, and the job gets a `>` chip from every task that runs it.
 * A `<` task that is in the backlog (💤) is planned with the rest: the plan promotes it and tells
   the owner so explicitly.
-* When the whole chain is too much for one go, the plan still lists all of it and its order, and
+* When the deps are too much for one go, the plan still lists all of it and its order, and
   says where the agent proposes to stop; the tasks that get finished are closed and the goal stays
   open.
 * A cycle can never be worked.

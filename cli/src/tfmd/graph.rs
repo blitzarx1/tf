@@ -29,7 +29,11 @@ impl Graph {
     /// Chips that name an id not in the file are skipped.
     pub fn new(doc: &Document) -> Graph {
         let ids: HashSet<u64> = doc.tasks.iter().filter_map(|t| t.id).collect();
-        let mut g = Graph { blocked_by: HashMap::new(), blocking: HashMap::new(), pics: HashMap::new() };
+        let mut g = Graph {
+            blocked_by: HashMap::new(),
+            blocking: HashMap::new(),
+            pics: HashMap::new(),
+        };
         // Own chips first, so that the order of the chips of a task is kept.
         for t in &doc.tasks {
             let Some(id) = t.id else { continue };
@@ -67,26 +71,91 @@ impl Graph {
         self.pics.get(&id).copied()
     }
 
-    /// The chain from `start`: `start` first, then depth first in the order of the links, each
-    /// task once. A task that `keep` rejects is skipped with everything behind it. The flag says
-    /// that the chain leads back to `start`.
-    pub fn chain(&self, start: u64, dir: Dir, keep: impl Fn(u64) -> bool) -> (Vec<u64>, bool) {
-        let mut out = vec![start];
+    /// The cone of `start` in the order of the work, `start` included. `BlockedBy` is the upper
+    /// cone (the tasks that block it), everything after all that block it and `start` last;
+    /// `Blocking` is the lower cone (the tasks it blocks), `start` first and each task after all
+    /// the tasks that block it. Siblings keep the order of the chips, each task is once. A task
+    /// that `keep` rejects is skipped with everything behind it. The flag says that the cone
+    /// leads back to `start`.
+    pub fn cone(&self, start: u64, dir: Dir, keep: impl Fn(u64) -> bool) -> (Vec<u64>, bool) {
+        // Post-order: a task after everything behind it. For the lower cone the children are
+        // taken backwards and the result is reversed, which keeps the chip order of the siblings.
+        let kids = |id: u64| {
+            let mut v = self.next(id, dir).to_vec();
+            if dir == Dir::Blocking {
+                v.reverse();
+            }
+            v
+        };
+        let mut out = Vec::new();
         let mut seen = HashSet::from([start]);
         let mut cyclic = false;
-        let mut stack: Vec<u64> = self.next(start, dir).iter().rev().copied().collect();
-        while let Some(id) = stack.pop() {
-            if id == start {
-                cyclic = true;
+        let mut stack = vec![(start, kids(start), 0usize)];
+        while let Some(top) = stack.last_mut() {
+            if let Some(&c) = top.1.get(top.2) {
+                top.2 += 1;
+                if c == start {
+                    cyclic = true;
+                } else if seen.insert(c) && keep(c) {
+                    stack.push((c, kids(c), 0));
+                }
+            } else {
+                out.push(top.0);
+                stack.pop();
             }
-            if !seen.insert(id) || !keep(id) {
-                continue;
-            }
-            out.push(id);
-            stack.extend(self.next(id, dir).iter().rev());
+        }
+        if dir == Dir::Blocking {
+            out.reverse();
         }
         (out, cyclic)
     }
+
+    /// The cone of `start` as a tree: the children of a task are the tasks behind it. A task met
+    /// again is a leaf marked `again`, its subtree stands where it was met first.
+    pub fn tree(&self, start: u64, dir: Dir, keep: impl Fn(u64) -> bool) -> (Node, bool) {
+        fn go(
+            g: &Graph,
+            id: u64,
+            start: u64,
+            dir: Dir,
+            keep: &dyn Fn(u64) -> bool,
+            seen: &mut HashSet<u64>,
+            cyclic: &mut bool,
+        ) -> Node {
+            let mut kids = Vec::new();
+            for &c in g.next(id, dir) {
+                if c == start {
+                    *cyclic = true;
+                } else if !keep(c) {
+                } else if seen.insert(c) {
+                    kids.push(go(g, c, start, dir, keep, seen, cyclic));
+                } else {
+                    kids.push(Node {
+                        id: c,
+                        again: true,
+                        kids: Vec::new(),
+                    });
+                }
+            }
+            Node {
+                id,
+                again: false,
+                kids,
+            }
+        }
+        let mut seen = HashSet::from([start]);
+        let mut cyclic = false;
+        let root = go(self, start, start, dir, &keep, &mut seen, &mut cyclic);
+        (root, cyclic)
+    }
+}
+
+/// A task of a tree of a cone.
+#[derive(Debug, PartialEq)]
+pub struct Node {
+    pub id: u64,
+    pub again: bool,
+    pub kids: Vec<Node>,
 }
 
 #[cfg(test)]
@@ -95,8 +164,13 @@ mod tests {
 
     fn doc() -> Document {
         // 3 is blocked by 2 (written on 3), 2 is blocked by 1 (written on 1 as `>2`), 1 is done.
+        Document::parse("## ⬜ c\n`3`\\\n`<2`\n\n## ⬜ b\n`2`\n\n## ✅ a\n`1`\\\n`>2`\n")
+    }
+
+    fn diamond() -> Document {
+        // 4 is blocked by 2 and 3, both blocked by 1.
         Document::parse(
-            "## ⬜ c\n`3`\\\n`<2`\n\n## ⬜ b\n`2`\n\n## ✅ a\n`1`\\\n`>2`\n",
+            "## ⬜ a\n`1`\n\n## ⬜ b\n`2`\\\n`<1`\n\n## ⬜ c\n`3`\\\n`<1`\n\n## ⬜ d\n`4`\\\n`<2` `<3`\n",
         )
     }
 
@@ -105,24 +179,68 @@ mod tests {
         let g = Graph::new(&doc());
         assert_eq!(g.next(2, Dir::BlockedBy), [1]);
         assert_eq!(g.next(2, Dir::Blocking), [3]);
-        assert_eq!(g.chain(3, Dir::BlockedBy, |_| true).0, [3, 2, 1]);
-        assert_eq!(g.chain(1, Dir::Blocking, |_| true).0, [1, 2, 3]);
+        assert_eq!(g.cone(3, Dir::BlockedBy, |_| true).0, [1, 2, 3]);
+        assert_eq!(g.cone(1, Dir::Blocking, |_| true).0, [1, 2, 3]);
     }
 
     #[test]
-    fn filter_stops_the_chain() {
+    fn upper_cone_is_a_valid_order_on_a_diamond() {
+        let d = diamond();
+        let g = Graph::new(&d);
+        assert_eq!(g.cone(4, Dir::BlockedBy, |_| true).0, [1, 2, 3, 4]);
+        assert_eq!(g.cone(1, Dir::Blocking, |_| true).0, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_blocker_of_a_blocker_comes_first() {
+        // 1 is blocked by 2 and 3 (in this order), and 3 is blocked by 2: the order is 2, 3, 1.
+        let d =
+            Document::parse("## ⬜ a\n`1`\\\n`<2` `<3`\n\n## ⬜ c\n`3`\\\n`<2`\n\n## ⬜ b\n`2`\n");
+        let g = Graph::new(&d);
+        assert_eq!(g.cone(1, Dir::BlockedBy, |_| true).0, [2, 3, 1]);
+    }
+
+    #[test]
+    fn tree_marks_a_task_met_again() {
+        let d = diamond();
+        let g = Graph::new(&d);
+        let (t, cyc) = g.tree(1, Dir::Blocking, |_| true);
+        assert!(!cyc);
+        assert_eq!(t.kids.len(), 2);
+        assert_eq!(t.kids[0].id, 2);
+        assert_eq!(
+            t.kids[0].kids,
+            [Node {
+                id: 4,
+                again: false,
+                kids: vec![]
+            }]
+        );
+        assert_eq!(
+            t.kids[1].kids,
+            [Node {
+                id: 4,
+                again: true,
+                kids: vec![]
+            }]
+        );
+    }
+
+    #[test]
+    fn filter_stops_the_cone() {
         let d = doc();
         let g = Graph::new(&d);
         let open = |id| g.pic(id).is_some_and(Pic::is_open);
-        assert_eq!(g.chain(3, Dir::BlockedBy, open).0, [3, 2]);
+        assert_eq!(g.cone(3, Dir::BlockedBy, open).0, [2, 3]);
     }
 
     #[test]
     fn cycle_is_flagged() {
         let d = Document::parse("## ⬜ a\n`1`\\\n`<2`\n\n## ⬜ b\n`2`\\\n`<1`\n");
         let g = Graph::new(&d);
-        let (c, cyc) = g.chain(1, Dir::BlockedBy, |_| true);
-        assert_eq!(c, [1, 2]);
+        let (c, cyc) = g.cone(1, Dir::BlockedBy, |_| true);
+        assert_eq!(c, [2, 1]);
         assert!(cyc);
+        assert!(g.tree(1, Dir::BlockedBy, |_| true).1);
     }
 }

@@ -61,12 +61,57 @@ agent does the same thing:
   open task and prints the id;
 * `tf todo|backlog|done|rip <id>...` moves tasks to a state and to its group; `rip` strikes the
   title, `done` refuses while a `<` task is open, a 🔁 job never changes;
-* `tf chain <id> [-f] [-r] [-v]` prints the chain of both sides on one line in the order of the
-  work, `1[done]>*2[todo]*>3[backlog]`: each task with its state, the task asked for marked with
-  `*`. Closed tasks only with `-f`; `-r` reverses the order (`<`); `-v` puts a task on each line
-  with `v` between (`^` when reversed). The flags go apart or in one block: `-f -r -v`, `-vrf`.
+* `tf deps <id> [-f] [-r] [-v] [-t]` shows the deps of a task, see `## deps` below.
 
 A file that does not parse cleanly is never written.
+
+### deps
+
+The deps of a task are its upper cone: the tasks that block it, directly or through other tasks,
+following the `<` links of either side (a link written on one side is enough). A cone is a graph,
+not a line: it branches where a task has several blockers and rejoins where two tasks share one.
+`tf deps <id>` prints it as one line in the order of the work: every task stands after all the
+tasks that block it, siblings in the order of the chips, and the asked task is last. Each task is
+`id[state]` (`todo`, `question`, `backlog`, `done`, `rip`, `job`), the asked task is marked with
+`*`. Without `-f` only the open tasks (⬜ ❔ 💤) are shown. The agent plans exactly this set, in
+this order, and a branching cone has more than one valid order: the one printed is the one tf uses.
+
+```
+$ tf deps 4
+2[backlog]>3[todo]>*4[todo]*
+$ tf deps -f 4
+1[done]>2[backlog]>3[todo]>*4[todo]*
+```
+
+Flags, alone or in one block (`-vrf`, `-f -r -v`):
+
+* `-f` includes the closed tasks (✅ 🪦) and the jobs;
+* `-r` is the mirror, the lower cone: the tasks the task blocks, directly or through others, with
+  the asked task first; it shows what a close or a rip unblocks: `tf deps -r 1` prints
+  `*1[done]*>2[backlog]>3[todo]>4[todo]`;
+* `-v` is vertical: a task per line with a `v` line between;
+* `-t` is a tree: the asked task is the root and its blockers are its branches, one column per
+  level, a task met again is repeated as `(above)` with its branches shown once:
+
+  ```
+  $ tf deps -ft 4
+  1[done]         > 2[backlog] > *4[todo]*
+  1[done] (above) > 3[todo]    >
+  ```
+
+  With `-v` the tree is drawn downwards, a task per line; the root stands at the bottom, and with
+  `-r` at the top, like the output of `tree`:
+
+  ```
+  $ tf deps -frtv 1
+  *1[done]*
+  +- 2[backlog]
+  |  `- 4[todo]
+  `- 3[todo]
+     `- 4[todo] (above)
+  ```
+
+A cycle is reported on stderr and the exit status is 1; an unknown id or flag fails (2 for a flag).
 
 ## Use
 
@@ -126,8 +171,8 @@ blocked by.
 
 * `<123` is "previous": task 123 is done first, and this task is blocked by it;
 * `>123` is "next": task 123 is done after, and this task blocks it;
-* a chain reads in the order of the work: in `123 > 345 > 857` the task 123 is done first and 857
-  last; 857 is blocked by 345, and 345 is blocked by 123;
+* a line of links reads in the order of the work: in `123 > 345 > 857` the task 123 is done first
+  and 857 last; 857 is blocked by 345, and 345 is blocked by 123;
 * a link is written on one task, or on both, on the links line of the header, the `<` chips before
   the `>` chips: `>345` on 123 and `<123` on 345 are the same link. The agent writes only the `<`
   on the blocked task. Links join tasks of the same `tf.md`;
@@ -137,7 +182,7 @@ blocked by.
 * ✅ no longer blocks; 🪦 does not block either and is named in the plan; a 🔁 job never blocks, a
   `<` to it means "run it"; a 💤 task is promoted in the plan.
 
-A chain, as three tasks; `tf` on 857 plans 123, then 345, then 857:
+Three tasks in a line; `tf` on 857 plans 123, then 345, then 857:
 
 ```
 ## ⬜ design the schema
