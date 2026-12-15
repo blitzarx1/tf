@@ -39,7 +39,8 @@ tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git`
 (https://rustup.rs) and, to build the live ui, the wasm target and `wasm-bindgen-cli`
 (`rustup target add wasm32-unknown-unknown`, `cargo install wasm-bindgen-cli --version <v> --locked`;
 the build prints the exact version). The installer fails with a link or the command if one is
-missing, before it changes anything.
+missing, before it changes anything. The first build compiles the live ui for wasm and takes
+minutes; the installer and `tf update` print their steps and cargo's progress.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash

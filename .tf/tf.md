@@ -202,6 +202,41 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ tf update and the installer show their progress
+`1797372259` `cli`
+
+`tf update` printed nothing between the clone and the report: it runs `cargo build -q`, and the
+build takes about half a minute even when cached. The owner took it for stuck. A clean build also
+compiles the wasm tree of the live ui, so a first build takes minutes.
+
+* `tf update` and `install.sh` print a line per step: cloning, building (the first build compiles
+  the live ui for wasm and takes minutes), installing;
+* `cargo build` runs without `-q`, so cargo shows its own bar on a terminal and its `Compiling`
+  lines when it is not one; tf has no progress bar and does not parse cargo output of its own;
+* the wasm part is the long one and the nested cargo of `build.rs` is hidden by cargo, so `update`
+  and the installer build `live/` first, visibly, into a target dir that `build.rs` takes from
+  `TF_LIVE_TARGET_DIR`; the cli build then only links.
+
+<details><summary>A</summary>
+
+A: `tf update` and `install.sh` show their progress.
+
+   * a line per step: cloning, building the live ui for wasm (the first build takes minutes),
+     building tf, installing;
+   * `cargo build` runs without `-q`: cargo's bar on a terminal, its `Compiling` lines in a
+     buffer; no progress bar of our own;
+   * the live ui is built first, in sight, into `<clone>/live-target`; `build.rs` takes that
+     folder from `TF_LIVE_TARGET_DIR`, so the cli build only links;
+   * checked from a clean clone with a scratch `HOME`: `install.sh` and then `tf update` of the
+     installed binary, 125 `Compiling` lines, same result; 44 cli tests pass; `README.md` says it.
+
+   Branch `update-shows-its-progress`, closed with commit, push and merge into `main` (option 4, the owner's choice,
+   rule 10). Merge request: https://github.com/blitzarx1/tf/pull/new/update-shows-its-progress
+
+   Deploy: run `tf update` once more to get the new output.
+
+</details>
+
 ## ✅ rule 10 of tf lets the owner choose a merge to the default branch
 `1797370162` `git` `skill`\
 `>1797368581`

@@ -27,12 +27,19 @@ show_version() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # No --depth: describe needs the tags and history (blobs of old versions are still skipped).
+echo "cloning $repo"
 git clone -q --filter=blob:none ${TF_REF:+--branch "$TF_REF"} "$repo" "$tmp/tf"
 [ -f "$tmp/tf/cli/Cargo.toml" ] || { echo "tf install: no cli/ in ${TF_REF:-the default branch} of $repo" >&2; exit 1; }
 old="$(show_version "$tf/bin/tf")"
 
 # Build first: if it fails, nothing in $tf has changed.
-cargo build -q --release --manifest-path "$tmp/tf/cli/Cargo.toml"
+# The live ui is the long part and the nested cargo of build.rs is hidden: build it here, in sight.
+echo "building the live ui for wasm (the first build takes minutes)"
+CARGO_TARGET_DIR="$tmp/tf/live-target" cargo build --release --locked --target wasm32-unknown-unknown \
+	--manifest-path "$tmp/tf/live/Cargo.toml"
+echo "building tf"
+TF_LIVE_TARGET_DIR="$tmp/tf/live-target" cargo build --release --manifest-path "$tmp/tf/cli/Cargo.toml"
+echo "installing"
 new="$(show_version "$tmp/tf/cli/target/release/tf")"
 
 mkdir -p "$tf/bin" "$tf/skill"

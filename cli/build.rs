@@ -40,7 +40,8 @@ fn run(cmd: &mut Command, what: &str) {
 fn build_live() {
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../live");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("live");
-    let target_dir = out.join("target");
+    // `tf update` and the installer build `live/` first, visibly, into the folder this names
+    let target_dir = std::env::var_os("TF_LIVE_TARGET_DIR").map_or_else(|| out.join("target"), PathBuf::from);
     let version = locked_wasm_bindgen(&root.join("Cargo.lock"));
 
     let has_target = Command::new("rustc")
@@ -82,6 +83,7 @@ fn build_live() {
         "wasm-bindgen",
     );
     std::fs::copy(root.join("index.html"), out.join("index.html")).unwrap();
+    println!("cargo:rerun-if-env-changed=TF_LIVE_TARGET_DIR");
     for p in ["src", "Cargo.toml", "Cargo.lock", "index.html"] {
         println!("cargo:rerun-if-changed=../live/{p}");
     }
