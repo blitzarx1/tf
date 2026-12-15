@@ -125,6 +125,26 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ `tf version` command replaces VERSION file
+`1797347620`
+
+<details><summary>A</summary>
+
+A: `tf version` prints the version baked into the binary; the `VERSION` file is gone.
+
+   `cli/build.rs` bakes the tag and the commit hash in at build time. `tf update` and `install.sh`
+   take the old and new version from `tf version` of the old and the new binary. The docs no
+   longer mention `VERSION`.
+
+   Branch `tf-version-command-replaces-version-file`, commits 011ecf0 and b4e5463. Options chosen:
+   close, commit, push to the branch.
+
+   Merge request: https://github.com/blitzarx1/tf/pull/new/tf-version-command-replaces-version-file
+
+   Deploy: run `tf update` after the merge, and delete the stale `~/.tf/VERSION` by hand.
+
+</details>
+
 ## ✅ tf deps: a human layout with -H, the arrow ->, no above/below markers
 `1797346422` `cli`\
 `<1797342879`

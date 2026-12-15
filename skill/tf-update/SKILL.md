@@ -5,7 +5,7 @@ description: Update tf itself in $HOME/.tf with the cli command `tf update`. Loa
 
 # tf-update
 
-Update the tf skills, `base.md`, `VERSION` and the cli binary `bin/tf` of `$HOME/.tf` with the
+Update the tf skills, `base.md` and the cli binary `bin/tf` of `$HOME/.tf` with the
 command `tf update` of the cli. It works from any folder, never touches `tf.md` or `.worktrees`, and
 needs `git` and `cargo` (it fails with an error and an install link if one is missing).
 

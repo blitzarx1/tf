@@ -18,7 +18,7 @@ Plans are made in plan mode (rule 3), also in auto mode.
 Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`. Custom skills
 (rule 11) may refine any step below, except as rule 11 says.
 
-1. The service files of tf (skills, `base.md`, `VERSION`, `bin/tf`, `.worktrees`) are always in
+1. The service files of tf (skills, `base.md`, `bin/tf`, `.worktrees`) are always in
    `$HOME/.tf`; the custom skills of the owner are in the `.tf` folders (rule 11). The task file is the `tf.md` of the nearest `.tf`: the first `.tf/tf.md`
    found walking up from the current directory (a project's own `.tf`, or `$HOME/.tf` for a
    folder with none above it); outside `$HOME`, `$HOME/.tf/tf.md`. Never search below the
