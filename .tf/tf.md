@@ -64,6 +64,9 @@ Commands for the two fields of a task, so that every agent writes them the same 
 note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
 its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
+## ⬜ `tf version` command replaces VERSION file
+`1797347620`
+
 ## 💤 tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -74,7 +77,6 @@ and this one is closed when they are.
 
 * `tf init`: task 1796916238, which also starts the project (Rust, the binary `.tf/bin/tf`);
 * `tf list`: task 1796901684;
-* `tf version`
 * `tf fmt` and `tf lint`: task 1796901683;
 * `tf new` and `tf todo|backlog|done|rip`: task 1796916240;
 * `tf job`: task 1796916241;

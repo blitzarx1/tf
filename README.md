@@ -320,7 +320,7 @@ custom skill.
 tf update
 ```
 
-Works from any folder. It builds the latest cli from the repository and replaces `skill/`, `bin/tf`
+Works from any folder. It builds the latest cli from the repository and replaces `skill/` and `bin/tf`
 of `~/.tf`, makes sure the skill links exist and prints
 every file it touched and the version change (`tf version` prints the version of the cli).
 It never touches `tf.md` or `.worktrees`. Needs `git` and `cargo`. Without `tf` on the PATH, run the
