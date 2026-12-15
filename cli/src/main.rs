@@ -1,5 +1,6 @@
 mod deps;
 mod init;
+mod live;
 mod live_assets;
 mod task;
 mod tfmd;
@@ -16,6 +17,7 @@ commands:
   todo|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open)
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
+  live    serve the live graph of tf.md on 127.0.0.1: tf live [--port <n>] [--ref <ref>] [--no-open]
   update  update tf in ~/.tf to the latest version and list the files touched
   version print the version of this tf: tag and commit
 "#;
@@ -40,6 +42,7 @@ fn main() -> ExitCode {
         }
         Some("new") => task::run_new(&args[1..]),
         Some("deps") => deps::run(&args[1..]),
+        Some("live") => live::run(&args[1..]),
         Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
             let state = match c {
                 "todo" => task::State::Todo,

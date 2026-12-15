@@ -64,20 +64,6 @@ Commands for the two fields of a task, so that every agent writes them the same 
 note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
 its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
-## ⬜ `tf live`: a local server for the live graph of `tf.md`
-`1797368579` `live` `graph`\
-`<1797368577` `<1797368578` `>1797368580` `>1797368583`
-
-New `cli/src/live.rs`. A server written on `std::net`, bound to `127.0.0.1` only, that serves the
-page, the wasm and the js of the embedded ui.
-
-* `/graph` is the JSON of the graph built from `tfmd::graph::Graph`; the page follows the changes
-  of the file (the server polls it and pushes by server-sent events);
-* the port and the pid go to `.tf/.live`, so that other commands find the server; a fixed default
-  port, `--port` changes it;
-* it opens the browser when it starts;
-* it never writes `tf.md`.
-
 ## ⬜ `tf deps --live`: highlight the cone in the live page and bring the browser to front
 `1797368580` `live` `graph`\
 `<1797368579`
@@ -187,6 +173,40 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ `tf live`: a local server for the live graph of `tf.md`
+`1797368579` `live` `graph`\
+`<1797368577` `<1797368578` `>1797368580` `>1797368583`
+
+New `cli/src/live.rs`. A server written on `std::net`, bound to `127.0.0.1` only, that serves the
+page, the wasm and the js of the embedded ui.
+
+* `/graph` is the JSON of the graph built from `tfmd::graph::Graph`; the page follows the changes
+  of the file (the server polls it and pushes by server-sent events);
+* the port and the pid go to `.tf/.live`, so that other commands find the server; a fixed default
+  port, `--port` changes it;
+* it opens the browser when it starts;
+* it never writes `tf.md`.
+
+<details><summary>A</summary>
+
+A: `tf live` serves the live graph of `tf.md` on `127.0.0.1`.
+
+   * `tf live [--port <n>] [--ref <ref>] [--no-open]` in `cli/src/live.rs`: the ui, `/graph` (JSON)
+     and `/events` (server-sent events, one `graph` event per change, polled once a second);
+   * `tf.md` is read from the tip of the default branch or `--ref`, never the checkout; a `.tf`
+     outside git is read from the disk; it never writes `tf.md`;
+   * port and pid go to `.tf/.live` (git-ignored, not removed when the process is killed);
+   * `live/index.html` fetches `graph` and follows `events`; `/highlight` is left for task
+     1797368580; 51 cli tests pass (3 new).
+
+   Branch `tf-live-a-local-server`, commit 57adb8c, closed with commit, push and merge into `main`
+   (options 1-4, the owner's choice, rule 10). Merge request:
+   https://github.com/blitzarx1/tf/compare/tf-live-a-local-server?expand=1
+
+   Deploy: run `tf update` to get `tf live`.
+
+</details>
 
 ## ✅ `tf.md` is read from a git ref, not from the checkout
 `1797368578` `git` `cli`\

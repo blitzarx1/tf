@@ -72,7 +72,6 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
 
 /// The default branch of the repository, as a local ref: what `origin/HEAD` points to, else
 /// `main`, else `master`. It reads local refs only, never the network.
-#[allow(dead_code)] // `tf live` (task 1797368579) reads the default branch by it
 pub fn default_branch_ref(root: &Path) -> Result<String, String> {
     if let Ok(r) = git(root, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) {
         return Ok(r);
