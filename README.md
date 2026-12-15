@@ -85,6 +85,10 @@ agent does the same thing:
   below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
   instead of the checkout, so the same commit gives the same picture whatever is checked out; a
   `.tf` outside a git repository ignores it, with a note on stderr.
+* `tf live [--port <n>] [--ref <ref>] [--no-open]` serves the live picture of the task graph on
+  `127.0.0.1` (default port 7878) and opens the browser. It reads `tf.md` from the tip of the
+  default branch (or `--ref`), never from the checkout, and follows it as it changes; a `.tf`
+  outside git is read from the disk. It never writes `tf.md`; the port and the pid are in `.tf/.live`.
 
 A file that does not parse cleanly is never written.
 

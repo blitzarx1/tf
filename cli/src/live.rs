@@ -1,0 +1,325 @@
+//! `tf live [--port <n>] [--ref <ref>] [--no-open]`: a local server for the live picture of the task
+//! graph. It serves the embedded ui (`live_assets`), the graph as JSON (`/graph`) and the changes
+//! of it as server-sent events (`/events`). It is bound to `127.0.0.1` only and never writes
+//! `tf.md`.
+//!
+//! The file is read from a git ref, by default the tip of the default branch, never from the
+//! checkout, so that a switch of branches does not move the picture; a `.tf` outside git is read
+//! from the disk. The port and the pid go to `.tf/.live`, next to `tf.md`.
+
+use crate::live_assets;
+use crate::tfmd::graph::{Dir, Graph};
+use crate::tfmd::{self, parser::Document};
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::process::{Command, ExitCode};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::Duration;
+
+const USAGE: &str = "usage: tf live [--port <n>] [--ref <ref>] [--no-open]";
+const DEFAULT_PORT: u16 = 7878;
+const POLL: Duration = Duration::from_secs(1);
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Default, PartialEq)]
+struct Opts {
+    port: Option<u16>,
+    git_ref: Option<String>,
+    no_open: bool,
+}
+
+fn parse_args(args: &[String]) -> Result<Opts, ()> {
+    let mut o = Opts::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--no-open" {
+            o.no_open = true;
+        } else if a == "--port" {
+            o.port = Some(it.next().ok_or(())?.parse().map_err(|_| ())?);
+        } else if let Some(p) = a.strip_prefix("--port=") {
+            o.port = Some(p.parse().map_err(|_| ())?);
+        } else if a == "--ref" {
+            o.git_ref = Some(it.next().ok_or(())?.clone());
+        } else if let Some(r) = a.strip_prefix("--ref=") {
+            o.git_ref = Some(r.to_string());
+        } else {
+            return Err(());
+        }
+    }
+    Ok(o)
+}
+
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The graph as the ui reads it (`live/src/model.rs`): the tasks in the order of the file, the
+/// edges sorted, each from the blocking task to the blocked one. Tasks without an id or a pic are
+/// left out, and so are links to ids that are not in the file.
+pub fn graph_json(doc: &Document) -> String {
+    let g = Graph::new(doc);
+    let mut nodes = Vec::new();
+    let mut edges = BTreeSet::new();
+    for t in &doc.tasks {
+        let (Some(id), Some(pic)) = (t.id, t.pic) else { continue };
+        nodes.push(format!(
+            "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"}}",
+            escape(&t.title),
+            pic.name()
+        ));
+        for &n in g.next(id, Dir::Blocking) {
+            edges.insert((id, n));
+        }
+    }
+    let edges: Vec<String> = edges.iter().map(|(a, b)| format!("[{a},{b}]")).collect();
+    format!("{{\"nodes\":[{}],\"edges\":[{}]}}", nodes.join(","), edges.join(","))
+}
+
+/// The latest graph and its version, which grows with every change.
+struct Shared {
+    state: Mutex<(u64, String)>,
+    changed: Condvar,
+}
+
+fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io::Result<()> {
+    write!(
+        s,
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    s.write_all(body)
+}
+
+fn events(s: &mut TcpStream, shared: &Shared) -> std::io::Result<()> {
+    s.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+    )?;
+    let mut seen = shared.state.lock().unwrap().0;
+    s.write_all(b": tf live\n\n")?;
+    loop {
+        let (guard, timeout) = shared
+            .changed
+            .wait_timeout_while(shared.state.lock().unwrap(), KEEP_ALIVE, |st| st.0 == seen)
+            .unwrap();
+        if timeout.timed_out() {
+            s.write_all(b": keep-alive\n\n")?;
+        } else {
+            seen = guard.0;
+            s.write_all(format!("event: graph\ndata: {seen}\n\n").as_bytes())?;
+        }
+        s.flush()?;
+    }
+}
+
+fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
+    let mut reader = BufReader::new(s.try_clone()?);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    // the headers are of no use: read to the blank line
+    loop {
+        let mut h = String::new();
+        if reader.read_line(&mut h)? == 0 || h.trim().is_empty() {
+            break;
+        }
+    }
+    let mut parts = line.split_whitespace();
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let path = target.split('?').next().unwrap_or("");
+    if method != "GET" {
+        return respond(&mut s, "405 Method Not Allowed", "text/plain", b"GET only");
+    }
+    match path {
+        "/" | "/index.html" => respond(&mut s, "200 OK", "text/html; charset=utf-8", live_assets::INDEX_HTML),
+        "/tf_live.js" => respond(&mut s, "200 OK", "text/javascript", live_assets::JS),
+        "/tf_live_bg.wasm" => respond(&mut s, "200 OK", "application/wasm", live_assets::WASM),
+        "/graph" => {
+            let json = shared.state.lock().unwrap().1.clone();
+            respond(&mut s, "200 OK", "application/json", json.as_bytes())
+        }
+        "/events" => events(&mut s, shared),
+        _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
+    }
+}
+
+/// Starts the poller and the accept loop on `listener`; `source` reads the current document.
+/// Returns once both threads run; the threads live as long as the process.
+fn serve<F>(listener: TcpListener, source: F, poll: Duration) -> Result<(), String>
+where
+    F: Fn() -> Result<Document, String> + Send + 'static,
+{
+    let first = graph_json(&source()?);
+    let shared = Arc::new(Shared { state: Mutex::new((1, first)), changed: Condvar::new() });
+    let poller = Arc::clone(&shared);
+    thread::spawn(move || {
+        let mut failing = false;
+        loop {
+            thread::sleep(poll);
+            match source() {
+                Ok(doc) => {
+                    failing = false;
+                    let json = graph_json(&doc);
+                    let mut st = poller.state.lock().unwrap();
+                    if st.1 != json {
+                        *st = (st.0 + 1, json);
+                        poller.changed.notify_all();
+                    }
+                }
+                // keep the last good graph; say it once per streak of errors
+                Err(e) if !failing => {
+                    failing = true;
+                    eprintln!("{e}");
+                }
+                Err(_) => {}
+            }
+        }
+    });
+    thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let shared = Arc::clone(&shared);
+            thread::spawn(move || {
+                let _ = handle(conn, &shared);
+            });
+        }
+    });
+    Ok(())
+}
+
+fn open_browser(url: &str) {
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    if Command::new(opener).arg(url).output().is_err() {
+        eprintln!("tf live: cannot run `{opener}`, open {url} yourself");
+    }
+}
+
+/// The reader of the file: the ref (the tip of the default branch unless `--ref` names one), or
+/// the disk for a `.tf` outside git.
+fn make_source(path: &Path, git_ref: Option<String>) -> Result<(Option<String>, impl Fn() -> Result<Document, String>), String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let git_ref = match (tfmd::repo_root(dir), git_ref) {
+        (None, _) => None,
+        (Some(_), Some(r)) => Some(r),
+        (Some(root), None) => Some(tfmd::default_branch_ref(&root).map_err(|e| format!("tf live: {e}"))?),
+    };
+    let r = git_ref.clone();
+    Ok((git_ref, move || tfmd::load_ref("live", r.as_deref()).map(|(_, d)| d)))
+}
+
+pub fn run(args: &[String]) -> ExitCode {
+    let Ok(opts) = parse_args(args) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    match start(opts) {
+        Ok(()) => loop {
+            thread::park();
+        },
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn start(opts: Opts) -> Result<(), String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("tf live: {e}"))?;
+    let path = tfmd::find_tf_md(&cwd).ok_or("tf live: no .tf/tf.md found")?;
+    let (git_ref, source) = make_source(&path, opts.git_ref)?;
+    let port = opts.port.unwrap_or(DEFAULT_PORT);
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("tf live: cannot listen on 127.0.0.1:{port}: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    serve(listener, source, POLL).map_err(|e| e.to_string())?;
+    let live_file = path.with_file_name(".live");
+    std::fs::write(&live_file, format!("port={port}\npid={}\n", std::process::id()))
+        .map_err(|e| format!("tf live: {}: {e}", live_file.display()))?;
+    let url = format!("http://127.0.0.1:{port}/");
+    match &git_ref {
+        Some(r) => eprintln!("tf live: {url} reads {} at {r}", path.display()),
+        None => eprintln!("tf live: {url} reads {} from the disk", path.display()),
+    }
+    if !opts.no_open {
+        open_browser(&url);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    const DOC: &str = "## ✅ first \"one\"\n`1`\\\n`>2`\n\n## ⬜ second\n`2`\\\n`<1` `>99`\n";
+
+    #[test]
+    fn json_is_in_file_order_with_known_edges() {
+        let json = graph_json(&Document::parse(DOC));
+        assert_eq!(
+            json,
+            "{\"nodes\":[{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\"},{\"id\":2,\"title\":\"second\",\"state\":\"todo\"}],\"edges\":[[1,2]]}"
+        );
+    }
+
+    #[test]
+    fn args() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&[]), Ok(Opts::default()));
+        let o = a(&["--port", "0", "--ref=main", "--no-open"]).unwrap();
+        assert_eq!((o.port, o.git_ref.as_deref(), o.no_open), (Some(0), Some("main"), true));
+        assert!(a(&["--port", "x"]).is_err() && a(&["--ref"]).is_err() && a(&["go"]).is_err());
+    }
+
+    fn get(port: u16, path: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).unwrap();
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn serves_the_ui_and_the_graph_and_pushes_changes() {
+        let text = Arc::new(Mutex::new(DOC.to_string()));
+        let t = Arc::clone(&text);
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        serve(listener, move || Ok(Document::parse(&t.lock().unwrap())), Duration::from_millis(20)).unwrap();
+
+        assert!(get(port, "/").starts_with("HTTP/1.1 200 OK"));
+        assert!(get(port, "/tf_live.js").contains("text/javascript"));
+        assert!(get(port, "/tf_live_bg.wasm").contains("application/wasm"));
+        assert!(get(port, "/nope").starts_with("HTTP/1.1 404"));
+        assert!(get(port, "/graph").ends_with(&graph_json(&Document::parse(DOC))));
+
+        let mut ev = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(ev, "GET /events HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let mut r = BufReader::new(ev);
+        let mut line = String::new();
+        while !line.starts_with(": tf live") {
+            line.clear();
+            r.read_line(&mut line).unwrap();
+        }
+        *text.lock().unwrap() = format!("{DOC}\n## ⬜ third\n`3`\n");
+        let mut got = String::new();
+        while !got.starts_with("event: graph") {
+            got.clear();
+            r.read_line(&mut got).unwrap();
+        }
+        assert!(get(port, "/graph").contains("\"id\":3"));
+    }
+}

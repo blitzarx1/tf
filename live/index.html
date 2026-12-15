@@ -15,9 +15,9 @@
       import init, { start, set_graph, set_highlight } from "./tf_live.js";
       await init();
       await start("tf_live");
-      set_graph(await (await fetch("graph.json")).text());
-      const h = await fetch("highlight.json");
-      if (h.ok) set_highlight(await h.text());
+      const load = async () => set_graph(await (await fetch("graph")).text());
+      await load();
+      new EventSource("events").addEventListener("graph", load);
     </script>
   </body>
 </html>
