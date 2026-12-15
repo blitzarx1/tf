@@ -4,6 +4,7 @@
 //! and `set_highlight(json)` with an array of ids as often as the file or the cone changes.
 
 pub mod app;
+pub mod card;
 pub mod model;
 
 #[cfg(target_arch = "wasm32")]
@@ -37,6 +38,12 @@ mod web {
             serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
         send(Msg::Graph(input));
         Ok(())
+    }
+
+    /// Whether the owner asked for the closed tasks too: the page fetches `graph?all=1` then.
+    #[wasm_bindgen]
+    pub fn wants_all() -> bool {
+        crate::app::wants_all()
     }
 
     #[wasm_bindgen]

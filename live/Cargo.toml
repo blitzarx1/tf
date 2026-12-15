@@ -13,6 +13,7 @@ egui_graphs = { git = "https://github.com/blitzarx1/egui_graphs", branch = "v1" 
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+petgraph = { version = "0.8", default-features = false, features = ["stable_graph"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"

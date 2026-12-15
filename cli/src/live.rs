@@ -10,7 +10,7 @@
 use crate::live_assets;
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::{self, parser::Document};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -68,31 +68,69 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// The graph as the ui reads it (`live/src/model.rs`): the tasks in the order of the file, the
-/// edges sorted, each from the blocking task to the blocked one. Tasks without an id or a pic are
-/// left out, and so are links to ids that are not in the file.
-pub fn graph_json(doc: &Document) -> String {
+/// The graph as the ui reads it (`live/src/model.rs`). Tasks without an id or a pic are left out,
+/// and so are links to ids that are not in the file. The tasks come grouped by tree (a connected
+/// component of the links), the biggest tree first, trees of the same size in the order of their
+/// first task in the file, and in file order inside a tree; the ui lays the trees out in that
+/// order. The edges are sorted, each from the blocking task to the blocked one. Without `all` only
+/// the trees that hold an open task (⬜ ❔ 💤) are given: the closed tasks nothing waits on are
+/// history, not the picture of the work.
+pub fn graph_json(doc: &Document, all: bool) -> String {
     let g = Graph::new(doc);
-    let mut nodes = Vec::new();
+    let tasks: Vec<_> = doc.tasks.iter().filter_map(|t| Some((t.id?, t.pic?, t))).collect();
+    let index: HashMap<u64, usize> = tasks.iter().enumerate().map(|(i, (id, _, _))| (*id, i)).collect();
     let mut edges = BTreeSet::new();
-    for t in &doc.tasks {
-        let (Some(id), Some(pic)) = (t.id, t.pic) else { continue };
-        nodes.push(format!(
-            "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"}}",
-            escape(&t.title),
-            pic.name()
-        ));
-        for &n in g.next(id, Dir::Blocking) {
-            edges.insert((id, n));
+    let mut root: Vec<usize> = (0..tasks.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    for (id, _, _) in &tasks {
+        for &n in g.next(*id, Dir::Blocking) {
+            if let (Some(&a), Some(&b)) = (index.get(id), index.get(&n)) {
+                edges.insert((*id, n));
+                let (ra, rb) = (find(&mut root, a), find(&mut root, b));
+                root[ra.max(rb)] = ra.min(rb); // the root is the first task of the tree
+            }
         }
     }
-    let edges: Vec<String> = edges.iter().map(|(a, b)| format!("[{a},{b}]")).collect();
+    let mut trees: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..tasks.len() {
+        let r = find(&mut root, i);
+        trees.entry(r).or_default().push(i);
+    }
+    let mut trees: Vec<Vec<usize>> = trees.into_values().filter(|t| all || t.iter().any(|&i| tasks[i].1.is_open())).collect();
+    trees.sort_by_key(|t| (std::cmp::Reverse(t.len()), t[0]));
+    let mut nodes = Vec::new();
+    let mut shown = HashSet::new();
+    for tree in &trees {
+        for &i in tree {
+            let (id, pic, t) = &tasks[i];
+            shown.insert(*id);
+            let tags: Vec<String> = t.tags.iter().map(|g| format!("\"{}\"", escape(g))).collect();
+            nodes.push(format!(
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"size\":{}}}",
+                escape(&t.title),
+                pic.name(),
+                tags.join(","),
+                tree.len()
+            ));
+        }
+    }
+    let edges: Vec<String> = edges
+        .iter()
+        .filter(|(a, b)| shown.contains(a) && shown.contains(b))
+        .map(|(a, b)| format!("[{a},{b}]"))
+        .collect();
     format!("{{\"nodes\":[{}],\"edges\":[{}]}}", nodes.join(","), edges.join(","))
 }
 
-/// The latest graph and its version, which grows with every change.
+/// The latest graphs (the open trees, and all) and their version, which grows with every change.
 struct Shared {
-    state: Mutex<(u64, String)>,
+    state: Mutex<(u64, String, String)>,
     changed: Condvar,
 }
 
@@ -148,7 +186,10 @@ fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
         "/tf_live.js" => respond(&mut s, "200 OK", "text/javascript", live_assets::JS),
         "/tf_live_bg.wasm" => respond(&mut s, "200 OK", "application/wasm", live_assets::WASM),
         "/graph" => {
-            let json = shared.state.lock().unwrap().1.clone();
+            let all = target.split_once('?').is_some_and(|(_, q)| q.split('&').any(|p| p == "all=1"));
+            let st = shared.state.lock().unwrap();
+            let json = if all { st.2.clone() } else { st.1.clone() };
+            drop(st);
             respond(&mut s, "200 OK", "application/json", json.as_bytes())
         }
         "/events" => events(&mut s, shared),
@@ -162,8 +203,9 @@ fn serve<F>(listener: TcpListener, source: F, poll: Duration) -> Result<(), Stri
 where
     F: Fn() -> Result<Document, String> + Send + 'static,
 {
-    let first = graph_json(&source()?);
-    let shared = Arc::new(Shared { state: Mutex::new((1, first)), changed: Condvar::new() });
+    let doc = source()?;
+    let first = (graph_json(&doc, false), graph_json(&doc, true));
+    let shared = Arc::new(Shared { state: Mutex::new((1, first.0, first.1)), changed: Condvar::new() });
     let poller = Arc::clone(&shared);
     thread::spawn(move || {
         let mut failing = false;
@@ -172,10 +214,10 @@ where
             match source() {
                 Ok(doc) => {
                     failing = false;
-                    let json = graph_json(&doc);
+                    let (open, all) = (graph_json(&doc, false), graph_json(&doc, true));
                     let mut st = poller.state.lock().unwrap();
-                    if st.1 != json {
-                        *st = (st.0 + 1, json);
+                    if st.2 != all {
+                        *st = (st.0 + 1, open, all);
                         poller.changed.notify_all();
                     }
                 }
@@ -263,15 +305,26 @@ mod tests {
     use super::*;
     use std::io::Read;
 
-    const DOC: &str = "## ✅ first \"one\"\n`1`\\\n`>2`\n\n## ⬜ second\n`2`\\\n`<1` `>99`\n";
+    const DOC: &str = "## ✅ first \"one\"\n`1` `t`\\\n`>2`\n\n## ⬜ second\n`2`\\\n`<1` `>99`\n\n## ✅ lone\n`3`\n\n## ⬜ small\n`4`\\\n`>5`\n\n## ⬜ end\n`5`\n\n## ✅ big a\n`6`\\\n`>7`\n\n## ⬜ big b\n`7`\\\n`>8`\n\n## ⬜ big c\n`8`\n";
+
+    fn ids(json: &str) -> Vec<u64> {
+        json.split("\"id\":").skip(1).map(|r| r.split(',').next().unwrap().parse().unwrap()).collect()
+    }
 
     #[test]
-    fn json_is_in_file_order_with_known_edges() {
-        let json = graph_json(&Document::parse(DOC));
-        assert_eq!(
-            json,
-            "{\"nodes\":[{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\"},{\"id\":2,\"title\":\"second\",\"state\":\"todo\"}],\"edges\":[[1,2]]}"
-        );
+    fn json_escapes_and_keeps_known_edges() {
+        let doc = Document::parse(DOC);
+        let json = graph_json(&doc, true);
+        assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"size\":2}"));
+        assert!(json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]]}"));
+    }
+
+    #[test]
+    fn trees_come_biggest_first_and_closed_loners_only_with_all() {
+        let doc = Document::parse(DOC);
+        assert_eq!(ids(&graph_json(&doc, false)), [6, 7, 8, 1, 2, 4, 5]);
+        assert_eq!(ids(&graph_json(&doc, true)), [6, 7, 8, 1, 2, 4, 5, 3]);
+        assert_eq!(graph_json(&doc, false), graph_json(&Document::parse(DOC), false));
     }
 
     #[test]
@@ -303,7 +356,8 @@ mod tests {
         assert!(get(port, "/tf_live.js").contains("text/javascript"));
         assert!(get(port, "/tf_live_bg.wasm").contains("application/wasm"));
         assert!(get(port, "/nope").starts_with("HTTP/1.1 404"));
-        assert!(get(port, "/graph").ends_with(&graph_json(&Document::parse(DOC))));
+        assert!(get(port, "/graph").ends_with(&graph_json(&Document::parse(DOC), false)));
+        assert!(get(port, "/graph?all=1").ends_with(&graph_json(&Document::parse(DOC), true)));
 
         let mut ev = TcpStream::connect(("127.0.0.1", port)).unwrap();
         ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -314,12 +368,12 @@ mod tests {
             line.clear();
             r.read_line(&mut line).unwrap();
         }
-        *text.lock().unwrap() = format!("{DOC}\n## ⬜ third\n`3`\n");
+        *text.lock().unwrap() = format!("{DOC}\n## ⬜ third\n`9`\n");
         let mut got = String::new();
         while !got.starts_with("event: graph") {
             got.clear();
             r.read_line(&mut got).unwrap();
         }
-        assert!(get(port, "/graph").contains("\"id\":3"));
+        assert!(get(port, "/graph").contains("\"id\":9"));
     }
 }
