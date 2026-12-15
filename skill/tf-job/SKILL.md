@@ -15,6 +15,9 @@ A job is written into the 🔁 group when the owner or the agent proposes it and
 (`base.md`, `## jobs`, and rule 2). The plan that creates it says which kind it is; approving the
 plan approves the kind.
 
+Prefer a script job for a mechanical, repeatable step: it is deterministic and saves tokens. Keep
+`job.py` plain and readable, working on local files with no service of its own.
+
 * an agent job: the description holds the instructions and the agent does the work from them, as
   it sees fit. Nothing else is created;
 * a script job: the work is scripted so that any agent runs it the same way. Create the folder

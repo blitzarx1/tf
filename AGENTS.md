@@ -3,6 +3,25 @@
 Rules for working on this repository (the cli, the skills, the installer). They are not shipped:
 `skill/AGENTS.md` is the one installed for users.
 
+## core values
+
+Three values, in order of priority. Keep them in mind in every task: use them as guidelines when
+you plan and when you propose features. When what the owner asks contradicts one of them, say so
+before you plan, naming the value; the owner decides. A higher value wins over a lower one.
+
+1. **Deterministic.** The same input gives the same result in every agentic flow: the `tf` cli, the
+   scripts of jobs and the skills. It also covers indexing of tasks and code (solutions like
+   `.codegraph`, maybe our own later): the agent asks an index instead of reading and guessing. It
+   makes tf agent-agnostic and saves tokens: what the cli or an index can answer by rule, the agent
+   does not work out by reasoning.
+2. **Approachable.** Simple, modular, customizable: human-readable code, custom tf skills and
+   pluggable extensions of the cli. It makes tf easy to fit into the flows people already have and
+   to bend to complex ones.
+3. **Local.** The local filesystem; later maybe a sqlite cache baked into the cli. A cache is
+   derived from `tf.md`, rebuildable at any time, never the source of truth, and has no interface
+   for the user (at most for extensions). It gives security and speed. The result of a command is
+   the same with the cache and without it.
+
 ## before 1.0.0
 
 Versions before 1.0.0 (the first stable version) carry no backward-compatible code and no cleanup
