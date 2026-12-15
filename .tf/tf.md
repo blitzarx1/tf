@@ -135,6 +135,21 @@ is an overlay: only the default branch turns a task into ✅.
   never drawn;
 * a task that a close unblocks is highlighted for a moment.
 
+## ⬜ tf update and the installer show their progress
+`1797372259` `cli`
+
+`tf update` printed nothing between the clone and the report: it runs `cargo build -q`, and the
+build takes about half a minute even when cached. The owner took it for stuck. A clean build also
+compiles the wasm tree of the live ui, so a first build takes minutes.
+
+* `tf update` and `install.sh` print a line per step: cloning, building (the first build compiles
+  the live ui for wasm and takes minutes), installing;
+* `cargo build` runs without `-q`, so cargo shows its own bar on a terminal and its `Compiling`
+  lines when it is not one; tf has no progress bar and does not parse cargo output of its own;
+* the wasm part is the long one and the nested cargo of `build.rs` is hidden by cargo, so `update`
+  and the installer build `live/` first, visibly, into a target dir that `build.rs` takes from
+  `TF_LIVE_TARGET_DIR`; the cli build then only links.
+
 ## 💤 live: controls in the page: pan to the cone, dim the rest, click a task to show it
 `1797368584` `live` `graph`\
 `<1797368579`
