@@ -70,9 +70,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    what it affects, run `tf deps` (`## deps`) instead of following the chips by hand.
 
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> [-t
-   <tag>...] [-d <description>]`, `tf todo|backlog|done|rip <id>...`. They move the task to its
-   group, strike a rip title and refuse a `done` while a `<` task is open. Rule 2 still holds: ask
-   before running them on `tf.md`.
+   <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]` (a description
+   is markdown, pass a long one with `-d -` and a heredoc), `tf todo|backlog|done|rip <id>...`.
+   They move the task to its group, strike a rip title and refuse a `done` while a `<` task is
+   open. Rule 2 still holds: ask before running them on `tf.md`.
 
 10. Pushes: never push to the default branch of a repository (`main`, `master`, or what
     `origin/HEAD` points to), and never force-push it. A push goes only to a feature branch

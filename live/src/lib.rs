@@ -1,0 +1,49 @@
+//! The live picture of the task graph of `tf.md`: an egui app for the browser.
+//!
+//! The page calls `start(canvas_id)` once, then `set_graph(json)` with the graph (`model::Input`)
+//! and `set_highlight(json)` with an array of ids as often as the file or the cone changes.
+
+pub mod app;
+pub mod model;
+
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use crate::app::{send, App, Msg};
+    use crate::model::Input;
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen::JsCast;
+
+    #[wasm_bindgen]
+    pub async fn start(canvas_id: &str) -> Result<(), JsValue> {
+        console_error_panic_hook::set_once();
+        let canvas = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.get_element_by_id(canvas_id))
+            .ok_or_else(|| JsValue::from_str("no canvas with that id"))?
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .map_err(|_| JsValue::from_str("the element is not a canvas"))?;
+        eframe::WebRunner::new()
+            .start(
+                canvas,
+                eframe::WebOptions::default(),
+                Box::new(|cc| Ok(Box::new(App::new(cc)))),
+            )
+            .await
+    }
+
+    #[wasm_bindgen]
+    pub fn set_graph(json: &str) -> Result<(), JsValue> {
+        let input: Input =
+            serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        send(Msg::Graph(input));
+        Ok(())
+    }
+
+    #[wasm_bindgen]
+    pub fn set_highlight(json: &str) -> Result<(), JsValue> {
+        let ids: Vec<u64> =
+            serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        send(Msg::Highlight(ids.into_iter().collect()));
+        Ok(())
+    }
+}

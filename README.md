@@ -36,7 +36,10 @@ Three values guide tf, in order of priority:
 ## Install
 
 tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git` and `cargo`
-(https://rustup.rs); the installer fails with a link if one is missing.
+(https://rustup.rs) and, to build the live ui, the wasm target and `wasm-bindgen-cli`
+(`rustup target add wasm32-unknown-unknown`, `cargo install wasm-bindgen-cli --version <v> --locked`;
+the build prints the exact version). The installer fails with a link or the command if one is
+missing, before it changes anything.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
@@ -70,8 +73,11 @@ already.
 The other commands read and edit the `tf.md` of the nearest `.tf`; the agent uses them so that every
 agent does the same thing:
 
-* `tf new <title> [-t <tag>...] [-d <description>]` writes a ⬜ task with a fresh id after the last
-  open task and prints the id;
+* `tf new <title> [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]`
+  writes a ⬜ task with a fresh id after the last open task and prints the id. The description is
+  markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
+  reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
+  ids and cycles are refused), `-b` creates the task in the backlog and `-q` as a question;
 * `tf todo|backlog|done|rip <id>...` moves tasks to a state and to its group; `rip` strikes the
   title, `done` refuses while a `<` task is open, a 🔁 job never changes;
 * `tf deps <id> [-f] [-r] [-v] [-t]` shows the deps of a task, see `## deps` below.
@@ -323,7 +329,7 @@ tf update
 Works from any folder. It builds the latest cli from the repository and replaces `skill/` and `bin/tf`
 of `~/.tf`, makes sure the skill links exist and prints
 every file it touched and the version change (`tf version` prints the version of the cli).
-It never touches `tf.md` or `.worktrees`. Needs `git` and `cargo`. Without `tf` on the PATH, run the
+It never touches `tf.md` or `.worktrees`. Needs `git`, `cargo` and the wasm tools above. Without `tf` on the PATH, run the
 installer again:
 
 ```bash

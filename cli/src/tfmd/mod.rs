@@ -3,6 +3,7 @@
 pub mod graph;
 pub mod lexer;
 pub mod parser;
+pub mod wrap;
 
 use parser::Document;
 use std::path::{Path, PathBuf};
