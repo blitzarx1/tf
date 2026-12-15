@@ -75,11 +75,11 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    They move the task to its group, strike a rip title and refuse a `done` while a `<` task is
    open. Rule 2 still holds: ask before running them on `tf.md`.
 
-10. Pushes: never push to the default branch of a repository (`main`, `master`, or what
-    `origin/HEAD` points to), and never force-push it. A push goes only to a feature branch
-    (`## projects`, Branches). Exception: the task's description or `C:` explicitly requires a push to
-    the default branch; then the plan and the option label name it. An approved plan or an earlier
-    choice of "push" is not that requirement.
+10. Pushes: the work goes on a feature branch (`## projects`, Branches) and is pushed there. A
+    push or a merge to the default branch of a repository (`main`, `master`, or what `origin/HEAD`
+    points to) happens only when the owner chose that option in the options of rule 8; the option
+    names the branch (`merge into main and push`). An approved plan or an earlier choice of "push"
+    is not that choice. Never force-push the default branch.
 
 11. Custom skills: the owner flavors tf with skills of their own in `<.tf>/skill/<name>/SKILL.md`
     (`base.md`, `## custom skills`). Right after rule 1, look for them: every `skill/*/SKILL.md`
@@ -89,8 +89,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     are on (the plan, writing a task, a branch, the merge request, the close). They have priority
     over the shipped skills: on a conflict the custom skill wins, the nearest `.tf` over the
     farther ones, and a custom skill named like a shipped one replaces it. Exception: rules 2, 3,
-    7 and 10 (the owner's approval before a `tf.md` edit, plan mode, one `tf` per session, no push
-    to the default branch) cannot be overridden by a custom skill. A custom skill never changes
+    7 and 10 (the owner's approval before a `tf.md` edit, plan mode, one `tf` per session, the
+    owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
 ## deps

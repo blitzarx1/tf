@@ -24,7 +24,8 @@ A: Follow-up: how to write a task.
 
 A: Follow-up: how to work the tasks. Type in your agent (Claude Code, Codex):
 
-   * `tf` works the first open task and offers to close it, commit and push the feature branch;
+   * `tf` works the first open task and offers to close it, commit, push the feature branch and
+     merge it into the default one;
    * `tf <n>` works the first `n` open tasks in one plan;
    * `tf -t <ref>` works the task with that id or description, `tf -j <ref>` runs a 🔁 job;
    * `tf update` updates tf itself.

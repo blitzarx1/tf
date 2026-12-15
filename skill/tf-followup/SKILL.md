@@ -20,7 +20,7 @@ request is made); the options of rule 8 and rule 10 stay.
    Only after the answer (digits or the options' words), turn the pic of the task to ✅ (with `tf done <id>` when the cli is there; a task is
    closed only when all its `<` tasks are ✅), add a short `A:` summary (commit hash if any, and
    which option the owner chose) inside the fold, and move the task to the top of the ✅ group,
-   then commit and push as chosen (to the feature branch, rule 10). Right after every push give
+   then commit, push and merge as chosen (rule 10). Right after every push give
    the link to create the merge request, in the same reply and in the `A:` note, as `tf-task`
    says in `## After the push`; never cut the push output so that the link is lost. A 🔁 job is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
@@ -73,6 +73,7 @@ request is made); the options of rule 8 and rule 10 stay.
    may be answered (`1,3`). After the answer do all the chosen actions and nothing else; never
    leave an action of the list for a later question. The three-way
    `close` / `close and commit` / `close, commit and push` is only the minimal case. Every push
-   option names its branch (`push to <branch>`) and is followed by the merge request link;
-   none pushes to the default branch unless rule 10's
-   exception applies. Say in the "left out" line when that rule removed an option.
+   option names its branch (`push to <branch>`) and is followed by the merge request link. When a
+   branch is ready to land, offer `merge into <default> and push` too, naming the default branch
+   (rule 10): it is the owner's choice and never the agent's default. Say in the "left out" line
+   what was left out and why (a merge option: no remote, nothing to merge).

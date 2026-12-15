@@ -293,7 +293,8 @@ does not exist stays in `$HOME/.tf`.
 * Branches: when the work starts (project folder), or right after cloning (worktree), the agent
   creates a feature branch (named from the task title, lowercase words joined by `-`, or by the
   project's own branch convention) and commits only there. It pushes only that branch
-  (`git push -u origin <branch>`); rule 10 of `tf` forbids the default one.
+  (`git push -u origin <branch>`); a push or a merge to the default branch is the owner's choice
+  (rule 10 of `tf`).
 * Not covered: edits of `tf.md` and the other files of `.tf` (bookkeeping), and work that
   changes no project file (a question, ❔).
 
