@@ -8,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 /// The knobs of the forces, changed live by the owner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
+    /// Whether the areas are drawn and the shared tags pull at all.
+    pub areas: bool,
     /// The pull between two cards for each tag they share.
     pub tag_pull: f32,
     /// The pull along a dependency link.
@@ -27,6 +29,7 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
+            areas: true,
             tag_pull: 0.5,
             link_pull: 0.15,
             links: true,
@@ -131,7 +134,7 @@ impl Sim {
                 force[j].0 += ux * push;
                 force[j].1 += uy * push;
                 let shared = a.tags.iter().filter(|t| b.tags.contains(t)).count();
-                if shared > 0 && dist > rest {
+                if p.areas && shared > 0 && dist > rest {
                     let pull = p.tag_pull * shared as f32 * (dist - rest) * 0.05;
                     force[i].0 += ux * pull;
                     force[i].1 += uy * pull;
@@ -252,6 +255,25 @@ mod tests {
         run(&mut y, &Params::default(), &edges, &HashSet::new());
         let pos = |s: &Sim| s.bodies.iter().map(|b| b.pos).collect::<Vec<_>>();
         assert_eq!(pos(&x), pos(&y));
+    }
+
+    #[test]
+    fn the_tags_pull_only_when_the_areas_are_on() {
+        let i = input(&[&["a"], &["a"]]);
+        let strong = Params {
+            tag_pull: 3.0,
+            gravity: 0.0,
+            ..Params::default()
+        };
+        let mut on = Sim::new(&i, 900.0);
+        let mut off = on.clone();
+        run(&mut on, &strong, &[], &HashSet::new());
+        let no_areas = Params {
+            areas: false,
+            ..strong
+        };
+        run(&mut off, &no_areas, &[], &HashSet::new());
+        assert!(dist(&on, 1, 2) < dist(&off, 1, 2));
     }
 
     #[test]

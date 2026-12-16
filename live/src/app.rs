@@ -115,8 +115,6 @@ enum View {
 pub struct App {
     view: View,
     areas: areas::Params,
-    /// Draw the area of every tag.
-    show_areas: bool,
     /// Draw the areas with edges that fade out, so that they fuse into each other.
     gradient: bool,
     /// The tags a task must carry to match the search.
@@ -157,7 +155,6 @@ impl App {
         Self {
             view: View::Tree,
             areas: areas::Params::default(),
-            show_areas: true,
             gradient: true,
             tag_sel: BTreeSet::new(),
             tag_query: String::new(),
@@ -391,15 +388,22 @@ impl App {
             .id_salt(("areas settings", self.epoch))
             .default_open(false)
             .show(ui, |ui| {
-                ui.checkbox(&mut self.show_areas, "show the areas");
+                let p = &mut self.areas;
+                ui.checkbox(&mut p.areas, "show the areas");
+                // a switched off area or link has no force: its controls are inactive
                 ui.add_enabled(
-                    self.show_areas,
+                    p.areas,
                     egui::Checkbox::new(&mut self.gradient, "areas fade out at the edges"),
                 );
-                let p = &mut self.areas;
                 ui.checkbox(&mut p.links, "dependency links");
-                ui.add(egui::Slider::new(&mut p.tag_pull, 0.0..=3.0).text("pull by a shared tag"));
-                ui.add(egui::Slider::new(&mut p.link_pull, 0.0..=1.0).text("pull by a link"));
+                ui.add_enabled(
+                    p.areas,
+                    egui::Slider::new(&mut p.tag_pull, 0.0..=3.0).text("pull by a shared tag"),
+                );
+                ui.add_enabled(
+                    p.links,
+                    egui::Slider::new(&mut p.link_pull, 0.0..=1.0).text("pull by a link"),
+                );
                 ui.add(egui::Slider::new(&mut p.repulsion, 0.1..=4.0).text("push apart"));
                 ui.add(egui::Slider::new(&mut p.gravity, 0.0..=1.0).text("pull to the centre"));
                 ui.add(egui::Slider::new(&mut p.damping, 0.2..=0.95).text("damping"));
@@ -545,7 +549,7 @@ impl App {
 
     /// Draws the area of every tag under the cards: a soft box round the cards that carry it.
     fn draw_areas(&self, ui: &egui::Ui, area: egui::Rect) {
-        if !self.show_areas {
+        if !self.areas.areas {
             return;
         }
         let meta = MetadataFrame::new(None).load(ui);
