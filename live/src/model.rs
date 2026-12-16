@@ -107,7 +107,13 @@ fn label(t: &Task, title_chars: usize) -> String {
     } else {
         ""
     };
-    format!("{}{mark}\n{title}", t.id)
+    let mut out = format!("{}{mark}\n{title}", t.id);
+    // the tags are the third line of the card: they hold no spaces and no newlines
+    if !t.tags.is_empty() {
+        out.push('\n');
+        out.push_str(&t.tags.join(" "));
+    }
+    out
 }
 
 /// The tasks a task waits for and the tasks that wait for it, through any number of links, and the
@@ -301,8 +307,18 @@ mod tests {
     #[test]
     fn label_is_id_and_cut_title() {
         let i = input();
-        assert_eq!(label(&i.nodes[0], TITLE_CHARS), "1\nfirst");
+        assert_eq!(label(&i.nodes[0], TITLE_CHARS), "1\nfirst\nt");
         assert!(label(&i.nodes[2], TITLE_CHARS).ends_with('…'));
+    }
+
+    #[test]
+    fn label_has_the_tags_as_third_line() {
+        let i = input();
+        let mut t = i.nodes[0].clone();
+        t.tags = vec!["a".into(), "b".into()];
+        assert_eq!(label(&t, TITLE_CHARS), "1\nfirst\na b");
+        t.tags.clear();
+        assert_eq!(label(&t, TITLE_CHARS), "1\nfirst");
     }
 
     #[test]

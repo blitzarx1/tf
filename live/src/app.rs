@@ -1168,7 +1168,7 @@ fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Respons
 }
 
 /// The colour of a tag, from its name; the same in the chips and in the areas.
-fn tag_color(tag: &str) -> Color32 {
+pub(crate) fn tag_color(tag: &str) -> Color32 {
     egui::ecolor::Hsva::new(areas::tag_hue(tag), 0.55, 0.85, 1.0).into()
 }
 

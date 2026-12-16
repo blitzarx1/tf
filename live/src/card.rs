@@ -12,7 +12,7 @@ use std::cell::Cell;
 
 /// The default size of a card in the canvas units; the layout spaces the nodes by it.
 pub const W: f32 = 240.0;
-pub const H: f32 = 80.0;
+pub const H: f32 = 96.0;
 
 thread_local! {
     static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
@@ -57,6 +57,70 @@ impl<N: Clone> From<NodeProps<N>> for Card {
 /// The card is dimmed when the colour it was given is not opaque.
 fn dimmed(c: Color32) -> bool {
     c.a() < 200
+}
+
+impl Card {
+    /// The tags as a row of chips at the bottom of the card, in the colour of the tag; the ones
+    /// that do not fit the width are one `+N` chip.
+    fn tag_chips(
+        &self,
+        ctx: &DrawContext,
+        rect: Rect,
+        x: f32,
+        tags: &[&str],
+        fade: &dyn Fn(Color32) -> Color32,
+        shapes: &mut Vec<Shape>,
+    ) {
+        if tags.is_empty() {
+            return;
+        }
+        let z = ctx.meta.canvas_to_screen_size(1.0);
+        let (pad, gap, height) = (5.0 * z, 4.0 * z, 15.0 * z);
+        let top = rect.bottom() - height - 6.0 * z;
+        let right = rect.right() - 8.0 * z;
+        let font = FontId::new(10.0 * z, FontFamily::Proportional);
+        let dark = fade(Color32::from_rgb(20, 22, 26));
+        let mut at = x;
+        for (i, tag) in tags.iter().enumerate() {
+            let rest = tags.len() - i;
+            let galley = ctx
+                .ctx
+                .fonts_mut(|f| f.layout_no_wrap(tag.to_string(), font.clone(), dark));
+            let more = ctx
+                .ctx
+                .fonts_mut(|f| f.layout_no_wrap(format!("+{rest}"), font.clone(), dark));
+            let fits = |w: f32| at + w + 2.0 * pad <= right;
+            // the last chip that fits must leave room for `+N` when tags follow it
+            let room_after = rest == 1 || fits(galley.size().x + more.size().x + 2.0 * pad + gap);
+            if !(fits(galley.size().x) && room_after) {
+                if fits(more.size().x) {
+                    let galley = more;
+                    let color = fade(MUTED);
+                    let r = Rect::from_min_size(
+                        Pos2::new(at, top),
+                        Vec2::new(galley.size().x + 2.0 * pad, height),
+                    );
+                    shapes.push(
+                        RectShape::filled(r, CornerRadius::same((height / 2.0) as u8), color)
+                            .into(),
+                    );
+                    let pos = r.center() - galley.size() / 2.0;
+                    shapes.push(TextShape::new(pos, galley, dark).into());
+                }
+                return;
+            }
+            let r = Rect::from_min_size(
+                Pos2::new(at, top),
+                Vec2::new(galley.size().x + 2.0 * pad, height),
+            );
+            let color = fade(crate::app::tag_color(tag));
+            shapes
+                .push(RectShape::filled(r, CornerRadius::same((height / 2.0) as u8), color).into());
+            let pos = r.center() - galley.size() / 2.0;
+            shapes.push(TextShape::new(pos, galley, dark).into());
+            at = r.right() + gap;
+        }
+    }
 }
 
 impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> for Card {
@@ -117,7 +181,12 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
         let bar = Rect::from_min_size(rect.min, Vec2::new(7.0 * z, rect.height()));
         shapes.push(RectShape::filled(bar, round, accent).into());
 
-        let (id, title) = self.label.split_once('\n').unwrap_or(("", &self.label));
+        let mut lines = self.label.splitn(3, '\n');
+        let (id, title) = match (lines.next(), lines.next()) {
+            (Some(id), Some(title)) => (id, title),
+            (only, _) => ("", only.unwrap_or("")),
+        };
+        let tags: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
         let x = rect.left() + 18.0 * z;
         let id_galley = ctx.ctx.fonts_mut(|f| {
             f.layout_no_wrap(
@@ -138,6 +207,7 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
         let title_pos = Pos2::new(x, id_pos.y + id_galley.size().y + 3.0 * z);
         shapes.push(TextShape::new(id_pos, id_galley, MUTED).into());
         shapes.push(TextShape::new(title_pos, title_galley, TEXT).into());
+        self.tag_chips(ctx, rect, x, &tags, &fade, &mut shapes);
         shapes
     }
 
