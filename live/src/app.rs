@@ -165,6 +165,8 @@ pub struct App {
     fit: bool,
     /// The card places the view was last fitted for.
     fitted_for: Vec<(u64, i32, i32)>,
+    /// The card in the hand: its id and where it sits against the pointer (canvas coordinates).
+    grab: Option<(u64, egui::Vec2)>,
     replay: Option<Replay>,
     view: View,
     areas: areas::Params,
@@ -221,6 +223,7 @@ impl App {
             replay: None,
             fit: true,
             fitted_for: Vec::new(),
+            grab: None,
             view: View::Tree,
             areas: areas::Params::default(),
             gradient: true,
@@ -462,21 +465,20 @@ impl App {
     }
 
     /// With `fit` on, the view is fitted to the cards whenever one of them has moved: a card added
-    /// by a replay, the force layout at work, a new layout. A card in the hand is left alone.
+    /// by a replay, the force layout at work, a new layout, a card in the hand (every frame of the
+    /// drag in which its place differs from the previous frame).
     fn fit_moved(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let mut at: Vec<(u64, i32, i32)> = Vec::new();
-        let mut hand = false;
         let (w, h) = card::size();
         let mut bounds: Option<egui::Rect> = None;
         for (_, n) in self.graph.nodes_iter() {
             let p = n.location();
-            hand |= n.dragged();
             at.push((n.payload().0, p.x as i32, p.y as i32));
             let c = egui::Rect::from_center_size(p, egui::vec2(w, h));
             bounds = Some(bounds.map_or(c, |b| b.union(c)));
         }
         at.sort_unstable();
-        if hand || at == self.fitted_for {
+        if at == self.fitted_for {
             return;
         }
         self.fitted_for = at;
@@ -489,6 +491,32 @@ impl App {
         meta.zoom = zoom;
         meta.pan = rect.size() / 2.0 - b.center().to_vec2() * zoom;
         meta.save(ui);
+    }
+
+    /// Keeps the card in the hand where it was grabbed: `egui_graphs` sets the centre of a dragged
+    /// card to the pointer on every frame, so a click would move the card (and the fit would then
+    /// reset the view). The card keeps its offset to the pointer instead.
+    fn hold_card(&mut self, ui: &egui::Ui, rect: egui::Rect, before: &HashMap<u64, egui::Pos2>) {
+        let dragged = self
+            .graph
+            .nodes_iter()
+            .find(|(_, n)| n.dragged())
+            .map(|(i, n)| (i, n.payload().0));
+        let (Some((index, id)), Some(pointer)) = (dragged, ui.input(|i| i.pointer.hover_pos()))
+        else {
+            self.grab = None;
+            return;
+        };
+        let meta = MetadataFrame::new(None).load(ui);
+        let at = (pointer - rect.min - meta.pan) / meta.zoom;
+        let offset = match self.grab {
+            Some((g, offset)) if g == id => offset,
+            _ => before.get(&id).map_or(egui::Vec2::ZERO, |p| p.to_vec2() - at),
+        };
+        self.grab = Some((id, offset));
+        if let Some(n) = self.graph.node_mut(index) {
+            n.set_location((at + offset).to_pos2());
+        }
     }
 
     /// Fits the view to the cards after a change of the drawn set, when the `fit` box is on.
@@ -1190,16 +1218,30 @@ impl App {
         );
         self.tag_search_ui(ui);
         ui.horizontal_wrapped(|ui| {
+            let before = (self.chips, self.matching);
             let c = &mut self.chips;
+            filter_chip(ui, &mut c.all, "all", Color32::from_rgb(190, 190, 200));
             filter_chip(ui, &mut self.matching, "match", Color32::from_rgb(120, 170, 230));
             filter_chip(ui, &mut c.todo, "todo", model::State::Todo.color());
             filter_chip(ui, &mut c.backlog, "backlog", model::State::Backlog.color());
             filter_chip(ui, &mut c.done, "done", model::State::Done.color());
             filter_chip(ui, &mut c.rip, "rip", model::State::Rip.color());
             filter_chip(ui, &mut c.job, "job", model::State::Job.color());
+            // `all` and the others exclude each other: the chip pressed last wins
+            let others = |c: &model::Chips, m: bool| [m, c.todo, c.backlog, c.done, c.rip, c.job];
+            if c.all && !before.0.all {
+                c.todo = false;
+                c.backlog = false;
+                c.done = false;
+                c.rip = false;
+                c.job = false;
+                self.matching = false;
+            } else if others(c, self.matching) != others(&before.0, before.1) {
+                c.all = false;
+            }
         });
         // the closed tasks come from the server only when it is asked for them
-        ALL.with(|a| a.set(self.chips.done || self.chips.rip));
+        ALL.with(|a| a.set(self.chips.all || self.chips.done || self.chips.rip));
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
             View::Tree => self.settings_ui(ui),
@@ -1366,6 +1408,10 @@ impl eframe::App for App {
             if self.view == View::Areas {
                 self.draw_areas(ui, ui.max_rect());
             }
+            // the places before the graph is shown: the library puts a card in the hand at the
+            // pointer, which a click must not do
+            let before: HashMap<u64, egui::Pos2> =
+                self.graph.nodes_iter().map(|(_, n)| (n.payload().0, n.location())).collect();
             let out = ui
                 .scope(|ui| {
                     if fit {
@@ -1397,6 +1443,7 @@ impl eframe::App for App {
                     meta.save(ui);
                 }
             }
+            self.hold_card(ui, out.response.rect, &before);
             if self.fit && !fit {
                 self.fit_moved(ui, out.response.rect);
             }
