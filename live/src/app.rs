@@ -221,6 +221,8 @@ impl App {
         let hl = self.highlight();
         let painter = ui.painter_at(area);
         let z = meta.canvas_to_screen_size(1.0);
+        // the pan is stored relative to the widget; the cards are drawn with its top-left added
+        let offset = area.left_top().to_vec2();
         for w in &self.wires {
             let lit = hl.is_empty() || (hl.contains(&w.from) && hl.contains(&w.to));
             let color = if lit {
@@ -230,7 +232,7 @@ impl App {
             };
             let line: Vec<egui::Pos2> = route::rounded(&w.points, 10.0)
                 .into_iter()
-                .map(|(x, y)| meta.canvas_to_screen_pos(egui::pos2(x, y)))
+                .map(|(x, y)| meta.canvas_to_screen_pos(egui::pos2(x, y)) + offset)
                 .collect();
             // the head and the stroke scale with the graph, with no floor
             let s = 7.0 * z;
