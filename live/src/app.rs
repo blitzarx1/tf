@@ -602,7 +602,7 @@ impl App {
                 rect.left_top() + egui::vec2(12.0, 6.0) * z,
                 egui::Align2::LEFT_TOP,
                 *tag,
-                egui::FontId::proportional((16.0 * z).max(8.0)),
+                egui::FontId::proportional(16.0 * z),
                 color,
             );
         }
