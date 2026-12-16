@@ -74,8 +74,10 @@ already.
 The other commands read and edit the `tf.md` of the nearest `.tf`; the agent uses them so that every
 agent does the same thing:
 
-* `tf new <title> [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]`
-  writes a ⬜ task with a fresh id, first of the open tasks, and prints the id. The description is
+* `tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]`
+  writes a task with a fresh id (⬜ with `--agent`, which the agent always passes; without it a 🌱
+  draft, a task of the owner that is not prepared: the agent proposes its tags in its plan; `-t`
+  writes the tags it is given, the cli never chooses one), first of the open tasks, and prints the id. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
   ids and cycles are refused), `-b` creates the task in the backlog and `-q` as a question;
@@ -203,9 +205,9 @@ A: Root cause: the auth callback ignored `next`. It now checks `next` against th
 </details>
 ```
 
-The states are pics in the heading: ⬜ open, ❔ open question (answered, not implemented), ✅ done,
+The states are pics in the heading: 🌱 draft (open, not prepared yet), ⬜ open, ❔ open question (answered, not implemented), ✅ done,
 🪦 rip (cancelled; the title is struck through), 💤 backlog and 🔁 job. The first header line is the
-id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the tags in backticks;
+id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the tags in backticks (areas of work, chosen by the agent);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
 Lines that have nothing to say are left out. A title is one sentence that starts in lowercase. The
 full format is in `skill/base.md`.

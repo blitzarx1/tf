@@ -6,7 +6,9 @@
 
 use crate::card::{H, W};
 use crate::model::{self, Input, TaskGraph};
+use crate::route;
 use eframe::egui::{self, Color32, RichText};
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{
     set_layout_state, GraphChange, GraphView, LayoutHierarchicalOrientation, LayoutLayered,
     LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation, SettingsStyle,
@@ -55,6 +57,10 @@ pub struct App {
     graph: TaskGraph,
     relayout: bool,
     fit_frames: u8,
+    markdown: CommonMarkCache,
+    /// The wires and the card positions they were routed for.
+    wires: Vec<route::Wire>,
+    wires_for: Vec<(u64, i32, i32)>,
 }
 
 fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
@@ -75,6 +81,9 @@ impl App {
             built_for: Vec::new(),
             relayout: true,
             fit_frames: FIT_FRAMES,
+            markdown: CommonMarkCache::default(),
+            wires: Vec::new(),
+            wires_for: Vec::new(),
         }
     }
 
@@ -142,6 +151,83 @@ impl App {
         }
     }
 
+    /// Routes the links round the cards again when a card has moved.
+    fn route(&mut self) {
+        let mut cards: Vec<route::Card> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| {
+                let p = n.location();
+                route::Card {
+                    id: n.payload().0,
+                    x0: p.x - W / 2.0,
+                    y0: p.y - H / 2.0,
+                    x1: p.x + W / 2.0,
+                    y1: p.y + H / 2.0,
+                }
+            })
+            .collect();
+        cards.sort_by_key(|c| c.id);
+        let at: Vec<(u64, i32, i32)> = cards
+            .iter()
+            .map(|c| (c.id, c.x0 as i32, c.y0 as i32))
+            .collect();
+        if at != self.wires_for {
+            self.wires = route::route(&cards, &self.input_edges());
+            self.wires_for = at;
+        }
+    }
+
+    /// The links between the drawn tasks.
+    fn input_edges(&self) -> Vec<(u64, u64)> {
+        let shown: HashSet<u64> = self.built_for.iter().copied().collect();
+        self.input
+            .edges
+            .iter()
+            .filter(|(a, b)| shown.contains(a) && shown.contains(b))
+            .copied()
+            .collect()
+    }
+
+    /// Draws the wires over the graph: the links of the highlight bright, the others dimmed.
+    fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect) {
+        let meta = MetadataFrame::new(None).load(ui);
+        let hl = self.highlight();
+        let painter = ui.painter_at(area);
+        let z = meta.canvas_to_screen_size(1.0);
+        for w in &self.wires {
+            let lit = hl.is_empty() || (hl.contains(&w.from) && hl.contains(&w.to));
+            let color = if lit {
+                Color32::from_rgb(176, 184, 196)
+            } else {
+                Color32::from_rgba_unmultiplied(176, 184, 196, 40)
+            };
+            let line: Vec<egui::Pos2> = route::rounded(&w.points, 10.0)
+                .into_iter()
+                .map(|(x, y)| meta.canvas_to_screen_pos(egui::pos2(x, y)))
+                .collect();
+            painter.add(egui::Shape::line(
+                line.clone(),
+                egui::Stroke::new(
+                    (if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * z.max(0.5),
+                    color,
+                ),
+            ));
+            if let Some(&tip) = line.last() {
+                let s = 7.0 * z.max(0.5);
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        tip,
+                        tip + egui::vec2(-s * 1.6, -s * 0.7),
+                        tip + egui::vec2(-s * 1.6, s * 0.7),
+                    ],
+                    color,
+                    egui::Stroke::NONE,
+                ));
+            }
+        }
+    }
+
     fn panel(&mut self, ui: &mut egui::Ui) {
         let mut all = wants_all();
         ui.heading("tf live");
@@ -166,7 +252,7 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("search");
+            ui.label("search (id, title, text)");
             ui.text_edit_singleline(&mut self.query);
         });
         ui.checkbox(&mut self.filter, "hide the tasks the search does not find");
@@ -179,44 +265,69 @@ impl App {
             return;
         };
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
-        ui.label(
-            RichText::new(format!("{id}  {}", state.name()))
-                .color(state.color())
-                .monospace(),
-        );
-        ui.label(RichText::new(title).size(16.0));
-        if !tags.is_empty() {
-            ui.label(RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)));
-        }
+        let (body, notes) = (task.body.clone(), task.notes.clone());
         let mut jump = None;
-        for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
-            ui.add_space(8.0);
-            ui.label(RichText::new(heading).strong());
-            let ids: Vec<u64> = self
-                .input
-                .edges
-                .iter()
-                .filter_map(|(a, b)| {
-                    if from_to {
-                        (*a == id).then_some(*b)
-                    } else {
-                        (*b == id).then_some(*a)
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!("{id}  {}", state.name()))
+                        .color(state.color())
+                        .monospace(),
+                );
+                ui.label(RichText::new(title).size(16.0));
+                if !tags.is_empty() {
+                    ui.label(
+                        RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)),
+                    );
+                }
+                for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(heading).strong());
+                    let ids: Vec<u64> = self
+                        .input
+                        .edges
+                        .iter()
+                        .filter_map(|(a, b)| {
+                            if from_to {
+                                (*a == id).then_some(*b)
+                            } else {
+                                (*b == id).then_some(*a)
+                            }
+                        })
+                        .collect();
+                    if ids.is_empty() {
+                        ui.label("none");
                     }
-                })
-                .collect();
-            if ids.is_empty() {
-                ui.label("none");
-            }
-            for other in ids {
-                if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
-                    let text =
-                        RichText::new(format!("{}  {}", t.id, t.title)).color(t.state.color());
-                    if ui.link(text).clicked() {
-                        jump = Some(other);
+                    for other in ids {
+                        if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
+                            let text = RichText::new(format!("{}  {}", t.id, t.title))
+                                .color(t.state.color());
+                            if ui.link(text).clicked() {
+                                jump = Some(other);
+                            }
+                        }
                     }
                 }
-            }
-        }
+                // the text of the task comes after the links
+                if !body.trim().is_empty() {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    CommonMarkViewer::new().show(ui, &mut self.markdown, &body);
+                }
+                for (i, n) in notes.iter().enumerate() {
+                    let who = if n.k == "C" { "C  owner" } else { "A  agent" };
+                    let first = n.text.lines().next().unwrap_or("");
+                    let first: String = first.chars().take(48).collect();
+                    ui.add_space(4.0);
+                    egui::CollapsingHeader::new(format!("{who}: {first}"))
+                        .id_salt((id, i))
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            CommonMarkViewer::new().show(ui, &mut self.markdown, &n.text);
+                        });
+                }
+            });
         if jump.is_some() {
             self.selected = jump;
         }
@@ -241,7 +352,12 @@ impl eframe::App for App {
             .default_size(320.0)
             .show(ui, |ui| self.panel(ui));
         // typing rebuilds and refits only when the set of the drawn tasks changes
-        if self.built_for.iter().copied().ne(self.shown().nodes.iter().map(|t| t.id)) {
+        if self
+            .built_for
+            .iter()
+            .copied()
+            .ne(self.shown().nodes.iter().map(|t| t.id))
+        {
             self.rebuild();
             self.fit_frames = FIT_FRAMES;
         }
@@ -282,6 +398,8 @@ impl eframe::App for App {
                     meta.save(ui);
                 }
             }
+            self.route();
+            self.draw_wires(ui, out.response.rect);
             let mut clicked = false;
             for c in &out.changes {
                 if let GraphChange::NodeClicked { node } = c {

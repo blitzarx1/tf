@@ -3,8 +3,9 @@
 //! graph and the cone, this only draws what it is given.
 
 use crate::card::Card;
+use crate::wire::NoEdge;
 use eframe::egui::Color32;
-use egui_graphs::{DefaultEdgeShape, Graph};
+use egui_graphs::Graph;
 use petgraph::{stable_graph::DefaultIx, Directed};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -13,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
+    Draft,
     Todo,
     Question,
     Done,
@@ -24,6 +26,7 @@ pub enum State {
 impl State {
     pub fn name(self) -> &'static str {
         match self {
+            State::Draft => "draft",
             State::Todo => "todo",
             State::Question => "question",
             State::Done => "done",
@@ -35,6 +38,7 @@ impl State {
 
     pub fn color(self) -> Color32 {
         match self {
+            State::Draft => Color32::from_rgb(163, 230, 53),
             State::Todo => Color32::from_rgb(96, 165, 250),
             State::Question => Color32::from_rgb(250, 204, 21),
             State::Done => Color32::from_rgb(94, 190, 120),
@@ -55,6 +59,19 @@ pub struct Task {
     /// The number of tasks of its tree.
     #[serde(default)]
     pub size: usize,
+    /// The description, markdown.
+    #[serde(default)]
+    pub body: String,
+    /// The `C:` and `A:` fields of the fold, in order.
+    #[serde(default)]
+    pub notes: Vec<Note>,
+}
+
+/// A field of the fold: `k` is `C` (the owner) or `A` (the agent); `text` is markdown.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Note {
+    pub k: String,
+    pub text: String,
 }
 
 /// The graph as JSON: `{"nodes":[{"id":1,"title":"..","state":"todo"}],"edges":[[1,2]]}`, an edge
@@ -70,7 +87,7 @@ pub struct Input {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Payload(pub u64);
 
-pub type TaskGraph = Graph<Payload, (), Directed, DefaultIx, Card, DefaultEdgeShape>;
+pub type TaskGraph = Graph<Payload, (), Directed, DefaultIx, Card, NoEdge>;
 
 const TITLE_CHARS: usize = 64;
 
@@ -80,7 +97,13 @@ fn label(t: &Task) -> String {
     if chars.next().is_some() {
         title.push('…');
     }
-    format!("{}\n{title}", t.id)
+    // the id line of the card says what a draft is: the card has no icon font
+    let mark = if t.state == State::Draft {
+        "  · draft"
+    } else {
+        ""
+    };
+    format!("{}{mark}\n{title}", t.id)
 }
 
 /// The tasks a task waits for and the tasks that wait for it, through any number of links, and the
@@ -105,7 +128,8 @@ pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
     out
 }
 
-/// The tasks whose id or title holds `query`, ignoring case; none for an empty query.
+/// The tasks whose id, title or description holds `query`, ignoring case; none for an empty query.
+/// The notes (`C:`, `A:`) are not searched.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -114,7 +138,11 @@ pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     input
         .nodes
         .iter()
-        .filter(|t| t.title.to_lowercase().contains(&q) || t.id.to_string().contains(&q))
+        .filter(|t| {
+            t.title.to_lowercase().contains(&q)
+                || t.body.to_lowercase().contains(&q)
+                || t.id.to_string().contains(&q)
+        })
         .map(|t| t.id)
         .collect()
 }
@@ -181,7 +209,7 @@ mod tests {
         serde_json::from_str(
             r#"{"nodes":[
                 {"id":1,"title":"first","state":"done","tags":["t"],"size":2},
-                {"id":2,"title":"second","state":"todo"},
+                {"id":2,"title":"second","state":"todo","body":"Has a Hidden word.","notes":[{"k":"A","text":"only in a note"}]},
                 {"id":3,"title":"a title that is much longer than the limit of the label of a card, so it is cut","state":"backlog"}],
                 "edges":[[1,2],[2,3],[2,99]]}"#,
         )
@@ -211,6 +239,9 @@ mod tests {
         assert_eq!(search(&i, "SEC"), HashSet::from([2]));
         assert_eq!(search(&i, "3"), HashSet::from([3]));
         assert!(search(&i, "  ").is_empty());
+        // the description is searched, the notes are not
+        assert_eq!(search(&i, "hidden"), HashSet::from([2]));
+        assert!(search(&i, "only in a note").is_empty());
     }
 
     #[test]

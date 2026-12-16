@@ -1,6 +1,6 @@
 ---
 name: tf-task
-description: Work a question (❔), task or bug (⬜) of tf.md of the nearest .tf picked by `tf`, with the open tasks it is blocked by. Loaded by the tf skill.
+description: Work a question (❔), a draft (🌱), task or bug (⬜) of tf.md of the nearest .tf picked by `tf`, with the open tasks it is blocked by. Loaded by the tf skill.
 ---
 
 # tf-task
@@ -33,6 +33,19 @@ Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to th
    job it runs, and where it proposes to stop. Implement them in that order and close each as
    `tf-followup` says. A task created by `tf <description>` is worked the same way once written;
    its spec is the description that command wrote.
+
+## Draft (🌱)
+
+A draft is a task the owner typed (`tf new` without `--agent`): it has no tags and its links and
+projects were not looked at. It is worked as a task (⬜) above, and its plan starts with the
+preparation, which the owner approves with the plan (rule 2):
+
+* the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the
+  vocabulary, a new tag named as new; a link of the task is a hint only;
+* the links and the projects the agent spots (rule 9);
+* when the plan is approved the agent writes them into the task and turns it to ⬜ with
+  `tf todo <id>`, before the work. A draft that is a question is turned to ❔ by the owner's
+  wording: ask.
 
 ## After the push
 

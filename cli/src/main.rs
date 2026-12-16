@@ -13,7 +13,7 @@ const USAGE: &str = r#"usage: tf <command>
 
 commands:
   init    create the .tf folder of the current project
-  new     create a task: tf new <title> [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
+  new     create a task: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
   todo|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open)
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]

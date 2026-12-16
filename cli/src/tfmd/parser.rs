@@ -5,6 +5,8 @@ use super::lexer::{lex, Kind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pic {
+    /// A task of the owner that is not prepared yet: it has no tags, the agent proposes them.
+    Draft,
     Todo,
     Question,
     Done,
@@ -16,6 +18,7 @@ pub enum Pic {
 impl Pic {
     pub fn glyph(self) -> &'static str {
         match self {
+            Pic::Draft => "🌱",
             Pic::Todo => "⬜",
             Pic::Question => "❔",
             Pic::Done => "✅",
@@ -28,6 +31,7 @@ impl Pic {
     /// The word of the state, as the cli commands name it.
     pub fn name(self) -> &'static str {
         match self {
+            Pic::Draft => "draft",
             Pic::Todo => "todo",
             Pic::Question => "question",
             Pic::Done => "done",
@@ -38,7 +42,7 @@ impl Pic {
     }
 
     pub fn from_glyph(s: &str) -> Option<Pic> {
-        [Pic::Todo, Pic::Question, Pic::Done, Pic::Rip, Pic::Backlog, Pic::Job]
+        [Pic::Draft, Pic::Todo, Pic::Question, Pic::Done, Pic::Rip, Pic::Backlog, Pic::Job]
             .into_iter()
             .find(|p| p.glyph() == s)
     }
@@ -46,7 +50,7 @@ impl Pic {
     /// The group of the file order: open, backlog, closed, jobs.
     pub fn group(self) -> u8 {
         match self {
-            Pic::Todo | Pic::Question => 0,
+            Pic::Draft | Pic::Todo | Pic::Question => 0,
             Pic::Backlog => 1,
             Pic::Done | Pic::Rip => 2,
             Pic::Job => 3,
@@ -136,6 +140,61 @@ impl Task {
         task.has_fold = opens > 0;
         task.lines = lines;
         task
+    }
+
+    /// The lines of the body: after the header (the lines under the heading that start with a
+    /// backtick) and the blank line.
+    fn body_lines(&self) -> &[String] {
+        let skip = 1 + self.lines.iter().skip(1).take_while(|l| l.starts_with('`')).count();
+        &self.lines[skip.min(self.lines.len())..]
+    }
+
+    /// The description: the body text up to the fold, as markdown. A code block of the format has
+    /// its lines 4 columns deeper than the fence; they are moved back to the fence.
+    pub fn description(&self) -> String {
+        let tokens = lex(self.body_lines());
+        let end = tokens.iter().find(|t| t.kind == Kind::DetailsOpen).map_or(tokens.len(), |t| t.line);
+        let mut out = vec![];
+        let mut fence = false;
+        for l in &self.body_lines()[..end] {
+            if l.trim_start().starts_with("```") {
+                fence = !fence;
+                out.push(l.trim_start().to_string());
+            } else if fence {
+                out.push(l.strip_prefix("    ").unwrap_or(l).to_string());
+            } else {
+                out.push(l.clone());
+            }
+        }
+        out.join("\n").trim().to_string()
+    }
+
+    /// The fields of the fold, in order: the letter (`C` or `A`) and the text with the hang of 3
+    /// columns taken off.
+    pub fn notes(&self) -> Vec<(char, String)> {
+        let body = self.body_lines();
+        let mut notes: Vec<(char, Vec<String>)> = vec![];
+        let mut inside = false;
+        for t in lex(body) {
+            match t.kind {
+                Kind::DetailsOpen => inside = true,
+                Kind::DetailsClose => inside = false,
+                _ if !inside => {}
+                _ => {
+                    let letter = match t.text.as_bytes() {
+                        [c @ (b'C' | b'A'), b':', b' ', ..] => Some(*c as char),
+                        _ => None,
+                    };
+                    if let Some(c) = letter {
+                        notes.push((c, vec![t.text[3..].to_string()]));
+                    } else if t.text.starts_with("<summary") || t.text.contains("</summary>") {
+                    } else if let Some((_, text)) = notes.last_mut() {
+                        text.push(t.text.strip_prefix("   ").unwrap_or(t.text).to_string());
+                    }
+                }
+            }
+        }
+        notes.into_iter().map(|(c, t)| (c, t.join("\n").trim().to_string())).collect()
     }
 
     fn add_chip(&mut self, chip: &str, line: usize, diags: &mut Vec<Diagnostic>) {
@@ -232,6 +291,19 @@ mod tests {
         assert_eq!(t.blocked_by, [1790000002]);
         assert_eq!(t.blocking, [1790000004]);
         assert_eq!(d.tasks[1].pic, Some(Pic::Rip));
+    }
+
+    #[test]
+    fn description_and_notes() {
+        let src = "## ⬜ t\n`1` `x`\\\n`<2`\n\nFirst *line*.\n\n```\n    code\n```\n\n<details><summary>C · A</summary>\n\nC: owner says\n   more\n\nA: agent\n\n   ```\n       cmd\n   ```\n\n</details>\n";
+        let t = &Document::parse(src).tasks[0];
+        assert_eq!(t.description(), "First *line*.\n\n```\ncode\n```");
+        let n = t.notes();
+        assert_eq!(n[0], ('C', "owner says\nmore".to_string()));
+        assert_eq!(n[1].0, 'A');
+        assert!(n[1].1.starts_with("agent\n\n```"));
+        let bare = &Document::parse("## ⬜ b\n`1`\n").tasks[0];
+        assert_eq!((bare.description().as_str(), bare.notes().len()), ("", 0));
     }
 
     #[test]

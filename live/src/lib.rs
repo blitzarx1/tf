@@ -6,6 +6,8 @@
 pub mod app;
 pub mod card;
 pub mod model;
+pub mod route;
+pub mod wire;
 
 #[cfg(target_arch = "wasm32")]
 mod web {

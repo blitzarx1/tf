@@ -76,8 +76,8 @@ pub fn new_task(doc: &mut Document, title: &str, n: &NewTask, now: u64) -> Resul
     if title.is_empty() || title.contains('\n') {
         return Err("the title is one non-empty line".into());
     }
-    if !matches!(n.pic, Pic::Todo | Pic::Question | Pic::Backlog) {
-        return Err("a new task is open, a question or in the backlog".into());
+    if !matches!(n.pic, Pic::Draft | Pic::Todo | Pic::Question | Pic::Backlog) {
+        return Err("a new task is a draft, open, a question or in the backlog".into());
     }
     n.tags.iter().try_for_each(|t| check_tag(t))?;
     check_links(doc, n)?;
@@ -151,6 +151,9 @@ pub fn set_state(doc: &mut Document, ids: &[u64], state: State) -> Result<(), St
         }
         let want = state.pic();
         if state == State::Done {
+            if cur == Pic::Draft {
+                return Err(format!("task {id} is a draft: prepare it first (`tf todo {id}`)"));
+            }
             let g = Graph::new(&work);
             if let Some(b) = g.next(id, Dir::BlockedBy).iter().find(|&&b| g.pic(b).is_some_and(Pic::is_open)) {
                 return Err(format!("task {id} is blocked by the open task {b}"));
@@ -196,8 +199,10 @@ fn edit_file(cmd: &str, edit: impl FnOnce(&mut Document) -> Result<String, Strin
     }
 }
 
-const NEW_USAGE: &str = "usage: tf new <title> [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
-  -d -      read the description (markdown) from stdin
+const NEW_USAGE: &str = "usage: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
+  --agent   the caller is an agent: the task is open (⬜); without it the task is a draft (🌱), the
+            task of an owner that is not prepared yet, and the agent proposes its tags in its plan
+  -t        writes the tags it is given; the cli never chooses a tag, the agent does  -d -      read the description (markdown) from stdin
   --after   the new task is blocked by these tasks (`<id` chips)
   --before  the new task blocks these tasks (`>id` chips)
   -b, -q    create it in the backlog (💤), or as a question (❔)";
@@ -213,10 +218,11 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
         Before,
         Nothing,
     }
-    let (mut title, mut n, mut cur) = (vec![], NewTask::default(), In::Title);
+    let (mut title, mut n, mut cur, mut agent) = (vec![], NewTask::default(), In::Title, false);
     let mut desc: Vec<&str> = vec![];
     for a in args {
         match a.as_str() {
+            "--agent" => agent = true,
             "-t" => cur = In::Tags,
             "-d" => cur = In::Desc,
             "--after" => cur = In::After,
@@ -243,6 +249,9 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
     }
     if title.is_empty() {
         return Err("the title is missing".into());
+    }
+    if !agent && n.pic == Pic::Todo {
+        n.pic = Pic::Draft;
     }
     n.desc = if desc == ["-"] { stdin()? } else { desc.join(" ") };
     Ok((title.join(" "), n))
@@ -372,9 +381,25 @@ mod tests {
     }
 
     #[test]
+    fn a_task_of_a_human_is_a_draft_and_of_an_agent_is_open() {
+        let none = || Err("no stdin".to_string());
+        let (_, n) = parse_new(&args("t -t a"), none).unwrap();
+        assert_eq!((n.pic, n.tags), (Pic::Draft, vec!["a".to_string()]));
+        assert_eq!(parse_new(&args("--agent t"), none).unwrap().1.pic, Pic::Todo);
+        assert_eq!(parse_new(&args("t --agent -b"), none).unwrap().1.pic, Pic::Backlog);
+        assert_eq!(parse_new(&args("t -q"), none).unwrap().1.pic, Pic::Question);
+        let mut d = Document::parse(DOC);
+        let id = new_task(&mut d, "mine", &parse_new(&args("mine"), none).unwrap().1, 100).unwrap();
+        assert_eq!(d.tasks[0].lines[0], "## 🌱 mine");
+        assert!(set_state(&mut d, &[id], State::Done).unwrap_err().contains("draft"));
+        set_state(&mut d, &[id], State::Todo).unwrap();
+        assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## ⬜ mine");
+    }
+
+    #[test]
     fn arguments_of_new() {
         let none = || Err("no stdin".to_string());
-        let (t, n) = parse_new(&args("my title -t a b -d some words --after 1 2 --before 3 -b"), none).unwrap();
+        let (t, n) = parse_new(&args("my title --agent -t a b -d some words --after 1 2 --before 3 -b"), none).unwrap();
         assert_eq!((t.as_str(), n.tags, n.desc.as_str()), ("my title", vec!["a".to_string(), "b".into()], "some words"));
         assert_eq!((n.after, n.before, n.pic), (vec![1, 2], vec![3], Pic::Backlog));
         assert!(parse_new(&args("t -b stray"), none).is_err());
