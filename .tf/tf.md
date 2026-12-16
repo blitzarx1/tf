@@ -175,7 +175,7 @@ From the first description of the cli:
 clicking on a task while mouse down centers the task to pointer, on mouse up without dragging return
 the task back. i expect that clicking on a task is not changing its position even temporarily
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: A click on a card no longer moves it, not even while the button is down.
 
@@ -190,6 +190,14 @@ A: A click on a card no longer moves it, not even while the button is down.
    `https://github.com/blitzarx1/tf/compare/live-click-still?expand=1`
 
    Note: not tried with a real mouse in a browser (synthetic events did not register as a press).
+
+   Deploy: rebuild the live view (`tf update`) to see it.
+
+A: Follow-up: the live panel now starts with the chips `todo` and `backlog` on, and `all` off.
+
+   `Chips::default` in `live/src/model.rs` changed; a test pins the default, and the tests that
+   relied on `all` being the default now set it explicitly. Done on the branch
+   `live-default-chips`, committed, not pushed.
 
    Deploy: rebuild the live view (`tf update`) to see it.
 
