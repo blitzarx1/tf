@@ -151,8 +151,8 @@ struct Replay {
     shown: usize,
     /// The time of the page at which the next task is revealed.
     next_at: f64,
-    /// The search the replay started on: the query, the tags and the filter.
-    set: (String, BTreeSet<String>, bool),
+    /// The search the replay started on: the query, the tags, the match chip and the state chips.
+    set: (String, BTreeSet<String>, bool, model::Chips),
 }
 
 pub struct App {
@@ -184,8 +184,10 @@ pub struct App {
     cli_highlight: HashSet<u64>,
     selected: Option<u64>,
     query: String,
-    /// Hide the tasks the search does not find.
-    filter: bool,
+    /// The chip `match`: hide the tasks the search does not find.
+    matching: bool,
+    /// The state chips: which kinds of task are shown.
+    chips: model::Chips,
     /// The ids of the tasks the graph was built for.
     built_for: Vec<u64>,
     /// The session of the session mode the graph was built for.
@@ -233,7 +235,8 @@ impl App {
             cli_highlight: HashSet::new(),
             selected: None,
             query: String::new(),
-            filter: false,
+            matching: false,
+            chips: model::Chips::default(),
             built_for: Vec::new(),
             built_session: None,
             relayout: true,
@@ -307,12 +310,18 @@ impl App {
         SESSION_MODE.with(|m| m.set(self.session_mode.is_some()));
     }
 
-    /// The tasks drawn: all of them, or only those the search finds when the filter is on.
+    /// The tasks drawn: those the state chips show, and only those the search finds when `match`
+    /// is on. Session mode takes the tasks of its session whatever the state chips say.
     fn shown(&self) -> Input {
-        let set = if self.filter && self.searching() {
-            model::only(&self.input, &self.found())
-        } else {
+        let set = if self.session_mode.is_some() {
             self.input.clone()
+        } else {
+            model::by_state(&self.input, self.chips)
+        };
+        let set = if self.matching && self.searching() {
+            model::only(&set, &self.found())
+        } else {
+            set
         };
         // session mode: only the tasks of the session, inside what the filters let through
         let set = match self.session_view() {
@@ -518,13 +527,13 @@ impl App {
                     order,
                     shown: 0,
                     next_at: now,
-                    set: (self.query.clone(), self.tag_sel.clone(), self.filter),
+                    set: (self.query.clone(), self.tag_sel.clone(), self.matching, self.chips),
                 });
             }
         }
         let Some(r) = &mut self.replay else { return };
         // the set it ran on changed: the replay ends
-        if r.set != (self.query.clone(), self.tag_sel.clone(), self.filter) {
+        if r.set != (self.query.clone(), self.tag_sel.clone(), self.matching, self.chips) {
             self.replay = None;
             return;
         }
@@ -1139,7 +1148,6 @@ impl App {
     }
 
     fn panel(&mut self, ui: &mut egui::Ui) {
-        let mut all = ALL.with(Cell::get);
         let shown = self.shown();
         let tags: BTreeSet<&String> = shown.nodes.iter().flat_map(|t| &t.tags).collect();
         let mut count = format!(
@@ -1152,7 +1160,7 @@ impl App {
             count = format!("session {goal} only · {count}");
         }
         // a search that only highlights: say how many it finds
-        if self.searching() && !self.filter {
+        if self.searching() && !self.matching {
             count = format!("{} found · {count}", self.found().len());
         }
         ui.add_space(6.0);
@@ -1177,11 +1185,15 @@ impl App {
         );
         self.tag_search_ui(ui);
         ui.horizontal_wrapped(|ui| {
-            if ui.checkbox(&mut all, "closed").changed() {
-                ALL.with(|a| a.set(all));
-            }
-            ui.checkbox(&mut self.filter, "only found");
+            let c = &mut self.chips;
+            filter_chip(ui, &mut self.matching, "match", Color32::from_rgb(120, 170, 230));
+            filter_chip(ui, &mut c.todo, "todo", model::State::Todo.color());
+            filter_chip(ui, &mut c.backlog, "backlog", model::State::Backlog.color());
+            filter_chip(ui, &mut c.done, "done", model::State::Done.color());
+            filter_chip(ui, &mut c.rip, "rip", model::State::Rip.color());
         });
+        // the closed tasks come from the server only when it is asked for them
+        ALL.with(|a| a.set(self.chips.done || self.chips.rip));
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
             View::Tree => self.settings_ui(ui),
@@ -1457,6 +1469,22 @@ fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) ->
 /// The colour of a tag, from its name; the same in the chips and in the areas.
 pub(crate) fn tag_color(tag: &str) -> Color32 {
     egui::ecolor::Hsva::new(areas::tag_hue(tag), 0.55, 0.85, 1.0).into()
+}
+
+/// A switch in the panel: filled when on, an outline when off; a click flips it.
+fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32) {
+    let b = if *on {
+        chip(text, color)
+    } else {
+        egui::Button::new(RichText::new(text.to_string()).color(color).size(12.0))
+            .fill(Color32::TRANSPARENT)
+            .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.5)))
+            .corner_radius(10)
+            .small()
+    };
+    if ui.add(b).on_hover_text(if *on { "on: click to hide" } else { "off: click to show" }).clicked() {
+        *on = !*on;
+    }
 }
 
 /// A small button in the colour of a tag.

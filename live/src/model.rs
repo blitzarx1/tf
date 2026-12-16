@@ -283,6 +283,42 @@ pub fn replay_delay(gap: u64) -> f64 {
     (gap as f64 * SECS_PER_ID).clamp(MIN_DELAY, MAX_DELAY)
 }
 
+/// The state chips of the panel: which kinds of task are shown. Jobs have no chip, they are always
+/// shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chips {
+    pub todo: bool,
+    pub backlog: bool,
+    pub done: bool,
+    pub rip: bool,
+}
+
+impl Default for Chips {
+    fn default() -> Self {
+        Chips { todo: true, backlog: true, done: false, rip: false }
+    }
+}
+
+impl Chips {
+    pub fn shows(&self, state: State) -> bool {
+        match state {
+            State::Draft | State::Todo | State::Question => self.todo,
+            State::Backlog => self.backlog,
+            State::Done => self.done,
+            State::Rip => self.rip,
+            State::Job => true,
+        }
+    }
+}
+
+/// `input` reduced to the tasks whose state the chips show.
+pub fn by_state(input: &Input, chips: Chips) -> Input {
+    only(
+        input,
+        &input.nodes.iter().filter(|t| chips.shows(t.state)).map(|t| t.id).collect(),
+    )
+}
+
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
 pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
     Input {
@@ -502,6 +538,20 @@ mod tests {
         let o = only(&input(), &HashSet::from([1, 2]));
         assert_eq!(o.nodes.len(), 2);
         assert_eq!(o.edges, [(1, 2)]);
+    }
+
+    #[test]
+    fn by_state_keeps_the_tasks_of_the_chips_that_are_on() {
+        let mut i = input();
+        i.nodes[0].state = State::Done;
+        i.nodes[1].state = State::Rip;
+        let all = Chips { todo: true, backlog: true, done: true, rip: true };
+        assert_eq!(by_state(&i, all).nodes.len(), i.nodes.len());
+        let none = Chips { todo: false, backlog: false, done: false, rip: false };
+        let only_done = Chips { done: true, ..none };
+        let kept = by_state(&i, only_done);
+        assert!(kept.nodes.iter().any(|t| t.state == State::Done));
+        assert!(kept.nodes.iter().all(|t| t.state != State::Rip));
     }
 
     #[test]
