@@ -108,7 +108,10 @@ impl App {
         self.graph = model::build(&shown);
         self.built_for = (self.filter, self.query.clone());
         self.relayout = true;
-        if self.selected.is_some_and(|id| !shown.nodes.iter().any(|t| t.id == id)) {
+        if self
+            .selected
+            .is_some_and(|id| !shown.nodes.iter().any(|t| t.id == id))
+        {
             self.selected = None;
         }
     }
@@ -127,7 +130,11 @@ impl App {
     fn paint(&mut self) {
         let hl = self.highlight();
         model::paint(&mut self.graph, &self.input, &hl);
-        let ids: Vec<_> = self.graph.nodes_iter().map(|(i, n)| (i, n.payload().0)).collect();
+        let ids: Vec<_> = self
+            .graph
+            .nodes_iter()
+            .map(|(i, n)| (i, n.payload().0))
+            .collect();
         for (i, id) in ids {
             if let Some(n) = self.graph.node_mut(i) {
                 n.set_selected(self.selected == Some(id));
@@ -138,8 +145,18 @@ impl App {
     fn panel(&mut self, ui: &mut egui::Ui) {
         let mut all = wants_all();
         ui.heading("tf live");
-        let trees = self.input.nodes.iter().filter(|t| t.size > 0).map(|t| 1.0 / t.size as f32).sum::<f32>();
-        ui.label(format!("{} tasks, {} trees", self.input.nodes.len(), trees.round() as usize));
+        let trees = self
+            .input
+            .nodes
+            .iter()
+            .filter(|t| t.size > 0)
+            .map(|t| 1.0 / t.size as f32)
+            .sum::<f32>();
+        ui.label(format!(
+            "{} tasks, {} trees",
+            self.input.nodes.len(),
+            trees.round() as usize
+        ));
         ui.horizontal(|ui| {
             if ui.checkbox(&mut all, "show closed").changed() {
                 ALL.with(|a| a.set(all));
@@ -154,12 +171,19 @@ impl App {
         });
         ui.checkbox(&mut self.filter, "hide the tasks the search does not find");
         ui.separator();
-        let Some(task) = self.selected.and_then(|id| self.input.nodes.iter().find(|t| t.id == id)) else {
+        let Some(task) = self
+            .selected
+            .and_then(|id| self.input.nodes.iter().find(|t| t.id == id))
+        else {
             ui.label("click a task to see it, its blockers and what waits for it");
             return;
         };
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
-        ui.label(RichText::new(format!("{id}  {}", state.name())).color(state.color()).monospace());
+        ui.label(
+            RichText::new(format!("{id}  {}", state.name()))
+                .color(state.color())
+                .monospace(),
+        );
         ui.label(RichText::new(title).size(16.0));
         if !tags.is_empty() {
             ui.label(RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)));
@@ -172,14 +196,21 @@ impl App {
                 .input
                 .edges
                 .iter()
-                .filter_map(|(a, b)| if from_to { (*a == id).then_some(*b) } else { (*b == id).then_some(*a) })
+                .filter_map(|(a, b)| {
+                    if from_to {
+                        (*a == id).then_some(*b)
+                    } else {
+                        (*b == id).then_some(*a)
+                    }
+                })
                 .collect();
             if ids.is_empty() {
                 ui.label("none");
             }
             for other in ids {
                 if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
-                    let text = RichText::new(format!("{}  {}", t.id, t.title)).color(t.state.color());
+                    let text =
+                        RichText::new(format!("{}  {}", t.id, t.title)).color(t.state.color());
                     if ui.link(text).clicked() {
                         jump = Some(other);
                     }
@@ -206,7 +237,9 @@ impl eframe::App for App {
             set_layout_state(ui, state, None);
             self.relayout = false;
         }
-        egui::Panel::right("details").default_size(320.0).show(ui, |ui| self.panel(ui));
+        egui::Panel::right("details")
+            .default_size(320.0)
+            .show(ui, |ui| self.panel(ui));
         if self.built_for != (self.filter, self.query.clone()) {
             self.rebuild();
             self.fit_frames = FIT_FRAMES;
@@ -215,19 +248,29 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| {
             let fit = self.fit_frames > 0;
             self.fit_frames = self.fit_frames.saturating_sub(1);
-            let out = GraphView::<LayoutStateLayered, LayoutLayered>::new()
-                .with_navigations(
-                    &SettingsNavigation::new()
-                        .with_fit_to_screen_enabled(fit)
-                        .with_zoom_and_pan_enabled(true),
-                )
-                .with_interactions(
-                    &SettingsInteraction::new()
-                        .with_dragging_enabled(true)
-                        .with_node_clicking_enabled(true),
-                )
-                .with_styles(&SettingsStyle::new().with_labels_always(true))
-                .show(ui, &mut self.graph);
+            // the fit frames are not painted: the fit sizes the view by the card centres and a
+            // small graph is zoomed to the full screen for a frame before the cap below applies
+            let out = ui
+                .scope(|ui| {
+                    if fit {
+                        ui.set_invisible();
+                        ui.ctx().request_repaint();
+                    }
+                    GraphView::<LayoutStateLayered, LayoutLayered>::new()
+                        .with_navigations(
+                            &SettingsNavigation::new()
+                                .with_fit_to_screen_enabled(fit)
+                                .with_zoom_and_pan_enabled(true),
+                        )
+                        .with_interactions(
+                            &SettingsInteraction::new()
+                                .with_dragging_enabled(true)
+                                .with_node_clicking_enabled(true),
+                        )
+                        .with_styles(&SettingsStyle::new().with_labels_always(true))
+                        .show(ui, &mut self.graph)
+                })
+                .inner;
             if fit {
                 let mut meta = MetadataFrame::new(None).load(ui);
                 if meta.zoom > MAX_FIT_ZOOM {

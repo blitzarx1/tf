@@ -122,8 +122,18 @@ pub fn search(input: &Input, query: &str) -> HashSet<u64> {
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
 pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
     Input {
-        nodes: input.nodes.iter().filter(|t| keep.contains(&t.id)).cloned().collect(),
-        edges: input.edges.iter().filter(|(a, b)| keep.contains(a) && keep.contains(b)).copied().collect(),
+        nodes: input
+            .nodes
+            .iter()
+            .filter(|t| keep.contains(&t.id))
+            .cloned()
+            .collect(),
+        edges: input
+            .edges
+            .iter()
+            .filter(|(a, b)| keep.contains(a) && keep.contains(b))
+            .copied()
+            .collect(),
     }
 }
 
