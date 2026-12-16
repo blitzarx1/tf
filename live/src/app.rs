@@ -112,7 +112,19 @@ enum View {
     Areas,
 }
 
+/// A running replay of the project evolution: the tasks of the set it started on, by id.
+struct Replay {
+    order: Vec<u64>,
+    /// How many of `order` are revealed.
+    shown: usize,
+    /// The time of the page at which the next task is revealed.
+    next_at: f64,
+    /// The search the replay started on: the query, the tags and the filter.
+    set: (String, BTreeSet<String>, bool),
+}
+
 pub struct App {
+    replay: Option<Replay>,
     view: View,
     areas: areas::Params,
     /// Draw the areas with edges that fade out, so that they fuse into each other.
@@ -153,6 +165,7 @@ impl App {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let input = Input::default();
         Self {
+            replay: None,
             view: View::Tree,
             areas: areas::Params::default(),
             gradient: true,
@@ -195,10 +208,58 @@ impl App {
 
     /// The tasks drawn: all of them, or only those the search finds when the filter is on.
     fn shown(&self) -> Input {
-        if self.filter && self.searching() {
+        let set = if self.filter && self.searching() {
             model::only(&self.input, &self.found())
         } else {
             self.input.clone()
+        };
+        match &self.replay {
+            Some(r) => model::only(&set, &r.order[..r.shown].iter().copied().collect()),
+            None => set,
+        }
+    }
+
+    /// The replay: `R` starts it on the tasks shown now, Esc stops it, a new search ends it. A task
+    /// is revealed after a pause proportional to its id gap to the previous one, capped.
+    fn step_replay(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if self.replay.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.replay = None;
+            return;
+        }
+        if !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::R) && !i.modifiers.any())
+        {
+            self.replay = None;
+            let mut order: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
+            order.sort_unstable();
+            if !order.is_empty() {
+                self.replay = Some(Replay {
+                    order,
+                    shown: 0,
+                    next_at: now,
+                    set: (self.query.clone(), self.tag_sel.clone(), self.filter),
+                });
+            }
+        }
+        let Some(r) = &mut self.replay else { return };
+        // the set it ran on changed: the replay ends
+        if r.set != (self.query.clone(), self.tag_sel.clone(), self.filter) {
+            self.replay = None;
+            return;
+        }
+        while r.shown < r.order.len() && now >= r.next_at {
+            r.shown += 1;
+            if r.shown < r.order.len() {
+                r.next_at += model::replay_delay(r.order[r.shown] - r.order[r.shown - 1]);
+            }
+        }
+        if r.shown >= r.order.len() {
+            self.replay = None;
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                (r.next_at - now).max(0.0),
+            ));
         }
     }
 
@@ -816,6 +877,7 @@ impl eframe::App for App {
             self.rebuild();
             self.fit_frames = FIT_FRAMES;
         }
+        self.step_replay(ui.ctx());
         self.step_areas(ui.ctx());
         self.paint();
         egui::CentralPanel::default().show(ui, |ui| {

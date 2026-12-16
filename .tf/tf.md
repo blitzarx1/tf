@@ -1,10 +1,3 @@
-## 🌱 as every task's id is timestamp we can show animation of the tasks and links creation
-`1797426917`
-
-Project evolution animation. The diff between the task appearance on the screen should be
-proportional to the diff between last appeared task id and the next task id. Should be
-reasonably capped.
-
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
@@ -174,6 +167,36 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ as every task's id is timestamp we can show animation of the tasks and links creation
+`1797426917` `live`
+
+Project evolution animation. The diff between the task appearance on the screen should be
+proportional to the diff between last appeared task id and the next task id. Should be
+reasonably capped.
+
+It should be applied to the current set of filtered tasks.
+
+Should not have special button in the interface as it has low business value, just a reasonable
+keybinding is enough.
+
+<details><summary>A · A</summary>
+
+A: The live page replays the project evolution (`live/src/app.rs`, `live/src/model.rs`).
+
+   * `R` starts it on the tasks shown now (not while a text field has focus), `Esc` stops it;
+   * tasks appear in id order, a link with the later of its two ends;
+   * the pause before a task is `model::replay_delay`: one second per day of id gap, floor 0.05 s,
+     cap 1.2 s (the floor is the one departure from strict proportion), with a test;
+   * changing the search, the tags or `only found` ends a running replay; no button.
+
+   Not tried in a running page: only `cargo test` and the wasm build were run.
+
+   Commit 597c8dd on branch `live-evolution-replay`, merged into `main` and pushed (option 4).
+
+   Deploy: run `tf update` to get the new live page.
+
+</details>
 
 ## ✅ live: rework of the header area of the side panel
 `1797430363` `live`
