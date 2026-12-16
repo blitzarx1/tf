@@ -1,0 +1,290 @@
+//! The force layout of the areas view: the cards repel each other, the cards that share a tag are
+//! pulled together, and the links may pull too. Plain numbers, no egui types, so it is tested without
+//! a window. The same tasks give the same start and the same steps: nothing is random.
+
+use crate::model::Input;
+use std::collections::{HashMap, HashSet};
+
+/// The knobs of the forces, changed live by the owner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Params {
+    /// The pull between two cards for each tag they share.
+    pub tag_pull: f32,
+    /// The pull along a dependency link.
+    pub link_pull: f32,
+    /// Whether the dependency links are drawn and pull at all.
+    pub links: bool,
+    /// The push between all the cards.
+    pub repulsion: f32,
+    /// The pull of every card to the centre.
+    pub gravity: f32,
+    /// The part of the speed that is kept each step, 0..1.
+    pub damping: f32,
+    /// The part of the heat that is lost each step: the bigger, the sooner it settles.
+    pub cooling: f32,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Self {
+            tag_pull: 0.5,
+            link_pull: 0.15,
+            links: true,
+            repulsion: 1.0,
+            gravity: 0.05,
+            damping: 0.6,
+            cooling: 0.01,
+        }
+    }
+}
+
+/// Below this heat the picture is at rest and nothing is redrawn for it.
+pub const REST: f32 = 0.02;
+
+#[derive(Clone, Debug)]
+pub struct Body {
+    pub id: u64,
+    pub pos: (f32, f32),
+    vel: (f32, f32),
+    tags: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Sim {
+    pub bodies: Vec<Body>,
+    /// The heat: it scales the moves and falls each step; a change of the setup raises it.
+    pub alpha: f32,
+}
+
+impl Sim {
+    /// The bodies of the tasks of `input`, in the order of their ids, on a spiral round the centre
+    /// that spaces them by `spacing`.
+    pub fn new(input: &Input, spacing: f32) -> Self {
+        let mut tasks: Vec<_> = input.nodes.iter().collect();
+        tasks.sort_by_key(|t| t.id);
+        let bodies = tasks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                // the golden angle: the points never line up
+                let r = spacing * (i as f32 + 0.5).sqrt();
+                let a = i as f32 * 2.399_963;
+                Body {
+                    id: t.id,
+                    pos: (r * a.cos(), r * a.sin()),
+                    vel: (0.0, 0.0),
+                    tags: t.tags.clone(),
+                }
+            })
+            .collect();
+        Self { bodies, alpha: 1.0 }
+    }
+
+    /// Heats the picture up again.
+    pub fn reheat(&mut self) {
+        self.alpha = self.alpha.max(0.7);
+    }
+
+    pub fn at_rest(&self) -> bool {
+        self.alpha < REST
+    }
+
+    /// One step. `size` is the size of a card, `edges` the links between the bodies, `off` the tags
+    /// that do not pull, `pinned` the bodies that stay where they are (a card in the hand).
+    pub fn step(
+        &mut self,
+        p: &Params,
+        size: (f32, f32),
+        edges: &[(u64, u64)],
+        off: &HashSet<String>,
+        pinned: &HashSet<u64>,
+    ) {
+        let n = self.bodies.len();
+        let (w, h) = size;
+        let rest = w * 1.4;
+        let mut force = vec![(0.0f32, 0.0f32); n];
+        let index: HashMap<u64, usize> = self
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (b.id, i))
+            .collect();
+        for i in 0..n {
+            for j in i + 1..n {
+                let (a, b) = (&self.bodies[i], &self.bodies[j]);
+                let (dx, dy) = (b.pos.0 - a.pos.0, b.pos.1 - a.pos.1);
+                // two cards in one place are pushed apart on a fixed line, by the order of the ids
+                let (dx, dy) = if dx == 0.0 && dy == 0.0 {
+                    (1.0, 0.0)
+                } else {
+                    (dx, dy)
+                };
+                let dist = (dx * dx + dy * dy).sqrt();
+                let (ux, uy) = (dx / dist, dy / dist);
+                // the push falls with the distance; the boxes of two cards never overlap
+                let mut push = p.repulsion * 600_000.0 / (dist * dist + 1.0);
+                let (ox, oy) = (w + 20.0 - dx.abs(), h + 20.0 - dy.abs());
+                if ox > 0.0 && oy > 0.0 {
+                    push += ox.min(oy) * 0.5 + 5.0;
+                }
+                force[i].0 -= ux * push;
+                force[i].1 -= uy * push;
+                force[j].0 += ux * push;
+                force[j].1 += uy * push;
+                let shared = a
+                    .tags
+                    .iter()
+                    .filter(|t| !off.contains(*t) && b.tags.contains(t))
+                    .count();
+                if shared > 0 && dist > rest {
+                    let pull = p.tag_pull * shared as f32 * (dist - rest) * 0.05;
+                    force[i].0 += ux * pull;
+                    force[i].1 += uy * pull;
+                    force[j].0 -= ux * pull;
+                    force[j].1 -= uy * pull;
+                }
+            }
+        }
+        if p.links {
+            for (a, b) in edges {
+                let (Some(&i), Some(&j)) = (index.get(a), index.get(b)) else {
+                    continue;
+                };
+                let (dx, dy) = (
+                    self.bodies[j].pos.0 - self.bodies[i].pos.0,
+                    self.bodies[j].pos.1 - self.bodies[i].pos.1,
+                );
+                let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+                let pull = p.link_pull * (dist - rest).max(0.0) * 0.05;
+                let (ux, uy) = (dx / dist, dy / dist);
+                force[i].0 += ux * pull;
+                force[i].1 += uy * pull;
+                force[j].0 -= ux * pull;
+                force[j].1 -= uy * pull;
+            }
+        }
+        for (b, f) in self.bodies.iter_mut().zip(&force) {
+            let (gx, gy) = (-b.pos.0 * p.gravity * 0.05, -b.pos.1 * p.gravity * 0.05);
+            if pinned.contains(&b.id) {
+                b.vel = (0.0, 0.0);
+                continue;
+            }
+            // a step never moves a card by more than its own width
+            let cap = |v: f32| v.clamp(-w, w);
+            b.vel = (
+                cap((b.vel.0 + f.0 + gx) * p.damping),
+                cap((b.vel.1 + f.1 + gy) * p.damping),
+            );
+            b.pos.0 += b.vel.0 * self.alpha;
+            b.pos.1 += b.vel.1 * self.alpha;
+        }
+        self.alpha *= 1.0 - p.cooling;
+    }
+}
+
+/// The tags that make an area: those of at least two of the tasks, sorted.
+pub fn area_tags(input: &Input) -> Vec<String> {
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    for t in &input.nodes {
+        for g in &t.tags {
+            *count.entry(g).or_default() += 1;
+        }
+    }
+    let mut v: Vec<String> = count
+        .into_iter()
+        .filter(|(_, n)| *n >= 2)
+        .map(|(t, _)| t.to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(tags: &[&[&str]]) -> Input {
+        let nodes: Vec<String> = tags
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let t: Vec<String> = t.iter().map(|g| format!("{g:?}")).collect();
+                format!(
+                    r#"{{"id":{},"title":"t","state":"todo","tags":[{}]}}"#,
+                    i + 1,
+                    t.join(",")
+                )
+            })
+            .collect();
+        serde_json::from_str(&format!(r#"{{"nodes":[{}]}}"#, nodes.join(","))).unwrap()
+    }
+
+    fn run(sim: &mut Sim, p: &Params, edges: &[(u64, u64)], pinned: &HashSet<u64>) {
+        for _ in 0..600 {
+            sim.step(p, (240.0, 80.0), edges, &HashSet::new(), pinned);
+        }
+    }
+
+    fn dist(sim: &Sim, a: u64, b: u64) -> f32 {
+        let p = |id| sim.bodies.iter().find(|b| b.id == id).unwrap().pos;
+        let (p, q) = (p(a), p(b));
+        ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt()
+    }
+
+    #[test]
+    fn tasks_with_a_shared_tag_end_closer_than_those_without() {
+        let i = input(&[&["a"], &["a"], &["b"], &["c"]]);
+        let mut sim = Sim::new(&i, 400.0);
+        run(&mut sim, &Params::default(), &[], &HashSet::new());
+        assert!(dist(&sim, 1, 2) < dist(&sim, 3, 4), "{sim:?}");
+        assert!(dist(&sim, 1, 2) < dist(&sim, 1, 3));
+    }
+
+    #[test]
+    fn the_same_input_gives_the_same_picture() {
+        let i = input(&[&["a"], &["a", "b"], &["b"], &[]]);
+        let (mut x, mut y) = (Sim::new(&i, 400.0), Sim::new(&i, 400.0));
+        let edges = [(1, 3)];
+        run(&mut x, &Params::default(), &edges, &HashSet::new());
+        run(&mut y, &Params::default(), &edges, &HashSet::new());
+        let pos = |s: &Sim| s.bodies.iter().map(|b| b.pos).collect::<Vec<_>>();
+        assert_eq!(pos(&x), pos(&y));
+    }
+
+    #[test]
+    fn the_links_pull_only_when_they_are_on() {
+        let i = input(&[&[], &[]]);
+        let edges = [(1, 2)];
+        let strong = Params {
+            link_pull: 3.0,
+            gravity: 0.0,
+            ..Params::default()
+        };
+        let mut on = Sim::new(&i, 900.0);
+        let mut off = on.clone();
+        run(&mut on, &strong, &edges, &HashSet::new());
+        let no_links = Params {
+            links: false,
+            ..strong
+        };
+        run(&mut off, &no_links, &edges, &HashSet::new());
+        assert!(dist(&on, 1, 2) < dist(&off, 1, 2));
+    }
+
+    #[test]
+    fn a_pinned_card_does_not_move_and_the_picture_cools() {
+        let i = input(&[&["a"], &["a"]]);
+        let mut sim = Sim::new(&i, 900.0);
+        let at = sim.bodies[0].pos;
+        run(&mut sim, &Params::default(), &[], &HashSet::from([1]));
+        assert_eq!(sim.bodies[0].pos, at);
+        assert!(sim.at_rest());
+        sim.reheat();
+        assert!(!sim.at_rest());
+    }
+
+    #[test]
+    fn an_area_needs_two_tasks_with_the_tag() {
+        assert_eq!(area_tags(&input(&[&["a", "b"], &["a"], &["c"]])), ["a"]);
+    }
+}

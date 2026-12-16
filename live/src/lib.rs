@@ -4,6 +4,7 @@
 //! and `set_highlight(json)` with an array of ids as often as the file or the cone changes.
 
 pub mod app;
+pub mod areas;
 pub mod card;
 pub mod model;
 pub mod route;
