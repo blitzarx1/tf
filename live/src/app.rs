@@ -402,7 +402,13 @@ impl App {
             }
         }
         if r.shown >= r.order.len() {
-            self.replay = None;
+            // the replay ends a frame after the last task is revealed, when the graph holds it
+            // too: ending it earlier would make the graph rebuild and refit for that last card
+            if self.built_for.len() == r.order.len() {
+                self.replay = None;
+            } else {
+                ctx.request_repaint();
+            }
         } else {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(
                 (r.next_at - now).max(0.0),

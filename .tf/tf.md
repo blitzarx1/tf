@@ -213,6 +213,14 @@ A: Follow-up: the replay no longer redraws the graph from scratch for each new t
 
    Deploy: run `tf update` to get the new live page.
 
+A: Follow-up: no final fit after the last task of a replay.
+
+   The replay ended in the frame that revealed the last task, before the graph held that card, so
+   the next frame rebuilt and refitted the whole graph. It now ends one frame later, when the
+   graph has the card. Not tried in a running page.
+
+   Branch `live-replay-no-final-fit`, merged into `main` and pushed (the choice of the close).
+
 </details>
 
 ## ✅ live: rework of the header area of the side panel
