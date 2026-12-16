@@ -216,6 +216,23 @@ A: Follow-up: no more full-screen flash of the task right after the filter is ti
 
    Deploy: run `tf update` to get the fix.
 
+
+A: Follow-up: typing in the search box no longer flashes the screen.
+
+   Every keystroke rebuilt the graph and refitted it, and the fit frames are not painted (see the
+   note above), so the page blanked on each letter, even with the filter off. `live/src/app.rs` now
+   rebuilds and refits only when the set of drawn tasks changes: never while the filter is off, and
+   with it on only when a letter changes which tasks match.
+
+   Branch `live-search-rebuilds-only-on-change`, closed with commit, push and merge into `main`
+   (the last choice, options 1-4). Merge request:
+   https://github.com/blitzarx1/tf/compare/live-search-rebuilds-only-on-change?expand=1
+
+   Note: compiled and the `live` tests pass, not checked in a browser. With the filter on, a letter
+   that changes the matches still blanks the page for a few frames while it refits.
+
+   Deploy: run `tf update` to get the fix.
+
 </details>
 
 ## ✅ live mode search shoul have filter checkbox to hide the tasks which are not highlighted by the search

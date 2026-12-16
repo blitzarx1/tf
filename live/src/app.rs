@@ -50,8 +50,8 @@ pub struct App {
     query: String,
     /// Hide the tasks the search does not find.
     filter: bool,
-    /// The `(filter, query)` the graph was built for.
-    built_for: (bool, String),
+    /// The ids of the tasks the graph was built for.
+    built_for: Vec<u64>,
     graph: TaskGraph,
     relayout: bool,
     fit_frames: u8,
@@ -72,7 +72,7 @@ impl App {
             selected: None,
             query: String::new(),
             filter: false,
-            built_for: (false, String::new()),
+            built_for: Vec::new(),
             relayout: true,
             fit_frames: FIT_FRAMES,
         }
@@ -106,7 +106,7 @@ impl App {
     fn rebuild(&mut self) {
         let shown = self.shown();
         self.graph = model::build(&shown);
-        self.built_for = (self.filter, self.query.clone());
+        self.built_for = shown.nodes.iter().map(|t| t.id).collect();
         self.relayout = true;
         if self
             .selected
@@ -240,7 +240,8 @@ impl eframe::App for App {
         egui::Panel::right("details")
             .default_size(320.0)
             .show(ui, |ui| self.panel(ui));
-        if self.built_for != (self.filter, self.query.clone()) {
+        // typing rebuilds and refits only when the set of the drawn tasks changes
+        if self.built_for.iter().copied().ne(self.shown().nodes.iter().map(|t| t.id)) {
             self.rebuild();
             self.fit_frames = FIT_FRAMES;
         }
