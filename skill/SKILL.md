@@ -65,7 +65,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    `tf.md`. Before planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
    its chips name (by id; an id that is not found is skipped) to expand the context. While
    analysing and planning, if other tasks are clearly connected to it, propose the links in the
-   plan: approving the plan approves them (rule 2). A link is written on one task only, `<id` on the
+   plan: approving the plan approves them (rule 2). A task counts whatever its state: a ✅ (or 🪦)
+   task the work directly builds on is linked too, so that the dependency stays visible once it is
+   done. Only direct dependencies: never link the blockers of a blocker, they are reached through
+   its chips (one level). A link is written on one task only, `<id` on the
    blocked one (`base.md`, `## links`); never write the other side. To see the deps of a task, and
    what it affects, run `tf deps` (`## deps`) instead of following the chips by hand.
 
