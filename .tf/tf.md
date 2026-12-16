@@ -179,7 +179,7 @@ Owner's words: lets add tagged area view: it is animated forced layout view with
 attraction for tasks with the same tag. it should have collapsible config to switch off dependency
 links, search, and some force configs.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: A `tag areas` view next to `tree`: an animated force layout; tasks that share a tag attract.
 
@@ -195,6 +195,22 @@ A: A `tag areas` view next to `tree`: an animated force layout; tasks that share
 
    Note: the automatic fit when the layout settles sometimes leaves the view small; `fit` fixes it.
    A change of the file restarts the layout from its start positions.
+
+   Deploy: run `tf update` to get the new live page.
+
+A: Follow-up: five changes to the tag areas view and the search.
+
+   * the view is no longer fitted when the animation stops, so the zoom and the pan of the owner stay;
+   * "show the areas" switches the areas off, like "dependency links";
+   * the areas have no border: with "areas fade out at the edges" (on by default) they are layers
+     that fade at the edge and fuse into each other, with it off they are a flat soft fill;
+   * the settings of both views start collapsed, also after a switch of the view;
+   * the tag search is general, under the text search, for both views: a box that shows the five
+     tags that fit the text as chips in the colour of the tag, the chosen tags as chips with `×`; the
+     filter checkbox and the highlight use the text AND all the chosen tags (`model::find`).
+     The per-tag on/off list of the areas settings is gone, the chips replace it.
+
+   Branch `live-areas-followup`, pushed and merged into `main` (the choice of the task kept).
 
    Deploy: run `tf update` to get the new live page.
 
