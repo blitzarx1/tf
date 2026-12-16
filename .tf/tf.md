@@ -196,6 +196,23 @@ A: The live page replays the project evolution (`live/src/app.rs`, `live/src/mod
 
    Deploy: run `tf update` to get the new live page.
 
+A: Follow-up: the replay no longer redraws the graph from scratch for each new task.
+
+   * a new task is added to the drawn graph (`model::add_task`) and the other cards stay where
+     they are; no rebuild, no refit, no layout run during a replay;
+   * tree view: the card goes one level right of the tasks it waits for (left of those that wait
+     for it, else at the left edge under the rest), at the free place of that level nearest to its
+     links; areas view: the middle of its links, and the force layout moves the cards it affects;
+   * `follow` (a checkbox, on by default) eases the view towards a frame that holds all the cards
+     while the replay runs; `Space` fits the view to the cards at any time (as the `fit` button);
+   * after a replay the layout stays as grown; `reset` gives the layered one.
+
+   Not tried in a running page: only `cargo test` and the wasm build were run.
+
+   Branch `live-replay-incremental`, merged into `main` and pushed (the choice of the close).
+
+   Deploy: run `tf update` to get the new live page.
+
 </details>
 
 ## ✅ live: rework of the header area of the side panel

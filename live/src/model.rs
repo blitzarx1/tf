@@ -6,7 +6,10 @@ use crate::card::Card;
 use crate::wire::NoEdge;
 use eframe::egui::Color32;
 use egui_graphs::Graph;
-use petgraph::{stable_graph::DefaultIx, Directed};
+use petgraph::{
+    stable_graph::{DefaultIx, NodeIndex},
+    Directed,
+};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -225,6 +228,24 @@ pub fn build(input: &Input, title_chars: usize) -> TaskGraph {
     }
     paint(&mut g, input, &HashSet::new());
     g
+}
+
+/// Adds the task `t` to `g` with its links to the tasks of `input` that `g` holds already; the
+/// other nodes stay as they are. Returns the new node.
+pub fn add_task(g: &mut TaskGraph, input: &Input, t: &Task, title_chars: usize) -> NodeIndex {
+    let index: HashMap<u64, NodeIndex> = g.nodes_iter().map(|(i, n)| (n.payload().0, i)).collect();
+    let n = g.add_node_with_label(Payload(t.id), label(t, title_chars));
+    for (from, to) in &input.edges {
+        let (a, b) = match (from == &t.id, to == &t.id) {
+            (true, false) => (Some(n), index.get(to).copied()),
+            (false, true) => (index.get(from).copied(), Some(n)),
+            _ => continue,
+        };
+        if let (Some(a), Some(b)) = (a, b) {
+            g.add_edge_with_label(a, b, (), String::new());
+        }
+    }
+    n
 }
 
 /// Colours the nodes by state; with a non-empty `highlight` the other nodes are dimmed.
