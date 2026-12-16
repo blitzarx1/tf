@@ -244,8 +244,8 @@ A: `tf live` draws the `tf.md` on the disk; `merged` and `unmerged` are against 
      markers; a failing ref read is said once and the disk view goes on;
    * the page marks the cards (orange for `unmerged`) and has a legend; `--ref` is now the base of
      `merged`, not the source of the picture;
-   * branch `tf-live-disk-merged-on-main`, commit 6b015ae, closed with commit and push (option 3,
-     the owner's choice, rule 10).
+   * branch `tf-live-disk-merged-on-main`, commit 6b015ae, pushed inside `tf-live-session` (which
+     is built on it), closed with option 3, the owner's choice, rule 10.
 
 </details>
 
