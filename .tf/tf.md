@@ -168,6 +168,34 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: the areas view repels the tasks that lack the tag out of an area (alien push)
+`1797438833` `live` `graph`\
+`<1797427479`
+
+Owner's words: add new area force - repell alien tasks. it should repell tasks of another tag from
+the area. maybe use more compact and clear name for it.
+
+<details><summary>A</summary>
+
+A: The areas view has a new force, the alien push: a card that lacks the tag of an area is pushed out of it.
+
+   * `Params::alien_push` (default 0.5) in `live/src/areas.rs`: for every tag on two or more cards,
+     a card without it whose centre is inside the area box is pushed out through the nearest edge;
+     it works only while "areas" is on; a dragged card stays put;
+   * the box is the one `draw_areas` draws (`AREA_PAD`, shared);
+   * a slider "push aliens out of an area" in the settings; a test; `cargo test` and the wasm
+     check pass, the slider was not tried in a browser.
+
+   Branch `live-alien-push`, merged into `main` and pushed (option 4).
+
+   Note: a card with two tags is an alien of every area whose tag it lacks, so overlapping areas
+   are pulled apart too.
+
+   Deploy: run `tf update` to get the new live page.
+
+</details>
+
+
 ## ✅ live: a job filter chip
 `1797438621` `live`\
 `<1797438252`

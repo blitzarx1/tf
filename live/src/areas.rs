@@ -12,6 +12,9 @@ pub struct Params {
     pub areas: bool,
     /// The pull between two cards for each tag they share.
     pub tag_pull: f32,
+    /// The push of a card out of the area of a tag it does not carry (an alien); it works only
+    /// while the areas are on.
+    pub alien_push: f32,
     /// The pull along a dependency link.
     pub link_pull: f32,
     /// Whether the dependency links are drawn and pull at all.
@@ -31,6 +34,7 @@ impl Default for Params {
         Self {
             areas: true,
             tag_pull: 0.5,
+            alien_push: 0.5,
             link_pull: 0.15,
             links: true,
             repulsion: 1.0,
@@ -40,6 +44,9 @@ impl Default for Params {
         }
     }
 }
+
+/// The pad of the box of an area round its cards, in canvas units; `draw_areas` draws the same.
+pub const AREA_PAD: f32 = 30.0;
 
 /// Below this heat the picture is at rest and nothing is redrawn for it.
 pub const REST: f32 = 0.02;
@@ -156,6 +163,62 @@ impl Sim {
                     force[i].1 += uy * pull;
                     force[j].0 -= ux * pull;
                     force[j].1 -= uy * pull;
+                }
+            }
+        }
+        if p.areas && p.alien_push > 0.0 {
+            // the box of an area is the one the view draws: its cards, grown by half a card and a pad
+            let (gx, gy) = (w / 2.0 + AREA_PAD, h / 2.0 + AREA_PAD);
+            let mut tags: Vec<&str> = self
+                .bodies
+                .iter()
+                .flat_map(|b| b.tags.iter().map(String::as_str))
+                .collect();
+            tags.sort_unstable();
+            tags.dedup();
+            for tag in tags {
+                let members: Vec<_> = self
+                    .bodies
+                    .iter()
+                    .filter(|b| b.tags.iter().any(|t| t == tag))
+                    .collect();
+                if members.len() < 2 {
+                    continue;
+                }
+                let fold = |f: fn(f32, f32) -> f32, g: fn(&Body) -> f32, from: f32| {
+                    members.iter().fold(from, |m, b| f(m, g(b)))
+                };
+                let lo = (
+                    fold(f32::min, |b| b.pos.0, f32::MAX) - gx,
+                    fold(f32::min, |b| b.pos.1, f32::MAX) - gy,
+                );
+                let hi = (
+                    fold(f32::max, |b| b.pos.0, f32::MIN) + gx,
+                    fold(f32::max, |b| b.pos.1, f32::MIN) + gy,
+                );
+                for (i, b) in self.bodies.iter().enumerate() {
+                    if b.tags.iter().any(|t| t == tag) {
+                        continue;
+                    }
+                    let (x, y) = b.pos;
+                    if x <= lo.0 || x >= hi.0 || y <= lo.1 || y >= hi.1 {
+                        continue;
+                    }
+                    // out through the nearest edge; a tie goes left, right, top, bottom
+                    let sides = [
+                        (x - lo.0, (-1.0, 0.0)),
+                        (hi.0 - x, (1.0, 0.0)),
+                        (y - lo.1, (0.0, -1.0)),
+                        (hi.1 - y, (0.0, 1.0)),
+                    ];
+                    let (depth, (ux, uy)) = sides
+                        .iter()
+                        .copied()
+                        .reduce(|a, c| if c.0 < a.0 { c } else { a })
+                        .unwrap();
+                    let push = p.alien_push * depth * 0.5;
+                    force[i].0 += ux * push;
+                    force[i].1 += uy * push;
                 }
             }
         }
@@ -322,6 +385,48 @@ mod tests {
         assert!(sim.at_rest());
         sim.reheat();
         assert!(!sim.at_rest());
+    }
+
+    #[test]
+    fn an_alien_is_pushed_out_of_an_area() {
+        // cards 1 and 2 carry `a`, card 3 does not
+        let i = input(&[&["a"], &["a"], &[]]);
+        let strong = Params {
+            gravity: 0.0,
+            tag_pull: 0.0,
+            repulsion: 0.1,
+            ..Params::default()
+        };
+        let start = |sim: &mut Sim| {
+            let at = [(-300.0, 0.0), (300.0, 0.0), (0.0, 10.0)];
+            for (b, p) in sim.bodies.iter_mut().zip(at) {
+                b.pos = p;
+            }
+        };
+        let inside = |sim: &Sim| {
+            sim.bodies[2].pos.0.abs() < 300.0 + 120.0 + AREA_PAD
+                && sim.bodies[2].pos.1.abs() < 40.0 + AREA_PAD
+        };
+        let mut on = Sim::new(&i, 400.0);
+        start(&mut on);
+        let mut off = on.clone();
+        run(&mut on, &strong, &[], &HashSet::new());
+        assert!(!inside(&on), "{on:?}");
+        let calm = Params {
+            alien_push: 0.0,
+            ..strong.clone()
+        };
+        run(&mut off, &calm, &[], &HashSet::new());
+        assert!(inside(&off), "{off:?}");
+        // the areas switched off: no push either
+        let mut none = Sim::new(&i, 400.0);
+        start(&mut none);
+        let no_areas = Params {
+            areas: false,
+            ..strong
+        };
+        run(&mut none, &no_areas, &[], &HashSet::new());
+        assert!(inside(&none), "{none:?}");
     }
 
     #[test]
