@@ -389,6 +389,16 @@ impl App {
             self.replay = None;
             return;
         }
+        // `/` focuses the search box; its text event is dropped so the slash is not typed
+        if !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Slash) && !i.modifiers.any())
+        {
+            ctx.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Text(t) if t == "/"))
+            });
+            ctx.memory_mut(|m| m.request_focus(egui::Id::new(SEARCH_ID)));
+        }
         if !ctx.egui_wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(egui::Key::R) && !i.modifiers.any())
         {
@@ -674,7 +684,12 @@ impl App {
         if let Some(tag) = remove {
             self.tag_sel.remove(&tag);
         }
-        let resp = flat_input(ui, &mut self.tag_query, "search tag");
+        let resp = flat_input(
+            ui,
+            &mut self.tag_query,
+            "search tag",
+            egui::Id::new("tag_search"),
+        );
         if resp.has_focus() {
             self.tag_open = true;
         }
@@ -918,7 +933,12 @@ impl App {
             self.auto_fit();
         }
         ui.add_space(4.0);
-        flat_input(ui, &mut self.query, "search id, title, text");
+        flat_input(
+            ui,
+            &mut self.query,
+            "search id, title, text",
+            egui::Id::new(SEARCH_ID),
+        );
         self.tag_search_ui(ui);
         ui.horizontal_wrapped(|ui| {
             if ui.checkbox(&mut all, "closed").changed() {
@@ -1147,8 +1167,11 @@ fn logo(ui: &mut egui::Ui) {
     }
 }
 
+/// The id of the text search box, so that `/` can focus it.
+const SEARCH_ID: &str = "search";
+
 /// A search box: flat, tall, full width, with its hint inside; both search boxes look like this.
-fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
+fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) -> egui::Response {
     ui.scope(|ui| {
         let v = ui.visuals_mut();
         v.extreme_bg_color = Color32::from_rgb(34, 36, 40);
@@ -1159,6 +1182,7 @@ fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Respons
         v.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(120, 190, 255));
         ui.add(
             egui::TextEdit::singleline(text)
+                .id(id)
                 .hint_text(hint)
                 .margin(egui::vec2(8.0, 7.0))
                 .desired_width(f32::INFINITY),
