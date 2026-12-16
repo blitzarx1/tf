@@ -221,6 +221,15 @@ A: Follow-up: no final fit after the last task of a replay.
 
    Branch `live-replay-no-final-fit`, merged into `main` and pushed (the choice of the close).
 
+A: Follow-up: `fit` is a checkbox, on by default; `follow` and its easing are removed.
+
+   * on: the view is fitted to the cards when the drawn set changes (search, view, settings, new
+     data), as before; a replay adds cards without any fit;
+   * off: the view is never fitted by itself; `Space` fits once, and `reset` still fits;
+   * the `fit` button is gone.
+
+   Not tried in a running page. Branch `live-fit-checkbox`, merged into `main` and pushed.
+
 </details>
 
 ## ✅ live: rework of the header area of the side panel
