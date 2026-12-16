@@ -208,6 +208,13 @@ const NEW_USAGE: &str = "usage: tf new <title> [--agent] [-t <tag>...] [-d <desc
   -b, -q    create it in the backlog (💤), or as a question (❔)";
 
 /// The title and the options of `tf new` from its arguments; `stdin` gives the description of `-d -`.
+/// Whether a word is an option, known or not: `--word` or `-` and a letter, with no space in it.
+/// An unknown one is an error: it must never end up in a title.
+fn is_flag(s: &str) -> bool {
+    let b = s.as_bytes();
+    !s.contains(' ') && (s.starts_with("--") && b.len() > 2 || b.len() > 1 && b[0] == b'-' && b[1].is_ascii_alphabetic())
+}
+
 fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Result<(String, NewTask), String> {
     #[derive(Clone, Copy, PartialEq)]
     enum In {
@@ -235,6 +242,7 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
                 n.pic = pic;
                 cur = In::Nothing;
             }
+            s if is_flag(s) => return Err(format!("unknown option `{s}`")),
             s => match cur {
                 In::Title => title.push(s),
                 In::Tags => n.tags.push(s.to_string()),
@@ -258,6 +266,10 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
 }
 
 pub fn run_new(args: &[String]) -> ExitCode {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{NEW_USAGE}");
+        return ExitCode::SUCCESS;
+    }
     let stdin = || {
         let mut s = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map_err(|e| format!("stdin: {e}"))?;
@@ -293,6 +305,16 @@ mod tests {
 
     fn order(d: &Document) -> Vec<u64> {
         d.tasks.iter().filter_map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn an_unknown_option_is_an_error_not_a_title() {
+        let a = |v: &[&str]| parse_new(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), || Ok(String::new()));
+        assert!(a(&["--help"]).is_err() && a(&["title", "--bogus"]).is_err() && a(&["t", "-x"]).is_err());
+        assert!(a(&["t", "-d", "--nope"]).is_err());
+        let (t, n) = a(&["a", "title", "-d", "- one", "-3 items"]).unwrap();
+        assert_eq!((t.as_str(), n.desc.as_str()), ("a title", "- one -3 items"));
+        assert!(a(&["t", "-d", "-"]).is_ok());
     }
 
     #[test]
