@@ -168,6 +168,27 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: the closed and only-found checkboxes become filter chips: match, todo, backlog, done, rip
+`1797438252` `live`\
+`<1797414517` `<1797436167`
+
+let make closes and only found checkboxes clickable chips. when clicked they are swithced on or of.
+the chips should mean filtering and be following: search, todo, backlog, done, rip. when clicked
+only the swithced on chips showinbg corresponding tasks
+
+The `search` chip is named `match` (the owner's later word).
+
+<details><summary>A</summary>
+
+A: The panel has five filter chips, `match`, `todo`, `backlog`, `done`, `rip`, in place of the two
+   checkboxes; `done` or `rip` on asks the server for the closed tasks. Branch
+   `live-filter-chips`, merged into `main` and pushed. Rule 9 of the skill now asks for every
+   obvious link.
+
+   Note: the click on a chip was not tried in a browser; the chips draw and the tests pass.
+
+</details>
+
 ## ✅ live: the ended sessions stay in a history, in a left sidebar; both bars hide
 `1797437626` `live` `cli`\
 `<1797436173`

@@ -43,7 +43,7 @@ preparation, which the owner approves with the plan (rule 2):
 
 * the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the
   vocabulary, a new tag named as new; a link of the task is a hint only;
-* the links and the projects the agent spots (rule 9);
+* the links (rule 9: every obvious one, with its reason) and the projects the agent spots;
 * when the plan is approved the agent writes them into the task and turns it to ⬜ with
   `tf todo <id>`, before the work. A draft that is a question is turned to ❔ by the owner's
   wording: ask.

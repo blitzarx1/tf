@@ -64,8 +64,13 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 9. Links: the `<` and `>` chips of a task (`base.md`, `## links`) tie it to tasks of the same
    `tf.md`. Before planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
    its chips name (by id; an id that is not found is skipped) to expand the context. While
-   analysing and planning, if other tasks are clearly connected to it, propose the links in the
-   plan: approving the plan approves them (rule 2). A task counts whatever its state: a ✅ (or 🪦)
+   analysing and planning, search `tf.md` for the connected tasks (by words, tags and the files
+   the work touches) and link every obvious one: the plan names each link in a line of its own,
+   with the id, the title and the reason, and approving the plan approves them (rule 2). An
+   obvious link is never left out for later, and "linked to nothing" is written in a plan only
+   after that search and says what was searched. A new task is written with its links in the
+   same step (`--after`, `--before`, or the `<` chips in the text), never without them; a live
+   session of a task with no links shows it alone, which is the symptom. A task counts whatever its state: a ✅ (or 🪦)
    task the work directly builds on is linked too, so that the dependency stays visible once it is
    done. Only direct dependencies: never link the blockers of a blocker, they are reached through
    its chips (one level). A link is written on one task only, `<id` on the
