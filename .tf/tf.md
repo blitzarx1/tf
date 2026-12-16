@@ -168,6 +168,24 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: the counters move from the logo line to the filter block
+`1797432240` `live`
+
+move counters from the logo line to the filter block after line with closed and only found
+checkboxes
+
+<details><summary>A</summary>
+
+A: The counters now stand on their own line under the `closed` / `only found` checkboxes.
+
+   The logo line holds only the logo (`live/src/app.rs`, `panel`). Only `cargo build` was run;
+   the page was not looked at.
+
+   Branch `live-counters-in-filter`, committed in d24cef3 and pushed (options 1, 2, 3).
+   Merge request: https://github.com/blitzarx1/tf/compare/live-counters-in-filter?expand=1
+
+</details>
+
 ## ✅ as every task's id is timestamp we can show animation of the tasks and links creation
 `1797426917` `live`
 
