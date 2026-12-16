@@ -119,6 +119,14 @@ pub fn search(input: &Input, query: &str) -> HashSet<u64> {
         .collect()
 }
 
+/// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
+pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
+    Input {
+        nodes: input.nodes.iter().filter(|t| keep.contains(&t.id)).cloned().collect(),
+        edges: input.edges.iter().filter(|(a, b)| keep.contains(a) && keep.contains(b)).copied().collect(),
+    }
+}
+
 /// The graph of `input`; an edge with an unknown end is skipped.
 pub fn build(input: &Input) -> TaskGraph {
     let mut g = TaskGraph::new();
@@ -193,6 +201,13 @@ mod tests {
         assert_eq!(search(&i, "SEC"), HashSet::from([2]));
         assert_eq!(search(&i, "3"), HashSet::from([3]));
         assert!(search(&i, "  ").is_empty());
+    }
+
+    #[test]
+    fn only_keeps_the_tasks_and_the_edges_between_them() {
+        let o = only(&input(), &HashSet::from([1, 2]));
+        assert_eq!(o.nodes.len(), 2);
+        assert_eq!(o.edges, [(1, 2)]);
     }
 
     #[test]

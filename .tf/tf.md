@@ -168,6 +168,41 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ `tf new` should create new task and put it as the FIRST in todo section, not last as it does now
+`1797414389` `cli`
+
+<details><summary>A</summary>
+
+A: `tf new` puts the task first in its group (todo, question and backlog alike), not last.
+
+   * `insert_at(.., top)` in `cli/src/task.rs`; 3 tests updated, 53 cli tests pass;
+   * `README.md` and `skill/SKILL.md` say it.
+
+   Same branch and close as `1797414517`: `tf-new-first-and-live-search-filter`.
+
+   Deploy: run `tf update` to get it.
+
+</details>
+
+## ✅ live mode search shoul have filter checkbox to hide the tasks which are not highlighted by the search
+`1797414517` `live`
+
+<details><summary>A</summary>
+
+A: live search has a checkbox that hides the tasks the search does not find.
+
+   * with it on and a non-empty query the graph is rebuilt from the matching tasks only (new
+     `model::only` in `live/src/model.rs`, tested) and refitted; off, the full graph returns;
+   * `live` tests pass (1 new); the wasm builds; not clicked through in a browser.
+
+   Branch `tf-new-first-and-live-search-filter`, closed with commit, push and merge into `main`
+   (options 1-4, the owner's choice, rule 10). Merge request:
+   https://github.com/blitzarx1/tf/compare/tf-new-first-and-live-search-filter?expand=1
+
+   Deploy: run `tf update` to get the new page.
+
+</details>
+
 ## ✅ `tf update` should check version before doing update. if version is the lates do not do the update
 `1797413707`
 

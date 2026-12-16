@@ -70,7 +70,7 @@ fn check_links(doc: &Document, n: &NewTask) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds a new task to the group of its pic, after the last task of the group; returns its id.
+/// Adds a new task to the group of its pic, before the first task of the group; returns its id.
 pub fn new_task(doc: &mut Document, title: &str, n: &NewTask, now: u64) -> Result<u64, String> {
     let title = title.trim();
     if title.is_empty() || title.contains('\n') {
@@ -108,7 +108,7 @@ pub fn new_task(doc: &mut Document, title: &str, n: &NewTask, now: u64) -> Resul
     }
     let mut diags = vec![];
     let task = Task::parse(0, text.lines().map(str::to_string).collect(), &mut diags);
-    let at = insert_at(doc, n.pic.group(), false);
+    let at = insert_at(doc, n.pic.group(), true);
     doc.tasks.insert(at, task);
     Ok(id)
 }
@@ -287,12 +287,12 @@ mod tests {
     }
 
     #[test]
-    fn new_goes_after_the_last_open() {
+    fn new_goes_first_of_the_open() {
         let mut d = Document::parse(DOC);
         let n = NewTask { tags: vec!["cli".into()], desc: "some words".into(), ..NewTask::default() };
         let id = new_task(&mut d, "fresh one", &n, 100).unwrap();
-        assert_eq!(order(&d), [1, 2, id, 3, 4, 5]);
-        assert_eq!(d.tasks[2].lines, ["## ⬜ fresh one", "`100` `cli`", "", "some words"]);
+        assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
+        assert_eq!(d.tasks[0].lines, ["## ⬜ fresh one", "`100` `cli`", "", "some words"]);
         let bad = NewTask { tags: vec!["123".into()], ..NewTask::default() };
         assert!(new_task(&mut d, "x", &bad, 100).is_err());
         assert_eq!(new_task(&mut d, "y", &NewTask::default(), 100).unwrap(), 101);
@@ -344,7 +344,7 @@ mod tests {
         };
         new_task(&mut d, "linked", &n, 100).unwrap();
         assert_eq!(
-            d.tasks[2].lines,
+            d.tasks[0].lines,
             ["## ⬜ linked", "`100`\\", "`<1` `>3`", "", "Words", "", "* one", "* two"]
         );
     }
@@ -355,9 +355,9 @@ mod tests {
         let b = NewTask { pic: Pic::Backlog, ..NewTask::default() };
         let q = NewTask { pic: Pic::Question, ..NewTask::default() };
         let (bid, qid) = (new_task(&mut d, "b", &b, 100).unwrap(), new_task(&mut d, "q", &q, 100).unwrap());
-        assert_eq!(order(&d), [1, 2, qid, 3, bid, 4, 5]);
-        assert_eq!(d.tasks[2].lines[0], "## ❔ q");
-        assert_eq!(d.tasks[4].lines[0], "## 💤 b");
+        assert_eq!(order(&d), [qid, 1, 2, bid, 3, 4, 5]);
+        assert_eq!(d.tasks[0].lines[0], "## ❔ q");
+        assert_eq!(d.tasks[3].lines[0], "## 💤 b");
     }
 
     #[test]
