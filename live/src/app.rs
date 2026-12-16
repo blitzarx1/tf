@@ -44,6 +44,8 @@ const FIT_FRAMES: u8 = 5;
 /// The fit looks at the centres of the cards only, so a graph of one card or a few close ones would
 /// be zoomed until a card fills the page; the fit never zooms in beyond the real size of a card.
 const MAX_FIT_ZOOM: f32 = 1.0;
+/// the zoom per point of the mouse wheel, without a modifier key (the factor is `exp(delta * speed)`)
+const WHEEL_ZOOM_SPEED: f32 = 0.002;
 
 pub struct App {
     input: Input,
@@ -136,6 +138,30 @@ impl App {
     }
 
     /// Colours the cards and marks the selected one.
+    /// The plain mouse wheel zooms the graph around the pointer; ctrl+wheel and the pinch are
+    /// left to the graph view. The wheel is consumed so that nothing else scrolls with it.
+    fn wheel_zoom(&self, ui: &mut egui::Ui) {
+        let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) else {
+            return;
+        };
+        let rect = ui.max_rect();
+        if !rect.contains(pointer) || ui.input(|i| i.modifiers.command || i.zoom_delta() != 1.0) {
+            return;
+        }
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        if wheel == 0.0 {
+            return;
+        }
+        ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+        let mut meta = MetadataFrame::new(None).load(ui);
+        let zoom = meta.zoom * (wheel * WHEEL_ZOOM_SPEED).exp();
+        let at = pointer - rect.left_top();
+        let on_canvas = (at - meta.pan) / meta.zoom;
+        meta.pan = at - on_canvas * zoom;
+        meta.zoom = zoom;
+        meta.save(ui);
+    }
+
     fn paint(&mut self) {
         let hl = self.highlight();
         model::paint(&mut self.graph, &self.input, &hl);
@@ -370,6 +396,9 @@ impl eframe::App for App {
             self.fit_frames = self.fit_frames.saturating_sub(1);
             // the fit frames are not painted: the fit sizes the view by the card centres and a
             // small graph is zoomed to the full screen for a frame before the cap below applies
+            if !fit {
+                self.wheel_zoom(ui);
+            }
             let out = ui
                 .scope(|ui| {
                     if fit {
