@@ -1,29 +1,3 @@
-## ⬜ the cli lists, filters and orders the tasks of `tf.md`
-`1796901684` `cli`\
-`<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
-
-Without sections the grouping of the tasks lives only in their order, which is fragile
-when a file is edited by hand. The cli gives the agent, the owner and the editor
-integrations one way to filter and order the tasks. It is the task that makes the cli read
-`tf.md`; the commands that change the file build on it.
-
-* `tf list` filters by state, project, tag, link and word pattern;
-* it orders by position in the file, id, weight and by the graph: what is ready, what is blocked
-  and by which task;
-* the output names the file and the line of each task, so that an editor can jump to it;
-* the agent can ask the cli for the next task the graph gives instead of reading the whole file.
-
-The first description of the cli had these options; their names are settled in the plan:
-
-* `tf list [--backlog] [--regex <pattern>]` returns the list of task headers with the relative
-  file path and the line number, to jump from vim or emacs;
-* `--backlog, -b` includes the backlog;
-* `--head-only, -h` shows only the task headers, `--title-only, -t` only the titles and
-  `--id-only, -i` only the ids;
-* `--regex, -r <pattern>` filters the list by a pattern;
-* the example `tf list -hb -r auth` shows the headers, the backlog included, where `auth` is
-  found in the header.
-
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
@@ -167,6 +141,48 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ the cli lists, filters and orders the tasks of `tf.md`
+`1796901684` `cli`\
+`<1796916238` `<1796901673` `<1796993935` `<1797342879` `<1796901675` `<1796916243` `<1794579957`
+`>1796901683` `>1796916239` `>1796916240`
+
+Without sections the grouping of the tasks lives only in their order, which is fragile
+when a file is edited by hand. The cli gives the agent, the owner and the editor
+integrations one way to filter and order the tasks. It is the task that makes the cli read
+`tf.md`; the commands that change the file build on it.
+
+* `tf list` filters by state, project, tag, link and word pattern;
+* it orders by position in the file, id, weight and by the graph: what is ready, what is blocked
+  and by which task;
+* the output names the file and the line of each task, so that an editor can jump to it;
+* the agent can ask the cli for the next task the graph gives instead of reading the whole file.
+
+The first description of the cli had these options; their names are settled in the plan:
+
+* `tf list [--backlog] [--regex <pattern>]` returns the list of task headers with the relative
+  file path and the line number, to jump from vim or emacs;
+* `--backlog, -b` includes the backlog;
+* `--head-only, -h` shows only the task headers, `--title-only, -t` only the titles and
+  `--id-only, -i` only the ids;
+* `--regex, -r <pattern>` filters the list by a pattern;
+* the example `tf list -hb -r auth` shows the headers, the backlog included, where `auth` is
+  found in the header.
+
+<details><summary>A</summary>
+
+A: `tf list` filters and orders tasks, shows editor locations and finds the first prerequisite
+   of the first goal, or the goal itself when ready. The skill uses targeted Markdown reads.
+
+   All 69 CLI tests passed. Verified selection and full task retrieval against this file.
+
+   Implementation d03035e on `cli-lists-filters-and-orders-tasks`. The owner chose options
+   1, 2, 3 and 4 to close, commit, push the branch, merge into `main` and push.
+   https://github.com/blitzarx1/tf/compare/cli-lists-filters-and-orders-tasks?expand=1
+
+   Deploy: run `tf update` after the merge.
+
+</details>
 
 ## ✅ live: a click on a card does not move it even while the button is down
 `1797450683` `live`\
