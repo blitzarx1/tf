@@ -83,6 +83,17 @@ impl Sim {
         Self { bodies, alpha: 1.0 }
     }
 
+    /// Adds the body of a task at `pos`; the others stay where they are.
+    pub fn add(&mut self, id: u64, tags: Vec<String>, pos: (f32, f32)) {
+        self.bodies.push(Body {
+            id,
+            pos,
+            vel: (0.0, 0.0),
+            tags,
+        });
+        self.reheat();
+    }
+
     /// Heats the picture up again.
     pub fn reheat(&mut self) {
         self.alpha = self.alpha.max(0.7);

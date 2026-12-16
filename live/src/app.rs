@@ -15,7 +15,7 @@ use egui_graphs::{
     LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation, SettingsStyle,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// What the page tells the app.
 pub enum Msg {
@@ -47,6 +47,9 @@ const FIT_FRAMES: u8 = 5;
 const MAX_FIT_ZOOM: f32 = 1.0;
 /// the zoom per point of the mouse wheel, without a modifier key (the factor is `exp(delta * speed)`)
 const WHEEL_ZOOM_SPEED: f32 = 0.002;
+
+/// The part of the way to the frame of all the cards that the view goes each frame of a replay.
+const FOLLOW_EASE: f32 = 0.12;
 
 /// The knobs of the view, for a quick setup by hand; the defaults are what the page looked like
 /// before they existed.
@@ -124,6 +127,8 @@ struct Replay {
 }
 
 pub struct App {
+    /// During a replay the view follows the cards (the checkbox `follow`).
+    follow: bool,
     replay: Option<Replay>,
     view: View,
     areas: areas::Params,
@@ -156,6 +161,11 @@ pub struct App {
     wires_for: Vec<(u64, i32, i32)>,
 }
 
+/// The same tasks, whatever their order.
+fn same_set(a: &[u64], b: &[u64]) -> bool {
+    a.len() == b.len() && a.iter().collect::<HashSet<_>>() == b.iter().collect::<HashSet<_>>()
+}
+
 fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
     (i.nodes.iter().map(|t| t.id).collect(), i.edges.clone())
 }
@@ -166,6 +176,7 @@ impl App {
         let input = Input::default();
         Self {
             replay: None,
+            follow: true,
             view: View::Tree,
             areas: areas::Params::default(),
             gradient: true,
@@ -217,6 +228,142 @@ impl App {
             Some(r) => model::only(&set, &r.order[..r.shown].iter().copied().collect()),
             None => set,
         }
+    }
+
+    /// The tasks a replay adds are put into the graph one by one, near what they link to, and only
+    /// then do the cards move that must (the areas view's force layout). Returns false when the set
+    /// is not the drawn one plus new tasks: the graph is rebuilt then.
+    fn grow(&mut self) -> bool {
+        let shown = self.shown();
+        let have: HashSet<u64> = self.built_for.iter().copied().collect();
+        if !have
+            .iter()
+            .all(|id| shown.nodes.iter().any(|t| t.id == *id))
+        {
+            return false;
+        }
+        let areas = self.view == View::Areas;
+        for t in shown.nodes.iter().filter(|t| !have.contains(&t.id)) {
+            let at = self.spot(&shown, t.id);
+            let n = model::add_task(&mut self.graph, &shown, t, self.settings.title_chars);
+            if let Some(node) = self.graph.node_mut(n) {
+                node.set_location(at);
+            }
+            if areas {
+                if let Some(sim) = self.sim.as_mut() {
+                    sim.add(t.id, t.tags.clone(), (at.x, at.y));
+                }
+            }
+            self.built_for.push(t.id);
+        }
+        self.wires_for.clear();
+        true
+    }
+
+    /// Where the card of the new task `id` goes. Tree view: one level right of the tasks it waits
+    /// for (left of those that wait for it, else at the left edge under the rest), at the free
+    /// place of that level nearest to its links. Areas view: the middle of its links.
+    fn spot(&self, shown: &Input, id: u64) -> egui::Pos2 {
+        let at: HashMap<u64, egui::Pos2> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| (n.payload().0, n.location()))
+            .collect();
+        let near = |forward: bool| -> Vec<egui::Pos2> {
+            shown
+                .edges
+                .iter()
+                .filter_map(|(a, b)| match forward {
+                    true if *b == id => at.get(a),
+                    false if *a == id => at.get(b),
+                    _ => None,
+                })
+                .copied()
+                .collect()
+        };
+        let (preds, succs) = (near(true), near(false));
+        let s = &self.settings;
+        if self.view == View::Areas {
+            let all: Vec<_> = preds.iter().chain(&succs).collect();
+            return match all.len() {
+                0 => egui::pos2(0.0, 0.0),
+                n => {
+                    let sum = all.iter().fold(egui::Vec2::ZERO, |v, p| v + p.to_vec2());
+                    (sum / n as f32).to_pos2() + egui::vec2(1.0, 1.0)
+                }
+            };
+        }
+        // (along, across): along the levels, across inside a level
+        let (to, from, step_along, step_across): (
+            fn(egui::Pos2) -> (f32, f32),
+            fn(f32, f32) -> egui::Pos2,
+            f32,
+            f32,
+        ) = if s.vertical {
+            (
+                |p| (p.y, p.x),
+                |a, c| egui::pos2(c, a),
+                s.card_h + s.level_gap,
+                s.card_w + s.row_gap,
+            )
+        } else {
+            (
+                |p| (p.x, p.y),
+                |a, c| egui::pos2(a, c),
+                s.card_w + s.level_gap,
+                s.card_h + s.row_gap,
+            )
+        };
+        let mean = |v: &[egui::Pos2]| v.iter().map(|p| to(*p).1).sum::<f32>() / v.len() as f32;
+        let (along, base) = if !preds.is_empty() {
+            let a = preds.iter().map(|p| to(*p).0).fold(f32::MIN, f32::max);
+            (a + step_along, mean(&preds))
+        } else if !succs.is_empty() {
+            let a = succs.iter().map(|p| to(*p).0).fold(f32::MAX, f32::min);
+            (a - step_along, mean(&succs))
+        } else if at.is_empty() {
+            (0.0, 0.0)
+        } else {
+            let a = at.values().map(|p| to(*p).0).fold(f32::MAX, f32::min);
+            let c = at.values().map(|p| to(*p).1).fold(f32::MIN, f32::max);
+            (a, c + step_across)
+        };
+        let free = |c: f32| {
+            at.values().all(|p| {
+                let (pa, pc) = to(*p);
+                (pa - along).abs() >= step_along * 0.5 || (pc - c).abs() >= step_across * 0.99
+            })
+        };
+        let across = (0..400)
+            .map(|k| {
+                let d = ((k + 1) / 2) as f32 * step_across;
+                base + if k % 2 == 1 { d } else { -d }
+            })
+            .find(|c| free(*c))
+            .unwrap_or(base);
+        from(along, across)
+    }
+
+    /// During a replay the view eases towards the frame that holds all the cards, so that a card
+    /// added outside the screen comes into it without the jump of a refit.
+    fn follow(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let (w, h) = card::size();
+        let mut bounds: Option<egui::Rect> = None;
+        for (_, n) in self.graph.nodes_iter() {
+            let c = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
+            bounds = Some(bounds.map_or(c, |b| b.union(c)));
+        }
+        let Some(b) = bounds else { return };
+        let room = rect.size() - egui::vec2(80.0, 80.0);
+        let target = (room.x / b.width())
+            .min(room.y / b.height())
+            .clamp(0.02, MAX_FIT_ZOOM);
+        let mut meta = MetadataFrame::new(None).load(ui);
+        let pan = rect.size() / 2.0 - b.center().to_vec2() * target;
+        meta.zoom += (target - meta.zoom) * FOLLOW_EASE;
+        meta.pan += (pan - meta.pan) * FOLLOW_EASE;
+        meta.save(ui);
+        ui.ctx().request_repaint();
     }
 
     /// The replay: `R` starts it on the tasks shown now, Esc stops it, a new search ends it. A task
@@ -745,7 +892,9 @@ impl App {
                 ALL.with(|a| a.set(all));
             }
             ui.checkbox(&mut self.filter, "only found");
-            if ui.button("fit").clicked() {
+            ui.checkbox(&mut self.follow, "follow")
+                .on_hover_text("while the replay (R) runs, keep all the cards in view");
+            if ui.button("fit").on_hover_text("space").clicked() {
                 self.fit_frames = FIT_FRAMES;
             }
             // the layout as the layered layout makes it, with no dragged card, then the fit
@@ -855,8 +1004,8 @@ impl eframe::App for App {
                 )
             };
             let state = LayoutStateLayered {
-                // the areas view moves the cards itself
-                triggered: self.view == View::Areas,
+                // the areas view moves the cards itself, a replay places each new card
+                triggered: self.view == View::Areas || self.replay.is_some(),
                 row_dist,
                 col_dist,
                 orientation,
@@ -867,14 +1016,15 @@ impl eframe::App for App {
         egui::Panel::right("details")
             .default_size(320.0)
             .show(ui, |ui| self.panel(ui));
-        // typing rebuilds and refits only when the set of the drawn tasks changes
-        if self
-            .built_for
-            .iter()
-            .copied()
-            .ne(self.shown().nodes.iter().map(|t| t.id))
-        {
+        // typing rebuilds and refits only when the set of the drawn tasks changes; a replay only
+        // adds the new cards, the others keep their places
+        let want: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
+        if !same_set(&self.built_for, &want) && !(self.replay.is_some() && self.grow()) {
             self.rebuild();
+            self.fit_frames = FIT_FRAMES;
+        }
+        // space fits the view to the cards, when no text field has the keyboard
+        if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
             self.fit_frames = FIT_FRAMES;
         }
         self.step_replay(ui.ctx());
@@ -921,6 +1071,9 @@ impl eframe::App for App {
                     meta.zoom = MAX_FIT_ZOOM;
                     meta.save(ui);
                 }
+            }
+            if !fit && self.follow && self.replay.is_some() {
+                self.follow(ui, out.response.rect);
             }
             self.route();
             self.draw_wires(ui, out.response.rect);
