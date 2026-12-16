@@ -7,6 +7,7 @@
 use crate::card::{H, W};
 use crate::model::{self, Input, TaskGraph};
 use eframe::egui::{self, Color32, RichText};
+use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{
     set_layout_state, GraphChange, GraphView, LayoutHierarchicalOrientation, LayoutLayered,
     LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation, SettingsStyle,
@@ -55,6 +56,7 @@ pub struct App {
     graph: TaskGraph,
     relayout: bool,
     fit_frames: u8,
+    markdown: CommonMarkCache,
 }
 
 fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
@@ -75,6 +77,7 @@ impl App {
             built_for: Vec::new(),
             relayout: true,
             fit_frames: FIT_FRAMES,
+            markdown: CommonMarkCache::default(),
         }
     }
 
@@ -179,44 +182,69 @@ impl App {
             return;
         };
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
-        ui.label(
-            RichText::new(format!("{id}  {}", state.name()))
-                .color(state.color())
-                .monospace(),
-        );
-        ui.label(RichText::new(title).size(16.0));
-        if !tags.is_empty() {
-            ui.label(RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)));
-        }
+        let (body, notes) = (task.body.clone(), task.notes.clone());
         let mut jump = None;
-        for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
-            ui.add_space(8.0);
-            ui.label(RichText::new(heading).strong());
-            let ids: Vec<u64> = self
-                .input
-                .edges
-                .iter()
-                .filter_map(|(a, b)| {
-                    if from_to {
-                        (*a == id).then_some(*b)
-                    } else {
-                        (*b == id).then_some(*a)
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!("{id}  {}", state.name()))
+                        .color(state.color())
+                        .monospace(),
+                );
+                ui.label(RichText::new(title).size(16.0));
+                if !tags.is_empty() {
+                    ui.label(
+                        RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)),
+                    );
+                }
+                for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(heading).strong());
+                    let ids: Vec<u64> = self
+                        .input
+                        .edges
+                        .iter()
+                        .filter_map(|(a, b)| {
+                            if from_to {
+                                (*a == id).then_some(*b)
+                            } else {
+                                (*b == id).then_some(*a)
+                            }
+                        })
+                        .collect();
+                    if ids.is_empty() {
+                        ui.label("none");
                     }
-                })
-                .collect();
-            if ids.is_empty() {
-                ui.label("none");
-            }
-            for other in ids {
-                if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
-                    let text =
-                        RichText::new(format!("{}  {}", t.id, t.title)).color(t.state.color());
-                    if ui.link(text).clicked() {
-                        jump = Some(other);
+                    for other in ids {
+                        if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
+                            let text = RichText::new(format!("{}  {}", t.id, t.title))
+                                .color(t.state.color());
+                            if ui.link(text).clicked() {
+                                jump = Some(other);
+                            }
+                        }
                     }
                 }
-            }
-        }
+                // the text of the task comes after the links
+                if !body.trim().is_empty() {
+                    ui.add_space(8.0);
+                    ui.separator();
+                    CommonMarkViewer::new().show(ui, &mut self.markdown, &body);
+                }
+                for (i, n) in notes.iter().enumerate() {
+                    let who = if n.k == "C" { "C  owner" } else { "A  agent" };
+                    let first = n.text.lines().next().unwrap_or("");
+                    let first: String = first.chars().take(48).collect();
+                    ui.add_space(4.0);
+                    egui::CollapsingHeader::new(format!("{who}: {first}"))
+                        .id_salt((id, i))
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            CommonMarkViewer::new().show(ui, &mut self.markdown, &n.text);
+                        });
+                }
+            });
         if jump.is_some() {
             self.selected = jump;
         }
@@ -241,7 +269,12 @@ impl eframe::App for App {
             .default_size(320.0)
             .show(ui, |ui| self.panel(ui));
         // typing rebuilds and refits only when the set of the drawn tasks changes
-        if self.built_for.iter().copied().ne(self.shown().nodes.iter().map(|t| t.id)) {
+        if self
+            .built_for
+            .iter()
+            .copied()
+            .ne(self.shown().nodes.iter().map(|t| t.id))
+        {
             self.rebuild();
             self.fit_frames = FIT_FRAMES;
         }

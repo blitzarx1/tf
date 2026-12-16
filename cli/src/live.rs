@@ -111,12 +111,19 @@ pub fn graph_json(doc: &Document, all: bool) -> String {
             let (id, pic, t) = &tasks[i];
             shown.insert(*id);
             let tags: Vec<String> = t.tags.iter().map(|g| format!("\"{}\"", escape(g))).collect();
+            let notes: Vec<String> = t
+                .notes()
+                .iter()
+                .map(|(k, text)| format!("{{\"k\":\"{k}\",\"text\":\"{}\"}}", escape(text)))
+                .collect();
             nodes.push(format!(
-                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"size\":{}}}",
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}]}}",
                 escape(&t.title),
                 pic.name(),
                 tags.join(","),
-                tree.len()
+                tree.len(),
+                escape(&t.description()),
+                notes.join(",")
             ));
         }
     }
@@ -315,8 +322,15 @@ mod tests {
     fn json_escapes_and_keeps_known_edges() {
         let doc = Document::parse(DOC);
         let json = graph_json(&doc, true);
-        assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"size\":2}"));
+        assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"size\":2,\"body\":\"\",\"notes\":[]}"));
         assert!(json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]]}"));
+    }
+
+    #[test]
+    fn json_has_the_body_and_the_notes() {
+        let doc = Document::parse("## ⬜ a\n`1`\n\nSome *words*.\n\n<details><summary>A</summary>\n\nA: noted\n\n</details>\n");
+        let json = graph_json(&doc, true);
+        assert!(json.contains("\"body\":\"Some *words*.\",\"notes\":[{\"k\":\"A\",\"text\":\"noted\"}]"), "{json}");
     }
 
     #[test]

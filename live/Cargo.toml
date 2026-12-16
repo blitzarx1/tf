@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 egui_graphs = { git = "https://github.com/blitzarx1/egui_graphs", branch = "v1" }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 petgraph = { version = "0.8", default-features = false, features = ["stable_graph"] }

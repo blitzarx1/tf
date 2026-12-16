@@ -55,6 +55,19 @@ pub struct Task {
     /// The number of tasks of its tree.
     #[serde(default)]
     pub size: usize,
+    /// The description, markdown.
+    #[serde(default)]
+    pub body: String,
+    /// The `C:` and `A:` fields of the fold, in order.
+    #[serde(default)]
+    pub notes: Vec<Note>,
+}
+
+/// A field of the fold: `k` is `C` (the owner) or `A` (the agent); `text` is markdown.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Note {
+    pub k: String,
+    pub text: String,
 }
 
 /// The graph as JSON: `{"nodes":[{"id":1,"title":"..","state":"todo"}],"edges":[[1,2]]}`, an edge
