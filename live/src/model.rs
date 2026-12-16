@@ -156,6 +156,19 @@ pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     find(input, query, &BTreeSet::new())
 }
 
+/// The seconds of the replay per second of project time (ids are unix seconds): one per day.
+const SECS_PER_ID: f64 = 1.0 / 86400.0;
+/// The floor of a pause: the one departure from strict proportion, so that tasks created minutes
+/// apart still show as separate steps.
+const MIN_DELAY: f64 = 0.05;
+/// The cap of a pause.
+const MAX_DELAY: f64 = 1.2;
+
+/// The pause, in seconds, of the replay before a task whose id is `gap` after the previous one.
+pub fn replay_delay(gap: u64) -> f64 {
+    (gap as f64 * SECS_PER_ID).clamp(MIN_DELAY, MAX_DELAY)
+}
+
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
 pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
     Input {
@@ -236,6 +249,15 @@ pub fn paint(g: &mut TaskGraph, input: &Input, highlight: &HashSet<u64>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_delay_is_proportional_floored_and_capped() {
+        assert_eq!(replay_delay(86400 / 2), 0.5);
+        assert_eq!(replay_delay(86400 / 4), 0.25);
+        assert_eq!(replay_delay(0), MIN_DELAY);
+        assert_eq!(replay_delay(60), MIN_DELAY);
+        assert_eq!(replay_delay(86400 * 30), MAX_DELAY);
+    }
 
     fn input() -> Input {
         serde_json::from_str(
