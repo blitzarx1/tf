@@ -96,9 +96,12 @@ agent does the same thing:
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands the tasks of
   its approved plan over and sends updates while it works. The page shows a block per session in
-  the right bar, applies the updates in place (the filters and the layout stay), and a blocked
-  task that a session plans is not held by an unmerged blocker. With no live view running the
-  commands say so and succeed.
+  the left bar: the running ones, then the history of the ended and dropped ones (kept in the
+  memory of the server, gone when it stops); a click on a title of either shows only its tasks.
+  Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`. The page
+  applies the updates in place (the filters and the layout stay), and a blocked task that a
+  session plans is not held by an unmerged blocker. With no live view running the commands say so
+  and succeed.
 * every command takes `-h` or `--help`; `tf help [<command>]` prints the same.
 
 A file that does not parse cleanly is never written.

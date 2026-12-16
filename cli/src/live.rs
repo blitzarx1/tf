@@ -85,7 +85,8 @@ fn escape(s: &str) -> String {
 /// or `open`, see `merge_of`) and `blocked`: it has an open or an unmerged blocker. Without a base
 /// every closed task is `merged` and every open one `open`. An unmerged blocker does not block a
 /// task that a session works (a task of `sessions`): the agent plans it after the blocker. The
-/// sessions go out as they are, with their tasks that the file has.
+/// sessions go out as they are, with their tasks that the file has: the running ones in `sessions`,
+/// the ended ones (`ended` is set) in `history`, the newest first.
 fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all: bool) -> String {
     let g = Graph::new(doc);
     let tasks: Vec<_> = doc.tasks.iter().filter_map(|t| Some((t.id?, t.pic?, t))).collect();
@@ -94,7 +95,7 @@ fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all
         base.map(|b| b.tasks.iter().filter_map(|t| Some((t.id?, t))).collect()).unwrap_or_default();
     let merge: HashMap<u64, &'static str> =
         tasks.iter().map(|(id, pic, t)| (*id, merge_of(*pic, t, base.map(|_| base_tasks.get(id).copied())))).collect();
-    let in_session: HashSet<u64> = sessions.iter().flat_map(|s| s.tasks.iter().map(|(t, _)| *t)).collect();
+    let in_session: HashSet<u64> = sessions.iter().filter(|s| s.ended.is_none()).flat_map(|s| s.tasks.iter().map(|(t, _)| *t)).collect();
     let mut edges = BTreeSet::new();
     let mut root: Vec<usize> = (0..tasks.len()).collect();
     fn find(root: &mut [usize], mut i: usize) -> usize {
@@ -154,19 +155,27 @@ fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all
         .filter(|(a, b)| shown.contains(a) && shown.contains(b))
         .map(|(a, b)| format!("[{a},{b}]"))
         .collect();
-    let sessions: Vec<String> = sessions
-        .iter()
-        .map(|s| {
+    let render = |s: &Session| {
             let tasks: Vec<String> = s
                 .tasks
                 .iter()
                 .filter(|(t, _)| index.contains_key(t))
                 .map(|(t, st)| format!("{{\"id\":{t},\"status\":\"{}\"}}", st.name()))
                 .collect();
-            format!("{{\"id\":{},\"at\":{},\"tasks\":[{}]}}", s.id, s.at, tasks.join(","))
-        })
-        .collect();
-    format!("{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}]}}", nodes.join(","), edges.join(","), sessions.join(","))
+            let ended = s.ended.map_or(String::new(), |e| format!(",\"ended\":{e}"));
+            format!("{{\"id\":{},\"at\":{}{ended},\"tasks\":[{}]}}", s.id, s.at, tasks.join(","))
+    };
+    let running: Vec<String> = sessions.iter().filter(|s| s.ended.is_none()).map(render).collect();
+    let mut ended: Vec<&Session> = sessions.iter().filter(|s| s.ended.is_some()).collect();
+    ended.sort_by_key(|s| std::cmp::Reverse(s.ended));
+    let history: Vec<String> = ended.into_iter().map(render).collect();
+    format!(
+        "{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}]}}",
+        nodes.join(","),
+        edges.join(","),
+        running.join(","),
+        history.join(",")
+    )
 }
 
 /// The merge state of a task against the ref. `in_base` is `None` without a ref, `Some(None)` for a
@@ -219,13 +228,18 @@ impl Status {
 }
 
 /// A session: the tasks an agent works, in the order of its plan, and the time of its last word.
-/// The first of them, the goal, names it. It lives in memory only.
+/// The first of them, the goal, names it. `ended` is the time it ended or was dropped: it is then
+/// in the history, not running. It lives in memory only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Session {
     id: u64,
     tasks: Vec<(u64, Status)>,
     at: u64,
+    ended: Option<u64>,
 }
+
+/// The ended sessions the server keeps; the oldest go out first.
+const HISTORY: usize = 50;
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -281,18 +295,17 @@ impl State {
             }
         }
         let goal = tasks.first().ok_or("no known task in the list")?.0;
-        let s = Session { id: goal, tasks, at: now() };
-        match self.sessions.iter_mut().find(|x| x.id == goal) {
-            Some(x) => *x = s,
-            None => self.sessions.push(s),
-        }
+        let s = Session { id: goal, tasks, at: now(), ended: None };
+        // a goal that starts again replaces its running session and its place in the history
+        self.sessions.retain(|x| x.id != goal);
+        self.sessions.push(s);
         Ok(goal)
     }
 
     /// `<task> <status>` sets the status of a task of the session, `add <task>` adds a task to it.
     fn update(&mut self, goal: u64, body: &str) -> Result<(), &'static str> {
         let known: Vec<u64> = self.loaded.doc.tasks.iter().filter_map(|t| t.id).collect();
-        let s = self.sessions.iter_mut().find(|s| s.id == goal).ok_or("no such session")?;
+        let s = self.sessions.iter_mut().find(|s| s.id == goal && s.ended.is_none()).ok_or("no such session")?;
         let w: Vec<&str> = body.split_whitespace().collect();
         match w.as_slice() {
             ["add", id] => {
@@ -317,10 +330,12 @@ impl State {
     }
 
     fn end(&mut self, goal: u64) -> Result<(), &'static str> {
-        let n = self.sessions.len();
-        self.sessions.retain(|s| s.id != goal);
-        if self.sessions.len() == n {
-            return Err("no such session");
+        let s = self.sessions.iter_mut().find(|s| s.id == goal && s.ended.is_none()).ok_or("no such session")?;
+        s.ended = Some(now());
+        // the oldest ended ones go out
+        while self.sessions.iter().filter(|s| s.ended.is_some()).count() > HISTORY {
+            let oldest = (0..self.sessions.len()).filter(|&i| self.sessions[i].ended.is_some()).min_by_key(|&i| self.sessions[i].ended);
+            self.sessions.remove(oldest.unwrap());
         }
         Ok(())
     }
@@ -581,7 +596,7 @@ mod tests {
         let doc = Document::parse(DOC);
         let json = graph_json(&doc, None, &[], true);
         assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"size\":2,\"body\":\"\",\"notes\":[],\"merge\":\"merged\",\"blocked\":false}"));
-        assert!(json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[]}"));
+        assert!(json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[]}"));
     }
 
     #[test]
@@ -644,14 +659,14 @@ mod tests {
     fn a_session_unblocks_what_it_plans_and_stays_out_of_the_rest() {
         let base = Document::parse("## ⬜ a\n`1`\\\n`>2` `>3`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\n");
         let disk = Document::parse("## ✅ a\n`1`\\\n`>2` `>3`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\n");
-        let s = Session { id: 2, tasks: vec![(2, Status::Working), (7, Status::Pending)], at: 5 };
+        let s = Session { id: 2, tasks: vec![(2, Status::Working), (7, Status::Pending)], at: 5, ended: None };
         let json = graph_json(&disk, Some(&base), std::slice::from_ref(&s), true);
         let m: HashMap<u64, (String, bool)> = merges(&json).into_iter().map(|(i, m, b)| (i, (m, b))).collect();
         assert_eq!(m[&1].0, "unmerged");
         assert!(!m[&2].1, "planned: the unmerged blocker does not block it");
         assert!(m[&3].1, "not planned: it stays blocked");
         // the unknown task 7 is left out of the sessions the page gets
-        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}]}"), "{json}");
+        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[]}"), "{json}");
     }
 
     fn call(port: u16, method: &str, path: &str, body: &str) -> String {
@@ -682,7 +697,34 @@ mod tests {
         assert!(now.contains("{\"id\":4,\"status\":\"working\"},{\"id\":5,\"status\":\"pending\"}"), "{now}");
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 404"));
-        assert_eq!(sessions(port), "[]}");
+        let ended = sessions(port);
+        assert!(ended.starts_with("[],\"history\":[{\"id\":2,\"at\":"), "{ended}");
+        assert!(ended.contains(",\"ended\":"));
+        assert!(call(port, "POST", "/session/2/update", "4 done").starts_with("HTTP/1.1 404"), "ended is not running");
+        // the same goal starts again: it runs, and its old entry leaves the history
+        assert!(call(port, "POST", "/session", "2").ends_with("\r\n\r\n2"));
+        assert!(sessions(port).ends_with("\"history\":[]}"));
+    }
+
+    #[test]
+    fn the_history_is_newest_first_and_capped() {
+        let mut st = State::new(Loaded { doc: Document::parse(DOC), base: Ok(None) });
+        st.sessions.clear();
+        for i in 0..(HISTORY as u64 + 3) {
+            st.sessions.push(Session { id: 100 + i, tasks: vec![(2, Status::Done)], at: 1, ended: None });
+        }
+        for i in 0..(HISTORY as u64 + 3) {
+            st.sessions[i as usize].ended = Some(10 + i);
+        }
+        // one more ending trims the oldest
+        st.sessions.push(Session { id: 2, tasks: vec![(2, Status::Working)], at: 1, ended: None });
+        st.end(2).unwrap();
+        let ended: Vec<u64> = st.sessions.iter().filter(|s| s.ended.is_some()).map(|s| s.id).collect();
+        assert_eq!(ended.len(), HISTORY);
+        assert!(!ended.contains(&100), "the oldest went out");
+        let json = graph_json(&st.loaded.doc, None, &st.sessions, true);
+        let h = json.split("\"history\":").nth(1).unwrap();
+        assert!(h.starts_with("[{\"id\":2,"), "newest first: {h}");
     }
 
     #[test]
