@@ -4,8 +4,8 @@
 //! highlight sent by the cli (`set_highlight`) wins while it is not empty, then the selection,
 //! then the search box. The page only draws: the tasks to show and their order come from the cli.
 
-use crate::card::{H, W};
-use crate::model::{self, Input, TaskGraph};
+use crate::card;
+use crate::model::{self, Input, TaskGraph, TITLE_CHARS};
 use crate::route;
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -47,7 +47,65 @@ const MAX_FIT_ZOOM: f32 = 1.0;
 /// the zoom per point of the mouse wheel, without a modifier key (the factor is `exp(delta * speed)`)
 const WHEEL_ZOOM_SPEED: f32 = 0.002;
 
+/// The knobs of the view, for a quick setup by hand; the defaults are what the page looked like
+/// before they existed.
+#[derive(Clone, Debug, PartialEq)]
+struct Settings {
+    /// Levels go top to bottom instead of left to right.
+    vertical: bool,
+    /// The gap between two levels, card edge to card edge.
+    level_gap: f32,
+    /// The gap between two cards of a level.
+    row_gap: f32,
+    card_w: f32,
+    card_h: f32,
+    title_chars: usize,
+    wires: bool,
+    corner: f32,
+    stroke: f32,
+    head: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            vertical: false,
+            level_gap: 110.0,
+            row_gap: 40.0,
+            card_w: card::W,
+            card_h: card::H,
+            title_chars: TITLE_CHARS,
+            wires: true,
+            corner: 10.0,
+            stroke: 1.0,
+            head: 7.0,
+        }
+    }
+}
+
+impl Settings {
+    /// Whether a change from `old` moves the cards, so the layout is made again.
+    fn relayouts(&self, old: &Settings) -> bool {
+        (
+            self.vertical,
+            self.level_gap,
+            self.row_gap,
+            self.card_w,
+            self.card_h,
+            self.title_chars,
+        ) != (
+            old.vertical,
+            old.level_gap,
+            old.row_gap,
+            old.card_w,
+            old.card_h,
+            old.title_chars,
+        )
+    }
+}
+
 pub struct App {
+    settings: Settings,
     input: Input,
     cli_highlight: HashSet<u64>,
     selected: Option<u64>,
@@ -74,7 +132,8 @@ impl App {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let input = Input::default();
         Self {
-            graph: model::build(&input),
+            settings: Settings::default(),
+            graph: model::build(&input, TITLE_CHARS),
             input,
             cli_highlight: HashSet::new(),
             selected: None,
@@ -116,7 +175,7 @@ impl App {
 
     fn rebuild(&mut self) {
         let shown = self.shown();
-        self.graph = model::build(&shown);
+        self.graph = model::build(&shown, self.settings.title_chars);
         self.built_for = shown.nodes.iter().map(|t| t.id).collect();
         self.relayout = true;
         if self
@@ -184,12 +243,13 @@ impl App {
             .nodes_iter()
             .map(|(_, n)| {
                 let p = n.location();
+                let (w, h) = card::size();
                 route::Card {
                     id: n.payload().0,
-                    x0: p.x - W / 2.0,
-                    y0: p.y - H / 2.0,
-                    x1: p.x + W / 2.0,
-                    y1: p.y + H / 2.0,
+                    x0: p.x - w / 2.0,
+                    y0: p.y - h / 2.0,
+                    x1: p.x + w / 2.0,
+                    y1: p.y + h / 2.0,
                 }
             })
             .collect();
@@ -199,7 +259,12 @@ impl App {
             .map(|c| (c.id, c.x0 as i32, c.y0 as i32))
             .collect();
         if at != self.wires_for {
-            self.wires = route::route(&cards, &self.input_edges());
+            let edges = self.input_edges();
+            self.wires = if self.settings.vertical {
+                route::route_vertical(&cards, &edges)
+            } else {
+                route::route(&cards, &edges)
+            };
             self.wires_for = at;
         }
     }
@@ -219,6 +284,9 @@ impl App {
     fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect) {
         let meta = MetadataFrame::new(None).load(ui);
         let hl = self.highlight();
+        if !self.settings.wires {
+            return;
+        }
         let painter = ui.painter_at(area);
         let z = meta.canvas_to_screen_size(1.0);
         // the pan is stored relative to the widget; the cards are drawn with its top-left added
@@ -230,12 +298,12 @@ impl App {
             } else {
                 Color32::from_rgba_unmultiplied(176, 184, 196, 40)
             };
-            let line: Vec<egui::Pos2> = route::rounded(&w.points, 10.0)
+            let line: Vec<egui::Pos2> = route::rounded(&w.points, self.settings.corner)
                 .into_iter()
                 .map(|(x, y)| meta.canvas_to_screen_pos(egui::pos2(x, y)) + offset)
                 .collect();
             // the head and the stroke scale with the graph, with no floor
-            let s = 7.0 * z;
+            let s = self.settings.head * z;
             let mut shaft = line.clone();
             let mut head = None;
             if let [.., prev, tip] = line[..] {
@@ -253,10 +321,50 @@ impl App {
             }
             painter.add(egui::Shape::line(
                 shaft,
-                egui::Stroke::new((if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * z, color),
+                egui::Stroke::new(
+                    (if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * self.settings.stroke * z,
+                    color,
+                ),
             ));
             if let Some(head) = head {
                 painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
+            }
+        }
+    }
+
+    /// The collapsed settings of the view; a change applies at once.
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let old = self.settings.clone();
+        egui::CollapsingHeader::new("view settings")
+            .default_open(false)
+            .show(ui, |ui| {
+                let s = &mut self.settings;
+                ui.horizontal(|ui| {
+                    ui.label("layout");
+                    ui.selectable_value(&mut s.vertical, false, "horizontal");
+                    ui.selectable_value(&mut s.vertical, true, "vertical");
+                });
+                ui.add(
+                    egui::Slider::new(&mut s.level_gap, 20.0..=400.0).text("gap between levels"),
+                );
+                ui.add(egui::Slider::new(&mut s.row_gap, 0.0..=200.0).text("gap in a level"));
+                ui.add(egui::Slider::new(&mut s.card_w, 120.0..=480.0).text("card width"));
+                ui.add(egui::Slider::new(&mut s.card_h, 50.0..=200.0).text("card height"));
+                ui.add(egui::Slider::new(&mut s.title_chars, 10..=160).text("title length"));
+                ui.checkbox(&mut s.wires, "show the links");
+                ui.add(egui::Slider::new(&mut s.corner, 0.0..=40.0).text("link corner"));
+                ui.add(egui::Slider::new(&mut s.stroke, 0.3..=4.0).text("link width"));
+                ui.add(egui::Slider::new(&mut s.head, 2.0..=24.0).text("arrowhead"));
+                if ui.button("defaults").clicked() {
+                    *s = Settings::default();
+                }
+            });
+        if self.settings != old {
+            card::set_size(self.settings.card_w, self.settings.card_h);
+            self.wires_for.clear();
+            if self.settings.relayouts(&old) {
+                self.rebuild();
+                self.fit_frames = FIT_FRAMES;
             }
         }
     }
@@ -294,6 +402,7 @@ impl App {
             ui.text_edit_singleline(&mut self.query);
         });
         ui.checkbox(&mut self.filter, "hide the tasks the search does not find");
+        self.settings_ui(ui);
         ui.separator();
         let Some(task) = self
             .selected
@@ -375,11 +484,26 @@ impl eframe::App for App {
         self.take_messages();
         if self.relayout {
             // the work reads left to right: a blocking task stands left of the one it blocks
+            let s = &self.settings;
+            // `row_dist` is the step between levels, `col_dist` the step inside a level
+            let (row_dist, col_dist, orientation) = if s.vertical {
+                (
+                    s.card_h + s.level_gap,
+                    s.card_w + s.row_gap,
+                    LayoutHierarchicalOrientation::TopDown,
+                )
+            } else {
+                (
+                    s.card_w + s.level_gap,
+                    s.card_h + s.row_gap,
+                    LayoutHierarchicalOrientation::LeftRight,
+                )
+            };
             let state = LayoutStateLayered {
                 triggered: false,
-                row_dist: W + 110.0,
-                col_dist: H + 40.0,
-                orientation: LayoutHierarchicalOrientation::LeftRight,
+                row_dist,
+                col_dist,
+                orientation,
             };
             set_layout_state(ui, state, None);
             self.relayout = false;

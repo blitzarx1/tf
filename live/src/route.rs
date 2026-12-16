@@ -83,6 +83,28 @@ pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
         .collect()
 }
 
+/// The wires of a layout that reads top to bottom: a wire leaves the bottom of the blocking card
+/// and enters the top of the blocked one. It is `route` on the transposed cards, turned back.
+pub fn route_vertical(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
+    let t: Vec<Card> = cards
+        .iter()
+        .map(|c| Card {
+            id: c.id,
+            x0: c.y0,
+            y0: c.x0,
+            x1: c.y1,
+            y1: c.x1,
+        })
+        .collect();
+    let mut wires = route(&t, edges);
+    for w in &mut wires {
+        for p in &mut w.points {
+            *p = (p.1, p.0);
+        }
+    }
+    wires
+}
+
 /// The corners of one wire, or None when no row is free.
 fn build(
     cards: &[Card],
@@ -324,6 +346,40 @@ mod tests {
             })
             .count();
         assert_eq!(through, 0, "of {}", wires.len());
+    }
+
+    #[test]
+    fn a_vertical_layout_leaves_the_bottom_and_enters_the_top() {
+        // the layered cards turned: levels go down, the rows of a level go right
+        let cards: Vec<Card> = layered(8, 5)
+            .into_iter()
+            .map(|c| Card {
+                id: c.id,
+                x0: c.y0,
+                y0: c.x0,
+                x1: c.y1,
+                y1: c.x1,
+            })
+            .collect();
+        let mut edges = vec![];
+        for c in 0..6u64 {
+            for r in 0..5u64 {
+                edges.push((c * 100 + r + 1, (c + 1 + r % 2) * 100 + (r * 3 + c) % 5 + 1));
+            }
+        }
+        let wires = route_vertical(&cards, &edges);
+        assert_eq!(wires.len(), edges.len());
+        let by_id: HashMap<u64, &Card> = cards.iter().map(|c| (c.id, c)).collect();
+        for w in &wires {
+            let (a, b) = (by_id[&w.from], by_id[&w.to]);
+            assert_eq!(w.points.first().unwrap().1, a.y1);
+            assert_eq!(w.points.last().unwrap().1, b.y0);
+            for c in &cards {
+                if c.id != w.from && c.id != w.to {
+                    assert!(!w.points.windows(2).any(|s| crosses(c, s[0], s[1])));
+                }
+            }
+        }
     }
 
     #[test]
