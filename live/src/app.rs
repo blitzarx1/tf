@@ -158,6 +158,9 @@ struct Replay {
 pub struct App {
     /// The goal of the session the page shows alone (session mode), by a click on its block.
     session_mode: Option<u64>,
+    /// The left bar (the sessions) and the right bar (the details) are shown.
+    left_open: bool,
+    right_open: bool,
     /// Fit the view to the cards when the drawn set changes (the checkbox `fit`); space fits once.
     fit: bool,
     /// The card places the view was last fitted for.
@@ -185,6 +188,8 @@ pub struct App {
     filter: bool,
     /// The ids of the tasks the graph was built for.
     built_for: Vec<u64>,
+    /// The session of the session mode the graph was built for.
+    built_session: Option<u64>,
     graph: TaskGraph,
     relayout: bool,
     fit_frames: u8,
@@ -209,6 +214,8 @@ impl App {
         let input = Input::default();
         Self {
             session_mode: None,
+            left_open: true,
+            right_open: true,
             replay: None,
             fit: true,
             fitted_for: Vec::new(),
@@ -228,6 +235,7 @@ impl App {
             query: String::new(),
             filter: false,
             built_for: Vec::new(),
+            built_session: None,
             relayout: true,
             fit_frames: FIT_FRAMES,
             markdown: CommonMarkCache::default(),
@@ -256,12 +264,10 @@ impl App {
         let first = self.input.nodes.is_empty();
         let (old_nodes, old_edges) = shape(&self.input);
         let (new_nodes, new_edges) = shape(&input);
-        let only_adds = old_nodes.iter().all(|id| new_nodes.contains(id))
-            && old_edges.iter().all(|e| new_edges.contains(e))
-            && new_edges
-                .iter()
-                .filter(|e| !old_edges.contains(e))
-                .all(|(a, b)| !old_nodes.contains(a) || !old_nodes.contains(b));
+        // tasks may come and go in place; the links between the tasks that stay must be the same
+        let kept = |id: &u64| old_nodes.contains(id) && new_nodes.contains(id);
+        let only_adds = old_edges.iter().filter(|(a, b)| kept(a) && kept(b)).all(|e| new_edges.contains(e))
+            && new_edges.iter().filter(|(a, b)| kept(a) && kept(b)).all(|e| old_edges.contains(e));
         self.input = input;
         if first || !only_adds || self.replay.is_some() {
             if first || (old_nodes != new_nodes || old_edges != new_edges) {
@@ -282,8 +288,15 @@ impl App {
     /// The tasks of the session of the session mode; None when the mode is off.
     fn session_tasks(&self) -> Option<HashSet<u64>> {
         let goal = self.session_mode?;
-        let s = self.input.sessions.iter().find(|s| s.id == goal)?;
+        let s = self.input.sessions.iter().chain(&self.input.history).find(|s| s.id == goal)?;
         Some(s.tasks.iter().map(|t| t.id).collect())
+    }
+
+    /// What the session mode draws: the tasks of the session and the tasks that block them, the
+    /// upper cone.
+    fn session_view(&self) -> Option<HashSet<u64>> {
+        let own = self.session_tasks()?;
+        Some(model::upper(&self.input, &own))
     }
 
     /// The session mode ends with its session: dropped, ended, or the server restarted.
@@ -302,7 +315,7 @@ impl App {
             self.input.clone()
         };
         // session mode: only the tasks of the session, inside what the filters let through
-        let set = match self.session_tasks() {
+        let set = match self.session_view() {
             Some(keep) => model::only(&set, &keep),
             None => set,
         };
@@ -318,11 +331,24 @@ impl App {
     fn grow(&mut self) -> bool {
         let shown = self.shown();
         let have: HashSet<u64> = self.built_for.iter().copied().collect();
-        if !have
-            .iter()
-            .all(|id| shown.nodes.iter().any(|t| t.id == *id))
-        {
-            return false;
+        let want: HashSet<u64> = shown.nodes.iter().map(|t| t.id).collect();
+        // a task that goes leaves its card out of the graph, the others stay where they are
+        let gone: Vec<_> = self
+            .graph
+            .nodes_iter()
+            .filter(|(_, n)| !want.contains(&n.payload().0))
+            .map(|(i, n)| (i, n.payload().0))
+            .collect();
+        for (i, id) in gone {
+            self.graph.remove_node(i);
+            self.built_for.retain(|t| *t != id);
+            if let Some(sim) = self.sim.as_mut() {
+                sim.remove(id);
+            }
+        }
+        let have: HashSet<u64> = have.intersection(&want).copied().collect();
+        if self.selected.is_some_and(|id| !want.contains(&id)) {
+            self.selected = None;
         }
         let areas = self.view == View::Areas;
         for t in shown.nodes.iter().filter(|t| !have.contains(&t.id)) {
@@ -527,6 +553,7 @@ impl App {
         let shown = self.shown();
         self.graph = model::build(&shown, self.settings.title_chars);
         self.built_for = shown.nodes.iter().map(|t| t.id).collect();
+        self.built_session = self.session_mode;
         self.relayout = true;
         self.sim = None;
         if self
@@ -987,71 +1014,33 @@ impl App {
         }
     }
 
-    /// The running sessions at the top of the bar: a pulsing mark, the goal, its tasks in the order
-    /// of the plan with their status, and how long ago the agent spoke. "drop" ends a session the
-    /// owner does not trust any more; a silent one is never removed by a timer.
+    /// The left bar: the running sessions (a pulsing mark, the goal, its tasks in the order of the
+    /// plan with their status, how long ago the agent spoke, and "drop" for a session the owner
+    /// does not trust any more; a silent one is never removed by a timer), then the history of the
+    /// ended ones. A click on the title of either shows only its tasks.
     fn sessions_ui(&mut self, ui: &mut egui::Ui) {
-        if self.input.sessions.is_empty() {
+        let muted = Color32::from_rgb(150, 158, 170);
+        ui.add_space(6.0);
+        if self.input.sessions.is_empty() && self.input.history.is_empty() {
+            ui.label(RichText::new("no session yet: an agent hands its plan over with `tf session start`").small().color(muted));
             return;
         }
-        // the dot breathes while a session runs, so the bar needs frames
-        let t = ui.input(|i| i.time);
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(250));
-        let pulse = 0.55 + 0.45 * ((t * 3.0).sin() as f32 * 0.5 + 0.5);
-        let live = Color32::from_rgb(94, 190, 120);
-        let muted = Color32::from_rgb(150, 158, 170);
-        let sessions = self.input.sessions.clone();
         let mut select = None;
         let mut toggle = None;
-        for s in &sessions {
-            let title = self
-                .input
-                .nodes
-                .iter()
-                .find(|t| t.id == s.id)
-                .map_or(String::new(), |t| t.title.clone());
-            ui.add_space(4.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().circle_filled(r.center(), 4.0, live.gamma_multiply(pulse));
-                    // a click on the title shows only the tasks of this session, a second one ends it
-                    let on = self.session_mode == Some(s.id);
-                    if ui
-                        .selectable_label(on, RichText::new("session running").strong())
-                        .on_hover_text(if on { "show all the tasks again" } else { "show only the tasks of this session" })
-                        .clicked()
-                    {
-                        toggle = Some(s.id);
-                    }
-                    let last = now_secs().saturating_sub(s.at);
-                    ui.label(RichText::new(format!("{} ago", ago(last))).small().color(muted));
-                    if ui.small_button("drop").clicked() {
-                        DROPS.with(|d| d.borrow_mut().push(s.id));
-                    }
-                });
-                ui.add(egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap());
-                for st in &s.tasks {
-                    let task = self.input.nodes.iter().find(|t| t.id == st.id);
-                    let merged = task.is_some_and(|t| t.merge == model::Merge::Merged && t.state == model::State::Done);
-                    let (mark, color) = match (merged, st.status) {
-                        (true, _) => ("✔ merged", live),
-                        (_, model::Status::Done) => ("done", muted),
-                        (_, model::Status::Working) => ("▶ working", Color32::from_rgb(96, 165, 250)),
-                        (_, model::Status::Blocked) => ("■ blocked", Color32::from_rgb(251, 146, 60)),
-                        (_, model::Status::Pending) => ("·", muted),
-                    };
-                    let name = task.map_or(String::new(), |t| t.title.clone());
-                    let mut text = RichText::new(format!("{mark}  {}  {name}", st.id)).color(color);
-                    if st.status == model::Status::Done {
-                        text = text.strikethrough();
-                    }
-                    if ui.link(text).clicked() {
-                        select = Some(st.id);
-                    }
-                }
-            });
+        if !self.input.sessions.is_empty() {
+            // the dot breathes while a session runs, so the bar needs frames
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            ui.label(RichText::new("running").strong());
+            for s in &self.input.sessions {
+                self.session_block(ui, s, &mut select, &mut toggle);
+            }
+        }
+        if !self.input.history.is_empty() {
+            ui.add_space(10.0);
+            ui.label(RichText::new("history").strong());
+            for s in &self.input.history {
+                self.session_block(ui, s, &mut select, &mut toggle);
+            }
         }
         if select.is_some() {
             self.selected = select;
@@ -1060,7 +1049,93 @@ impl App {
             self.session_mode = if self.session_mode == Some(goal) { None } else { Some(goal) };
             self.check_session_mode();
         }
-        ui.separator();
+    }
+
+    fn session_block(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>, toggle: &mut Option<u64>) {
+        let live = Color32::from_rgb(94, 190, 120);
+        let muted = Color32::from_rgb(150, 158, 170);
+        let running = s.ended.is_none();
+        let pulse = 0.55 + 0.45 * ((ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5);
+        let title = self.input.nodes.iter().find(|t| t.id == s.id).map_or(String::new(), |t| t.title.clone());
+        ui.add_space(4.0);
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                if running {
+                    ui.painter().circle_filled(r.center(), 4.0, live.gamma_multiply(pulse));
+                } else {
+                    ui.painter().circle_filled(r.center(), 3.0, muted);
+                }
+                // a click on the title shows only the tasks of this session, a second one ends it
+                let on = self.session_mode == Some(s.id);
+                let name = if running { "session running" } else { "session ended" };
+                if ui
+                    .selectable_label(on, RichText::new(name).strong())
+                    .on_hover_text(if on { "show all the tasks again" } else { "show only the tasks of this session" })
+                    .clicked()
+                {
+                    *toggle = Some(s.id);
+                }
+                let since = s.ended.unwrap_or(s.at);
+                ui.label(RichText::new(format!("{} ago", ago(now_secs().saturating_sub(since)))).small().color(muted));
+                if running && ui.small_button("drop").clicked() {
+                    DROPS.with(|d| d.borrow_mut().push(s.id));
+                }
+            });
+            ui.add(egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap());
+            for st in &s.tasks {
+                let task = self.input.nodes.iter().find(|t| t.id == st.id);
+                let merged = task.is_some_and(|t| t.merge == model::Merge::Merged && t.state == model::State::Done);
+                let (mark, color) = match (merged, st.status) {
+                    (true, _) => ("✔ merged", live),
+                    (_, model::Status::Done) => ("done", muted),
+                    (_, model::Status::Working) => ("▶ working", Color32::from_rgb(96, 165, 250)),
+                    (_, model::Status::Blocked) => ("■ blocked", Color32::from_rgb(251, 146, 60)),
+                    (_, model::Status::Pending) => ("·", muted),
+                };
+                let name = task.map_or(String::new(), |t| t.title.clone());
+                let mut text = RichText::new(format!("{mark}  {}  {name}", st.id)).color(color);
+                if st.status == model::Status::Done {
+                    text = text.strikethrough();
+                }
+                if ui.link(text).clicked() {
+                    *select = Some(st.id);
+                }
+            }
+        });
+    }
+
+    /// Two small buttons in the top corners of the graph hide and show the bars; they stay when a
+    /// bar is hidden, so that the way back is always there.
+    fn bar_toggles(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        let mut button = |id: &str, pos: egui::Pos2, pivot: egui::Align2, text: &str, hint: &str, flag: &mut bool| {
+            egui::Area::new(egui::Id::new(id))
+                .fixed_pos(pos)
+                .pivot(pivot)
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    if ui.small_button(text).on_hover_text(hint).clicked() {
+                        *flag = !*flag;
+                    }
+                });
+        };
+        let (l, r) = (self.left_open, self.right_open);
+        button(
+            "toggle-left",
+            rect.left_top() + egui::vec2(8.0, 8.0),
+            egui::Align2::LEFT_TOP,
+            if l { "◀ sessions" } else { "▶ sessions" },
+            "hide or show the sessions (key `[`)",
+            &mut self.left_open,
+        );
+        button(
+            "toggle-right",
+            rect.right_top() + egui::vec2(-8.0, 8.0),
+            egui::Align2::RIGHT_TOP,
+            if r { "details ▶" } else { "details ◀" },
+            "hide or show the details (key `]`)",
+            &mut self.right_open,
+        );
     }
 
     fn panel(&mut self, ui: &mut egui::Ui) {
@@ -1082,7 +1157,6 @@ impl App {
         }
         ui.add_space(6.0);
         ui.horizontal(logo);
-        self.sessions_ui(ui);
         ui.add_space(4.0);
         let view = self.view;
         ui.horizontal(|ui| {
@@ -1227,13 +1301,31 @@ impl eframe::App for App {
             set_layout_state(ui, state, None);
             self.relayout = false;
         }
-        egui::Panel::right("details")
-            .default_size(320.0)
-            .show(ui, |ui| self.panel(ui));
+        // `[` and `]` hide the bars, when no text field has the keyboard
+        if !ui.ctx().egui_wants_keyboard_input() {
+            if ui.input(|i| i.key_pressed(egui::Key::OpenBracket)) {
+                self.left_open = !self.left_open;
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::CloseBracket)) {
+                self.right_open = !self.right_open;
+            }
+        }
+        if self.left_open {
+            egui::Panel::left("sessions")
+                .default_size(280.0)
+                .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| self.sessions_ui(ui)));
+        }
+        if self.right_open {
+            egui::Panel::right("details")
+                .default_size(320.0)
+                .show(ui, |ui| self.panel(ui));
+        }
         // typing rebuilds and refits only when the set of the drawn tasks changes; a replay only
         // adds the new cards, the others keep their places
         let want: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
-        if !same_set(&self.built_for, &want) && !(self.replay.is_some() && self.grow()) {
+        // a replay, and a session that is shown already, change the drawn set in place
+        let in_place = self.replay.is_some() || (self.session_mode.is_some() && self.session_mode == self.built_session);
+        if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
             self.rebuild();
             self.auto_fit();
         }
@@ -1289,6 +1381,7 @@ impl eframe::App for App {
             if self.fit && !fit {
                 self.fit_moved(ui, out.response.rect);
             }
+            self.bar_toggles(ui.ctx(), out.response.rect);
             self.route();
             self.draw_wires(ui, out.response.rect);
             let mut clicked = false;

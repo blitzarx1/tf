@@ -105,6 +105,9 @@ pub struct Session {
     pub id: u64,
     #[serde(default)]
     pub at: u64,
+    /// The unix time the session ended or was dropped; None while it runs.
+    #[serde(default)]
+    pub ended: Option<u64>,
     pub tasks: Vec<SessionTask>,
 }
 
@@ -161,6 +164,9 @@ pub struct Input {
     pub edges: Vec<(u64, u64)>,
     #[serde(default)]
     pub sessions: Vec<Session>,
+    /// The ended sessions the server keeps in memory, the newest first.
+    #[serde(default)]
+    pub history: Vec<Session>,
 }
 
 /// The payload of a node: the id of its task.
@@ -214,6 +220,23 @@ pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
             }
         }
         out.extend(seen);
+    }
+    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+    out.retain(|t| known.contains(t));
+    out
+}
+
+/// `ids` and every task that blocks one of them, directly or through others: the upper cone of the
+/// set (the tasks `input` holds only).
+pub fn upper(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
+    let mut out = ids.clone();
+    let mut stack: Vec<u64> = ids.iter().copied().collect();
+    while let Some(at) = stack.pop() {
+        for (a, b) in &input.edges {
+            if *b == at && out.insert(*a) {
+                stack.push(*a);
+            }
+        }
     }
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     out.retain(|t| known.contains(t));
@@ -276,6 +299,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
             .copied()
             .collect(),
         sessions: input.sessions.clone(),
+        history: input.history.clone(),
     }
 }
 
@@ -405,6 +429,9 @@ mod tests {
         assert_eq!(i.sessions[0].tasks[0].status, Status::Working);
         assert_eq!(i.sessions[0].tasks.len(), 2);
         assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#).unwrap().sessions.is_empty());
+        let h: Input = serde_json::from_str(r#"{"nodes":[],"history":[{"id":5,"at":9,"ended":12,"tasks":[]}]}"#).unwrap();
+        assert_eq!(h.history[0].ended, Some(12));
+        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#).unwrap().history.is_empty());
         assert_eq!(crate::app::ago(5), "5s");
         assert_eq!(crate::app::ago(125), "2m");
         assert_eq!(crate::app::ago(7300), "2h");
@@ -484,6 +511,16 @@ mod tests {
         // without the middle task the two ends are two trees
         assert_eq!(trees(&only(&input(), &HashSet::from([1, 3]))), 2);
         assert_eq!(trees(&Input::default()), 0);
+    }
+
+    #[test]
+    fn upper_is_the_set_and_what_blocks_it() {
+        let mut i = input();
+        i.edges = vec![(1, 2), (2, 3), (4, 3)];
+        i.nodes = (1..=5).map(|id| Task { id, ..i.nodes[0].clone() }).collect();
+        let u = upper(&i, &HashSet::from([3]));
+        assert_eq!(u, HashSet::from([1, 2, 3, 4]));
+        assert_eq!(upper(&i, &HashSet::from([5])), HashSet::from([5]));
     }
 
     #[test]

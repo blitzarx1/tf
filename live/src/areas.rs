@@ -94,6 +94,11 @@ impl Sim {
         self.reheat();
     }
 
+    /// Drops the body of a task that left; the others stay where they are.
+    pub fn remove(&mut self, id: u64) {
+        self.bodies.retain(|b| b.id != id);
+    }
+
     /// Heats the picture up again.
     pub fn reheat(&mut self) {
         self.alpha = self.alpha.max(0.7);

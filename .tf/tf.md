@@ -168,6 +168,34 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: the ended sessions stay in a history, in a left sidebar; both bars hide
+`1797437626` `live` `cli`\
+`<1797436173`
+
+store sessions history while the live is running. do it in memory for now. clicking on session from
+history does the same as clicking on running session. i am not sure where to locate session list.
+maybe we put sessions to the left side bar? make it hideable and make the right side bar hideable as
+well
+
+<details><summary>A</summary>
+
+A: the ended sessions stay in a history, in a left sidebar; both bars hide.
+
+   * server (`cli/src/live.rs`): `end` and `drop` keep the session with an `ended` time, 50 at most,
+     newest first, in memory; the graph JSON has a `history` list;
+   * page: a left bar with "running" and "history", a click on either shows only its tasks; both
+     bars hide with the corner buttons or the keys `[` and `]`;
+   * follow-up 1: tasks come and go in the drawn set in place, so a session update keeps the cards
+     where they are; follow-up 2: session mode draws the whole upper cone of the session tasks
+     (`model::upper`), the highlight code is unchanged;
+   * tried in a browser (history, click, both bars, `--add` in session mode); a task closing during
+     a session and the areas view were not tried;
+   * merged into `main` and pushed, option 4, the owner's choice (rule 10).
+
+   Deploy: run `tf update`.
+
+</details>
+
 ## ✅ live: the title of a card gives its last line to the tag chips
 `1797437217` `live`\
 `<1797432445`
