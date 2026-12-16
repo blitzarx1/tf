@@ -159,7 +159,40 @@ fn version_of(bin: &Path) -> Option<String> {
     (out.status.success() && !text.is_empty()).then_some(text)
 }
 
-fn update() -> Result<(), String> {
+/// The commit in the output of `tf version` (`0.3.0 (b63fe36)`, `(b63fe36)`): none for `0.3.0` or
+/// `unknown`.
+fn commit_of(version: &str) -> Option<&str> {
+    let hash = version.rsplit_once('(')?.1.strip_suffix(')')?;
+    (!hash.is_empty() && hash.chars().all(|c| c.is_ascii_hexdigit())).then_some(hash)
+}
+
+/// The installed tf is the latest when its commit (7 characters or more) starts the remote one.
+fn is_latest(installed: &str, remote: &str) -> bool {
+    !installed.is_empty() && remote.starts_with(installed)
+}
+
+/// The commit `git clone` of `repo` (at `TF_REF` if set) would build: one `git ls-remote`, no clone.
+fn remote_commit(repo: &str, git_ref: Option<&str>) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("ls-remote").arg(repo);
+    match git_ref {
+        // an annotated tag lists the tag object, and its commit on the `^{}` line
+        Some(r) => cmd.args([r.to_string(), format!("refs/tags/{r}^{{}}")]),
+        None => cmd.arg("HEAD"),
+    };
+    let out = cmd.output().map_err(|e| format!("git ls-remote failed: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git ls-remote failed ({})", out.status));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    let line = lines.iter().find(|l| l.ends_with("^{}")).or(lines.first());
+    line.and_then(|l| l.split_whitespace().next())
+        .map(str::to_string)
+        .ok_or_else(|| format!("{repo} has no {}", git_ref.unwrap_or("HEAD")))
+}
+
+fn update(force: bool) -> Result<(), String> {
     let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
     let tf = home.join(".tf");
     if !tf.is_dir() {
@@ -168,6 +201,23 @@ fn update() -> Result<(), String> {
     need("git", "https://git-scm.com")?;
     need("cargo", "https://rustup.rs")?;
     let repo = env::var("TF_REPO").unwrap_or_else(|_| DEFAULT_REPO.to_string());
+
+    if !force {
+        let installed = version_of(&tf.join("bin/tf"));
+        let git_ref = env::var("TF_REF").ok();
+        match (installed.as_deref().and_then(commit_of), remote_commit(&repo, git_ref.as_deref())) {
+            (Some(have), Ok(remote)) if is_latest(have, &remote) => {
+                println!(
+                    "tf {} is already the latest (use --force to update anyway)",
+                    installed.as_deref().unwrap_or_default()
+                );
+                return Ok(());
+            }
+            (None, _) => println!("the installed version has no commit: updating"),
+            (_, Err(e)) => println!("could not check the latest version ({e}): updating"),
+            _ => {}
+        }
+    }
 
     let tmp = env::temp_dir().join(format!("tf-update-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp);
@@ -243,8 +293,8 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
     Ok(())
 }
 
-pub fn run() -> ExitCode {
-    match update() {
+pub fn run(force: bool) -> ExitCode {
+    match update(force) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("tf update: {e}");
@@ -273,6 +323,17 @@ mod tests {
         let bin = root.join("tf-bin");
         fs::write(&bin, "binary").unwrap();
         (src, bin)
+    }
+
+    #[test]
+    fn compares_the_commits() {
+        assert_eq!(commit_of("0.3.0-dev (536d243)"), Some("536d243"));
+        assert_eq!(commit_of("(abcdef0)"), Some("abcdef0"));
+        assert_eq!(commit_of("0.3.0"), None);
+        assert_eq!(commit_of("unknown"), None);
+        assert!(is_latest("536d243", "536d243c155e1c4f4c2e5b0a1d2e3f4a5b6c7d8e"));
+        assert!(!is_latest("536d243", "c155e1c4f4c2e5b0a1d2e3f4a5b6c7d8e9f0a1b2"));
+        assert!(!is_latest("", "536d243"));
     }
 
     #[test]

@@ -334,7 +334,8 @@ custom skill.
 tf update
 ```
 
-Works from any folder. It builds the latest cli from the repository and replaces `skill/` and `bin/tf`
+Works from any folder. It first asks the repository for its latest commit (`git ls-remote`, no clone)
+and does nothing when the installed tf is built from it; `tf update --force` skips the check. Otherwise it builds the latest cli from the repository and replaces `skill/` and `bin/tf`
 of `~/.tf`, makes sure the skill links exist and prints
 every file it touched and the version change (`tf version` prints the version of the cli).
 It never touches `tf.md` or `.worktrees`. Needs `git`, `cargo` and the wasm tools above. Without `tf` on the PATH, run the
