@@ -3,7 +3,7 @@
 //! `model::paint`.
 
 use eframe::egui::{
-    epaint::{RectShape, TextShape},
+    epaint::{text::LayoutJob, RectShape, TextShape},
     Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
 };
 use egui_graphs::{DisplayNode, DrawContext, NodeProps};
@@ -195,16 +195,29 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
                 fade(MUTED),
             )
         });
-        let title_galley = ctx.ctx.fonts_mut(|f| {
-            f.layout(
-                title.to_string(),
-                FontId::new(15.0 * z, FontFamily::Proportional),
-                fade(TEXT),
-                (w - 30.0) * z,
-            )
-        });
         let id_pos = Pos2::new(x, rect.top() + 7.0 * z);
         let title_pos = Pos2::new(x, id_pos.y + id_galley.size().y + 3.0 * z);
+        // the title gets the rows that fit above the chips (or above the bottom edge without
+        // tags); the rest is cut with `…`
+        let floor = if tags.is_empty() {
+            rect.bottom() - 6.0 * z
+        } else {
+            rect.bottom() - 21.0 * z - 2.0 * z
+        };
+        let title_font = FontId::new(15.0 * z, FontFamily::Proportional);
+        let row = ctx.ctx.fonts_mut(|f| f.row_height(&title_font)).max(1.0);
+        let rows = (((floor - title_pos.y) / row).floor() as usize).max(1);
+        let title_galley = ctx.ctx.fonts_mut(|f| {
+            let mut job = LayoutJob::simple(
+                title.to_string(),
+                title_font.clone(),
+                fade(TEXT),
+                (w - 30.0) * z,
+            );
+            job.wrap.max_rows = rows;
+            job.wrap.overflow_character = Some('…');
+            f.layout_job(job)
+        });
         shapes.push(TextShape::new(id_pos, id_galley, MUTED).into());
         shapes.push(TextShape::new(title_pos, title_galley, TEXT).into());
         self.tag_chips(ctx, rect, x, &tags, &fade, &mut shapes);
