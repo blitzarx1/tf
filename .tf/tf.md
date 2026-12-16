@@ -182,6 +182,23 @@ A: `tf new` puts the task first in its group (todo, question and backlog alike),
 
    Deploy: run `tf update` to get it.
 
+
+A: Follow-up: the fit no longer zooms in past the real size of a card, so a filter that leaves one
+   task shows a normal card, not one that fills the page.
+
+   The fit of `egui_graphs` sizes the view by the centres of the cards, so one card (or a few close
+   ones) got a huge zoom. After a fit frame `live/src/app.rs` now caps the zoom at 1.0 (`MAX_FIT_ZOOM`)
+   and keeps the centre in place.
+
+   Branch `live-filter-keeps-the-zoom`, closed with commit, push and merge into `main` (the last
+   choice, options 1-4). Merge request:
+   https://github.com/blitzarx1/tf/compare/live-filter-keeps-the-zoom?expand=1
+
+   Note: compiled and the `live` tests pass, but not checked in a browser (the canvas has no DOM to
+   click).
+
+   Deploy: run `tf update` to get the fix.
+
 </details>
 
 ## ✅ live mode search shoul have filter checkbox to hide the tasks which are not highlighted by the search
