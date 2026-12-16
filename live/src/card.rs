@@ -8,10 +8,25 @@ use eframe::egui::{
 };
 use egui_graphs::{DisplayNode, DrawContext, NodeProps};
 use petgraph::{stable_graph::IndexType, EdgeType};
+use std::cell::Cell;
 
-/// The size of a card in the canvas units; the layout spaces the nodes by it.
+/// The default size of a card in the canvas units; the layout spaces the nodes by it.
 pub const W: f32 = 240.0;
 pub const H: f32 = 80.0;
+
+thread_local! {
+    static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
+}
+
+/// Sets the size of the cards; the settings of the page change it live.
+pub fn set_size(w: f32, h: f32) {
+    SIZE.with(|s| s.set((w, h)));
+}
+
+/// The size of a card now.
+pub fn size() -> (f32, f32) {
+    SIZE.with(Cell::get)
+}
 
 const PAPER: Color32 = Color32::from_rgb(38, 43, 51);
 const PAPER_HOT: Color32 = Color32::from_rgb(52, 59, 70);
@@ -56,17 +71,20 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
                 half / d.abs()
             }
         };
-        self.pos + dir * t(W / 2.0, dir.x).min(t(H / 2.0, dir.y))
+        let (w, h) = size();
+        self.pos + dir * t(w / 2.0, dir.x).min(t(h / 2.0, dir.y))
     }
 
     fn is_inside(&self, pos: Pos2) -> bool {
-        Rect::from_center_size(self.pos, Vec2::new(W, H)).contains(pos)
+        let (w, h) = size();
+        Rect::from_center_size(self.pos, Vec2::new(w, h)).contains(pos)
     }
 
     fn shapes(&mut self, ctx: &DrawContext) -> Vec<Shape> {
         let z = ctx.meta.canvas_to_screen_size(1.0);
+        let (w, h) = size();
         let rect =
-            Rect::from_center_size(ctx.meta.canvas_to_screen_pos(self.pos), Vec2::new(W, H) * z);
+            Rect::from_center_size(ctx.meta.canvas_to_screen_pos(self.pos), Vec2::new(w, h) * z);
         let accent = self.color.unwrap_or(MUTED);
         let fade = |c: Color32| {
             if dimmed(accent) {
@@ -113,7 +131,7 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
                 title.to_string(),
                 FontId::new(15.0 * z, FontFamily::Proportional),
                 fade(TEXT),
-                (W - 30.0) * z,
+                (w - 30.0) * z,
             )
         });
         let id_pos = Pos2::new(x, rect.top() + 7.0 * z);

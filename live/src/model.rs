@@ -89,11 +89,12 @@ pub struct Payload(pub u64);
 
 pub type TaskGraph = Graph<Payload, (), Directed, DefaultIx, Card, NoEdge>;
 
-const TITLE_CHARS: usize = 64;
+/// The default number of characters of a title on a card.
+pub const TITLE_CHARS: usize = 64;
 
-fn label(t: &Task) -> String {
+fn label(t: &Task, title_chars: usize) -> String {
     let mut chars = t.title.chars();
-    let mut title: String = chars.by_ref().take(TITLE_CHARS).collect();
+    let mut title: String = chars.by_ref().take(title_chars).collect();
     if chars.next().is_some() {
         title.push('…');
     }
@@ -166,11 +167,11 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
 }
 
 /// The graph of `input`; an edge with an unknown end is skipped.
-pub fn build(input: &Input) -> TaskGraph {
+pub fn build(input: &Input, title_chars: usize) -> TaskGraph {
     let mut g = TaskGraph::new();
     let mut index = HashMap::new();
     for t in &input.nodes {
-        let n = g.add_node_with_label(Payload(t.id), label(t));
+        let n = g.add_node_with_label(Payload(t.id), label(t, title_chars));
         index.insert(t.id, n);
     }
     for (from, to) in &input.edges {
@@ -218,7 +219,7 @@ mod tests {
 
     #[test]
     fn graph_has_nodes_and_known_edges() {
-        let g = build(&input());
+        let g = build(&input(), TITLE_CHARS);
         assert_eq!(g.node_count(), 3);
         assert_eq!(g.edge_count(), 2);
     }
@@ -226,8 +227,8 @@ mod tests {
     #[test]
     fn label_is_id_and_cut_title() {
         let i = input();
-        assert_eq!(label(&i.nodes[0]), "1\nfirst");
-        assert!(label(&i.nodes[2]).ends_with('…'));
+        assert_eq!(label(&i.nodes[0], TITLE_CHARS), "1\nfirst");
+        assert!(label(&i.nodes[2], TITLE_CHARS).ends_with('…'));
     }
 
     #[test]
@@ -254,7 +255,7 @@ mod tests {
     #[test]
     fn highlight_dims_the_others() {
         let i = input();
-        let mut g = build(&i);
+        let mut g = build(&i, TITLE_CHARS);
         paint(&mut g, &i, &HashSet::from([2]));
         let color = |id: u64| {
             g.nodes_iter()

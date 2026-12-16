@@ -1,3 +1,6 @@
+## 🌱 as every task's id is timestamp we can show animation of the tasks and links creation
+`1797426917`
+
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
@@ -167,6 +170,58 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ live: a tagged-areas view, a force layout with attraction by shared tag
+`1797427479` `live` `graph`\
+`<1797427477`
+
+Owner's words: lets add tagged area view: it is animated forced layout view with configurable
+attraction for tasks with the same tag. it should have collapsible config to switch off dependency
+links, search, and some force configs.
+
+<details><summary>A</summary>
+
+A: A `tag areas` view next to `tree`: an animated force layout; tasks that share a tag attract.
+
+   * `live/src/areas.rs`: our own force simulation (push apart, pull by shared tag, optional pull by
+     link, centre gravity, damping, cooling), deterministic start, a dragged card is held;
+   * a soft box with the name of the tag round its cards (tags of two tasks or more); straight links;
+   * "areas settings" (collapsed): links on/off, the force sliders, restart, defaults, a list of tags;
+     search and its filter work in both views;
+   * `cargo test` and the wasm check pass; the view was checked in a browser, the sliders and the drag
+     were not tried.
+
+   Branch `live-tagged-areas` (ea74944), pushed and merged into `main` (options 1, 2, 3, 4).
+
+   Note: the automatic fit when the layout settles sometimes leaves the view small; `fit` fixes it.
+   A change of the file restarts the layout from its start positions.
+
+   Deploy: run `tf update` to get the new live page.
+
+</details>
+
+## ✅ live: collapsible view settings for the dependency tree
+`1797427477` `live` `graph`
+
+Owner's words: now we have dependency tree view. lets add some collapsed visualization settings,
+like horizontal/vertical layout, row height, and other useful for quick live setup settings.
+
+<details><summary>A</summary>
+
+A: The side panel has a collapsed "view settings" section for the tree.
+
+   * layout horizontal or vertical (vertical wires leave the bottom and enter the top:
+     `route_vertical` in `live/src/route.rs`), gap between levels, gap in a level, card size, title length, show the
+     links, link corner, link width, arrowhead size, defaults;
+   * `Settings` in `live/src/app.rs`; the card size is shared through `card::size()`;
+   * `cargo test` and the wasm check pass; the panel and the vertical layout were checked in a
+     browser.
+
+   Branch `live-view-settings` (9ee113f), pushed and merged into `main` (options 1, 2, 3, 4).
+
+   Deploy: run `tf update` to get the new live page.
+
+</details>
 
 ## ✅ the shaft of a live wire ends at the base of its arrowhead
 `1797426428` `live` `graph`\

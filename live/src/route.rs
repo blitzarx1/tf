@@ -83,6 +83,64 @@ pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
         .collect()
 }
 
+/// The wires of a free layout: a straight line from the edge of the blocking card to the edge of
+/// the blocked one, along the line of their centres.
+pub fn straight(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
+    let by_id: HashMap<u64, &Card> = cards.iter().map(|c| (c.id, c)).collect();
+    let edge = |c: &Card, to: (f32, f32)| {
+        let (cx, cy) = ((c.x0 + c.x1) / 2.0, (c.y0 + c.y1) / 2.0);
+        let (dx, dy) = (to.0 - cx, to.1 - cy);
+        let t = |half: f32, d: f32| {
+            if d == 0.0 {
+                f32::INFINITY
+            } else {
+                half / d.abs()
+            }
+        };
+        let k = t((c.x1 - c.x0) / 2.0, dx)
+            .min(t((c.y1 - c.y0) / 2.0, dy))
+            .min(1.0);
+        (cx + dx * k, cy + dy * k)
+    };
+    let mut edges: Vec<(u64, u64)> = edges.to_vec();
+    edges.sort_unstable();
+    edges.dedup();
+    edges
+        .iter()
+        .filter_map(|(a, b)| {
+            let (ca, cb) = (by_id.get(a)?, by_id.get(b)?);
+            let mid = |c: &Card| ((c.x0 + c.x1) / 2.0, (c.y0 + c.y1) / 2.0);
+            Some(Wire {
+                from: *a,
+                to: *b,
+                points: vec![edge(ca, mid(cb)), edge(cb, mid(ca))],
+            })
+        })
+        .collect()
+}
+
+/// The wires of a layout that reads top to bottom: a wire leaves the bottom of the blocking card
+/// and enters the top of the blocked one. It is `route` on the transposed cards, turned back.
+pub fn route_vertical(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
+    let t: Vec<Card> = cards
+        .iter()
+        .map(|c| Card {
+            id: c.id,
+            x0: c.y0,
+            y0: c.x0,
+            x1: c.y1,
+            y1: c.x1,
+        })
+        .collect();
+    let mut wires = route(&t, edges);
+    for w in &mut wires {
+        for p in &mut w.points {
+            *p = (p.1, p.0);
+        }
+    }
+    wires
+}
+
 /// The corners of one wire, or None when no row is free.
 fn build(
     cards: &[Card],
@@ -324,6 +382,63 @@ mod tests {
             })
             .count();
         assert_eq!(through, 0, "of {}", wires.len());
+    }
+
+    #[test]
+    fn a_vertical_layout_leaves_the_bottom_and_enters_the_top() {
+        // the layered cards turned: levels go down, the rows of a level go right
+        let cards: Vec<Card> = layered(8, 5)
+            .into_iter()
+            .map(|c| Card {
+                id: c.id,
+                x0: c.y0,
+                y0: c.x0,
+                x1: c.y1,
+                y1: c.x1,
+            })
+            .collect();
+        let mut edges = vec![];
+        for c in 0..6u64 {
+            for r in 0..5u64 {
+                edges.push((c * 100 + r + 1, (c + 1 + r % 2) * 100 + (r * 3 + c) % 5 + 1));
+            }
+        }
+        let wires = route_vertical(&cards, &edges);
+        assert_eq!(wires.len(), edges.len());
+        let by_id: HashMap<u64, &Card> = cards.iter().map(|c| (c.id, c)).collect();
+        for w in &wires {
+            let (a, b) = (by_id[&w.from], by_id[&w.to]);
+            assert_eq!(w.points.first().unwrap().1, a.y1);
+            assert_eq!(w.points.last().unwrap().1, b.y0);
+            for c in &cards {
+                if c.id != w.from && c.id != w.to {
+                    assert!(!w.points.windows(2).any(|s| crosses(c, s[0], s[1])));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_straight_wire_runs_from_edge_to_edge() {
+        let cards = [
+            Card {
+                id: 1,
+                x0: 0.0,
+                y0: 0.0,
+                x1: 240.0,
+                y1: 80.0,
+            },
+            Card {
+                id: 2,
+                x0: 400.0,
+                y0: 0.0,
+                x1: 640.0,
+                y1: 80.0,
+            },
+        ];
+        let w = straight(&cards, &[(1, 2), (1, 9)]);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].points, [(240.0, 40.0), (400.0, 40.0)]);
     }
 
     #[test]

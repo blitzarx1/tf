@@ -4,8 +4,9 @@
 //! highlight sent by the cli (`set_highlight`) wins while it is not empty, then the selection,
 //! then the search box. The page only draws: the tasks to show and their order come from the cli.
 
-use crate::card::{H, W};
-use crate::model::{self, Input, TaskGraph};
+use crate::areas;
+use crate::card;
+use crate::model::{self, Input, TaskGraph, TITLE_CHARS};
 use crate::route;
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -14,7 +15,7 @@ use egui_graphs::{
     LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation, SettingsStyle,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// What the page tells the app.
 pub enum Msg {
@@ -47,7 +48,78 @@ const MAX_FIT_ZOOM: f32 = 1.0;
 /// the zoom per point of the mouse wheel, without a modifier key (the factor is `exp(delta * speed)`)
 const WHEEL_ZOOM_SPEED: f32 = 0.002;
 
+/// The knobs of the view, for a quick setup by hand; the defaults are what the page looked like
+/// before they existed.
+#[derive(Clone, Debug, PartialEq)]
+struct Settings {
+    /// Levels go top to bottom instead of left to right.
+    vertical: bool,
+    /// The gap between two levels, card edge to card edge.
+    level_gap: f32,
+    /// The gap between two cards of a level.
+    row_gap: f32,
+    card_w: f32,
+    card_h: f32,
+    title_chars: usize,
+    wires: bool,
+    corner: f32,
+    stroke: f32,
+    head: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            vertical: false,
+            level_gap: 110.0,
+            row_gap: 40.0,
+            card_w: card::W,
+            card_h: card::H,
+            title_chars: TITLE_CHARS,
+            wires: true,
+            corner: 10.0,
+            stroke: 1.0,
+            head: 7.0,
+        }
+    }
+}
+
+impl Settings {
+    /// Whether a change from `old` moves the cards, so the layout is made again.
+    fn relayouts(&self, old: &Settings) -> bool {
+        (
+            self.vertical,
+            self.level_gap,
+            self.row_gap,
+            self.card_w,
+            self.card_h,
+            self.title_chars,
+        ) != (
+            old.vertical,
+            old.level_gap,
+            old.row_gap,
+            old.card_w,
+            old.card_h,
+            old.title_chars,
+        )
+    }
+}
+
+/// What the page draws: the dependency tree, or the tasks pulled together by their tags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    Tree,
+    Areas,
+}
+
 pub struct App {
+    view: View,
+    areas: areas::Params,
+    /// The tags that do not pull and make no area.
+    tags_off: HashSet<String>,
+    /// The force layout of the areas view; None until the view needs it.
+    sim: Option<areas::Sim>,
+    settings: Settings,
     input: Input,
     cli_highlight: HashSet<u64>,
     selected: Option<u64>,
@@ -74,7 +146,12 @@ impl App {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let input = Input::default();
         Self {
-            graph: model::build(&input),
+            view: View::Tree,
+            areas: areas::Params::default(),
+            tags_off: HashSet::new(),
+            sim: None,
+            settings: Settings::default(),
+            graph: model::build(&input, TITLE_CHARS),
             input,
             cli_highlight: HashSet::new(),
             selected: None,
@@ -116,9 +193,10 @@ impl App {
 
     fn rebuild(&mut self) {
         let shown = self.shown();
-        self.graph = model::build(&shown);
+        self.graph = model::build(&shown, self.settings.title_chars);
         self.built_for = shown.nodes.iter().map(|t| t.id).collect();
         self.relayout = true;
+        self.sim = None;
         if self
             .selected
             .is_some_and(|id| !shown.nodes.iter().any(|t| t.id == id))
@@ -184,12 +262,13 @@ impl App {
             .nodes_iter()
             .map(|(_, n)| {
                 let p = n.location();
+                let (w, h) = card::size();
                 route::Card {
                     id: n.payload().0,
-                    x0: p.x - W / 2.0,
-                    y0: p.y - H / 2.0,
-                    x1: p.x + W / 2.0,
-                    y1: p.y + H / 2.0,
+                    x0: p.x - w / 2.0,
+                    y0: p.y - h / 2.0,
+                    x1: p.x + w / 2.0,
+                    y1: p.y + h / 2.0,
                 }
             })
             .collect();
@@ -198,8 +277,22 @@ impl App {
             .iter()
             .map(|c| (c.id, c.x0 as i32, c.y0 as i32))
             .collect();
-        if at != self.wires_for {
-            self.wires = route::route(&cards, &self.input_edges());
+        if self.view == View::Areas {
+            // the cards move every frame: straight wires are cheap, so they are made each time
+            let edges = if self.areas.links {
+                self.input_edges()
+            } else {
+                Vec::new()
+            };
+            self.wires = route::straight(&cards, &edges);
+            self.wires_for.clear();
+        } else if at != self.wires_for {
+            let edges = self.input_edges();
+            self.wires = if self.settings.vertical {
+                route::route_vertical(&cards, &edges)
+            } else {
+                route::route(&cards, &edges)
+            };
             self.wires_for = at;
         }
     }
@@ -219,6 +312,9 @@ impl App {
     fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect) {
         let meta = MetadataFrame::new(None).load(ui);
         let hl = self.highlight();
+        if !self.settings.wires {
+            return;
+        }
         let painter = ui.painter_at(area);
         let z = meta.canvas_to_screen_size(1.0);
         // the pan is stored relative to the widget; the cards are drawn with its top-left added
@@ -230,12 +326,12 @@ impl App {
             } else {
                 Color32::from_rgba_unmultiplied(176, 184, 196, 40)
             };
-            let line: Vec<egui::Pos2> = route::rounded(&w.points, 10.0)
+            let line: Vec<egui::Pos2> = route::rounded(&w.points, self.settings.corner)
                 .into_iter()
                 .map(|(x, y)| meta.canvas_to_screen_pos(egui::pos2(x, y)) + offset)
                 .collect();
             // the head and the stroke scale with the graph, with no floor
-            let s = 7.0 * z;
+            let s = self.settings.head * z;
             let mut shaft = line.clone();
             let mut head = None;
             if let [.., prev, tip] = line[..] {
@@ -253,7 +349,10 @@ impl App {
             }
             painter.add(egui::Shape::line(
                 shaft,
-                egui::Stroke::new((if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * z, color),
+                egui::Stroke::new(
+                    (if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * self.settings.stroke * z,
+                    color,
+                ),
             ));
             if let Some(head) = head {
                 painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
@@ -261,9 +360,210 @@ impl App {
         }
     }
 
+    /// The collapsed settings of the areas view; a change heats the picture up again.
+    fn areas_ui(&mut self, ui: &mut egui::Ui) {
+        let (old, old_off) = (self.areas.clone(), self.tags_off.clone());
+        egui::CollapsingHeader::new("areas settings")
+            .default_open(false)
+            .show(ui, |ui| {
+                let p = &mut self.areas;
+                ui.checkbox(&mut p.links, "dependency links");
+                ui.add(egui::Slider::new(&mut p.tag_pull, 0.0..=3.0).text("pull by a shared tag"));
+                ui.add(egui::Slider::new(&mut p.link_pull, 0.0..=1.0).text("pull by a link"));
+                ui.add(egui::Slider::new(&mut p.repulsion, 0.1..=4.0).text("push apart"));
+                ui.add(egui::Slider::new(&mut p.gravity, 0.0..=1.0).text("pull to the centre"));
+                ui.add(egui::Slider::new(&mut p.damping, 0.2..=0.95).text("damping"));
+                ui.add(egui::Slider::new(&mut p.cooling, 0.002..=0.05).text("cooling"));
+                ui.horizontal(|ui| {
+                    if ui.button("restart").clicked() {
+                        self.sim = None;
+                    }
+                    if ui.button("defaults").clicked() {
+                        *p = areas::Params::default();
+                    }
+                });
+                egui::CollapsingHeader::new("tags").show(ui, |ui| {
+                    for tag in areas::area_tags(&self.input) {
+                        let mut on = !self.tags_off.contains(&tag);
+                        if ui.checkbox(&mut on, &tag).changed() {
+                            if on {
+                                self.tags_off.remove(&tag);
+                            } else {
+                                self.tags_off.insert(tag);
+                            }
+                        }
+                    }
+                });
+            });
+        if self.areas != old || self.tags_off != old_off {
+            if let Some(sim) = &mut self.sim {
+                sim.reheat();
+            }
+        }
+    }
+
+    /// One frame of the force layout: the cards are read from the graph (a dragged one stays in the
+    /// hand), moved by the forces and written back.
+    fn step_areas(&mut self, ctx: &egui::Context) {
+        if self.view != View::Areas {
+            return;
+        }
+        let cards: Vec<_> = self
+            .graph
+            .nodes_iter()
+            .map(|(i, n)| (i, n.payload().0, n.location(), n.dragged()))
+            .collect();
+        let edges = self.input_edges();
+        let fresh = self.sim.is_none();
+        if fresh {
+            let shown = self.shown();
+            self.sim = Some(areas::Sim::new(&shown, card::size().0));
+        }
+        let Some(sim) = self.sim.as_mut() else {
+            return;
+        };
+        let mut pinned = HashSet::new();
+        for (_, id, at, dragged) in &cards {
+            if *dragged {
+                pinned.insert(*id);
+            }
+            if !fresh {
+                if let Some(b) = sim.bodies.iter_mut().find(|b| b.id == *id) {
+                    b.pos = (at.x, at.y);
+                }
+            }
+        }
+        if !pinned.is_empty() {
+            sim.reheat();
+        }
+        let was_rest = sim.at_rest();
+        if !sim.at_rest() {
+            sim.step(&self.areas, card::size(), &edges, &self.tags_off, &pinned);
+        }
+        let rest = sim.at_rest();
+        let places: Vec<(u64, (f32, f32))> = sim.bodies.iter().map(|b| (b.id, b.pos)).collect();
+        for (i, id, _, dragged) in &cards {
+            if *dragged {
+                continue;
+            }
+            if let (Some(&(_, p)), Some(n)) = (
+                places.iter().find(|(b, _)| b == id),
+                self.graph.node_mut(*i),
+            ) {
+                n.set_location(egui::pos2(p.0, p.1));
+            }
+        }
+        if fresh || !rest {
+            ctx.request_repaint();
+        }
+        // the picture has settled: fit it to the screen once
+        if rest && !was_rest {
+            self.fit_frames = FIT_FRAMES;
+        }
+    }
+
+    /// Draws the area of every tag under the cards: a soft box round the cards that carry it.
+    fn draw_areas(&self, ui: &egui::Ui, area: egui::Rect) {
+        let meta = MetadataFrame::new(None).load(ui);
+        let (w, h) = card::size();
+        let at: std::collections::HashMap<u64, egui::Pos2> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| (n.payload().0, n.location()))
+            .collect();
+        let mut by_tag: BTreeMap<&str, Vec<egui::Pos2>> = BTreeMap::new();
+        for t in &self.input.nodes {
+            let Some(p) = at.get(&t.id) else { continue };
+            for tag in t.tags.iter().filter(|g| !self.tags_off.contains(*g)) {
+                by_tag.entry(tag).or_default().push(*p);
+            }
+        }
+        let painter = ui.painter_at(area);
+        let offset = area.left_top().to_vec2();
+        let z = meta.canvas_to_screen_size(1.0);
+        for (tag, points) in by_tag.iter().filter(|(_, p)| p.len() >= 2) {
+            let pad = 30.0;
+            let (mut lo, mut hi) = (points[0], points[0]);
+            for p in points {
+                lo = lo.min(*p);
+                hi = hi.max(*p);
+            }
+            let rect = egui::Rect::from_min_max(
+                meta.canvas_to_screen_pos(lo - egui::vec2(w / 2.0 + pad, h / 2.0 + pad)) + offset,
+                meta.canvas_to_screen_pos(hi + egui::vec2(w / 2.0 + pad, h / 2.0 + pad)) + offset,
+            );
+            // the colour comes from the name of the tag, the same on every run
+            let hash = tag
+                .bytes()
+                .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+            let hue = (hash % 360) as f32 / 360.0;
+            let color: Color32 = egui::ecolor::Hsva::new(hue, 0.55, 0.85, 1.0).into();
+            painter.rect(
+                rect,
+                egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8),
+                color.gamma_multiply(0.12),
+                egui::Stroke::new((1.5 * z).max(1.0), color.gamma_multiply(0.5)),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                rect.left_top() + egui::vec2(12.0, 6.0) * z,
+                egui::Align2::LEFT_TOP,
+                *tag,
+                egui::FontId::proportional((16.0 * z).max(8.0)),
+                color,
+            );
+        }
+    }
+
+    /// The collapsed settings of the view; a change applies at once.
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let old = self.settings.clone();
+        egui::CollapsingHeader::new("view settings")
+            .default_open(false)
+            .show(ui, |ui| {
+                let s = &mut self.settings;
+                ui.horizontal(|ui| {
+                    ui.label("layout");
+                    ui.selectable_value(&mut s.vertical, false, "horizontal");
+                    ui.selectable_value(&mut s.vertical, true, "vertical");
+                });
+                ui.add(
+                    egui::Slider::new(&mut s.level_gap, 20.0..=400.0).text("gap between levels"),
+                );
+                ui.add(egui::Slider::new(&mut s.row_gap, 0.0..=200.0).text("gap in a level"));
+                ui.add(egui::Slider::new(&mut s.card_w, 120.0..=480.0).text("card width"));
+                ui.add(egui::Slider::new(&mut s.card_h, 50.0..=200.0).text("card height"));
+                ui.add(egui::Slider::new(&mut s.title_chars, 10..=160).text("title length"));
+                ui.checkbox(&mut s.wires, "show the links");
+                ui.add(egui::Slider::new(&mut s.corner, 0.0..=40.0).text("link corner"));
+                ui.add(egui::Slider::new(&mut s.stroke, 0.3..=4.0).text("link width"));
+                ui.add(egui::Slider::new(&mut s.head, 2.0..=24.0).text("arrowhead"));
+                if ui.button("defaults").clicked() {
+                    *s = Settings::default();
+                }
+            });
+        if self.settings != old {
+            card::set_size(self.settings.card_w, self.settings.card_h);
+            self.wires_for.clear();
+            if self.settings.relayouts(&old) {
+                self.rebuild();
+                self.fit_frames = FIT_FRAMES;
+            }
+        }
+    }
+
     fn panel(&mut self, ui: &mut egui::Ui) {
         let mut all = wants_all();
         ui.heading("tf live");
+        let view = self.view;
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.view, View::Tree, "tree");
+            ui.selectable_value(&mut self.view, View::Areas, "tag areas");
+        });
+        if self.view != view {
+            self.rebuild();
+            self.fit_frames = FIT_FRAMES;
+        }
         let trees = self
             .input
             .nodes
@@ -294,6 +594,10 @@ impl App {
             ui.text_edit_singleline(&mut self.query);
         });
         ui.checkbox(&mut self.filter, "hide the tasks the search does not find");
+        match self.view {
+            View::Tree => self.settings_ui(ui),
+            View::Areas => self.areas_ui(ui),
+        }
         ui.separator();
         let Some(task) = self
             .selected
@@ -375,11 +679,27 @@ impl eframe::App for App {
         self.take_messages();
         if self.relayout {
             // the work reads left to right: a blocking task stands left of the one it blocks
+            let s = &self.settings;
+            // `row_dist` is the step between levels, `col_dist` the step inside a level
+            let (row_dist, col_dist, orientation) = if s.vertical {
+                (
+                    s.card_h + s.level_gap,
+                    s.card_w + s.row_gap,
+                    LayoutHierarchicalOrientation::TopDown,
+                )
+            } else {
+                (
+                    s.card_w + s.level_gap,
+                    s.card_h + s.row_gap,
+                    LayoutHierarchicalOrientation::LeftRight,
+                )
+            };
             let state = LayoutStateLayered {
-                triggered: false,
-                row_dist: W + 110.0,
-                col_dist: H + 40.0,
-                orientation: LayoutHierarchicalOrientation::LeftRight,
+                // the areas view moves the cards itself
+                triggered: self.view == View::Areas,
+                row_dist,
+                col_dist,
+                orientation,
             };
             set_layout_state(ui, state, None);
             self.relayout = false;
@@ -397,6 +717,7 @@ impl eframe::App for App {
             self.rebuild();
             self.fit_frames = FIT_FRAMES;
         }
+        self.step_areas(ui.ctx());
         self.paint();
         egui::CentralPanel::default().show(ui, |ui| {
             let fit = self.fit_frames > 0;
@@ -405,6 +726,9 @@ impl eframe::App for App {
             // small graph is zoomed to the full screen for a frame before the cap below applies
             if !fit {
                 self.wheel_zoom(ui);
+            }
+            if self.view == View::Areas {
+                self.draw_areas(ui, ui.max_rect());
             }
             let out = ui
                 .scope(|ui| {
