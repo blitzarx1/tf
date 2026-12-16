@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
+    Draft,
     Todo,
     Question,
     Done,
@@ -25,6 +26,7 @@ pub enum State {
 impl State {
     pub fn name(self) -> &'static str {
         match self {
+            State::Draft => "draft",
             State::Todo => "todo",
             State::Question => "question",
             State::Done => "done",
@@ -36,6 +38,7 @@ impl State {
 
     pub fn color(self) -> Color32 {
         match self {
+            State::Draft => Color32::from_rgb(163, 230, 53),
             State::Todo => Color32::from_rgb(96, 165, 250),
             State::Question => Color32::from_rgb(250, 204, 21),
             State::Done => Color32::from_rgb(94, 190, 120),
@@ -94,7 +97,13 @@ fn label(t: &Task) -> String {
     if chars.next().is_some() {
         title.push('…');
     }
-    format!("{}\n{title}", t.id)
+    // the id line of the card says what a draft is: the card has no icon font
+    let mark = if t.state == State::Draft {
+        "  · draft"
+    } else {
+        ""
+    };
+    format!("{}{mark}\n{title}", t.id)
 }
 
 /// The tasks a task waits for and the tasks that wait for it, through any number of links, and the

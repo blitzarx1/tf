@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (take the first open task, ⬜ or ❔, and work it with the tasks it is blocked by; "-t <ref>" works the open task with that id or description instead, "-j <ref>" runs the 🔁 job with that id or description), "tf <n>" (plan and work the first n open tasks together), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (take the first open task, ⬜, ❔ or 🌱, and work it with the tasks it is blocked by; "-t <ref>" works the open task with that id or description instead, "-j <ref>" runs the 🔁 job with that id or description), "tf <n>" (plan and work the first n open tasks together), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -46,7 +46,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
 5. Flags `-t <ref>` and `-j <ref>` of `tf` pick an item instead of the first open one. `<ref>` is
    a task or job id, or natural-language words. An id matches exactly; words are matched against
-   the headings and descriptions of the candidates (`-t`: open tasks, ⬜ and ❔; `-j`: the 🔁
+   the headings and descriptions of the candidates (`-t`: open tasks, ⬜, ❔ and 🌱; `-j`: the 🔁
    jobs). Name the one match in the plan; if several or none match, ask. They don't combine
    with `tf <n>` or `tf <description>` (say so). The text after `-j` may also hold
    the parameter values of the job in natural language (`tf -j release notes for version 2.1`):
@@ -69,11 +69,15 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    blocked one (`base.md`, `## links`); never write the other side. To see the deps of a task, and
    what it affects, run `tf deps` (`## deps`) instead of following the chips by hand.
 
-   State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> [-t
-   <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]` (a description
+   State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> --agent
+   [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]` (a description
    is markdown, pass a long one with `-d -` and a heredoc), `tf todo|backlog|done|rip <id>...`.
    They move the task to its group, strike a rip title and refuse a `done` while a `<` task is
-   open. Rule 2 still holds: ask before running them on `tf.md`.
+   open. An agent always passes `--agent`: without it
+   the cli writes a 🌱 draft, which is what a task typed by the owner is. `-t` writes the tags it is
+   given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
+   owner who knows what they are doing may pass `-t` too. Rule 2 still holds: ask before running
+   them on `tf.md`.
 
 10. Pushes: the work goes on a feature branch (`## projects`, Branches) and is pushed there. A
     push or a merge to the default branch of a repository (`main`, `master`, or what `origin/HEAD`
@@ -101,7 +105,7 @@ that block it, directly or through others. Whenever you work a task (`tf`, `tf <
 chips by hand; it is the way to know what comes before the task and what the task affects.
 
 * the dependencies, what must be done first: `tf deps <id>` prints the open tasks behind it
-  (⬜ ❔ 💤) in a valid order, the task last and marked `*`; `tf deps -f <id>` adds the closed ones,
+  (⬜ ❔ 🌱 💤) in a valid order, the task last and marked `*`; `tf deps -f <id>` adds the closed ones,
   for the picture. Run it at the start of the plan;
 * the impact, what the task affects: `tf deps -r <id>` prints the tasks it blocks, directly or
   through others, the task first (`-f` for the closed ones too). Name them in the plan: what waits
@@ -116,7 +120,7 @@ chips by hand; it is the way to know what comes before the task and what the tas
 
 For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 
-* every open task behind it (⬜, ❔ or 💤) is planned in the same plan, in the order of the output,
+* every open task behind it (⬜, ❔, 🌱 or 💤) is planned in the same plan, in the order of the output,
   the deepest first, then the task itself. The plan says so explicitly and names every task it
   covers and the order;
 * a 🪦 task among them (`tf deps -f`) is named in the plan: it unblocks, but the task it blocked
@@ -133,7 +137,7 @@ For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 
 Work the first open task, or the one `-t` names (rule 5), or run the job `-j` names.
 
-1. Take the first task in the file that is ⬜ or ❔ (not ✅, 🪦, 💤 or 🔁); with `-t`, the open task
+1. Take the first task in the file that is ⬜, ❔ or 🌱 (not ✅, 🪦, 💤 or 🔁); with `-t`, the open task
    that `<ref>` names. With `-j`, go to `tf-job` instead. Never pick a 💤 or 🔁 task otherwise.
    If no open task is left, say so and stop. Every open task of the loaded `tf.md` counts; there
    is no filter by the current folder. Work it with the tasks behind it, as `## deps` says.
@@ -142,6 +146,7 @@ Then, by the pic:
 
 * ❔ a question: load `tf-task`; it is answered, not implemented;
 * ⬜ a task or a bug: load `tf-task`;
+* 🌱 a draft of the owner, not prepared: load `tf-task`, its plan proposes the tags (`## Draft`);
 * `-j <ref>`: load `tf-job`;
 * when the work is finished: load `tf-followup`, it closes the item and handles later messages.
 
@@ -169,7 +174,7 @@ The new task is not picked from the file; it is made by this command.
 1. Read `base.md` and the nearest `tf.md` (rule 1). Read the tasks that look connected, and
    propose links in the plan (rule 9).
 2. Enter plan mode (rule 3) and investigate. The first item of the plan is always "create the
-   task": the heading with ⬜ (or ❔ for a question), the title (one sentence, lowercase start), the
+   task": the heading with ⬜ (or ❔ for a question), the title, the tags it picks (`base.md`, `## tags`) (one sentence, lowercase start), the
    id (a unix timestamp, unique in the file), the header lines that differ from the default and the
    description with the owner's words kept as they are; a job is not created this way. It also names the `.tf`
    that gets it and its projects (`## projects`), and puts it first of the open tasks. When the

@@ -5,6 +5,8 @@ use super::lexer::{lex, Kind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pic {
+    /// A task of the owner that is not prepared yet: it has no tags, the agent proposes them.
+    Draft,
     Todo,
     Question,
     Done,
@@ -16,6 +18,7 @@ pub enum Pic {
 impl Pic {
     pub fn glyph(self) -> &'static str {
         match self {
+            Pic::Draft => "🌱",
             Pic::Todo => "⬜",
             Pic::Question => "❔",
             Pic::Done => "✅",
@@ -28,6 +31,7 @@ impl Pic {
     /// The word of the state, as the cli commands name it.
     pub fn name(self) -> &'static str {
         match self {
+            Pic::Draft => "draft",
             Pic::Todo => "todo",
             Pic::Question => "question",
             Pic::Done => "done",
@@ -38,7 +42,7 @@ impl Pic {
     }
 
     pub fn from_glyph(s: &str) -> Option<Pic> {
-        [Pic::Todo, Pic::Question, Pic::Done, Pic::Rip, Pic::Backlog, Pic::Job]
+        [Pic::Draft, Pic::Todo, Pic::Question, Pic::Done, Pic::Rip, Pic::Backlog, Pic::Job]
             .into_iter()
             .find(|p| p.glyph() == s)
     }
@@ -46,7 +50,7 @@ impl Pic {
     /// The group of the file order: open, backlog, closed, jobs.
     pub fn group(self) -> u8 {
         match self {
-            Pic::Todo | Pic::Question => 0,
+            Pic::Draft | Pic::Todo | Pic::Question => 0,
             Pic::Backlog => 1,
             Pic::Done | Pic::Rip => 2,
             Pic::Job => 3,

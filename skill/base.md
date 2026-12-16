@@ -11,7 +11,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * The file is wrapped strictly at 100 columns, with spaces only and no trailing whitespace. The
   heading line is exempt: a `##` heading cannot continue on the next line, so a title is one line,
   however long.
-* The tasks are grouped by state, in this order: ⬜ and ❔ first, in the order of the owner's
+* The tasks are grouped by state, in this order: ⬜, ❔ and 🌱 first, in the order of the owner's
   priority (what stands first is done first); then 💤; then ✅ and 🪦, newest first; then 🔁.
 * Angle brackets in titles and text go in backticks (a bare `<var>` is HTML and disappears when
   rendered); templates go in code fences.
@@ -20,6 +20,8 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 
 The pic that starts the heading, then a space and the title:
 
+* 🌱 draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
+  agent proposes its tags, links and project in the plan and turns it to ⬜ (`tf todo`);
 * ⬜ open;
 * ❔ open question: it is answered, not implemented, and closes as ✅;
 * ✅ done;
@@ -76,7 +78,7 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 
 The graph of links orders the work:
 
-* `tf` takes the first ⬜ or ❔, or the task named by `tf -t <ref>`, and checks its `<` chips. When
+* `tf` takes the first ⬜, ❔ or 🌱, or the task named by `tf -t <ref>`, and checks its `<` chips. When
   any of those tasks is open, the agent plans their work too, in the same plan: the deepest first,
   in the order of the `<` chips, then the task itself. The plan tells the owner so explicitly and
   names every task it covers.
@@ -200,6 +202,26 @@ A: Run 3: the notes for `0.9.0` are in `CHANGELOG.md`.
 ## tags
 
 Tags are free: they need no registration, write them on the first header line after the id.
+
+A tag names an **area**: a topic or a concern (`cli`, `live`, `git`, `docs`), not a place in the graph
+of links. The two are different structures:
+
+* the links make trees: strict, directed, about the order of the work, computed by the cli;
+* the tags make areas: flat and overlapping. A task has as many as it touches, an area spans many
+  tasks that no link joins, and two linked tasks may lie in different areas (a `live` task blocked by
+  a `cli` task). A link never carries a tag from one task to the other; the tags of the linked tasks
+  are one hint for the choice, never a rule.
+
+The tags are the agent's domain. The cli never derives or invents a tag: `tf new -t` writes only what
+it is given, and the agent decides what that is (an owner who knows what they are doing may pass it
+too). To decide, the agent:
+
+1. reads the tags already in use in `tf.md` as the vocabulary, and prefers an existing tag;
+2. picks the areas the task is about (all of them, usually one to three), from its title and
+   description, and looks at similar tasks (by words, or by tag) for the habit of the file;
+3. adds a new tag only when no area fits, and says in the plan that it is new;
+4. for a task of the owner (🌱) proposes the tags in the plan; when a task is written by the agent
+   (`tf new --agent -t ...`), the tags are in the task from the start.
 
 ## jobs
 
