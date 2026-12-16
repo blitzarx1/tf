@@ -297,7 +297,14 @@ pub struct Chips {
 
 impl Default for Chips {
     fn default() -> Self {
-        Chips { all: true, todo: false, backlog: false, done: false, rip: false, job: false }
+        Chips {
+            all: true,
+            todo: false,
+            backlog: false,
+            done: false,
+            rip: false,
+            job: false,
+        }
     }
 }
 
@@ -320,7 +327,12 @@ impl Chips {
 pub fn by_state(input: &Input, chips: Chips) -> Input {
     only(
         input,
-        &input.nodes.iter().filter(|t| chips.shows(t.state)).map(|t| t.id).collect(),
+        &input
+            .nodes
+            .iter()
+            .filter(|t| chips.shows(t.state))
+            .map(|t| t.id)
+            .collect(),
     )
 }
 
@@ -469,10 +481,19 @@ mod tests {
         .unwrap();
         assert_eq!(i.sessions[0].tasks[0].status, Status::Working);
         assert_eq!(i.sessions[0].tasks.len(), 2);
-        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#).unwrap().sessions.is_empty());
-        let h: Input = serde_json::from_str(r#"{"nodes":[],"history":[{"id":5,"at":9,"ended":12,"tasks":[]}]}"#).unwrap();
+        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
+            .unwrap()
+            .sessions
+            .is_empty());
+        let h: Input = serde_json::from_str(
+            r#"{"nodes":[],"history":[{"id":5,"at":9,"ended":12,"tasks":[]}]}"#,
+        )
+        .unwrap();
         assert_eq!(h.history[0].ended, Some(12));
-        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#).unwrap().history.is_empty());
+        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
+            .unwrap()
+            .history
+            .is_empty());
         assert_eq!(crate::app::ago(5), "5s");
         assert_eq!(crate::app::ago(125), "2m");
         assert_eq!(crate::app::ago(7300), "2h");
@@ -550,9 +571,23 @@ mod tests {
         let mut i = input();
         i.nodes[0].state = State::Done;
         i.nodes[1].state = State::Rip;
-        let all = Chips { all: false, todo: true, backlog: true, done: true, rip: true, job: true };
+        let all = Chips {
+            all: false,
+            todo: true,
+            backlog: true,
+            done: true,
+            rip: true,
+            job: true,
+        };
         assert_eq!(by_state(&i, all).nodes.len(), i.nodes.len());
-        let none = Chips { all: false, todo: false, backlog: false, done: false, rip: false, job: false };
+        let none = Chips {
+            all: false,
+            todo: false,
+            backlog: false,
+            done: false,
+            rip: false,
+            job: false,
+        };
         let only_done = Chips { done: true, ..none };
         let kept = by_state(&i, only_done);
         assert!(kept.nodes.iter().any(|t| t.state == State::Done));
@@ -565,16 +600,38 @@ mod tests {
         i.nodes[0].state = State::Done;
         i.nodes[1].state = State::Rip;
         assert_eq!(by_state(&i, Chips::default()).nodes.len(), i.nodes.len());
-        assert!(by_state(&i, Chips { all: false, ..Chips::default() }).nodes.is_empty());
+        assert!(by_state(
+            &i,
+            Chips {
+                all: false,
+                ..Chips::default()
+            }
+        )
+        .nodes
+        .is_empty());
     }
 
     #[test]
     fn the_job_chip_hides_the_jobs() {
         let mut i = input();
         i.nodes[0].state = State::Job;
-        let on = by_state(&i, Chips { all: false, job: true, ..Chips::default() });
+        let on = by_state(
+            &i,
+            Chips {
+                all: false,
+                job: true,
+                ..Chips::default()
+            },
+        );
         assert!(on.nodes.iter().any(|t| t.state == State::Job));
-        let off = by_state(&i, Chips { all: false, job: false, ..Chips::default() });
+        let off = by_state(
+            &i,
+            Chips {
+                all: false,
+                job: false,
+                ..Chips::default()
+            },
+        );
         assert!(off.nodes.iter().all(|t| t.state != State::Job));
     }
 
@@ -591,7 +648,12 @@ mod tests {
     fn upper_is_the_set_and_what_blocks_it() {
         let mut i = input();
         i.edges = vec![(1, 2), (2, 3), (4, 3)];
-        i.nodes = (1..=5).map(|id| Task { id, ..i.nodes[0].clone() }).collect();
+        i.nodes = (1..=5)
+            .map(|id| Task {
+                id,
+                ..i.nodes[0].clone()
+            })
+            .collect();
         let u = upper(&i, &HashSet::from([3]));
         assert_eq!(u, HashSet::from([1, 2, 3, 4]));
         assert_eq!(upper(&i, &HashSet::from([5])), HashSet::from([5]));
