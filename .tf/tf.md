@@ -179,7 +179,7 @@ Owner's words: lets add tagged area view: it is animated forced layout view with
 attraction for tasks with the same tag. it should have collapsible config to switch off dependency
 links, search, and some force configs.
 
-<details><summary>A · A</summary>
+<details><summary>A · A · A</summary>
 
 A: A `tag areas` view next to `tree`: an animated force layout; tasks that share a tag attract.
 
@@ -211,6 +211,14 @@ A: Follow-up: five changes to the tag areas view and the search.
      The per-tag on/off list of the areas settings is gone, the chips replace it.
 
    Branch `live-areas-followup`, pushed and merged into `main` (the choice of the task kept).
+
+   Deploy: run `tf update` to get the new live page.
+
+A: Follow-up: the title of a tag area scales with the zoom.
+
+   The font of the title had a floor of 8 points, so it stayed the same size when the graph was
+   zoomed out; the floor is gone (`draw_areas` in `live/src/app.rs`). Branch `live-area-title-scale`,
+   pushed and merged into `main`.
 
    Deploy: run `tf update` to get the new live page.
 
