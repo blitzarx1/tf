@@ -26,6 +26,8 @@ pub enum Msg {
 thread_local! {
     static INBOX: RefCell<Vec<Msg>> = const { RefCell::new(Vec::new()) };
     static ALL: Cell<bool> = const { Cell::new(false) };
+    /// The session mode is on: the closed tasks of the session are needed whatever `ALL` says.
+    static SESSION_MODE: Cell<bool> = const { Cell::new(false) };
     /// The sessions the owner dropped, by goal id; the page sends the `DELETE` for each.
     static DROPS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
@@ -65,7 +67,7 @@ pub fn send(m: Msg) {
 
 /// Whether the closed tasks are asked for too; the page reads it to pick the url of the graph.
 pub fn wants_all() -> bool {
-    ALL.with(Cell::get)
+    ALL.with(Cell::get) || SESSION_MODE.with(Cell::get)
 }
 
 /// The frames after a change of the tree in which the view is fitted to the screen, so that the
@@ -154,6 +156,8 @@ struct Replay {
 }
 
 pub struct App {
+    /// The goal of the session the page shows alone (session mode), by a click on its block.
+    session_mode: Option<u64>,
     /// Fit the view to the cards when the drawn set changes (the checkbox `fit`); space fits once.
     fit: bool,
     /// The card places the view was last fitted for.
@@ -204,6 +208,7 @@ impl App {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let input = Input::default();
         Self {
+            session_mode: None,
             replay: None,
             fit: true,
             fitted_for: Vec::new(),
@@ -239,6 +244,7 @@ impl App {
                 Msg::Highlight(h) => self.cli_highlight = h,
             }
         }
+        self.check_session_mode();
     }
 
     /// A new graph or a new state of the sessions is a patch: a card that stays is written again in
@@ -273,12 +279,32 @@ impl App {
         model::relabel(&mut self.graph, &shown, self.settings.title_chars);
     }
 
+    /// The tasks of the session of the session mode; None when the mode is off.
+    fn session_tasks(&self) -> Option<HashSet<u64>> {
+        let goal = self.session_mode?;
+        let s = self.input.sessions.iter().find(|s| s.id == goal)?;
+        Some(s.tasks.iter().map(|t| t.id).collect())
+    }
+
+    /// The session mode ends with its session: dropped, ended, or the server restarted.
+    fn check_session_mode(&mut self) {
+        if self.session_mode.is_some() && self.session_tasks().is_none() {
+            self.session_mode = None;
+        }
+        SESSION_MODE.with(|m| m.set(self.session_mode.is_some()));
+    }
+
     /// The tasks drawn: all of them, or only those the search finds when the filter is on.
     fn shown(&self) -> Input {
         let set = if self.filter && self.searching() {
             model::only(&self.input, &self.found())
         } else {
             self.input.clone()
+        };
+        // session mode: only the tasks of the session, inside what the filters let through
+        let set = match self.session_tasks() {
+            Some(keep) => model::only(&set, &keep),
+            None => set,
         };
         match &self.replay {
             Some(r) => model::only(&set, &r.order[..r.shown].iter().copied().collect()),
@@ -977,6 +1003,7 @@ impl App {
         let muted = Color32::from_rgb(150, 158, 170);
         let sessions = self.input.sessions.clone();
         let mut select = None;
+        let mut toggle = None;
         for s in &sessions {
             let title = self
                 .input
@@ -989,7 +1016,15 @@ impl App {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter().circle_filled(r.center(), 4.0, live.gamma_multiply(pulse));
-                    ui.label(RichText::new("session running").strong());
+                    // a click on the title shows only the tasks of this session, a second one ends it
+                    let on = self.session_mode == Some(s.id);
+                    if ui
+                        .selectable_label(on, RichText::new("session running").strong())
+                        .on_hover_text(if on { "show all the tasks again" } else { "show only the tasks of this session" })
+                        .clicked()
+                    {
+                        toggle = Some(s.id);
+                    }
                     let last = now_secs().saturating_sub(s.at);
                     ui.label(RichText::new(format!("{} ago", ago(last))).small().color(muted));
                     if ui.small_button("drop").clicked() {
@@ -1021,11 +1056,15 @@ impl App {
         if select.is_some() {
             self.selected = select;
         }
+        if let Some(goal) = toggle {
+            self.session_mode = if self.session_mode == Some(goal) { None } else { Some(goal) };
+            self.check_session_mode();
+        }
         ui.separator();
     }
 
     fn panel(&mut self, ui: &mut egui::Ui) {
-        let mut all = wants_all();
+        let mut all = ALL.with(Cell::get);
         let shown = self.shown();
         let tags: BTreeSet<&String> = shown.nodes.iter().flat_map(|t| &t.tags).collect();
         let mut count = format!(
@@ -1034,6 +1073,9 @@ impl App {
             model::trees(&shown),
             tags.len()
         );
+        if let Some(goal) = self.session_mode {
+            count = format!("session {goal} only · {count}");
+        }
         // a search that only highlights: say how many it finds
         if self.searching() && !self.filter {
             count = format!("{} found · {count}", self.found().len());

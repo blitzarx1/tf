@@ -193,7 +193,7 @@ plan mode) the agent hands it the tasks it is going to work, and sends updates w
 Related, not linked: 1797368580 (the session covers the cone of `/highlight`), 1797368583,
 1797368582.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: sessions connect the agent to the running `tf live`.
 
@@ -212,6 +212,17 @@ A: sessions connect the agent to the running `tf live`.
      8cda493, closed with commit and push (option 3, the owner's choice, rule 10).
 
    Deploy: run `tf update`.
+
+   A: Follow-up: session mode in the live view.
+
+   * a click on "session running" in a session block shows only the tasks of that session, a second
+     click (or the end of the session) shows all again; the count line says `session <goal> only`;
+   * it works inside the filters: the search with `only found`, the view, the settings and the
+     layout stay, and the tasks the filters hide stay hidden; while it is on the closed tasks of
+     the session are fetched whatever the `closed` box says;
+   * a session that is gone (dropped, ended, server restarted) cannot be shown: the mode ends with
+     it, there is no history of ended sessions;
+   * tried in a browser, `drop` included: it removes the session from the server and the page.
 
 </details>
 
