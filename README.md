@@ -88,9 +88,18 @@ agent does the same thing:
   instead of the checkout, so the same commit gives the same picture whatever is checked out; a
   `.tf` outside a git repository ignores it, with a note on stderr.
 * `tf live [--port <n>] [--ref <ref>] [--no-open]` serves the live picture of the task graph on
-  `127.0.0.1` (default port 7878) and opens the browser. It reads `tf.md` from the tip of the
-  default branch (or `--ref`), never from the checkout, and follows it as it changes; a `.tf`
-  outside git is read from the disk. It never writes `tf.md`; the port and the pid are in `.tf/.live`.
+  `127.0.0.1` (default port 7878) and opens the browser. It draws the `tf.md` on the disk and follows
+  it as it changes. The completion of a task is its merge: against the tip of the default branch
+  (or `--ref`) a closed task is `merged` or `unmerged`, an open one `new` or `changed`; an unmerged
+  task keeps the tasks it blocks blocked. A `.tf` outside git has no ref and no markers. It never
+  writes `tf.md`; the port and the pid are in `.tf/.live`.
+* `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
+  and `tf session end <goal>` connect the agent to the running `tf live`: it hands the tasks of
+  its approved plan over and sends updates while it works. The page shows a block per session in
+  the right bar, applies the updates in place (the filters and the layout stay), and a blocked
+  task that a session plans is not held by an unmerged blocker. With no live view running the
+  commands say so and succeed.
+* every command takes `-h` or `--help`; `tf help [<command>]` prints the same.
 
 A file that does not parse cleanly is never written.
 

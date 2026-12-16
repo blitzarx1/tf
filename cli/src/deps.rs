@@ -20,7 +20,15 @@ struct Opts {
     git_ref: Option<String>,
 }
 
-const USAGE: &str = "usage: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]";
+pub const USAGE: &str = "usage: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
+  prints the tasks that block a task, directly or through others, in the order of the work, the
+  task last (`1[done]->*2[todo]*`)
+  -f        include the closed tasks
+  -r        the lower cone instead: the tasks the task blocks, the task first
+  -v        one task per line
+  -t        draw a tree, a column per level (with -v a task per line)
+  -H        the human layout: titles, spaces around the arrow, spacer lines
+  --ref     read tf.md from that git ref instead of the checkout";
 
 /// `-f -r -v -t -H`, `--human`, or the short ones in one block (`-vrf`); the rest is the id.
 fn parse_args(args: &[String]) -> Result<(u64, Opts), ()> {

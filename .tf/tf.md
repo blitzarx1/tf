@@ -168,6 +168,98 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ a session: the agent hands the task list of its plan to the running tf live
+`1797436173` `live` `cli` `skill`\
+`<1797436167` `<1797368579`
+
+A session connects the agent to the running `tf live`: after the owner approves the plan (never in
+plan mode) the agent hands it the tasks it is going to work, and sends updates while it works.
+
+* server: `POST /session` (`{"id":<goal>,"tasks":[ids]}`), `POST /session/<goal>/update`, `DELETE
+  /session/<goal>`; sessions are in memory, many can run, and they go out through `/events`;
+* cli: `tf session start <id>...`, `tf session update <goal> <task> <status>|--add <id>` with the
+  statuses `working`, `blocked`, `done`, and `tf session end <goal>`; with no server running they
+  say so and exit 0: a missing live view never blocks the work;
+* an `unmerged` task does not unblock a task it blocks, unless that task is in a session;
+* the ui applies an update as a patch: cards stay where they are, the filters and the layout
+  settings of the owner stay, a new task is placed near what it links to;
+* the right bar shows a block per running session: a pulsing mark, the goal, its tasks in plan order
+  with their status, the age of the last update, and a "drop" button (no timer removes a silent
+  session);
+* the skills `tf`, `tf-task` and `tf-followup` start the session after the plan is approved, send
+  the updates, and end it with the close of the last task; `skill/AGENTS.md` and `README.md` get the
+  commands.
+
+Related, not linked: 1797368580 (the session covers the cone of `/highlight`), 1797368583,
+1797368582.
+
+<details><summary>A · A</summary>
+
+A: sessions connect the agent to the running `tf live`.
+
+   * `tf session start <id>...`, `update <goal> <id> working|blocked|done` or `--add <id>`, and
+     `end <goal>`, in `cli/src/session.rs`; `POST /session`, `POST /session/<goal>/update`,
+     `DELETE /session/<goal>` in `cli/src/live.rs`; with no live view they say so and succeed;
+   * deviations from the plan: plain-text bodies (the cli has no JSON parser), the sessions ride
+     the `graph` event, and a click on a session task selects it without panning;
+   * a task a session plans is not held by an unmerged blocker; the page applies graph and session
+     changes in place (the filters and the layout stay) and shows a block per session in the right
+     bar, with a `drop` button; the `drop` click was not tried in a browser;
+   * rule 12 in `skill/SKILL.md` and `tf-followup` start, update and end the session;
+   * follow-ups in the same session: `tf new` rejects unknown options (`--help` made a task before),
+     and every command takes `-h` and `--help`, plus `tf help [<command>]`;
+   * branch `tf-live-session` (on top of `tf-live-disk-merged-on-main`), commits 3d6a235, d3761ab,
+     8cda493, closed with commit and push (option 3, the owner's choice, rule 10).
+
+   Deploy: run `tf update`.
+
+   A: Follow-up: session mode in the live view.
+
+   * a click on "session running" in a session block shows only the tasks of that session, a second
+     click (or the end of the session) shows all again; the count line says `session <goal> only`;
+   * it works inside the filters: the search with `only found`, the view, the settings and the
+     layout stay, and the tasks the filters hide stay hidden; while it is on the closed tasks of
+     the session are fetched whatever the `closed` box says;
+   * a session that is gone (dropped, ended, server restarted) cannot be shown: the mode ends with
+     it, there is no history of ended sessions;
+   * tried in a browser, `drop` included: it removes the session from the server and the page.
+
+</details>
+
+## ✅ tf live draws the tf.md on disk and marks a closed task merged only when it is on main
+`1797436167` `live` `cli` `git`\
+`<1797368578` `<1797368579`
+
+`tf live` reads the `tf.md` on disk, so an edit of the checkout shows in a running view within a
+second. The default branch (or `--ref`) decides what is merged: the completion of a task is its
+merge into main.
+
+* per task a `merge` field in `/graph`: `merged` (closed on the ref too), `unmerged` (closed on
+  disk, not on the ref), `new` (open, id not on the ref), `changed` (open, text differs from the
+  ref), `open`; a `.tf` outside git has no ref: every closed task is `merged`, no markers;
+* an `unmerged` task keeps the tasks it blocks blocked (a `blocked` flag per node); the open-trees
+  filter treats it as open;
+* a failing read of the ref does not stop the disk view: it is said once and there is no overlay;
+* the ui draws markers for `unmerged`, `new` and `changed` and a legend; `--ref` is the base of
+  `merged`, not the source of the picture.
+
+It reverses the "never the checkout" default of task 1797368578; the overlay answers the jitter.
+
+<details><summary>A</summary>
+
+A: `tf live` draws the `tf.md` on the disk; `merged` and `unmerged` are against the default
+   branch.
+
+   * `merge` per node (`merged`, `unmerged`, `new`, `changed`, `open`) and `blocked` in `/graph`;
+     an unmerged task keeps the tasks it blocks blocked; no ref (a `.tf` outside git) means no
+     markers; a failing ref read is said once and the disk view goes on;
+   * the page marks the cards (orange for `unmerged`) and has a legend; `--ref` is now the base of
+     `merged`, not the source of the picture;
+   * branch `tf-live-disk-merged-on-main`, commit 6b015ae, pushed inside `tf-live-session` (which
+     is built on it), closed with option 3, the owner's choice, rule 10.
+
+</details>
+
 ## ✅ the agent links the done tasks a task directly depends on, one level only
 `1797433175` `skill` `graph`
 

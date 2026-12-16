@@ -100,6 +100,15 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
+12. Live session: when `tf` is on the `PATH`, right after the owner approves the plan (never in plan
+    mode, rule 3), hand the tasks of the plan to the running `tf live`: `tf session start <id>...`
+    with the tasks in the order of `tf deps` (the task the plan is for last, or all the tasks of
+    `tf <n>` in file order); the first id names the session. While you work send `tf session
+    update <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and
+    `tf session update <goal> --add <id>` for a task the plan grows by. The close of the last task
+    ends it: `tf session end <goal>`. With no live view running the commands say so and succeed:
+    carry on. A session is the agent's word to the owner's screen; it changes nothing in `tf.md`.
+
 ## deps
 
 The links order the work (`base.md`, `## links`). The deps of a task are its upper cone: the tasks

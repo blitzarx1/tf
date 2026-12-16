@@ -1966,6 +1966,7 @@ dependencies = [
  "egui_commonmark",
  "egui_graphs",
  "getrandom 0.3.4",
+ "js-sys",
  "petgraph",
  "serde",
  "serde_json",

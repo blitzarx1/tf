@@ -199,13 +199,21 @@ fn edit_file(cmd: &str, edit: impl FnOnce(&mut Document) -> Result<String, Strin
     }
 }
 
-const NEW_USAGE: &str = "usage: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
+pub const NEW_USAGE: &str = "usage: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
   --agent   the caller is an agent: the task is open (⬜); without it the task is a draft (🌱), the
             task of an owner that is not prepared yet, and the agent proposes its tags in its plan
-  -t        writes the tags it is given; the cli never chooses a tag, the agent does  -d -      read the description (markdown) from stdin
+  -t        writes the tags it is given; the cli never chooses a tag, the agent does
+  -d        the description (markdown); `-d -` reads it from stdin
   --after   the new task is blocked by these tasks (`<id` chips)
   --before  the new task blocks these tasks (`>id` chips)
   -b, -q    create it in the backlog (💤), or as a question (❔)";
+
+/// Whether a word is an option, known or not: `--word` or `-` and a letter, with no space in it.
+/// An unknown one is an error: it must never end up in a title.
+fn is_flag(s: &str) -> bool {
+    let b = s.as_bytes();
+    !s.contains(' ') && (s.starts_with("--") && b.len() > 2 || b.len() > 1 && b[0] == b'-' && b[1].is_ascii_alphabetic())
+}
 
 /// The title and the options of `tf new` from its arguments; `stdin` gives the description of `-d -`.
 fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Result<(String, NewTask), String> {
@@ -235,6 +243,7 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
                 n.pic = pic;
                 cur = In::Nothing;
             }
+            s if is_flag(s) => return Err(format!("unknown option `{s}`")),
             s => match cur {
                 In::Title => title.push(s),
                 In::Tags => n.tags.push(s.to_string()),
@@ -293,6 +302,16 @@ mod tests {
 
     fn order(d: &Document) -> Vec<u64> {
         d.tasks.iter().filter_map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn an_unknown_option_is_an_error_not_a_title() {
+        let a = |v: &[&str]| parse_new(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), || Ok(String::new()));
+        assert!(a(&["--help"]).is_err() && a(&["title", "--bogus"]).is_err() && a(&["t", "-x"]).is_err());
+        assert!(a(&["t", "-d", "--nope"]).is_err());
+        let (t, n) = a(&["a", "title", "-d", "- one", "-3 items"]).unwrap();
+        assert_eq!((t.as_str(), n.desc.as_str()), ("a title", "- one -3 items"));
+        assert!(a(&["t", "-d", "-"]).is_ok());
     }
 
     #[test]
