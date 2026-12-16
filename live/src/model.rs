@@ -174,6 +174,29 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
     }
 }
 
+/// The number of trees of `input`: the connected parts of its tasks, along the edges it holds.
+pub fn trees(input: &Input) -> usize {
+    let mut parent: HashMap<u64, u64> = input.nodes.iter().map(|t| (t.id, t.id)).collect();
+    fn root(parent: &mut HashMap<u64, u64>, mut x: u64) -> u64 {
+        while parent[&x] != x {
+            let up = parent[&parent[&x]];
+            parent.insert(x, up);
+            x = up;
+        }
+        x
+    }
+    for (a, b) in &input.edges {
+        if parent.contains_key(a) && parent.contains_key(b) {
+            let (ra, rb) = (root(&mut parent, *a), root(&mut parent, *b));
+            parent.insert(ra, rb);
+        }
+    }
+    let ids: Vec<u64> = parent.keys().copied().collect();
+    ids.into_iter()
+        .filter(|id| root(&mut parent, *id) == *id)
+        .count()
+}
+
 /// The graph of `input`; an edge with an unknown end is skipped.
 pub fn build(input: &Input, title_chars: usize) -> TaskGraph {
     let mut g = TaskGraph::new();
@@ -269,6 +292,15 @@ mod tests {
         let o = only(&input(), &HashSet::from([1, 2]));
         assert_eq!(o.nodes.len(), 2);
         assert_eq!(o.edges, [(1, 2)]);
+    }
+
+    #[test]
+    fn trees_are_counted_for_the_tasks_held() {
+        // 1 - 2 - 3 is a chain (the edge to 99 is unknown), so one tree
+        assert_eq!(trees(&input()), 1);
+        // without the middle task the two ends are two trees
+        assert_eq!(trees(&only(&input(), &HashSet::from([1, 3]))), 2);
+        assert_eq!(trees(&Input::default()), 0);
     }
 
     #[test]

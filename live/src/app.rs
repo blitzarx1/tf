@@ -384,12 +384,12 @@ impl App {
     /// The collapsed settings of the areas view; a change heats the picture up again.
     fn areas_ui(&mut self, ui: &mut egui::Ui) {
         let old = self.areas.clone();
-        egui::CollapsingHeader::new("areas settings")
-            .id_salt(("areas settings", self.epoch))
+        egui::CollapsingHeader::new("visual config")
+            .id_salt(("visual config", self.epoch))
             .default_open(false)
             .show(ui, |ui| {
                 let p = &mut self.areas;
-                ui.checkbox(&mut p.areas, "show the areas");
+                ui.checkbox(&mut p.areas, "areas");
                 // a switched off area or link has no force: its controls are inactive
                 ui.add_enabled(
                     p.areas,
@@ -444,11 +444,7 @@ impl App {
         if let Some(tag) = remove {
             self.tag_sel.remove(&tag);
         }
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut self.tag_query)
-                .hint_text("search by tag")
-                .desired_width(f32::INFINITY),
-        );
+        let resp = flat_input(ui, &mut self.tag_query, "search tag");
         if resp.has_focus() {
             self.tag_open = true;
         }
@@ -615,8 +611,8 @@ impl App {
     /// The collapsed settings of the view; a change applies at once.
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let old = self.settings.clone();
-        egui::CollapsingHeader::new("view settings")
-            .id_salt(("view settings", self.epoch))
+        egui::CollapsingHeader::new("visual config")
+            .id_salt(("visual config", self.epoch))
             .default_open(false)
             .show(ui, |ui| {
                 let s = &mut self.settings;
@@ -632,7 +628,7 @@ impl App {
                 ui.add(egui::Slider::new(&mut s.card_w, 120.0..=480.0).text("card width"));
                 ui.add(egui::Slider::new(&mut s.card_h, 50.0..=200.0).text("card height"));
                 ui.add(egui::Slider::new(&mut s.title_chars, 10..=160).text("title length"));
-                ui.checkbox(&mut s.wires, "show the links");
+                ui.checkbox(&mut s.wires, "links");
                 ui.add(egui::Slider::new(&mut s.corner, 0.0..=40.0).text("link corner"));
                 ui.add(egui::Slider::new(&mut s.stroke, 0.3..=4.0).text("link width"));
                 ui.add(egui::Slider::new(&mut s.head, 2.0..=24.0).text("arrowhead"));
@@ -652,48 +648,51 @@ impl App {
 
     fn panel(&mut self, ui: &mut egui::Ui) {
         let mut all = wants_all();
-        ui.heading("tf live");
+        let shown = self.shown();
+        let tags: BTreeSet<&String> = shown.nodes.iter().flat_map(|t| &t.tags).collect();
+        let mut count = format!(
+            "{} tasks · {} trees · {} tags",
+            shown.nodes.len(),
+            model::trees(&shown),
+            tags.len()
+        );
+        // a search that only highlights: say how many it finds
+        if self.searching() && !self.filter {
+            count = format!("{} found · {count}", self.found().len());
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            logo(ui);
+            ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
+        });
+        ui.add_space(4.0);
         let view = self.view;
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.view, View::Tree, "tree");
-            ui.selectable_value(&mut self.view, View::Areas, "tag areas");
+            ui.selectable_value(&mut self.view, View::Areas, "areas");
         });
         if self.view != view {
             self.epoch += 1;
             self.rebuild();
             self.fit_frames = FIT_FRAMES;
         }
-        let trees = self
-            .input
-            .nodes
-            .iter()
-            .filter(|t| t.size > 0)
-            .map(|t| 1.0 / t.size as f32)
-            .sum::<f32>();
-        ui.label(format!(
-            "{} tasks, {} trees",
-            self.input.nodes.len(),
-            trees.round() as usize
-        ));
-        ui.horizontal(|ui| {
-            if ui.checkbox(&mut all, "show closed").changed() {
+        ui.add_space(4.0);
+        flat_input(ui, &mut self.query, "search id, title, text");
+        self.tag_search_ui(ui);
+        ui.horizontal_wrapped(|ui| {
+            if ui.checkbox(&mut all, "closed").changed() {
                 ALL.with(|a| a.set(all));
             }
+            ui.checkbox(&mut self.filter, "only found");
             if ui.button("fit").clicked() {
                 self.fit_frames = FIT_FRAMES;
             }
             // the layout as the layered layout makes it, with no dragged card, then the fit
-            if ui.button("reset layout").clicked() {
+            if ui.button("reset").clicked() {
                 self.rebuild();
                 self.fit_frames = FIT_FRAMES;
             }
         });
-        ui.horizontal(|ui| {
-            ui.label("search (id, title, text)");
-            ui.text_edit_singleline(&mut self.query);
-        });
-        self.tag_search_ui(ui);
-        ui.checkbox(&mut self.filter, "hide the tasks the search does not find");
         match self.view {
             View::Tree => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
@@ -875,6 +874,58 @@ impl eframe::App for App {
             }
         });
     }
+}
+
+/// The `tf` mark: two letters of a 5x7 pixel font, drawn as squares (no font, the same everywhere).
+fn logo(ui: &mut egui::Ui) {
+    // square, even strokes, no curls: 4 columns a letter and one empty between them
+    const GLYPHS: [[&str; 7]; 2] = [
+        [".#..", ".#..", "####", ".#..", ".#..", ".#..", ".###"],
+        [".###", ".#..", "####", ".#..", ".#..", ".#..", ".#.."],
+    ];
+    const CELL: f32 = 4.0;
+    const PITCH: usize = 5;
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2((GLYPHS.len() * PITCH - 1) as f32 * CELL, 7.0 * CELL),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter_at(rect);
+    for (g, glyph) in GLYPHS.iter().enumerate() {
+        for (y, row) in glyph.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                if c == '#' {
+                    let at =
+                        rect.min + egui::vec2(((g * PITCH + x) as f32) * CELL, y as f32 * CELL);
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(at, egui::Vec2::splat(CELL)),
+                        0.0,
+                        // the yellow of the gruber-darker theme
+                        Color32::from_rgb(0xff, 0xdd, 0x33),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A search box: flat, tall, full width, with its hint inside; both search boxes look like this.
+fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Response {
+    ui.scope(|ui| {
+        let v = ui.visuals_mut();
+        v.extreme_bg_color = Color32::from_rgb(34, 36, 40);
+        v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        v.widgets.inactive.corner_radius = 3.0.into();
+        v.widgets.hovered.corner_radius = 3.0.into();
+        v.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(120, 190, 255));
+        ui.add(
+            egui::TextEdit::singleline(text)
+                .hint_text(hint)
+                .margin(egui::vec2(8.0, 7.0))
+                .desired_width(f32::INFINITY),
+        )
+    })
+    .inner
 }
 
 /// The colour of a tag, from its name; the same in the chips and in the areas.

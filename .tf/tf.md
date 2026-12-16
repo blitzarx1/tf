@@ -1,6 +1,10 @@
 ## 🌱 as every task's id is timestamp we can show animation of the tasks and links creation
 `1797426917`
 
+Project evolution animation. The diff between the task appearance on the screen should be
+proportional to the diff between last appeared task id and the next task id. Should be
+reasonably capped.
+
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
@@ -170,6 +174,44 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ live: rework of the header area of the side panel
+`1797430363` `live`
+
+Owner's words: live header area rework
+
+1. lets call it `tf` no `tf live`, make it more stylized, maybe like raylib font.
+2. tasks count should show all tasks on the screen and be dynamice depeding on search params. Also
+   add N tags.
+3. search inputs should have the same style and have more line height, to be more flat design.
+4. make wording more compact and clear for example in areas settings: show the areas -> areas,
+   dependency links is good, areas settings -> visual config, view settings -> visual config
+5. overal think about ux, maybe u would hove some proposals to discuss
+
+<details><summary>A · A</summary>
+
+A: The header of the side panel is reworked (`live/src/app.rs`, `live/src/model.rs`).
+
+   * the title is a `tf` mark of square pixels (`logo`), gold `#ffdd33` like gruber-darker;
+   * the count is `N tasks · M trees · K tags` over the tasks shown, with `F found ·` in front while
+     a search only highlights; `model::trees` recounts the trees of the shown tasks (with a test);
+   * both search boxes are one flat, tall style (`flat_input`) with the hint inside;
+   * the wording is shorter: `visual config`, `areas`, `links`, `closed`, `only found`, `reset`;
+   * checked in a browser in the tree view only; typing a search and the areas view were not tried.
+
+   Not built, to discuss: `Esc` and `×` to clear a search, `/` to focus it, `only found` on by itself
+   while searching, the match count on the box, the visual config kept across reloads.
+
+   Branch `live-header-rework`, merged into `main` and pushed (option 4).
+
+   Deploy: run `tf update` to get the new live page.
+
+A: Follow-up: the mark is redrawn in a formal pixel style and coloured gold.
+
+   Square letters of even strokes, 4 by 7 pixels, in `#ffdd33`; the focus outline of the search
+   boxes stays light blue.
+
+</details>
 
 ## ✅ live: a tagged-areas view, a force layout with attraction by shared tag
 `1797427479` `live` `graph`\
