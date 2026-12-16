@@ -1,42 +1,3 @@
-## ⬜ live: the details panel shows the description and the notes collapsed
-`1797417988` `live`
-
-Owner's words: show the task description and the collapsed follow-ups and comments in the right bar
-task preview area. Do it after the "blocked by" and "blocks" blocks. Render markdown if possible.
-
-## ⬜ live: search also looks in the task body
-`1797417987` `live`\
-`<1797417988`
-
-Owner's words: search should also search in the task body.
-
-The description only; the notes (`C:`, `A:`) stay out.
-
-## ⬜ live: arrows go round the cards on a micro-scheme layout
-`1797417986` `live`
-
-Owner's words: can we use a custom drawing layer for arrows to make them avoid the task blocks and
-be more like a microscheme layout?
-
-## ⬜ `tf new` marks a human task as a draft; the agent tags it in its plan
-`1797417985` `cli` `skill`
-
-Owner's words: when an agent calls `tf new` it should automatically search for the task tree this
-task belongs to and add the corresponding tag or tags, if it belongs to several trees. When a human
-calls `tf new` it should not provide any tags and the task is created without them, but with some
-metadata, which we could store as a task type with a type icon (signifying a not finished task
-preparation). And when an agent takes the task to work it proposes to add tags in the plan, so the
-human created task would be attached to some tree or trees as well.
-
-Settled in the plan: tags are areas, not trees (flat, overlapping, a link does not carry tags), and
-they are decided by the agent only, never by the cli.
-
-* a new pic 🌱 (draft), open, picked by `tf` like ⬜; `tf new --agent` creates ⬜ and takes `-t`; `tf
-  new` without `--agent` creates 🌱 and refuses `-t`; `tf todo` turns 🌱 into ⬜;
-* the skills (`base.md` `## tags`, `tf`, `tf-task`) say how the agent chooses tags;
-* a retrospective pass: the agent tags the tasks of this `tf.md` that have none and merges the
-  drifted tags, after the owner approves the table.
-
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
@@ -207,6 +168,84 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ `tf new` marks a human task as a draft; the agent tags it in its plan
+`1797417985` `cli` `skill`
+
+Owner's words: when an agent calls `tf new` it should automatically search for the task tree this
+task belongs to and add the corresponding tag or tags, if it belongs to several trees. When a human
+calls `tf new` it should not provide any tags and the task is created without them, but with some
+metadata, which we could store as a task type with a type icon (signifying a not finished task
+preparation). And when an agent takes the task to work it proposes to add tags in the plan, so the
+human created task would be attached to some tree or trees as well.
+
+Settled in the plan: tags are areas, not trees (flat, overlapping, a link does not carry tags), and
+they are decided by the agent only, never by the cli.
+
+* a new pic 🌱 (draft), open, picked by `tf` like ⬜; `tf new --agent` creates ⬜, `tf new` without
+  it creates 🌱; `-t` writes the tags it is given (it is used by the agent, a human may use it too)
+  and the cli never chooses a tag; `tf todo` turns 🌱 into ⬜;
+* the skills (`base.md` `## tags`, `tf`, `tf-task`) say how the agent chooses tags;
+* a retrospective pass: the agent tags the tasks of this `tf.md` that have none and merges the
+  drifted tags, after the owner approves the table.
+
+<details><summary>A</summary>
+
+A: `tf new` without `--agent` writes a 🌱 draft, with it a ⬜ task; `-t` only writes the tags it is
+   given. `base.md` (`## tags`), `tf`, and `tf-task` (`## Draft`) teach the agent to choose tags as
+   areas. 92 tasks of this `tf.md` were tagged or retagged after the owner approved the table.
+   Committed in bf108f9 on the branch `live-details-search-routing-draft`; merged into `main`
+   and pushed.
+
+   Deploy: run `tf update` to get the new cli and skills.
+
+</details>
+
+## ✅ live: arrows go round the cards on a micro-scheme layout
+`1797417986` `live`
+
+Owner's words: can we use a custom drawing layer for arrows to make them avoid the task blocks and
+be more like a microscheme layout?
+
+<details><summary>A</summary>
+
+A: The links are routed by `live/src/route.rs` and drawn in an own layer, round the cards.
+   Committed in ba496a0 on the branch `live-details-search-routing-draft`; merged into `main` and
+   pushed.
+
+   Note: the routes are recomputed whenever a card moves, so dragging a card in a very big graph
+   may be slow; a cheaper fallback while dragging is not done.
+
+</details>
+
+## ✅ live: search also looks in the task body
+`1797417987` `live`\
+`<1797417988`
+
+Owner's words: search should also search in the task body.
+
+The description only; the notes (`C:`, `A:`) stay out.
+
+<details><summary>A</summary>
+
+A: Search also looks in the description (not in the notes). Committed in 3c521d9 on the branch
+   `live-details-search-routing-draft`; merged into `main` and pushed.
+
+</details>
+
+## ✅ live: the details panel shows the description and the notes collapsed
+`1797417988` `live`
+
+Owner's words: show the task description and the collapsed follow-ups and comments in the right bar
+task preview area. Do it after the "blocked by" and "blocks" blocks. Render markdown if possible.
+
+<details><summary>A</summary>
+
+A: The panel shows the description as markdown and the `C:`/`A:` notes collapsed, after the
+   "blocked by" and "blocks" blocks. Committed in ac6cd32 on the branch
+   `live-details-search-routing-draft`; owner chose to merge into `main` and push.
+
+</details>
+
 ## ✅ `tf new` should create new task and put it as the FIRST in todo section, not last as it does now
 `1797414389` `cli`
 
@@ -294,7 +333,7 @@ A: live search has a checkbox that hides the tasks the search does not find.
 </details>
 
 ## ✅ `tf update` should check version before doing update. if version is the lates do not do the update
-`1797413707`
+`1797413707` `cli` `install`
 
 <details><summary>A</summary>
 
@@ -419,7 +458,7 @@ A: `tf deps --ref <ref>` reads `tf.md` from a git ref instead of the checkout.
 </details>
 
 ## ✅ tf update and the installer show their progress
-`1797372259` `cli`
+`1797372259` `cli` `install`
 
 `tf update` printed nothing between the clone and the report: it runs `cargo build -q`, and the
 build takes about half a minute even when cached. The owner took it for stuck. A clean build also
@@ -614,7 +653,7 @@ A: `tf new` keeps the markdown of a description and sets links and state.
 </details>
 
 ## ✅ `tf version` command replaces VERSION file
-`1797347620`
+`1797347620` `cli`
 
 <details><summary>A</summary>
 
@@ -881,7 +920,7 @@ A: `tf chain <task_id> [-f]` is in, and a link needs to be written on one side o
 </details>
 
 ## ✅ support for custom `/tf` skills
-`1797258750` `customization`
+`1797258750` `skill`
 
 We need to make sure that use can define custom per project set of skills to be used during `tf`
 sessions. Maybe we can define format and place where to put custom tf skills inside the `.tf`
@@ -927,7 +966,7 @@ A: Custom skills are in: a `.tf` may hold `skill/<name>/SKILL.md`, and `tf` find
 </details>
 
 ## ✅ cleanup: pre-1.0 policy, migration scripts, agent setup compatibility
-`1797251042` `cleanup`
+`1797251042` `docs` `skill`
 
 cleanup task:
 
@@ -1099,7 +1138,7 @@ A: Follow-up: `install.sh` always reports the shell startup file and its other e
 </details>
 
 ## ✅ can the cli replace the skills, or how do the two live together
-`1796916243` `cli`\
+`1796916243` `cli` `skill`\
 `>1796916239`
 
 From the first description of the cli (task 1796916239): "We can ship only cli, which has
@@ -1729,7 +1768,7 @@ A: Cancelled by the owner: the markdown-it check above is enough, the rest is no
 </details>
 
 ## ✅ use markdown grammar and file extension for tasks instead of custom grammar and extension
-`1796893624`\
+`1796893624` `format`\
 `>1796901673`
 
 The main `tasks.tfmd` file becomes `tf.md`.
@@ -1787,7 +1826,7 @@ A: Follow-up: 12 task files are migrated to `tf.md`; the migration is applied.
 </details>
 
 ## ✅ `/tf <task description in natural language>` should create task in `tasks.tfmd` and implement in 1 go
-`1796826931`
+`1796826931` `skill`
 
 This new approach make the task creation process frictionless in fully agentic DX.
 
@@ -1814,7 +1853,7 @@ A: `tf <description>` now creates the task from your words and works it in one g
 </details>
 
 ## ✅ return to local .tf files
-`1796719998`
+`1796719998` `skill`
 
 Return to project local `.tf` approach. The domain of the `.tf` is the file tree under the
 `.tf` directory including it.
@@ -1859,7 +1898,7 @@ A: Project-local `.tf` is implemented in the tf repo; the migration of your task
 </details>
 
 ## ✅ `tf-ts-mode-update` should also do `package-vc-upgrade tf-ts-mode`
-`1796721974`
+`1796721974` `emacs`
 
 <details><summary>A · A</summary>
 
@@ -1896,7 +1935,7 @@ A: Follow-up: running `C-c C-u` created `~/.emacs.d/`, which made Emacs ignore
 </details>
 
 ## ✅ split large agent.md for tf skill into set of separate prefixed skills: `tf-task`, `tf-epic`, `tf-agentic-follow-up`, `tf-job`, `tf-update` etc ...
-`1796373042`
+`1796373042` `skill`
 
 First we need to come to the aggreemenf on the list of skills.
 
@@ -1924,7 +1963,7 @@ A: The skill is split into `tf` and five sub-skills. Committed in 3e6676e and pu
 </details>
 
 ## ✅ stop decrementing counter for epics, it should be static
-`1795819205`
+`1795819205` `epic` `format`
 
 <details><summary>A</summary>
 
@@ -1944,7 +1983,7 @@ A: `[<n>]` of a split epic is now the number of its tasks and never changes. Com
 </details>
 
 ## ✅ reorder tasks sections: after `# todo` section should follow `# done` section
-`1796387139`
+`1796387139` `format`
 
 <details><summary>A</summary>
 
@@ -1960,7 +1999,7 @@ A: The section order is now `# todo`, `# done`, `# backlog`, `# jobs`. Committed
 </details>
 
 ## ✅ emacs freezes on `M-.` while cursor over project path in `/` header property
-`1795689778`
+`1795689778` `emacs`
 
 There is alos a permission request appers to allow emacs access other projects folder. But
 when I press allow, emacs is still hanged.
@@ -1982,7 +2021,7 @@ A: `M-.` on a path of the `/ ` line no longer hangs: the `tf` xref backend now t
 </details>
 
 ## ✅ worktrees reference rework
-`1795689902`
+`1795689902` `git` `skill`
 
 1. Worktrees folders should be called by task id. Now they are called with natural language -
    replace with task id.
@@ -2022,7 +2061,7 @@ A: Worktrees are named by task id and `R :` and `summary.tfmd` are gone. Committ
 </details>
 
 ## ✅ pressing `M-.` over the project path should navigate to the project
-`1795690107`
+`1795690107` `emacs`
 
 <details><summary>A</summary>
 
@@ -2036,7 +2075,7 @@ A: `M-.` on a path of the `/ ` line opens that project folder in dired (the path
 </details>
 
 ## ✅ simplify the `.tf` tree work logic
-`1795685372`
+`1795685372` `skill`
 
 * The `/tf` command  should should stop searching the directory tree and work only with
   `$HOME/.tf`.
@@ -2095,7 +2134,7 @@ A: tf now lives only in `~/.tf`: no tree search, one `tasks.tfmd`, one skill ori
 </details>
 
 ## ✅ do not create `.tf-worktrees` in the project `.tf`
-`1795450010` `worktrees`
+`1795450010` `git`
 
 The `.tf-worktrees` are only make sense outside of the project. So project `.tf` should
 not have sibling `.tf-worktrees`.
@@ -2123,7 +2162,7 @@ A: A project `.tf` (home folder is a git repository) no longer uses `.tf-worktre
 </details>
 
 ## ✅ do explicit requirement to push the changes only to the feature branch
-`1795435729`
+`1795435729` `git` `skill`
 
 No pushes to main are allowed except explicit task requirement.
 
@@ -2152,7 +2191,7 @@ A: `base.md` now forbids pushing to the default branch unless the task explicitl
 </details>
 
 ## ✅ add body prop `L :` which for list of linked tasks by id
-`1795012660`
+`1795012660` `format`
 
 Add the `L :` body prop with grammar and emacs highlighting, indentatation giving full
 support as any other body field.
@@ -2189,7 +2228,7 @@ A: `L :` is a new body field holding the ids of linked tasks, and `C-c C-l` adds
 </details>
 
 ## ✅ fix the invalid paths in R : body prop
-`1794997522`
+`1794997522` `format`
 
 Whey the `R :` is created by agent it usually puts path relative to the agent working dir,
 but it is placed into `.tf/tasks.tfmd` - on level lower than agent working dir, which
@@ -2219,7 +2258,7 @@ A: `R :` paths are now relative to the home folder of the `.tf`, like `/ :`.
 </details>
 
 ## ✅ remove task types as they are not used
-`1794997488`
+`1794997488` `format`
 
 <details><summary>A</summary>
 
@@ -2240,7 +2279,7 @@ A: Types `t` and `b` are removed; `q`, `e` and `j` stay. Committed in eb13609, p
 </details>
 
 ## ✅ fix `summary.tfmd` layout
-`1794922452`
+`1794922452` `format`
 
 Right now the layout of `summary.tfmd` is not supported by tf-ts-mode and i see invalid
 highlighting.
@@ -2287,7 +2326,7 @@ A: Follow-up: copying `summary.tfmd` and `R :` is now part of closing a worktree
 </details>
 
 ## ✅ agent should do ANY task ONLY in .tf-worktrees
-`1794912891`
+`1794912891` `git` `skill`
 
 Enforce the rule for the agent when doing task with `/tf` it should do it not in
 project path but in the `.tf-worktrees` directory, creaing the corresponding folder.
@@ -2312,7 +2351,7 @@ A: Code changes are now done only in `.tf-worktrees`, never in the project folde
 </details>
 
 ## ✅ error on opening `tf-ts-mode`
-`1794909480`
+`1794909480` `emacs`
 
 Got the followin error when open `tf-ts-mode`:
 
@@ -2345,7 +2384,7 @@ A: The grammar installed in Emacs predates the `R :` task, so `tf-ts-mode` could
 </details>
 
 ## ✅ fix the vertical limit visual for triple quote block
-`1794908780`
+`1794908780` `emacs`
 
 Check the current `tasks.tfmd` the task with id `1794834219` has 2 issues regarding
 vertical limit for triple quote block visual:
@@ -2377,7 +2416,7 @@ A: Both fixes are in `emacs/tf-ts-mode.el`; not committed (option 1).
 </details>
 
 ## ✅ `R :` body property - task references
-`1794906029`
+`1794906029` `format`
 
 Add new `R :` body propery which holds a list of references for the current task.
 
@@ -2412,7 +2451,7 @@ A: `R :` is a new last body field of a task: a list of `path:line` references, w
 </details>
 
 ## 🪦 ~~install.sh copies extra files which it has not copied before~~
-`1794900072`
+`1794900072` `install`
 
 Check why the latest version of `install.sh` stopped removing directories like emacs or
 ts... Compare with version in ~/dev/exness/instrument-management
@@ -2425,7 +2464,7 @@ A: Cancelled by the owner: no leftover files were found in `~/dev/.tf` or any in
 </details>
 
 ## ✅ hide ``` block content not only horizontaly, but also vertically if it exceeds 10 lines
-`1794835017`
+`1794835017` `emacs`
 
 When the cursor is not on the ``` block or its content, the content should be hidden in
 vertical dimension as well as in the horizontal.
@@ -2441,7 +2480,7 @@ A: Fenced blocks past `tf-ts-mode-max-block-lines` (default 10, nil disables) fo
 </details>
 
 ## ✅ discard `root` in favor of `closest-root` approach; dynamic hierarchy tree
-`1794834432`
+`1794834432` `skill`
 
 We should allow user to have `.tf` folder on any level.
 
@@ -2478,7 +2517,7 @@ A: Follow-up: `update.sh` and `install.sh` now know the tf tree, so its `.tf` fo
 </details>
 
 ## ✅ fix write confirmation option
-`1794834219`
+`1794834219` `skill`
 
 Demonstration of the real conversation with current `base.md`:
 
@@ -2602,7 +2641,7 @@ A: `base.md` has a new rule 8: every choice point offers one numbered list built
 </details>
 
 ## ✅ remove `migrate` sub-command from `/tf` command
-`1794833660`
+`1794833660` `skill`
 
 Lets later rethink the migration mechanism if needed, now it is overcomplication.
 
@@ -2614,7 +2653,7 @@ A: `tf migrate` removed from `base.md`, `SKILL.md` and `README.md`.
 </details>
 
 ## ✅ multi-project source management
-`1794826815`\
+`1794826815` `git` `skill`\
 `>1794820364`
 
 When `/tf` works a task, the agent analyzes the scope and the `projects directory` and
@@ -2647,7 +2686,7 @@ A: Done: `## projects` in `base.md` describes the multi-project source managemen
 </details>
 
 ## ✅ `tf migrate <dir>` merges nested `.tf` folders into the root `.tf`
-`1794826814`\
+`1794826814` `skill`\
 `>1794820364`
 
 If the path is a directory, walk it recursively looking for `.tf` folders.
@@ -2675,7 +2714,7 @@ A: Done: `tf migrate <dir>` merges old `.tf` folders into the root `.tf`.
 </details>
 
 ## ✅ root `.tf` discovery in the agent flow
-`1794826813`\
+`1794826813` `skill`\
 `>1794820364`
 
 `/tf` finds the nearest root `.tf`, to process tasks wherever in the projects directory it
@@ -2702,7 +2741,7 @@ A: Done: the agent finds the root `.tf` by walking up and scopes `tf` to the pro
 </details>
 
 ## ✅ install and update for a projects-directory root
-`1794826812`\
+`1794826812` `install`\
 `>1794820364`
 
 `install.sh` asks the owner to confirm or edit the `projects directory`; the default is
@@ -2731,7 +2770,7 @@ A: Done: install and update work with a projects directory as the root.
 </details>
 
 ## ✅ create a task in 3 steps with `C-c C-t`
-`1794826811`\
+`1794826811` `emacs`\
 `>1794820364`
 
 Make the new task interactive.
@@ -2762,7 +2801,7 @@ A: Done: `C-c C-t` asks for the title, the project path and the tags.
 </details>
 
 ## ✅ support the `/ :` property in the Emacs mode
-`1794826810`\
+`1794826810` `emacs` `format`\
 `>1794820364`
 
 Account for `/ :` in `tf-ts-mode`.
@@ -2791,7 +2830,7 @@ A: Done: `tf-ts-mode` knows the `/ :` header line.
 </details>
 
 ## ✅ add the `/ :` header property to `base.md` and the tree-sitter grammar
-`1794826809`\
+`1794826809` `format` `emacs`\
 `>1794820364`
 
 Project path moves out of the tags into a header property `/ :`.
@@ -2822,7 +2861,7 @@ A: Done: `/ :` is a header property, between the id and the priority.
 </details>
 
 ## ✅ unified `.tf` directory in user $HOME folder
-`1794820364`\
+`1794820364` `skill`\
 `<1794826815` `<1794826814` `<1794826813` `<1794826812` `<1794826811` `<1794826810` `<1794826809`
 
 Replace current per-project with user wide `.tf`, where project functionality stays on the
@@ -2918,7 +2957,7 @@ A: Split into 7 tasks, in dependency order, all tagged `e1794820364`:
 </details>
 
 ## ✅ `/tf` command when the first item in todo was a job has not started in plan mode
-`1794581802`
+`1794581802` `skill` `jobs`
 
 Every call to `/tf` especially in clean session should enable plan mode. Independently
 from task type
@@ -2943,7 +2982,7 @@ A: Done: every execution plan is now made in plan mode, auto mode included.
 </details>
 
 ## ✅ hihglighting of task body section: replace stripe up to 100th line with stripe over the block type
-`1794581362`
+`1794581362` `emacs`
 
 The highlight for `A :` and `C :` should only highlight from the beginigs of line up to
 the `:` sign.
@@ -2968,7 +3007,7 @@ A: Done: the `C :`, `A :` and `J :` highlight covers only the label, from the li
 </details>
 
 ## ✅ new `/tf` parameters `-t`, `-j` which accepts either id or natural language description of a task in `# todo` or job in `# jobs`
-`1794580486`
+`1794580486` `skill`
 
 This way we can specify the exact task or job to be taken by `tf` and make the
 identification less formal by allowing a natural language identification.
@@ -2988,7 +3027,7 @@ A: Done: `tf` takes the flags `-t <ref>` and `-j <ref>`, rule 5 of `base.md`.
 </details>
 
 ## ✅ rethink `-h` parameter approach
-`1794579957`
+`1794579957` `skill`
 
 On everyt `/tf` call agent should load all the `tasks.tfmd` file into context. It is
 needed for the agent to be aware about all the tasks in the project, to effectively
@@ -3011,7 +3050,7 @@ A: Done: `-h` is dropped, as the owner decided, instead of limiting the context.
 </details>
 
 ## ✅ new task type: job `; j`
-`1794578833`
+`1794578833` `jobs` `format`
 
 Introduce new task type: Job, with identificator `; j`.
 
@@ -3075,7 +3114,7 @@ A: Follow-up: `C-c C-j` in Emacs adds a `J : ` field from a template with `Param
 </details>
 
 ## ✅ change bug type highlighting from red font to pastel red background highlight, for consistency with other highighting we have in the project
-`1794561251`
+`1794561251` `emacs`
 
 <details><summary>A</summary>
 
@@ -3090,7 +3129,7 @@ A: Done: `tf-ts-bug-face` is a pastel red background on the `b` of a `; b` line.
 </details>
 
 ## ✅ include in agents followups the instructions for deployment (where applicable) or important notes the user should be aware of
-`1794560898`
+`1794560898` `skill`
 
 <details><summary>A · A</summary>
 
@@ -3111,7 +3150,7 @@ A: Follow-up: "deploy" is meant broadly, not just a release to prod or test.
 </details>
 
 ## ✅ explicit ask to edit `tasks.tfmd` after agent thinks he finished the work on the task
-`1794560723`
+`1794560723` `skill`
 
 We need this to provide the promised opportunity to be able to plan agents next moves
 while he is working on the task. Because now there is high possibility of conflicting
@@ -3169,7 +3208,7 @@ A: Follow-up: an epic split asks with its own numbered options, "close" replaced
 </details>
 
 ## ✅ background highlight `C :` and `A :` sections
-`1794560427`
+`1794560427` `emacs`
 
 Do background highlight in emacs with pastel yellow and pastel blue `C :` and `A :`
 correspondingly.
@@ -3195,7 +3234,7 @@ A: Follow-up: committed and pushed to `main` in 014cd4c.
 </details>
 
 ## ✅ epic subtasks id should be real and not just increment of parent id
-`1794219793`
+`1794219793` `epic`
 
 Right now when epic is splitted into subtask each subtask gets id as increment of parent
 id. This is not correct and should be fixed so epic subtask get it't true id which equals
@@ -3224,7 +3263,7 @@ A: Follow-up: step 4 of `tf` now points to `## task header` for ids instead of r
 </details>
 
 ## ✅ agents follow ups improvements
-`1794219111`
+`1794219111` `skill`
 
 Agent should create follow ups to be readable by humans. Meaning it could split the follow
 up in paragrpahs, use single tick wrapper blocks and tripple ticks wrapper blocks along
@@ -3244,7 +3283,7 @@ A: Done: rule 6 of `base.md` now says how to write a follow-up for a human.
 </details>
 
 ## ✅ session per task approach improvements
-`1794219004`
+`1794219004` `skill`
 
 Take into consideration that the last task could be epic split and we should not impose
 session per task approach restriction on it in this case, meaning user can consequently
@@ -3261,7 +3300,7 @@ A: Done: rule 7 of `base.md` has an exception to one `tf` per session.
 </details>
 
 ## ✅ enhance agentic workflow
-`1794215641`
+`1794215641` `skill`
 
 Session per task:
 
@@ -3283,7 +3322,7 @@ A: Done: `base.md` (`skill/` and `.tf/skill/`, copies in `.claude/skills/tf` and
 </details>
 
 ## ✅ do not use symlink for referencing skills, copy the folder to destinations
-`1794212954`
+`1794212954` `install`
 
 <details><summary>A · A</summary>
 
@@ -3299,7 +3338,7 @@ A: Follow-up: `update.sh` prints a status line per destination (`created`, `upda
 </details>
 
 ## ✅ agent comments and follow ups in task body should be `A :`
-`1793372522`
+`1793372522` `format`
 
 Right now agents uses plain `C :` body prop for leaving comments and follow ups. It should
 use `A :` instead
@@ -3316,7 +3355,7 @@ A: Done: `A : ` is the agent's field. base.md (`skill/` and `.tf/skill/`, kept i
 </details>
 
 ## ✅ `C-c v` for epic
-`1793363948`
+`1793363948` `emacs` `epic`
 
 `C-c v` for epic should have additional checks. The goal is to minimize the state loss
 on accidental `C-c v` over epic in # todo.
@@ -3346,7 +3385,7 @@ C: Done: `C-c C-v` on an epic moves it with its subtasks (tagged `e<id>`): backl
 </details>
 
 ## ✅ split epic with emacs interactive func
-`1793363846` `epic` `pre-cli` `emacs`
+`1793363846` `epic` `emacs`
 
 Add a manual way to split epic.
 
@@ -3375,7 +3414,7 @@ C: Done: reshaped with the owner. A split epic is `- [<n>]`, <n> = open subtasks
 </details>
 
 ## ✅ bug task type should be highlighted as red letter `b`
-`1793356148`
+`1793356148` `emacs`
 
 <details><summary>C</summary>
 
@@ -3385,7 +3424,7 @@ C: Done: `tf-ts-bug-face` (error colour, bold) on the `b` of a `; b` line; the `
 </details>
 
 ## ✅ background color should highlight full tripple quote block
-`1793355894`
+`1793355894` `emacs`
 
 Right now highlight spreads only on text and stops after 100th column.
 
@@ -3402,7 +3441,7 @@ C: Done: `tf-ts-code-face` is `:extend`ed and a font-lock function paints each f
 </details>
 
 ## ✅ fix tree-sitter err
-`1793355115`
+`1793355115` `emacs`
 
 got error:
 
@@ -3425,7 +3464,7 @@ C: Root cause: the installed `~/.emacs.d/tree-sitter/libtree-sitter-tfmd.dylib` 
 </details>
 
 ## ✅ hide any text after 100th column
-`1793353280` `ref` `pre-cli` `emacs`
+`1793353280` `emacs`
 
 Usefull for hiding tripple quote block text, which will be used for raw abstracts, which
 can exeed the 100 column limit.
@@ -3445,7 +3484,7 @@ C: Done: in fenced blocks the text past column 100 is hidden behind an ellipsis 
 </details>
 
 ## 🪦 ~~ref body property for storing bulk data~~
-`1793352903` `ref` `pre-cli` `emacs`
+`1793352903` `format` `emacs`
 
 Add ref body prop: `R :` for storing bulk data references: links, logs, task definitions
 from other systems and other data which is better to reference in separte block
@@ -3471,7 +3510,7 @@ When cursor in on the ref, show full line without hiding after 100th column.
 Same highlight as for tripple quotes block.
 
 ## ✅ remove # tags and # commands section from the `tasks.tfmd` file
-`1793289049`
+`1793289049` `format`
 
 We do not need these sections as they are no use:
 
@@ -3491,7 +3530,7 @@ C: Done: `# tags` and `# commands` removed from `.tf/tasks.tfmd` and the templat
 </details>
 
 ## 🪦 ~~extensibility and customization~~
-`1796929836`
+`1796929836` `skill`
 
 We need to allow user to create his own commands and extend the functionality of the tf
 
@@ -3503,7 +3542,7 @@ We need to allow user to create his own commands and extend the functionality of
   custom commands and tags
 
 ## ✅ divide tags and task type
-`1796929837` `pre-cli`
+`1796929837` `format`
 
 We need to separate task tags from tasks type
 
@@ -3536,7 +3575,7 @@ C: Done: base.md has `## task type` (`t` default, `q`, `b`, `e`); the tags `?`, 
 </details>
 
 ## ✅ epics format and splitted tasks
-`1796929838` `pre-cli`
+`1796929838` `format`
 
 When epic is split into tasks by agent, the original epic should stay at todo with
 the following format
@@ -3564,7 +3603,7 @@ C: Done: a split epic stays in `# todo` as `- [-] <title>` with its id and `; e`
 </details>
 
 ## ✅ task id and title format
-`1796929839` `pre-cli`
+`1796929839` `format`
 
 We may also want to introduce some task ids. So we can use cli to move tasks across
 statuses. Task id can be represented as unixtimestamp, and be placed in header before
@@ -3619,7 +3658,7 @@ C: Cancelled: C-j is Emacs's newline without indent when `electric-indent-mode` 
 </details>
 
 ## ✅ run update.sh from emacs
-`1796929841` `emacs`
+`1796929841` `emacs` `install`
 
 Add `tf-ts-mode-update`: asks for confirmation (`yes-or-no-p`), runs `.tf/update.sh` from
 the project root (the directory with `.tf/tasks.tfmd`) asynchronously with its output in a
@@ -3691,7 +3730,7 @@ C: Split into `advance task stage in emacs` and `run update.sh from emacs`, both
 </details>
 
 ## ✅ implement ts grammar and indentation and keybindings for emacs
-`1796929844` `ts`
+`1796929844` `emacs`
 
 We need to implement `grammar.js` and other files in the `tree-sitter-tfmd` dir,
 which I inited as starting point. What should be parsed:
@@ -3741,7 +3780,7 @@ C: `tree-sitter-tfmd/`: `grammar.js` (line based, no extras; sections, tasks, st
 </details>
 
 ## ✅ maybe still consider using own format, for example `.tfmd`: `tf.md` -> `tasks.tfmd`
-`1796929845` `pre-emacs`
+`1796929845` `format`
 
 `.tfmd` expresses the main name and markdown association as the grammar is simmilar
 to markdown, but is not supposed to be rendered outside a text highlighting and
@@ -3754,7 +3793,7 @@ C: Decided to use custome tree-sitter grammar to support `.tfmd` extension
 </details>
 
 ## ✅ how treesitter helps in tokens colorization and creating your own mode
-`1796929846` `pre-emacs`
+`1796929846` `emacs`
 
 Can we implement our own treesitter grammar to add color-mode and indendation styles?
 How smartindent integrated with treesitter?
@@ -3772,7 +3811,7 @@ C: Yes. Write `grammar.js` (sections, task headers, separators, fields) and gene
 </details>
 
 ## ✅ install should not add .tf to .gitignore, fix readme as well;
-`1796929847`
+`1796929847` `install` `docs`
 
 <details><summary>C</summary>
 
@@ -3786,7 +3825,7 @@ C: install.sh no longer writes `.gitignore` (dropped `.tf/`, `.claude/skills/tf`
 </details>
 
 ## ✅ update README.md
-`1796929848`
+`1796929848` `docs`
 
 We need to add some explicit examples, describe ideology more clearly
 and why someone needs it.
@@ -3802,7 +3841,7 @@ C: README: the feature bullets became `## Why` (code-first, you control the llm,
 </details>
 
 ## ✅ document rendered-view conventions in base.md
-`1796929849` `md`
+`1796929849` `format`
 
 A short `## markdown` section: the raw view comes first; hard wraps join into
 paragraphs; real breaks are blank lines or list items; no tables, HTML, trailing-space
@@ -3821,7 +3860,7 @@ C: New `## markdown` section in base.md after `## tags`: raw view first, no raw-
 </details>
 
 ## ✅ lists inside fields render as nested lists
-`1796929850` `md`
+`1796929850` `format`
 
 Lists at the field's text column (6 spaces) render as a code block. Put list markers 2
 spaces deeper than the field (column 4), wrapping under their own text; reflow
@@ -3840,7 +3879,7 @@ C: base.md `## task body`: lists in a field start after a blank line, marker at 
 </details>
 
 ## ✅ placeholders render in Markdown
-`1796929851` `md`
+`1796929851` `format`
 
 Bare `<var>` is parsed as HTML and disappears in rendered view. Put base.md's templates
 and the tf.md template's `# commands` example in code fences, put prose placeholders in
@@ -3858,7 +3897,7 @@ C: base.md: new format rule (angle brackets in titles and text go in backticks, 
 </details>
 
 ## ✅ header lines: `! <priority>` and `: <tags>`
-`1796929852` `md`
+`1796929852` `format`
 
 Header becomes the title, then an optional `! <0-100>` line (default 50, higher is more
 urgent; it doesn't change pick order) and an optional `: tag1, tag2` line, both indented
@@ -3881,7 +3920,7 @@ C: Header is the title, then optional `! <0-100>` (default 50, higher is more ur
 </details>
 
 ## ✅ thought out better integration with markdown features
-`1796929853`
+`1796929853` `format`
 
 Consider the following:
 
@@ -3912,7 +3951,7 @@ C: Split (tag `:md`) after questions in plan mode. Checked with markdown-it: bar
 </details>
 
 ## ✅ change tags format from `<tag>` to `:<tag>`
-`1796929854`
+`1796929854` `format`
 
 Multiple tags version: `:tag1 :tag2 :tag3`
 
@@ -3926,7 +3965,7 @@ C: Tags line is now `:tag1 :tag2` (each tag starts with `:`, separated by a spac
 </details>
 
 ## ✅ restructure the .tf folder
-`1796929855`
+`1796929855` `install`
 
 Leave tf.md file in the root, all other goes to some dir (need to create name for it)
 
@@ -3941,7 +3980,7 @@ C: `.tf/` now holds tf.md, update.sh, VERSION and `skill/` (SKILL.md, AGENTS.md,
 </details>
 
 ## ✅ add file VERSION with explicit version of the tf
-`1796929856`
+`1796929856` `install`
 
 <details><summary>C</summary>
 
@@ -3954,7 +3993,7 @@ C: `.tf/VERSION` is generated by install.sh and update.sh from the clone's git: 
 </details>
 
 ## ✅ possibility for user-defined custom comands in section # commands
-`1796929857`
+`1796929857` `skill`
 
 User may want to create custom commands, or some plugins (in the future)
 may use it as well.
@@ -3974,7 +4013,7 @@ C: New `# commands` section in tf.md: entries `- tf <name> <args>` + `D : `. for
 </details>
 
 ## ✅ extract # info section to separate file, called format.md
-`1796929858`
+`1796929858` `format` `docs`
 
 This will easen the update process and will not litter in tf.md file
 
@@ -3990,7 +4029,7 @@ C: `# info` is now `.tf/format.md`; tf.md is flat: `# todo`, `# backlog`, `# don
 </details>
 
 ## ✅ add command `tf <integer>` which allows to plan implementation of several tasks from the # todo section
-`1796929859`
+`1796929859` `skill`
 
 <details><summary>C</summary>
 
@@ -4002,7 +4041,7 @@ C: Added `tf <n>`: AGENTS.md section "Working several items" (first n open `## t
 </details>
 
 ## ✅ add command `tf migrate` which accepts path and transforms user previous task tracker to .tf
-`1796929860`
+`1796929860` `skill`
 
 If path is a we need to iterate through all files, infer the format and fill tf.md with
 those tasks in the corresponding state. If it is a file - the same.
@@ -4023,7 +4062,7 @@ C: Added `tf migrate <path>`: AGENTS.md section "Migrating a tracker" (file or f
 </details>
 
 ## ✅ lets be more markdown friednly and use `~[ ] <title>~` for cancelled tasks
-`1796929861`
+`1796929861` `format`
 
 There are no install yet, so we can freely change # info section, making sure the
 corresponding readme and agents instruction sections are aware of this change.
@@ -4038,7 +4077,7 @@ C: States are now `[ ]` not done, `[x]` done (was `[v]`), `~~[ ] <title>~~` canc
 </details>
 
 ## ✅ remove command tf new, as it is not needed, as the ideology is user manages new tasks himself either in todod or backglog section being aware of context around
-`1796929862`
+`1796929862` `skill`
 
 Make sure the references to it are removed from other files
 
@@ -4051,7 +4090,7 @@ C: Removed `tf new` from AGENTS.md (its section), SKILL.md (description and bull
 </details>
 
 ## ✅ user section name: # Tasks
-`1796929863`
+`1796929863` `format`
 
 We have name for the # Info - a section which is managed externaly,
 but we have no name for the user section, which is managed by user.
@@ -4066,7 +4105,7 @@ C: tf.md now has `# tasks` (owner's: `## todo`, `## backlog`, `## done`, `## cus
 </details>
 
 ## ✅ use in the README.md: `Agents control plane`, `While agent works you plan next moves`
-`1796929864`
+`1796929864` `docs`
 
 <details><summary>C</summary>
 
