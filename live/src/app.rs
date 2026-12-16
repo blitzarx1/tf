@@ -580,10 +580,11 @@ impl App {
     /// The collapsed settings of the areas view; a change heats the picture up again.
     fn areas_ui(&mut self, ui: &mut egui::Ui) {
         let old = self.areas.clone();
-        egui::CollapsingHeader::new("visual config")
-            .id_salt(("visual config", self.epoch))
+        egui::CollapsingHeader::new("visual")
+            .id_salt(("visual", self.epoch))
             .default_open(false)
             .show(ui, |ui| {
+                self.fit_ui(ui);
                 let p = &mut self.areas;
                 ui.checkbox(&mut p.areas, "areas");
                 // a switched off area or link has no force: its controls are inactive
@@ -805,12 +806,26 @@ impl App {
     }
 
     /// The collapsed settings of the view; a change applies at once.
+    /// The `fit` box and the `reset` button, the top of both visual sections.
+    fn fit_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.fit, "fit")
+                .on_hover_text("fit the view when the tasks change; space fits once");
+            // the layout as the layered layout makes it, with no dragged card, then the fit
+            if ui.button("reset").clicked() {
+                self.rebuild();
+                self.fit_frames = FIT_FRAMES;
+            }
+        });
+    }
+
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let old = self.settings.clone();
-        egui::CollapsingHeader::new("visual config")
-            .id_salt(("visual config", self.epoch))
+        egui::CollapsingHeader::new("visual")
+            .id_salt(("visual", self.epoch))
             .default_open(false)
             .show(ui, |ui| {
+                self.fit_ui(ui);
                 let s = &mut self.settings;
                 ui.horizontal(|ui| {
                     ui.label("layout");
@@ -880,13 +895,6 @@ impl App {
                 ALL.with(|a| a.set(all));
             }
             ui.checkbox(&mut self.filter, "only found");
-            ui.checkbox(&mut self.fit, "fit")
-                .on_hover_text("fit the view when the tasks change; space fits once");
-            // the layout as the layered layout makes it, with no dragged card, then the fit
-            if ui.button("reset").clicked() {
-                self.rebuild();
-                self.fit_frames = FIT_FRAMES;
-            }
         });
         match self.view {
             View::Tree => self.settings_ui(ui),
