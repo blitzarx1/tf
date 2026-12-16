@@ -1,10 +1,3 @@
-## ⬜ live: a click on a card does not move it even while the button is down
-`1797450683` `live`\
-`<1797448355`
-
-clicking on a task while mouse down centers the task to pointer, on mouse up without dragging return
-the task back. i expect that clicking on a task is not changing its position even temporarily
-
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
@@ -174,6 +167,33 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ live: a click on a card does not move it even while the button is down
+`1797450683` `live`\
+`<1797448355`
+
+clicking on a task while mouse down centers the task to pointer, on mouse up without dragging return
+the task back. i expect that clicking on a task is not changing its position even temporarily
+
+<details><summary>A</summary>
+
+A: A click on a card no longer moves it, not even while the button is down.
+
+   `egui_graphs` centred a dragged card on the pointer inside `show`, in the frame that paints it,
+   so `hold_card` (after `show`) could not hide the jump. The drag is now done in live
+   (`grab_card`, before `show`): the card keeps its offset to the pointer from the press, and the
+   library drag is off. `cargo fmt` was run over `live`, which is why `model.rs` and other parts of
+   `app.rs` changed too.
+
+   Committed in 629d257, pushed on `live-click-still` and merged into `main` and pushed (options
+   1, 2, 3). Merge request link:
+   `https://github.com/blitzarx1/tf/compare/live-click-still?expand=1`
+
+   Note: not tried with a real mouse in a browser (synthetic events did not register as a press).
+
+   Deploy: rebuild the live view (`tf update`) to see it.
+
+</details>
 
 ## ✅ live: the filter chip all shows every task and switches the other chips off
 `1797448354` `live`\
