@@ -1,25 +1,21 @@
-//! The wires of the page: an orthogonal route for every link, round the cards, like the tracks of a
-//! scheme. Pure geometry in canvas units, no egui types, so it is tested without a window.
+//! The wires of the page: an orthogonal route for every link, like the tracks of a scheme. Pure
+//! geometry in canvas units, no egui types, so it is tested without a window.
 //!
-//! The canvas is cut into a grid. The cards (a little padded) are walls. A wire leaves the right side
-//! of the blocking card and enters the left side of the blocked one (the layout reads left to
-//! right); the search is A* over (cell, direction) with a cost for every turn, and for a cell that
-//! another wire already uses, so the wires keep apart and cross as little as they can. Nothing
-//! is random: the edges are routed in the order of their ids and the ties are broken by the cell.
+//! A wire leaves the right side of the blocking card and enters the left side of the blocked one (the
+//! layout reads left to right). It is built, not searched: out to the gap right of its first card,
+//! along a free row, down the gap left of its last card, in. The free rows are the strips above and
+//! below the cards in its way; the nearest one that no card touches wins. Where nothing is free the
+//! wire is the straight line: speed is worth more than a perfect route. A route depends on the cards
+//! and the edge only, never on an earlier route: the same cards give the same wires.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 
-/// The size of a cell; also the distance between two parallel wires.
-const CELL: f32 = 8.0;
-/// The free space round a card.
-const PAD: f32 = 8.0;
-/// The free space round a card on the second try, when the first finds no way.
-const TIGHT: f32 = 2.0;
-const TURN: u32 = 4;
-const SHARED: u32 = 8;
-const CROSSING: u32 = 4;
-const MAX_CELLS: usize = 4_000_000;
+/// The free space between a wire and a card.
+const PAD: f32 = 6.0;
+/// The distance from a card to the column of its wire, and between parallel wires.
+const GAP: f32 = 24.0;
+const TRACK: f32 = 5.0;
+const TRACKS: usize = 5;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Card {
@@ -38,179 +34,16 @@ pub struct Wire {
     pub points: Vec<(f32, f32)>,
 }
 
-type Cell = (i32, i32);
-const DIRS: [Cell; 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
-const EAST: usize = 0;
-
-struct Grid {
-    min: (f32, f32),
-    cols: i32,
-    rows: i32,
-    wall: Vec<bool>,
-    horizontal: Vec<bool>,
-    vertical: Vec<bool>,
+/// Does the segment touch the card, padded?
+fn hits(c: &Card, a: (f32, f32), b: (f32, f32)) -> bool {
+    a.0.max(b.0) > c.x0 - PAD
+        && a.0.min(b.0) < c.x1 + PAD
+        && a.1.max(b.1) > c.y0 - PAD
+        && a.1.min(b.1) < c.y1 + PAD
 }
 
-impl Grid {
-    fn new(cards: &[Card], pad: f32) -> Option<Grid> {
-        let margin = 6.0 * CELL;
-        let min = (
-            cards.iter().map(|c| c.x0).fold(f32::MAX, f32::min) - margin,
-            cards.iter().map(|c| c.y0).fold(f32::MAX, f32::min) - margin,
-        );
-        let max = (
-            cards.iter().map(|c| c.x1).fold(f32::MIN, f32::max) + margin,
-            cards.iter().map(|c| c.y1).fold(f32::MIN, f32::max) + margin,
-        );
-        let cols = ((max.0 - min.0) / CELL).ceil() as i32 + 1;
-        let rows = ((max.1 - min.1) / CELL).ceil() as i32 + 1;
-        let n = (cols as usize).checked_mul(rows as usize)?;
-        if n > MAX_CELLS {
-            return None;
-        }
-        let mut g = Grid {
-            min,
-            cols,
-            rows,
-            wall: vec![false; n],
-            horizontal: vec![false; n],
-            vertical: vec![false; n],
-        };
-        for c in cards {
-            let (a, b) = (
-                g.cell(c.x0 - pad, c.y0 - pad),
-                g.cell(c.x1 + pad, c.y1 + pad),
-            );
-            for y in a.1..=b.1 {
-                for x in a.0..=b.0 {
-                    let (cx, cy) = g.centre((x, y));
-                    if cx > c.x0 - pad && cx < c.x1 + pad && cy > c.y0 - pad && cy < c.y1 + pad {
-                        if let Some(i) = g.at((x, y)) {
-                            g.wall[i] = true;
-                        }
-                    }
-                }
-            }
-        }
-        Some(g)
-    }
-
-    fn cell(&self, x: f32, y: f32) -> Cell {
-        (
-            ((x - self.min.0) / CELL).floor() as i32,
-            ((y - self.min.1) / CELL).floor() as i32,
-        )
-    }
-
-    fn centre(&self, c: Cell) -> (f32, f32) {
-        (
-            self.min.0 + (c.0 as f32 + 0.5) * CELL,
-            self.min.1 + (c.1 as f32 + 0.5) * CELL,
-        )
-    }
-
-    fn at(&self, c: Cell) -> Option<usize> {
-        (c.0 >= 0 && c.1 >= 0 && c.0 < self.cols && c.1 < self.rows)
-            .then(|| (c.1 * self.cols + c.0) as usize)
-    }
-}
-
-/// The cell, and its centre, where a wire meets a card: a cell outside the free space of the card,
-/// on the side (`east`: right, else left), at the height `y`.
-fn port(g: &mut Grid, c: &Card, y: f32, east: bool, pad: f32) -> Cell {
-    let (edge, step) = if east { (c.x1, CELL) } else { (c.x0, -CELL) };
-    let cell = g.cell(edge + step + step.signum() * pad, y);
-    // the whole run from the card to the port is free, not only the port
-    let from = g.cell(edge + step.signum() * 0.5, y);
-    for x in cell.0.min(from.0)..=cell.0.max(from.0) {
-        if let Some(i) = g.at((x, cell.1)) {
-            g.wall[i] = false;
-        }
-    }
-    cell
-}
-
-/// A* from `start` heading east to `goal` heading east.
-fn search(g: &Grid, start: Cell, goal: Cell) -> Option<Vec<Cell>> {
-    let h = |c: Cell| ((c.0 - goal.0).abs() + (c.1 - goal.1).abs()) as u32;
-    let key = |c: Cell, d: usize| ((c.1 * g.cols + c.0) as usize) * 4 + d;
-    let mut best: HashMap<usize, (u32, usize)> = HashMap::new();
-    let mut open = BinaryHeap::new();
-    best.insert(key(start, EAST), (0, usize::MAX));
-    open.push(Reverse((h(start), 0u32, start.1, start.0, EAST)));
-    let mut steps = 0;
-    while let Some(Reverse((_, cost, cy, cx, dir))) = open.pop() {
-        let at = (cx, cy);
-        if best.get(&key(at, dir)).is_some_and(|b| b.0 < cost) {
-            continue;
-        }
-        if at == goal && dir == EAST {
-            let mut path = vec![at];
-            let (mut k, mut prev) = (key(at, dir), best[&key(at, dir)].1);
-            while prev != usize::MAX {
-                let cell = (((prev / 4) as i32) % g.cols, ((prev / 4) as i32) / g.cols);
-                path.push(cell);
-                k = prev;
-                prev = best[&k].1;
-            }
-            path.reverse();
-            return Some(path);
-        }
-        steps += 1;
-        if steps > g.wall.len() * 4 {
-            return None;
-        }
-        for (nd, (dx, dy)) in DIRS.iter().enumerate() {
-            if nd == (dir + 2) % 4 {
-                continue;
-            }
-            let next = (cx + dx, cy + dy);
-            let Some(i) = g.at(next) else { continue };
-            if g.wall[i] {
-                continue;
-            }
-            let mut step = 1;
-            if nd != dir {
-                step += TURN;
-            }
-            let same = if nd % 2 == 0 {
-                g.horizontal[i]
-            } else {
-                g.vertical[i]
-            };
-            let cross = if nd % 2 == 0 {
-                g.vertical[i]
-            } else {
-                g.horizontal[i]
-            };
-            step += if same { SHARED } else { 0 } + if cross { CROSSING } else { 0 };
-            let (nc, nk) = (cost + step, key(next, nd));
-            if best.get(&nk).is_none_or(|b| nc < b.0) {
-                best.insert(nk, (nc, key(at, dir)));
-                open.push(Reverse((nc + h(next), nc, next.1, next.0, nd)));
-            }
-        }
-    }
-    None
-}
-
-/// The corners of a path of cells: the cells where the direction changes, in canvas units.
-fn corners(g: &Grid, path: &[Cell]) -> Vec<(f32, f32)> {
-    let mut out: Vec<(f32, f32)> = vec![];
-    for (i, c) in path.iter().enumerate() {
-        let turn = i == 0
-            || i + 1 == path.len()
-            || (c.0 - path[i - 1].0, c.1 - path[i - 1].1)
-                != (path[i + 1].0 - c.0, path[i + 1].1 - c.1);
-        if turn {
-            out.push(g.centre(*c));
-        }
-    }
-    out
-}
-
-/// The wires of `edges` (from the blocking card to the blocked one) round `cards`. An edge with an
-/// unknown end gets no wire; an edge the search cannot route gets the straight line.
+/// The wires of `edges` (from the blocking card to the blocked one) between `cards`. An edge with
+/// an unknown end gets no wire; an edge that finds no free row gets the straight line.
 pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
     let by_id: HashMap<u64, &Card> = cards.iter().map(|c| (c.id, c)).collect();
     let mut edges: Vec<(u64, u64)> = edges
@@ -220,87 +53,94 @@ pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
         .collect();
     edges.sort_unstable();
     edges.dedup();
-    let pads = [PAD, TIGHT];
-    let mut grids: Vec<Option<Grid>> = pads.iter().map(|p| Grid::new(cards, *p)).collect();
-    if grids[0].is_none() {
-        return edges.iter().map(|e| straight(&by_id, *e)).collect();
-    }
     // the wires that share a side of a card meet it at different heights
-    let slot = |card: u64, mine: u64, out: bool| -> f32 {
-        let mut others: Vec<u64> = edges
-            .iter()
-            .filter(|(a, b)| if out { *a == card } else { *b == card })
-            .map(|(a, b)| if out { *b } else { *a })
-            .collect();
-        others.sort_unstable();
-        let i = others.iter().position(|o| *o == mine).unwrap_or(0);
-        (i as f32 + 1.0) / (others.len() as f32 + 1.0)
-    };
-    let mut wires = vec![];
-    for (a, b) in edges.clone() {
-        let (ca, cb) = (by_id[&a], by_id[&b]);
-        let ya = ca.y0 + (ca.y1 - ca.y0) * slot(a, b, true);
-        let yb = cb.y0 + (cb.y1 - cb.y0) * slot(b, a, false);
-        // the free space round the cards first, a tighter one when it finds no way
-        let mut found = None;
-        for (gi, pad) in pads.iter().enumerate() {
-            let Some(g) = grids[gi].as_mut() else { continue };
-            let (s, e) = (port(g, ca, ya, true, *pad), port(g, cb, yb, false, *pad));
-            if let Some(path) = search(g, s, e) {
-                found = Some((gi, path));
-                break;
-            }
-        }
-        let Some((gi, path)) = found else {
-            wires.push(straight(&by_id, (a, b)));
-            continue;
-        };
-        let g = grids[gi].as_mut().unwrap();
-        for w in path.windows(2) {
-            let horizontal = w[0].1 == w[1].1;
-            for c in [w[0], w[1]] {
-                if let Some(i) = g.at(c) {
-                    if horizontal {
-                        g.horizontal[i] = true
-                    } else {
-                        g.vertical[i] = true
-                    }
-                }
-            }
-        }
-        let mut points = corners(g, &path);
-        let (first, last) = (points[0], *points.last().unwrap());
-        points.insert(0, (ca.x1, first.1));
-        points.push((cb.x0, last.1));
-        // the ends of a wire that goes straight are not corners
-        let mut i = 1;
-        while i + 1 < points.len() {
-            let (p, c, n) = (points[i - 1], points[i], points[i + 1]);
-            if (p.0 == c.0 && c.0 == n.0) || (p.1 == c.1 && c.1 == n.1) {
-                points.remove(i);
-            } else {
-                i += 1;
-            }
-        }
-        wires.push(Wire {
-            from: a,
-            to: b,
-            points,
-        });
+    let mut outs: HashMap<u64, Vec<u64>> = HashMap::new();
+    let mut ins: HashMap<u64, Vec<u64>> = HashMap::new();
+    for (a, b) in &edges {
+        outs.entry(*a).or_default().push(*b);
+        ins.entry(*b).or_default().push(*a);
     }
-    wires
+    let slot = |all: &HashMap<u64, Vec<u64>>, card: u64, mine: u64| -> f32 {
+        let v = &all[&card];
+        let i = v.iter().position(|o| *o == mine).unwrap_or(0);
+        (i as f32 + 1.0) / (v.len() as f32 + 1.0)
+    };
+    edges
+        .iter()
+        .enumerate()
+        .map(|(n, (a, b))| {
+            let (ca, cb) = (by_id[a], by_id[b]);
+            let ya = ca.y0 + (ca.y1 - ca.y0) * slot(&outs, *a, *b);
+            let yb = cb.y0 + (cb.y1 - cb.y0) * slot(&ins, *b, *a);
+            let points = build(cards, ca, cb, ya, yb, n % TRACKS)
+                .unwrap_or_else(|| vec![(ca.x1, ya), (cb.x0, yb)]);
+            Wire {
+                from: *a,
+                to: *b,
+                points,
+            }
+        })
+        .collect()
 }
 
-fn straight(by_id: &HashMap<u64, &Card>, (a, b): (u64, u64)) -> Wire {
-    let (ca, cb) = (by_id[&a], by_id[&b]);
-    Wire {
-        from: a,
-        to: b,
-        points: vec![
-            (ca.x1, (ca.y0 + ca.y1) / 2.0),
-            (cb.x0, (cb.y0 + cb.y1) / 2.0),
-        ],
+/// The corners of one wire, or None when no row is free.
+fn build(
+    cards: &[Card],
+    a: &Card,
+    b: &Card,
+    ya: f32,
+    yb: f32,
+    track: usize,
+) -> Option<Vec<(f32, f32)>> {
+    let off = track as f32 * TRACK;
+    let (xa, xb) = (a.x1 + GAP + off, b.x0 - GAP - off);
+    if xa >= xb {
+        // the cards are too close, or the wrong way round: no room for a column each
+        let xm = (a.x1 + b.x0) / 2.0;
+        return (b.x0 > a.x1).then(|| vec![(a.x1, ya), (xm, ya), (xm, yb), (b.x0, yb)]);
     }
+    // only the cards between the two ends can be in the way
+    let near: Vec<&Card> = cards
+        .iter()
+        .filter(|c| c.id != a.id && c.id != b.id && c.x1 > a.x0 && c.x0 < b.x1)
+        .collect();
+    let free = |p: (f32, f32), q: (f32, f32)| !near.iter().any(|c| hits(c, p, q));
+    // the rows to try: the heights of the two ends, then the strips above and below the cards
+    let mut rows: Vec<f32> = vec![ya, yb];
+    for c in &near {
+        rows.push(c.y1 + PAD + 2.0 + off);
+        rows.push(c.y0 - PAD - 2.0 - off);
+    }
+    rows.sort_by(|p, q| {
+        let cost = |y: f32| (y - ya).abs() + (y - yb).abs();
+        cost(*p).total_cmp(&cost(*q)).then(p.total_cmp(q))
+    });
+    let ym = rows.into_iter().find(|&ym| {
+        free((xa, ya), (xa, ym))
+            && free((xa, ym), (xb, ym))
+            && free((xb, ym), (xb, yb))
+            && free((a.x1, ya), (xa, ya))
+            && free((xb, yb), (b.x0, yb))
+    })?;
+    let mut points = vec![
+        (a.x1, ya),
+        (xa, ya),
+        (xa, ym),
+        (xb, ym),
+        (xb, yb),
+        (b.x0, yb),
+    ];
+    // a corner on a straight run is not a corner
+    let mut i = 1;
+    while i + 1 < points.len() {
+        let (p, c, n) = (points[i - 1], points[i], points[i + 1]);
+        if (p.0 == c.0 && c.0 == n.0) || (p.1 == c.1 && c.1 == n.1) || p == c {
+            points.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    Some(points)
 }
 
 /// The wire with its corners rounded by the radius `r`: every corner becomes a few points of a curve.
@@ -435,7 +275,10 @@ mod tests {
         let mut bad = vec![];
         for w in &wires {
             let (a, b) = (by_id[&w.from], by_id[&w.to]);
-            let orthogonal = w.points.windows(2).all(|s| s[0].0 == s[1].0 || s[0].1 == s[1].1);
+            let orthogonal = w
+                .points
+                .windows(2)
+                .all(|s| s[0].0 == s[1].0 || s[0].1 == s[1].1);
             let through = cards.iter().any(|c| {
                 c.id != w.from
                     && c.id != w.to

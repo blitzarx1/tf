@@ -250,6 +250,11 @@ impl App {
             if ui.button("fit").clicked() {
                 self.fit_frames = FIT_FRAMES;
             }
+            // the layout as the layered layout makes it, with no dragged card, then the fit
+            if ui.button("reset layout").clicked() {
+                self.rebuild();
+                self.fit_frames = FIT_FRAMES;
+            }
         });
         ui.horizontal(|ui| {
             ui.label("search (id, title, text)");

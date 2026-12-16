@@ -195,6 +195,26 @@ A: The wires keep their own heights and find a way through narrow gaps; a failed
 
    Deploy: run `tf update` to get the new live page.
 
+A: Follow-up: the wires are built, not searched, so a drag does not lag; a "reset layout" button
+   sits next to "fit".
+
+   * `live/src/route.rs`: the grid search is gone. A wire goes out to the gap of its first card,
+     along the nearest free row above or below the cards in its way, and in at the gap of its last
+     card; parallel wires are kept apart by 5 tracks. Where no row is free it is the straight line, no
+     more tries: a straight line is not counted as a bug. The 300-link test went from 0.4 s to
+     under 10 ms. A route depends on the cards only, so the same cards give the same wires;
+   * every drag recomputed all the wires in the old code and does so now too, but in microseconds,
+     so the difference between dragging back and forth is gone with the cost;
+   * `live/src/app.rs`: "reset layout" rebuilds the graph (the layered layout again, no dragged
+     card) and fits it.
+
+   Branch `live-fast-wires-and-reset-layout`, merged into `main` and pushed (the last choice).
+
+   Note: compiled and the `live` tests pass, not checked in a browser; the wires are less tidy than
+   the searched ones where the cards leave no free row.
+
+   Deploy: run `tf update` to get the new live page.
+
 </details>
 
 ## ✅ live: the title in the right bar is a header of the body
