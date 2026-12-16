@@ -236,6 +236,15 @@ A: Follow-up: `fit` and `reset` moved from the filter block to the top of the vi
    Both views (tree and areas) have them. Not tried in a running page. Branch
    `live-fit-in-visual`, merged into `main` and pushed.
 
+A: Follow-up: with `fit` on, the view is fitted whenever a card moves.
+
+   The places of the cards are compared each frame (`fit_moved`); on a change the view is set to
+   the frame that holds all the cards (zoom at most 1.0), at once, with no easing. That covers the
+   cards a replay adds, the force layout of the areas view at work, and a new layout. A card held
+   by the mouse is left alone. The fit on a change of the drawn set stays as it was.
+
+   Not tried in a running page. Branch `live-fit-on-move`, merged into `main` and pushed.
+
 </details>
 
 ## ✅ live: rework of the header area of the side panel

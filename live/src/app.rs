@@ -126,6 +126,8 @@ struct Replay {
 pub struct App {
     /// Fit the view to the cards when the drawn set changes (the checkbox `fit`); space fits once.
     fit: bool,
+    /// The card places the view was last fitted for.
+    fitted_for: Vec<(u64, i32, i32)>,
     replay: Option<Replay>,
     view: View,
     areas: areas::Params,
@@ -174,6 +176,7 @@ impl App {
         Self {
             replay: None,
             fit: true,
+            fitted_for: Vec::new(),
             view: View::Tree,
             areas: areas::Params::default(),
             gradient: true,
@@ -339,6 +342,36 @@ impl App {
             .find(|c| free(*c))
             .unwrap_or(base);
         from(along, across)
+    }
+
+    /// With `fit` on, the view is fitted to the cards whenever one of them has moved: a card added
+    /// by a replay, the force layout at work, a new layout. A card in the hand is left alone.
+    fn fit_moved(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let mut at: Vec<(u64, i32, i32)> = Vec::new();
+        let mut hand = false;
+        let (w, h) = card::size();
+        let mut bounds: Option<egui::Rect> = None;
+        for (_, n) in self.graph.nodes_iter() {
+            let p = n.location();
+            hand |= n.dragged();
+            at.push((n.payload().0, p.x as i32, p.y as i32));
+            let c = egui::Rect::from_center_size(p, egui::vec2(w, h));
+            bounds = Some(bounds.map_or(c, |b| b.union(c)));
+        }
+        at.sort_unstable();
+        if hand || at == self.fitted_for {
+            return;
+        }
+        self.fitted_for = at;
+        let Some(b) = bounds else { return };
+        let room = rect.size() - egui::vec2(80.0, 80.0);
+        let zoom = (room.x / b.width())
+            .min(room.y / b.height())
+            .clamp(0.02, MAX_FIT_ZOOM);
+        let mut meta = MetadataFrame::new(None).load(ui);
+        meta.zoom = zoom;
+        meta.pan = rect.size() / 2.0 - b.center().to_vec2() * zoom;
+        meta.save(ui);
     }
 
     /// Fits the view to the cards after a change of the drawn set, when the `fit` box is on.
@@ -810,7 +843,7 @@ impl App {
     fn fit_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.fit, "fit")
-                .on_hover_text("fit the view when the tasks change; space fits once");
+                .on_hover_text("fit the view whenever a card moves; space fits once");
             // the layout as the layered layout makes it, with no dragged card, then the fit
             if ui.button("reset").clicked() {
                 self.rebuild();
@@ -1064,6 +1097,9 @@ impl eframe::App for App {
                     meta.zoom = MAX_FIT_ZOOM;
                     meta.save(ui);
                 }
+            }
+            if self.fit && !fit {
+                self.fit_moved(ui, out.response.rect);
             }
             self.route();
             self.draw_wires(ui, out.response.rect);
