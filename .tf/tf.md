@@ -168,6 +168,22 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: `/` focuses the search input
+`1797432834` `live`
+
+when press `/` the search input should focus
+
+<details><summary>A</summary>
+
+A: `/` focuses the search box of the live page.
+
+   Committed in a243fc1 on the branch `live-slash-focuses-search`, merged into `main` and pushed
+   (owner's option 4). Built and linted, not run in a browser.
+
+   Deploy: rebuild the live page to get the key.
+
+</details>
+
 ## ✅ live: tag chips on the task node
 `1797432445` `live`
 
