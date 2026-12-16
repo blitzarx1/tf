@@ -168,6 +168,38 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: a job filter chip
+`1797438621` `live`\
+`<1797438252`
+
+add job filtering chip
+
+<details><summary>A</summary>
+
+A: A `job` chip after `rip`, on by default. Committed in 76927d0 on the branch
+   `live-incremental-filters`, merged into `main` and pushed.
+
+   Note: not tried in a browser; the tests pass and the wasm build compiles.
+
+</details>
+
+## ✅ live: a filter chip patches the graph in place, the layout is not reset
+`1797438620` `live`\
+`<1797438252`
+
+clicking on filter first frame draws all tasks in the center, do the filtering incremental. so the
+layout is not resetted.
+
+<details><summary>A</summary>
+
+A: A filter, search or tag change now patches the graph in place (`grow()`) when the graph holds
+   cards: the cards that stay keep their places and the view is not refitted. Committed in 76927d0
+   on the branch `live-incremental-filters`, merged into `main` and pushed.
+
+   Deploy: `tf update` to get the new live ui.
+
+</details>
+
 ## ✅ live: the closed and only-found checkboxes become filter chips: match, todo, backlog, done, rip
 `1797438252` `live`\
 `<1797414517` `<1797436167`
