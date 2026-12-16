@@ -232,24 +232,29 @@ impl App {
                 .into_iter()
                 .map(|(x, y)| meta.canvas_to_screen_pos(egui::pos2(x, y)))
                 .collect();
+            // the head and the stroke scale with the graph, with no floor
+            let s = 7.0 * z;
+            let mut shaft = line.clone();
+            let mut head = None;
+            if let [.., prev, tip] = line[..] {
+                let d = tip - prev;
+                if d.length() > 0.0 {
+                    let dir = d.normalized();
+                    let base = tip - dir * (s * 1.6).min(d.length());
+                    let side = egui::vec2(-dir.y, dir.x) * s * 0.7;
+                    // the shaft ends where the head starts, not under its narrowing tip
+                    if let Some(last) = shaft.last_mut() {
+                        *last = base;
+                    }
+                    head = Some(vec![tip, base + side, base - side]);
+                }
+            }
             painter.add(egui::Shape::line(
-                line.clone(),
-                egui::Stroke::new(
-                    (if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * z.max(0.5),
-                    color,
-                ),
+                shaft,
+                egui::Stroke::new((if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * z, color),
             ));
-            if let Some(&tip) = line.last() {
-                let s = 7.0 * z.max(0.5);
-                painter.add(egui::Shape::convex_polygon(
-                    vec![
-                        tip,
-                        tip + egui::vec2(-s * 1.6, -s * 0.7),
-                        tip + egui::vec2(-s * 1.6, s * 0.7),
-                    ],
-                    color,
-                    egui::Stroke::NONE,
-                ));
+            if let Some(head) = head {
+                painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
             }
         }
     }

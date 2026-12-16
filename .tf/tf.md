@@ -168,6 +168,33 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ the shaft of a live wire ends at the base of its arrowhead
+`1797426428` `live` `graph`\
+`<1797426425`
+
+The arrow body should finish at the start of the arrow tip. Now it is visible after the end of the
+arrow tip.
+
+<details><summary>A</summary>
+
+A: The shaft ends at the base of the head, 1.6 head sizes back from the tip along the last segment.
+   Branch `live-arrow-scale`, merged into `main` and pushed.
+
+</details>
+
+## ✅ the arrowheads of the live graph scale with the zoom
+`1797426425` `live` `graph`
+
+The arrows of the links on the zoom-out go upper and upper; they are not scaled with the graph. They
+should be fixed to the graph and scaled accordingly.
+
+<details><summary>A</summary>
+
+A: The head and the stroke of a wire scale with the zoom, with no floor (`draw_wires` in
+   `live/src/app.rs`). Branch `live-arrow-scale`, merged into `main` and pushed.
+
+</details>
+
 ## ✅ the mouse wheel zooms the live graph without a modifier key
 `1797426131` `live`
 
