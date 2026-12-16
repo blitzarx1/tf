@@ -168,6 +168,32 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: the title of a card gives its last line to the tag chips
+`1797437217` `live`\
+`<1797432445`
+
+The tag chips overlap with the title on the task card in live view when the title takes 3 lines
+(the owner's words: "tag chips are overlapping with title on the task card in live view. can we
+maybe hide one more line of title in the task or what do u propose?").
+
+<details><summary>A</summary>
+
+A: The title of a card now gets only the rows that fit above the chip row, and the cut is marked
+   with `…`.
+
+   * `live/src/card.rs`: the title is laid out with `max_rows` from the space between its top and
+     the chips (2 rows on the default 96 px card, 3 on a card with no tags), so it follows the card
+     height setting;
+   * the skill: rule 12 of `tf` (the live session) is now required and is the first action after
+     the approval; it is repeated in the steps of `tf <n>`, `tf <description>` and `tf-task`.
+
+   Committed on the branch `live-card-title-rows`, merged into `main` and pushed (the owner chose
+   it). Not seen in the running ui: `cargo test` passes, the ui was not rebuilt.
+
+   Deploy: rebuild and restart `tf live` for the cards, `tf update` for the skills.
+
+</details>
+
 ## ✅ a session: the agent hands the task list of its plan to the running tf live
 `1797436173` `live` `cli` `skill`\
 `<1797436167` `<1797368579`
