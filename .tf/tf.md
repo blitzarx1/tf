@@ -168,6 +168,24 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: the title in the right bar is a header of the body
+`1797425161` `live`
+
+Owner's words: title in the rightbar task screen is not visible. move it from task meta, to lower
+task body and make it header (#) in the markdown preview.
+
+<details><summary>A</summary>
+
+A: The title of the task leaves the meta of the right bar and is the `#` header at the start of the
+   body, below the links; a task without a description shows the header alone.
+
+   Committed in 1c32d85 on the branch `live-the-title-in-the-right-bar-is-a-header-of-the-body`;
+   merged into `main` and pushed.
+
+   Deploy: run `tf update` to get the new live page.
+
+</details>
+
 ## ✅ `tf new` marks a human task as a draft; the agent tags it in its plan
 `1797417985` `cli` `skill`
 
