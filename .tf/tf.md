@@ -230,6 +230,12 @@ A: Follow-up: `fit` is a checkbox, on by default; `follow` and its easing are re
 
    Not tried in a running page. Branch `live-fit-checkbox`, merged into `main` and pushed.
 
+A: Follow-up: `fit` and `reset` moved from the filter block to the top of the visual section, and
+   `visual config` is renamed `visual`.
+
+   Both views (tree and areas) have them. Not tried in a running page. Branch
+   `live-fit-in-visual`, merged into `main` and pushed.
+
 </details>
 
 ## ✅ live: rework of the header area of the side panel
