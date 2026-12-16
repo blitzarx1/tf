@@ -275,7 +275,6 @@ impl App {
                         .color(state.color())
                         .monospace(),
                 );
-                ui.label(RichText::new(title).size(16.0));
                 if !tags.is_empty() {
                     ui.label(
                         RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)),
@@ -309,12 +308,11 @@ impl App {
                         }
                     }
                 }
-                // the text of the task comes after the links
-                if !body.trim().is_empty() {
-                    ui.add_space(8.0);
-                    ui.separator();
-                    CommonMarkViewer::new().show(ui, &mut self.markdown, &body);
-                }
+                // the title and the text of the task come after the links, the title as `#`
+                ui.add_space(8.0);
+                ui.separator();
+                let text = format!("# {title}\n\n{body}");
+                CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
                 for (i, n) in notes.iter().enumerate() {
                     let who = if n.k == "C" { "C  owner" } else { "A  agent" };
                     let first = n.text.lines().next().unwrap_or("");
