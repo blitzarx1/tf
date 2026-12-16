@@ -272,8 +272,14 @@ impl App {
         let (new_nodes, new_edges) = shape(&input);
         // tasks may come and go in place; the links between the tasks that stay must be the same
         let kept = |id: &u64| old_nodes.contains(id) && new_nodes.contains(id);
-        let only_adds = old_edges.iter().filter(|(a, b)| kept(a) && kept(b)).all(|e| new_edges.contains(e))
-            && new_edges.iter().filter(|(a, b)| kept(a) && kept(b)).all(|e| old_edges.contains(e));
+        let only_adds = old_edges
+            .iter()
+            .filter(|(a, b)| kept(a) && kept(b))
+            .all(|e| new_edges.contains(e))
+            && new_edges
+                .iter()
+                .filter(|(a, b)| kept(a) && kept(b))
+                .all(|e| old_edges.contains(e));
         self.input = input;
         if first || !only_adds || self.replay.is_some() {
             if first || (old_nodes != new_nodes || old_edges != new_edges) {
@@ -294,7 +300,12 @@ impl App {
     /// The tasks of the session of the session mode; None when the mode is off.
     fn session_tasks(&self) -> Option<HashSet<u64>> {
         let goal = self.session_mode?;
-        let s = self.input.sessions.iter().chain(&self.input.history).find(|s| s.id == goal)?;
+        let s = self
+            .input
+            .sessions
+            .iter()
+            .chain(&self.input.history)
+            .find(|s| s.id == goal)?;
         Some(s.tasks.iter().map(|t| t.id).collect())
     }
 
@@ -493,29 +504,62 @@ impl App {
         meta.save(ui);
     }
 
-    /// Keeps the card in the hand where it was grabbed: `egui_graphs` sets the centre of a dragged
-    /// card to the pointer on every frame, so a click would move the card (and the fit would then
-    /// reset the view). The card keeps its offset to the pointer instead.
-    fn hold_card(&mut self, ui: &egui::Ui, rect: egui::Rect, before: &HashMap<u64, egui::Pos2>) {
-        let dragged = self
+    /// The drag of a card, kept here and not in `egui_graphs`: the library sets the centre of a
+    /// dragged card to the pointer inside `show`, in the frame that paints it, so a click would
+    /// show the card centred on the pointer while the button is down. Here the card keeps its
+    /// offset to the pointer from the press: a click never moves it, a drag moves it with the hand.
+    /// Runs before the graph is shown; the `dragged` flag keeps the library from panning.
+    fn grab_card(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        let (pointer, pressed, down) = ui.input(|i| {
+            (
+                i.pointer.hover_pos(),
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+            )
+        });
+        let meta = MetadataFrame::new(None).load(ui);
+        let at = pointer.map(|p| (p - rect.min - meta.pan) / meta.zoom);
+        if pressed && self.grab.is_none() {
+            let over_page = pointer.is_some_and(|p| {
+                rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+            });
+            let (w, h) = card::size();
+            let hit = at.filter(|_| over_page).and_then(|at| {
+                let top = self.graph.nodes_iter().filter(|(_, n)| {
+                    egui::Rect::from_center_size(n.location(), egui::vec2(w, h))
+                        .contains(at.to_pos2())
+                });
+                top.last()
+                    .map(|(i, n)| (i, n.payload().0, n.location().to_vec2() - at))
+            });
+            if let Some((index, id, offset)) = hit {
+                self.grab = Some((id, offset));
+                if let Some(n) = self.graph.node_mut(index) {
+                    n.set_dragged(true);
+                }
+            }
+        }
+        let Some((id, offset)) = self.grab else {
+            return;
+        };
+        let index = self
             .graph
             .nodes_iter()
-            .find(|(_, n)| n.dragged())
-            .map(|(i, n)| (i, n.payload().0));
-        let (Some((index, id)), Some(pointer)) = (dragged, ui.input(|i| i.pointer.hover_pos()))
-        else {
+            .find(|(_, n)| n.payload().0 == id)
+            .map(|(i, _)| i);
+        let Some(index) = index else {
             self.grab = None;
             return;
         };
-        let meta = MetadataFrame::new(None).load(ui);
-        let at = (pointer - rect.min - meta.pan) / meta.zoom;
-        let offset = match self.grab {
-            Some((g, offset)) if g == id => offset,
-            _ => before.get(&id).map_or(egui::Vec2::ZERO, |p| p.to_vec2() - at),
-        };
-        self.grab = Some((id, offset));
-        if let Some(n) = self.graph.node_mut(index) {
-            n.set_location((at + offset).to_pos2());
+        if !down || at.is_none() && !pressed {
+            self.grab = None;
+            if let Some(n) = self.graph.node_mut(index) {
+                n.set_dragged(false);
+            }
+        } else if let Some(at) = at {
+            if let Some(n) = self.graph.node_mut(index) {
+                n.set_location((at + offset).to_pos2());
+            }
         }
     }
 
@@ -555,13 +599,25 @@ impl App {
                     order,
                     shown: 0,
                     next_at: now,
-                    set: (self.query.clone(), self.tag_sel.clone(), self.matching, self.chips),
+                    set: (
+                        self.query.clone(),
+                        self.tag_sel.clone(),
+                        self.matching,
+                        self.chips,
+                    ),
                 });
             }
         }
         let Some(r) = &mut self.replay else { return };
         // the set it ran on changed: the replay ends
-        if r.set != (self.query.clone(), self.tag_sel.clone(), self.matching, self.chips) {
+        if r.set
+            != (
+                self.query.clone(),
+                self.tag_sel.clone(),
+                self.matching,
+                self.chips,
+            )
+        {
             self.replay = None;
             return;
         }
@@ -1064,14 +1120,21 @@ impl App {
         let muted = Color32::from_rgb(150, 158, 170);
         ui.add_space(6.0);
         if self.input.sessions.is_empty() && self.input.history.is_empty() {
-            ui.label(RichText::new("no session yet: an agent hands its plan over with `tf session start`").small().color(muted));
+            ui.label(
+                RichText::new(
+                    "no session yet: an agent hands its plan over with `tf session start`",
+                )
+                .small()
+                .color(muted),
+            );
             return;
         }
         let mut select = None;
         let mut toggle = None;
         if !self.input.sessions.is_empty() {
             // the dot breathes while a session runs, so the bar needs frames
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
             ui.label(RichText::new("running").strong());
             for s in &self.input.sessions {
                 self.session_block(ui, s, &mut select, &mut toggle);
@@ -1088,46 +1151,78 @@ impl App {
             self.selected = select;
         }
         if let Some(goal) = toggle {
-            self.session_mode = if self.session_mode == Some(goal) { None } else { Some(goal) };
+            self.session_mode = if self.session_mode == Some(goal) {
+                None
+            } else {
+                Some(goal)
+            };
             self.check_session_mode();
         }
     }
 
-    fn session_block(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>, toggle: &mut Option<u64>) {
+    fn session_block(
+        &self,
+        ui: &mut egui::Ui,
+        s: &model::Session,
+        select: &mut Option<u64>,
+        toggle: &mut Option<u64>,
+    ) {
         let live = Color32::from_rgb(94, 190, 120);
         let muted = Color32::from_rgb(150, 158, 170);
         let running = s.ended.is_none();
         let pulse = 0.55 + 0.45 * ((ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5);
-        let title = self.input.nodes.iter().find(|t| t.id == s.id).map_or(String::new(), |t| t.title.clone());
+        let title = self
+            .input
+            .nodes
+            .iter()
+            .find(|t| t.id == s.id)
+            .map_or(String::new(), |t| t.title.clone());
         ui.add_space(4.0);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 if running {
-                    ui.painter().circle_filled(r.center(), 4.0, live.gamma_multiply(pulse));
+                    ui.painter()
+                        .circle_filled(r.center(), 4.0, live.gamma_multiply(pulse));
                 } else {
                     ui.painter().circle_filled(r.center(), 3.0, muted);
                 }
                 // a click on the title shows only the tasks of this session, a second one ends it
                 let on = self.session_mode == Some(s.id);
-                let name = if running { "session running" } else { "session ended" };
+                let name = if running {
+                    "session running"
+                } else {
+                    "session ended"
+                };
                 if ui
                     .selectable_label(on, RichText::new(name).strong())
-                    .on_hover_text(if on { "show all the tasks again" } else { "show only the tasks of this session" })
+                    .on_hover_text(if on {
+                        "show all the tasks again"
+                    } else {
+                        "show only the tasks of this session"
+                    })
                     .clicked()
                 {
                     *toggle = Some(s.id);
                 }
                 let since = s.ended.unwrap_or(s.at);
-                ui.label(RichText::new(format!("{} ago", ago(now_secs().saturating_sub(since)))).small().color(muted));
+                ui.label(
+                    RichText::new(format!("{} ago", ago(now_secs().saturating_sub(since))))
+                        .small()
+                        .color(muted),
+                );
                 if running && ui.small_button("drop").clicked() {
                     DROPS.with(|d| d.borrow_mut().push(s.id));
                 }
             });
-            ui.add(egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap());
+            ui.add(
+                egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap(),
+            );
             for st in &s.tasks {
                 let task = self.input.nodes.iter().find(|t| t.id == st.id);
-                let merged = task.is_some_and(|t| t.merge == model::Merge::Merged && t.state == model::State::Done);
+                let merged = task.is_some_and(|t| {
+                    t.merge == model::Merge::Merged && t.state == model::State::Done
+                });
                 let (mark, color) = match (merged, st.status) {
                     (true, _) => ("✔ merged", live),
                     (_, model::Status::Done) => ("done", muted),
@@ -1150,7 +1245,12 @@ impl App {
     /// Two small buttons in the top corners of the graph hide and show the bars; they stay when a
     /// bar is hidden, so that the way back is always there.
     fn bar_toggles(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        let mut button = |id: &str, pos: egui::Pos2, pivot: egui::Align2, text: &str, hint: &str, flag: &mut bool| {
+        let mut button = |id: &str,
+                          pos: egui::Pos2,
+                          pivot: egui::Align2,
+                          text: &str,
+                          hint: &str,
+                          flag: &mut bool| {
             egui::Area::new(egui::Id::new(id))
                 .fixed_pos(pos)
                 .pivot(pivot)
@@ -1221,7 +1321,12 @@ impl App {
             let before = (self.chips, self.matching);
             let c = &mut self.chips;
             filter_chip(ui, &mut c.all, "all", Color32::from_rgb(190, 190, 200));
-            filter_chip(ui, &mut self.matching, "match", Color32::from_rgb(120, 170, 230));
+            filter_chip(
+                ui,
+                &mut self.matching,
+                "match",
+                Color32::from_rgb(120, 170, 230),
+            );
             filter_chip(ui, &mut c.todo, "todo", model::State::Todo.color());
             filter_chip(ui, &mut c.backlog, "backlog", model::State::Backlog.color());
             filter_chip(ui, &mut c.done, "done", model::State::Done.color());
@@ -1299,8 +1404,8 @@ impl App {
                     }
                     for other in ids {
                         if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
-                            let text = RichText::new(format!("{}  {}", t.id, t.title))
-                                .color(t.color());
+                            let text =
+                                RichText::new(format!("{}  {}", t.id, t.title)).color(t.color());
                             if ui.link(text).clicked() {
                                 jump = Some(other);
                             }
@@ -1373,7 +1478,9 @@ impl eframe::App for App {
         if self.left_open {
             egui::Panel::left("sessions")
                 .default_size(280.0)
-                .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| self.sessions_ui(ui)));
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.sessions_ui(ui))
+                });
         }
         if self.right_open {
             egui::Panel::right("details")
@@ -1408,10 +1515,7 @@ impl eframe::App for App {
             if self.view == View::Areas {
                 self.draw_areas(ui, ui.max_rect());
             }
-            // the places before the graph is shown: the library puts a card in the hand at the
-            // pointer, which a click must not do
-            let before: HashMap<u64, egui::Pos2> =
-                self.graph.nodes_iter().map(|(_, n)| (n.payload().0, n.location())).collect();
+            self.grab_card(ui, ui.max_rect());
             let out = ui
                 .scope(|ui| {
                     if fit {
@@ -1426,7 +1530,7 @@ impl eframe::App for App {
                         )
                         .with_interactions(
                             &SettingsInteraction::new()
-                                .with_dragging_enabled(true)
+                                .with_dragging_enabled(false)
                                 .with_node_clicking_enabled(true),
                         )
                         .with_styles(&SettingsStyle::new().with_labels_always(true))
@@ -1443,7 +1547,6 @@ impl eframe::App for App {
                     meta.save(ui);
                 }
             }
-            self.hold_card(ui, out.response.rect, &before);
             if self.fit && !fit {
                 self.fit_moved(ui, out.response.rect);
             }
@@ -1536,7 +1639,15 @@ fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32) {
             .corner_radius(10)
             .small()
     };
-    if ui.add(b).on_hover_text(if *on { "on: click to hide" } else { "off: click to show" }).clicked() {
+    if ui
+        .add(b)
+        .on_hover_text(if *on {
+            "on: click to hide"
+        } else {
+            "off: click to show"
+        })
+        .clicked()
+    {
         *on = !*on;
     }
 }

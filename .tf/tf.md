@@ -1,3 +1,10 @@
+## ⬜ live: a click on a card does not move it even while the button is down
+`1797450683` `live`\
+`<1797448355`
+
+clicking on a task while mouse down centers the task to pointer, on mouse up without dragging return
+the task back. i expect that clicking on a task is not changing its position even temporarily
+
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`
