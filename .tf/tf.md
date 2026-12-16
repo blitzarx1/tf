@@ -199,6 +199,23 @@ A: Follow-up: the fit no longer zooms in past the real size of a card, so a filt
 
    Deploy: run `tf update` to get the fix.
 
+
+A: Follow-up: no more full-screen flash of the task right after the filter is ticked.
+
+   The first fit frame was painted before the zoom cap applied. The fit frames of `live/src/app.rs`
+   are now not painted (`set_invisible`) and the view is drawn from the first frame after them, so
+   the card appears already fitted. The page stays blank for a few frames after a change of the
+   graph while it settles.
+
+   Branch `live-fit-does-not-flash`, closed with commit, push and merge into `main` (the last
+   choice, options 1-4). Merge request:
+   https://github.com/blitzarx1/tf/compare/live-fit-does-not-flash?expand=1
+
+   Note: compiled and the `live` tests pass, not checked in a browser; if the blank frames are
+   noticeable, say so.
+
+   Deploy: run `tf update` to get the fix.
+
 </details>
 
 ## ✅ live mode search shoul have filter checkbox to hide the tasks which are not highlighted by the search

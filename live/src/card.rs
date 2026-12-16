@@ -49,7 +49,13 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
         if dir.length() == 0.0 {
             return self.pos;
         }
-        let t = |half: f32, d: f32| if d == 0.0 { f32::INFINITY } else { half / d.abs() };
+        let t = |half: f32, d: f32| {
+            if d == 0.0 {
+                f32::INFINITY
+            } else {
+                half / d.abs()
+            }
+        };
         self.pos + dir * t(W / 2.0, dir.x).min(t(H / 2.0, dir.y))
     }
 
@@ -59,12 +65,16 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
 
     fn shapes(&mut self, ctx: &DrawContext) -> Vec<Shape> {
         let z = ctx.meta.canvas_to_screen_size(1.0);
-        let rect = Rect::from_center_size(
-            ctx.meta.canvas_to_screen_pos(self.pos),
-            Vec2::new(W, H) * z,
-        );
+        let rect =
+            Rect::from_center_size(ctx.meta.canvas_to_screen_pos(self.pos), Vec2::new(W, H) * z);
         let accent = self.color.unwrap_or(MUTED);
-        let fade = |c: Color32| if dimmed(accent) { c.gamma_multiply(0.3) } else { c };
+        let fade = |c: Color32| {
+            if dimmed(accent) {
+                c.gamma_multiply(0.3)
+            } else {
+                c
+            }
+        };
         let (width, edge) = if self.selected {
             (3.0, Color32::WHITE)
         } else if self.hot {
@@ -73,7 +83,11 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
             (1.0, accent.gamma_multiply(0.6))
         };
         let round = CornerRadius::same((6.0 * z).clamp(1.0, 30.0) as u8);
-        let fill = fade(if self.hot || self.selected { PAPER_HOT } else { PAPER });
+        let fill = fade(if self.hot || self.selected {
+            PAPER_HOT
+        } else {
+            PAPER
+        });
         let mut shapes: Vec<Shape> = vec![RectShape::new(
             rect,
             round,
@@ -88,7 +102,11 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
         let (id, title) = self.label.split_once('\n').unwrap_or(("", &self.label));
         let x = rect.left() + 18.0 * z;
         let id_galley = ctx.ctx.fonts_mut(|f| {
-            f.layout_no_wrap(id.to_string(), FontId::new(12.0 * z, FontFamily::Monospace), fade(MUTED))
+            f.layout_no_wrap(
+                id.to_string(),
+                FontId::new(12.0 * z, FontFamily::Monospace),
+                fade(MUTED),
+            )
         });
         let title_galley = ctx.ctx.fonts_mut(|f| {
             f.layout(
