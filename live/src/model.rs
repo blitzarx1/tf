@@ -286,6 +286,8 @@ pub fn replay_delay(gap: u64) -> f64 {
 /// The state chips of the panel: which kinds of task are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chips {
+    /// Every task, whatever its state; the other chips are off while it is on.
+    pub all: bool,
     pub todo: bool,
     pub backlog: bool,
     pub done: bool,
@@ -295,12 +297,15 @@ pub struct Chips {
 
 impl Default for Chips {
     fn default() -> Self {
-        Chips { todo: true, backlog: true, done: false, rip: false, job: true }
+        Chips { all: true, todo: false, backlog: false, done: false, rip: false, job: false }
     }
 }
 
 impl Chips {
     pub fn shows(&self, state: State) -> bool {
+        if self.all {
+            return true;
+        }
         match state {
             State::Draft | State::Todo | State::Question => self.todo,
             State::Backlog => self.backlog,
@@ -545,9 +550,9 @@ mod tests {
         let mut i = input();
         i.nodes[0].state = State::Done;
         i.nodes[1].state = State::Rip;
-        let all = Chips { todo: true, backlog: true, done: true, rip: true, job: true };
+        let all = Chips { all: false, todo: true, backlog: true, done: true, rip: true, job: true };
         assert_eq!(by_state(&i, all).nodes.len(), i.nodes.len());
-        let none = Chips { todo: false, backlog: false, done: false, rip: false, job: false };
+        let none = Chips { all: false, todo: false, backlog: false, done: false, rip: false, job: false };
         let only_done = Chips { done: true, ..none };
         let kept = by_state(&i, only_done);
         assert!(kept.nodes.iter().any(|t| t.state == State::Done));
@@ -555,12 +560,21 @@ mod tests {
     }
 
     #[test]
+    fn the_all_chip_shows_every_state_and_off_with_the_rest_off_shows_none() {
+        let mut i = input();
+        i.nodes[0].state = State::Done;
+        i.nodes[1].state = State::Rip;
+        assert_eq!(by_state(&i, Chips::default()).nodes.len(), i.nodes.len());
+        assert!(by_state(&i, Chips { all: false, ..Chips::default() }).nodes.is_empty());
+    }
+
+    #[test]
     fn the_job_chip_hides_the_jobs() {
         let mut i = input();
         i.nodes[0].state = State::Job;
-        let on = by_state(&i, Chips::default());
+        let on = by_state(&i, Chips { all: false, job: true, ..Chips::default() });
         assert!(on.nodes.iter().any(|t| t.state == State::Job));
-        let off = by_state(&i, Chips { job: false, ..Chips::default() });
+        let off = by_state(&i, Chips { all: false, job: false, ..Chips::default() });
         assert!(off.nodes.iter().all(|t| t.state != State::Job));
     }
 

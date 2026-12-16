@@ -168,6 +168,45 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: the filter chip all shows every task and switches the other chips off
+`1797448354` `live`\
+`<1797438621` `<1797438252`
+
+create new filter chip - all. it is first from the left and on by default, all others are off. when
+any of the others including match is pressed the all automatically becomes off, when all is pressed,
+all others automatically becomes off
+
+<details><summary>A</summary>
+
+A: The panel has a first chip `all`, on by default, with the other chips off. It shows every task;
+   pressing any other chip, `match` included, turns it off, and pressing it turns them off. Turning
+   off the last chip leaves the graph empty. Done on the branch `live-click-and-all-chip`, merged
+   into `main` and pushed.
+
+</details>
+
+## ✅ live: a click on a task node does not move it nor reset the pan and zoom
+`1797448355` `live`
+
+1. clicking on a task node should not move it. because right now the click moves the task center to
+   the mouse pointer
+2. clicking on a task node somehow reset panning and zoom to the default ones...
+
+when fit is on, the fit should happen as soon as a node has changed coordinates: in case of dragging
+no need to wait until the node is dropped, every frame when the coordinates differ from the previous
+frame the fit should work
+
+<details><summary>A</summary>
+
+A: A click on a card leaves it in place and keeps pan and zoom: the card now keeps its offset to
+   the pointer (`hold_card`) instead of being centred on it. With `fit` on, the view refits on
+   every frame of a drag in which a card moved. Done on the branch `live-click-and-all-chip`,
+   merged into `main` and pushed.
+
+   Deploy: rebuild the live view to see it.
+
+</details>
+
 ## ✅ live: the areas view repels the tasks that lack the tag out of an area (alien push)
 `1797438833` `live` `graph`\
 `<1797427479`
@@ -195,7 +234,6 @@ A: The areas view has a new force, the alien push: a card that lacks the tag of 
    Deploy: run `tf update` to get the new live page.
 
 </details>
-
 
 ## ✅ live: a job filter chip
 `1797438621` `live`\
