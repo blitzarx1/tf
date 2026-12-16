@@ -168,6 +168,28 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ the mouse wheel zooms the live graph without a modifier key
+`1797426131` `live`
+
+let mousewheel zoom in/out without pressing modifier key
+
+<details><summary>A</summary>
+
+A: The plain mouse wheel zooms the live graph around the pointer.
+
+   * `live/src/app.rs`: `wheel_zoom` turns the wheel over the graph area into a zoom
+     (`WHEEL_ZOOM_SPEED`, 0.002 per point); ctrl+wheel and the pinch stay with the graph view, the
+     side panel still scrolls;
+   * checked with `cargo check` for wasm, not run in a browser.
+
+   Committed on the branch `live-wheel-zoom`, merged into `main` and pushed (options 1, 2, 3).
+
+   Note: a trackpad two-finger scroll zooms too.
+
+   Deploy: run `tf update` to get the new live page.
+
+</details>
+
 ## ✅ live: a link whose route is not found is drawn as a straight line through the cards
 `1797425424` `live`\
 `<1797417986`
