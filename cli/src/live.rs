@@ -3,13 +3,15 @@
 //! of it as server-sent events (`/events`). It is bound to `127.0.0.1` only and never writes
 //! `tf.md`.
 //!
-//! The file is read from a git ref, by default the tip of the default branch, never from the
-//! checkout, so that a switch of branches does not move the picture; a `.tf` outside git is read
-//! from the disk. The port and the pid go to `.tf/.live`, next to `tf.md`.
+//! The picture is the `tf.md` on the disk, so an edit shows within a poll. The git ref (by default
+//! the tip of the default branch, `--ref` names another) is the base of the merge: a closed task is
+//! `merged` when it is closed on the ref too, else `unmerged`, and an open task is `new` or
+//! `changed` against it. A `.tf` outside git has no ref and no markers. The port and the pid go to
+//! `.tf/.live`, next to `tf.md`.
 
 use crate::live_assets;
 use crate::tfmd::graph::{Dir, Graph};
-use crate::tfmd::{self, parser::Document};
+use crate::tfmd::{self, parser::{Document, Pic}};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -73,12 +75,20 @@ fn escape(s: &str) -> String {
 /// component of the links), the biggest tree first, trees of the same size in the order of their
 /// first task in the file, and in file order inside a tree; the ui lays the trees out in that
 /// order. The edges are sorted, each from the blocking task to the blocked one. Without `all` only
-/// the trees that hold an open task (⬜ ❔ 💤) are given: the closed tasks nothing waits on are
-/// history, not the picture of the work.
-pub fn graph_json(doc: &Document, all: bool) -> String {
+/// the trees that hold an open task (⬜ ❔ 💤) or an unmerged one are given: the closed tasks nothing
+/// waits on are history, not the picture of the work.
+///
+/// `base` is the document of the ref. Each node has `merge` (`merged`, `unmerged`, `new`, `changed`
+/// or `open`, see `merge_of`) and `blocked`: it has an open or an unmerged blocker. Without a base
+/// every closed task is `merged` and every open one `open`.
+pub fn graph_json(doc: &Document, base: Option<&Document>, all: bool) -> String {
     let g = Graph::new(doc);
     let tasks: Vec<_> = doc.tasks.iter().filter_map(|t| Some((t.id?, t.pic?, t))).collect();
     let index: HashMap<u64, usize> = tasks.iter().enumerate().map(|(i, (id, _, _))| (*id, i)).collect();
+    let base_tasks: HashMap<u64, &tfmd::parser::Task> =
+        base.map(|b| b.tasks.iter().filter_map(|t| Some((t.id?, t))).collect()).unwrap_or_default();
+    let merge: HashMap<u64, &'static str> =
+        tasks.iter().map(|(id, pic, t)| (*id, merge_of(*pic, t, base.map(|_| base_tasks.get(id).copied())))).collect();
     let mut edges = BTreeSet::new();
     let mut root: Vec<usize> = (0..tasks.len()).collect();
     fn find(root: &mut [usize], mut i: usize) -> usize {
@@ -102,7 +112,7 @@ pub fn graph_json(doc: &Document, all: bool) -> String {
         let r = find(&mut root, i);
         trees.entry(r).or_default().push(i);
     }
-    let mut trees: Vec<Vec<usize>> = trees.into_values().filter(|t| all || t.iter().any(|&i| tasks[i].1.is_open())).collect();
+    let mut trees: Vec<Vec<usize>> = trees.into_values().filter(|t| all || t.iter().any(|&i| tasks[i].1.is_open() || merge[&tasks[i].0] == "unmerged")).collect();
     trees.sort_by_key(|t| (std::cmp::Reverse(t.len()), t[0]));
     let mut nodes = Vec::new();
     let mut shown = HashSet::new();
@@ -116,14 +126,19 @@ pub fn graph_json(doc: &Document, all: bool) -> String {
                 .iter()
                 .map(|(k, text)| format!("{{\"k\":\"{k}\",\"text\":\"{}\"}}", escape(text)))
                 .collect();
+            let blocked = g
+                .next(*id, Dir::BlockedBy)
+                .iter()
+                .any(|b| g.pic(*b).is_some_and(Pic::is_open) || merge.get(b) == Some(&"unmerged"));
             nodes.push(format!(
-                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}]}}",
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"merge\":\"{}\",\"blocked\":{blocked}}}",
                 escape(&t.title),
                 pic.name(),
                 tags.join(","),
                 tree.len(),
                 escape(&t.description()),
-                notes.join(",")
+                notes.join(","),
+                merge[id]
             ));
         }
     }
@@ -133,6 +148,31 @@ pub fn graph_json(doc: &Document, all: bool) -> String {
         .map(|(a, b)| format!("[{a},{b}]"))
         .collect();
     format!("{{\"nodes\":[{}],\"edges\":[{}]}}", nodes.join(","), edges.join(","))
+}
+
+/// The merge state of a task against the ref. `in_base` is `None` without a ref, `Some(None)` for a
+/// task the ref does not have.
+fn merge_of(pic: Pic, t: &tfmd::parser::Task, in_base: Option<Option<&tfmd::parser::Task>>) -> &'static str {
+    let closed = matches!(pic, Pic::Done | Pic::Rip);
+    match (in_base, closed) {
+        (None, true) => "merged",
+        (None, false) => "open",
+        (Some(b), true) => {
+            if b.is_some_and(|b| matches!(b.pic, Some(Pic::Done | Pic::Rip))) {
+                "merged"
+            } else {
+                "unmerged"
+            }
+        }
+        (Some(None), false) => "new",
+        (Some(Some(b)), false) => {
+            if b.lines == t.lines {
+                "open"
+            } else {
+                "changed"
+            }
+        }
+    }
 }
 
 /// The latest graphs (the open trees, and all) and their version, which grows with every change.
@@ -204,24 +244,45 @@ fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
     }
 }
 
-/// Starts the poller and the accept loop on `listener`; `source` reads the current document.
+/// What a poll reads: the document on the disk and, in a repository, the one of the ref (an error
+/// of the ref leaves the picture without markers, it does not stop it).
+struct Loaded {
+    doc: Document,
+    base: Result<Option<Document>, String>,
+}
+
+fn graphs(l: &Loaded) -> (String, String) {
+    let base = l.base.as_ref().ok().and_then(Option::as_ref);
+    (graph_json(&l.doc, base, false), graph_json(&l.doc, base, true))
+}
+
+/// Starts the poller and the accept loop on `listener`; `source` reads the current documents.
 /// Returns once both threads run; the threads live as long as the process.
 fn serve<F>(listener: TcpListener, source: F, poll: Duration) -> Result<(), String>
 where
-    F: Fn() -> Result<Document, String> + Send + 'static,
+    F: Fn() -> Result<Loaded, String> + Send + 'static,
 {
-    let doc = source()?;
-    let first = (graph_json(&doc, false), graph_json(&doc, true));
+    let first = source()?;
+    if let Err(e) = &first.base {
+        eprintln!("{e}");
+    }
+    let first = graphs(&first);
     let shared = Arc::new(Shared { state: Mutex::new((1, first.0, first.1)), changed: Condvar::new() });
     let poller = Arc::clone(&shared);
     thread::spawn(move || {
         let mut failing = false;
+        let mut base_failing = false;
         loop {
             thread::sleep(poll);
             match source() {
-                Ok(doc) => {
+                Ok(loaded) => {
                     failing = false;
-                    let (open, all) = (graph_json(&doc, false), graph_json(&doc, true));
+                    match (&loaded.base, base_failing) {
+                        (Err(e), false) => eprintln!("{e}"),
+                        _ => {}
+                    }
+                    base_failing = loaded.base.is_err();
+                    let (open, all) = graphs(&loaded);
                     let mut st = poller.state.lock().unwrap();
                     if st.2 != all {
                         *st = (st.0 + 1, open, all);
@@ -255,9 +316,9 @@ fn open_browser(url: &str) {
     }
 }
 
-/// The reader of the file: the ref (the tip of the default branch unless `--ref` names one), or
-/// the disk for a `.tf` outside git.
-fn make_source(path: &Path, git_ref: Option<String>) -> Result<(Option<String>, impl Fn() -> Result<Document, String>), String> {
+/// The reader of the file: the disk, and the ref (the tip of the default branch unless `--ref`
+/// names one) as the base of the merge; a `.tf` outside git has no ref.
+fn make_source(path: &Path, git_ref: Option<String>) -> Result<(Option<String>, impl Fn() -> Result<Loaded, String>), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let git_ref = match (tfmd::repo_root(dir), git_ref) {
         (None, _) => None,
@@ -265,7 +326,14 @@ fn make_source(path: &Path, git_ref: Option<String>) -> Result<(Option<String>, 
         (Some(root), None) => Some(tfmd::default_branch_ref(&root).map_err(|e| format!("tf live: {e}"))?),
     };
     let r = git_ref.clone();
-    Ok((git_ref, move || tfmd::load_ref("live", r.as_deref()).map(|(_, d)| d)))
+    Ok((git_ref, move || {
+        let doc = tfmd::load_ref("live", None).map(|(_, d)| d)?;
+        let base = match r.as_deref() {
+            Some(r) => tfmd::load_ref("live", Some(r)).map(|(_, d)| Some(d)),
+            None => Ok(None),
+        };
+        Ok(Loaded { doc, base })
+    }))
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -298,7 +366,7 @@ fn start(opts: Opts) -> Result<(), String> {
         .map_err(|e| format!("tf live: {}: {e}", live_file.display()))?;
     let url = format!("http://127.0.0.1:{port}/");
     match &git_ref {
-        Some(r) => eprintln!("tf live: {url} reads {} at {r}", path.display()),
+        Some(r) => eprintln!("tf live: {url} reads {} from the disk, merged is against {r}", path.display()),
         None => eprintln!("tf live: {url} reads {} from the disk", path.display()),
     }
     if !opts.no_open {
@@ -321,24 +389,62 @@ mod tests {
     #[test]
     fn json_escapes_and_keeps_known_edges() {
         let doc = Document::parse(DOC);
-        let json = graph_json(&doc, true);
-        assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"size\":2,\"body\":\"\",\"notes\":[]}"));
+        let json = graph_json(&doc, None, true);
+        assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"size\":2,\"body\":\"\",\"notes\":[],\"merge\":\"merged\",\"blocked\":false}"));
         assert!(json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]]}"));
     }
 
     #[test]
     fn json_has_the_body_and_the_notes() {
         let doc = Document::parse("## ⬜ a\n`1`\n\nSome *words*.\n\n<details><summary>A</summary>\n\nA: noted\n\n</details>\n");
-        let json = graph_json(&doc, true);
-        assert!(json.contains("\"body\":\"Some *words*.\",\"notes\":[{\"k\":\"A\",\"text\":\"noted\"}]"), "{json}");
+        let json = graph_json(&doc, None, true);
+        assert!(json.contains("\"body\":\"Some *words*.\",\"notes\":[{\"k\":\"A\",\"text\":\"noted\"}],\"merge\":\"open\""), "{json}");
     }
 
     #[test]
     fn trees_come_biggest_first_and_closed_loners_only_with_all() {
         let doc = Document::parse(DOC);
-        assert_eq!(ids(&graph_json(&doc, false)), [6, 7, 8, 1, 2, 4, 5]);
-        assert_eq!(ids(&graph_json(&doc, true)), [6, 7, 8, 1, 2, 4, 5, 3]);
-        assert_eq!(graph_json(&doc, false), graph_json(&Document::parse(DOC), false));
+        assert_eq!(ids(&graph_json(&doc, None, false)), [6, 7, 8, 1, 2, 4, 5]);
+        assert_eq!(ids(&graph_json(&doc, None, true)), [6, 7, 8, 1, 2, 4, 5, 3]);
+        assert_eq!(graph_json(&doc, None, false), graph_json(&Document::parse(DOC), None, false));
+    }
+
+    fn merges(json: &str) -> Vec<(u64, String, bool)> {
+        json.split("{\"id\":")
+            .skip(1)
+            .map(|n| {
+                let id = n.split(',').next().unwrap().parse().unwrap();
+                let m = n.split("\"merge\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+                (id, m, n.contains("\"blocked\":true"))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn merge_is_against_the_ref_and_unmerged_keeps_the_blocked_blocked() {
+        let base = Document::parse("## ✅ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\\\n`>4`\n\n## ⬜ d\n`4`\n\n## ⬜ e\n`5`\n");
+        let disk = Document::parse("## ✅ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n\n## ✅ c\n`3`\\\n`>4`\n\n## ⬜ d\n`4`\n\n## ⬜ e renamed\n`5`\n\n## ⬜ f\n`6`\n");
+        let m: HashMap<u64, (String, bool)> =
+            merges(&graph_json(&disk, Some(&base), true)).into_iter().map(|(i, m, b)| (i, (m, b))).collect();
+        assert_eq!(m[&1], ("merged".into(), false));
+        assert_eq!(m[&3], ("unmerged".into(), false));
+        assert_eq!(m[&4], ("open".into(), true)); // its blocker is closed on disk but not merged
+        assert_eq!(m[&2], ("open".into(), false));
+        assert_eq!(m[&5].0, "changed");
+        assert_eq!(m[&6].0, "new");
+        // without a ref every closed task is merged, and the closed blocker does not block
+        let m: HashMap<u64, (String, bool)> =
+            merges(&graph_json(&disk, None, true)).into_iter().map(|(i, m, b)| (i, (m, b))).collect();
+        assert_eq!(m[&3], ("merged".into(), false));
+        assert_eq!(m[&4], ("open".into(), false));
+    }
+
+    #[test]
+    fn an_unmerged_task_keeps_its_tree_in_the_open_picture() {
+        let base = Document::parse("## ⬜ a\n`1`\n");
+        let disk = Document::parse("## ✅ a\n`1`\n");
+        assert_eq!(ids(&graph_json(&disk, None, false)), Vec::<u64>::new());
+        assert_eq!(ids(&graph_json(&disk, Some(&base), false)), [1]);
     }
 
     #[test]
@@ -364,14 +470,14 @@ mod tests {
         let t = Arc::clone(&text);
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        serve(listener, move || Ok(Document::parse(&t.lock().unwrap())), Duration::from_millis(20)).unwrap();
+        serve(listener, move || Ok(Loaded { doc: Document::parse(&t.lock().unwrap()), base: Ok(None) }), Duration::from_millis(20)).unwrap();
 
         assert!(get(port, "/").starts_with("HTTP/1.1 200 OK"));
         assert!(get(port, "/tf_live.js").contains("text/javascript"));
         assert!(get(port, "/tf_live_bg.wasm").contains("application/wasm"));
         assert!(get(port, "/nope").starts_with("HTTP/1.1 404"));
-        assert!(get(port, "/graph").ends_with(&graph_json(&Document::parse(DOC), false)));
-        assert!(get(port, "/graph?all=1").ends_with(&graph_json(&Document::parse(DOC), true)));
+        assert!(get(port, "/graph").ends_with(&graph_json(&Document::parse(DOC), None, false)));
+        assert!(get(port, "/graph?all=1").ends_with(&graph_json(&Document::parse(DOC), None, true)));
 
         let mut ev = TcpStream::connect(("127.0.0.1", port)).unwrap();
         ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

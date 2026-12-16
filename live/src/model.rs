@@ -52,6 +52,37 @@ impl State {
     }
 }
 
+/// Where a task stands against the default branch: the completion of a task is its merge there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Merge {
+    /// Closed on the default branch too (or no branch to compare with).
+    #[default]
+    Merged,
+    /// Closed on the disk, not yet on the default branch.
+    Unmerged,
+    /// Open, and not on the default branch at all.
+    New,
+    /// Open, and its text differs from the default branch.
+    Changed,
+    Open,
+}
+
+impl Merge {
+    /// The word on the id line of the card; none for the usual states.
+    pub fn mark(self) -> Option<&'static str> {
+        match self {
+            Merge::Unmerged => Some("unmerged"),
+            Merge::New => Some("new"),
+            Merge::Changed => Some("changed"),
+            Merge::Merged | Merge::Open => None,
+        }
+    }
+}
+
+/// The colour of a closed task that waits for its merge.
+const UNMERGED: Color32 = Color32::from_rgb(251, 146, 60);
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Task {
     pub id: u64,
@@ -68,6 +99,22 @@ pub struct Task {
     /// The `C:` and `A:` fields of the fold, in order.
     #[serde(default)]
     pub notes: Vec<Note>,
+    #[serde(default)]
+    pub merge: Merge,
+    /// It has an open or an unmerged blocker.
+    #[serde(default)]
+    pub blocked: bool,
+}
+
+impl Task {
+    /// The colour of the card: the state, except a closed task that is not merged yet.
+    pub fn color(&self) -> Color32 {
+        if self.merge == Merge::Unmerged {
+            UNMERGED
+        } else {
+            self.state.color()
+        }
+    }
 }
 
 /// A field of the fold: `k` is `C` (the owner) or `A` (the agent); `text` is markdown.
@@ -102,12 +149,17 @@ fn label(t: &Task, title_chars: usize) -> String {
         title.push('…');
     }
     // the id line of the card says what a draft is: the card has no icon font
-    let mark = if t.state == State::Draft {
-        "  · draft"
-    } else {
-        ""
-    };
-    let mut out = format!("{}{mark}\n{title}", t.id);
+    let mut marks = String::new();
+    if t.state == State::Draft {
+        marks.push_str("  · draft");
+    }
+    if let Some(m) = t.merge.mark() {
+        marks.push_str(&format!("  · {m}"));
+    }
+    if t.blocked && t.state != State::Done && t.state != State::Rip {
+        marks.push_str("  · blocked");
+    }
+    let mut out = format!("{}{marks}\n{title}", t.id);
     // the tags are the third line of the card: they hold no spaces and no newlines
     if !t.tags.is_empty() {
         out.push('\n');
@@ -256,16 +308,16 @@ pub fn add_task(g: &mut TaskGraph, input: &Input, t: &Task, title_chars: usize) 
 
 /// Colours the nodes by state; with a non-empty `highlight` the other nodes are dimmed.
 pub fn paint(g: &mut TaskGraph, input: &Input, highlight: &HashSet<u64>) {
-    let states: HashMap<u64, State> = input.nodes.iter().map(|t| (t.id, t.state)).collect();
+    let colors: HashMap<u64, Color32> = input.nodes.iter().map(|t| (t.id, t.color())).collect();
     let ids: Vec<_> = g.nodes_iter().map(|(i, n)| (i, n.payload().0)).collect();
     for (i, id) in ids {
-        let Some(state) = states.get(&id) else {
+        let Some(base) = colors.get(&id) else {
             continue;
         };
         let color = if highlight.is_empty() || highlight.contains(&id) {
-            state.color()
+            *base
         } else {
-            state.color().gamma_multiply(0.25)
+            base.gamma_multiply(0.25)
         };
         if let Some(n) = g.node_mut(i) {
             n.set_color(color);
@@ -284,6 +336,22 @@ mod tests {
         assert_eq!(replay_delay(0), MIN_DELAY);
         assert_eq!(replay_delay(60), MIN_DELAY);
         assert_eq!(replay_delay(86400 * 30), MAX_DELAY);
+    }
+
+    #[test]
+    fn the_merge_state_marks_the_card_and_colours_an_unmerged_one() {
+        let input: Input = serde_json::from_str(
+            r#"{"nodes":[
+                {"id":1,"title":"a","state":"done","merge":"unmerged"},
+                {"id":2,"title":"b","state":"todo","merge":"new","blocked":true},
+                {"id":3,"title":"c","state":"done"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(label(&input.nodes[0], 64), "1  · unmerged\na");
+        assert_eq!(label(&input.nodes[1], 64), "2  · new  · blocked\nb");
+        assert_eq!(label(&input.nodes[2], 64), "3\nc");
+        assert_ne!(input.nodes[0].color(), State::Done.color());
+        assert_eq!(input.nodes[2].color(), State::Done.color());
     }
 
     fn input() -> Input {

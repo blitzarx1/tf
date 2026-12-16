@@ -951,6 +951,11 @@ impl App {
             View::Tree => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
         }
+        ui.label(
+            RichText::new("on a card: unmerged = closed, not on the default branch yet; new, changed = open, against it")
+                .small()
+                .color(Color32::from_rgb(150, 158, 170)),
+        );
         ui.separator();
         let Some(task) = self
             .selected
@@ -960,14 +965,17 @@ impl App {
             return;
         };
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
+        let (task_merge, task_color) = (task.merge, task.color());
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let mut jump = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let (merge, color) = (task_merge, task_color);
+                let word = merge.mark().map_or(String::new(), |m| format!("  {m}"));
                 ui.label(
-                    RichText::new(format!("{id}  {}", state.name()))
-                        .color(state.color())
+                    RichText::new(format!("{id}  {}{word}", state.name()))
+                        .color(color)
                         .monospace(),
                 );
                 if !tags.is_empty() {
@@ -996,7 +1004,7 @@ impl App {
                     for other in ids {
                         if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
                             let text = RichText::new(format!("{}  {}", t.id, t.title))
-                                .color(t.state.color());
+                                .color(t.color());
                             if ui.link(text).clicked() {
                                 jump = Some(other);
                             }
