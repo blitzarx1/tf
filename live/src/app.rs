@@ -6,6 +6,7 @@
 
 use crate::card::{H, W};
 use crate::model::{self, Input, TaskGraph};
+use crate::route;
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{
@@ -57,6 +58,9 @@ pub struct App {
     relayout: bool,
     fit_frames: u8,
     markdown: CommonMarkCache,
+    /// The wires and the card positions they were routed for.
+    wires: Vec<route::Wire>,
+    wires_for: Vec<(u64, i32, i32)>,
 }
 
 fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
@@ -78,6 +82,8 @@ impl App {
             relayout: true,
             fit_frames: FIT_FRAMES,
             markdown: CommonMarkCache::default(),
+            wires: Vec::new(),
+            wires_for: Vec::new(),
         }
     }
 
@@ -141,6 +147,83 @@ impl App {
         for (i, id) in ids {
             if let Some(n) = self.graph.node_mut(i) {
                 n.set_selected(self.selected == Some(id));
+            }
+        }
+    }
+
+    /// Routes the links round the cards again when a card has moved.
+    fn route(&mut self) {
+        let mut cards: Vec<route::Card> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| {
+                let p = n.location();
+                route::Card {
+                    id: n.payload().0,
+                    x0: p.x - W / 2.0,
+                    y0: p.y - H / 2.0,
+                    x1: p.x + W / 2.0,
+                    y1: p.y + H / 2.0,
+                }
+            })
+            .collect();
+        cards.sort_by_key(|c| c.id);
+        let at: Vec<(u64, i32, i32)> = cards
+            .iter()
+            .map(|c| (c.id, c.x0 as i32, c.y0 as i32))
+            .collect();
+        if at != self.wires_for {
+            self.wires = route::route(&cards, &self.input_edges());
+            self.wires_for = at;
+        }
+    }
+
+    /// The links between the drawn tasks.
+    fn input_edges(&self) -> Vec<(u64, u64)> {
+        let shown: HashSet<u64> = self.built_for.iter().copied().collect();
+        self.input
+            .edges
+            .iter()
+            .filter(|(a, b)| shown.contains(a) && shown.contains(b))
+            .copied()
+            .collect()
+    }
+
+    /// Draws the wires over the graph: the links of the highlight bright, the others dimmed.
+    fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect) {
+        let meta = MetadataFrame::new(None).load(ui);
+        let hl = self.highlight();
+        let painter = ui.painter_at(area);
+        let z = meta.canvas_to_screen_size(1.0);
+        for w in &self.wires {
+            let lit = hl.is_empty() || (hl.contains(&w.from) && hl.contains(&w.to));
+            let color = if lit {
+                Color32::from_rgb(176, 184, 196)
+            } else {
+                Color32::from_rgba_unmultiplied(176, 184, 196, 40)
+            };
+            let line: Vec<egui::Pos2> = route::rounded(&w.points, 10.0)
+                .into_iter()
+                .map(|(x, y)| meta.canvas_to_screen_pos(egui::pos2(x, y)))
+                .collect();
+            painter.add(egui::Shape::line(
+                line.clone(),
+                egui::Stroke::new(
+                    (if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * z.max(0.5),
+                    color,
+                ),
+            ));
+            if let Some(&tip) = line.last() {
+                let s = 7.0 * z.max(0.5);
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        tip,
+                        tip + egui::vec2(-s * 1.6, -s * 0.7),
+                        tip + egui::vec2(-s * 1.6, s * 0.7),
+                    ],
+                    color,
+                    egui::Stroke::NONE,
+                ));
             }
         }
     }
@@ -315,6 +398,8 @@ impl eframe::App for App {
                     meta.save(ui);
                 }
             }
+            self.route();
+            self.draw_wires(ui, out.response.rect);
             let mut clicked = false;
             for c in &out.changes {
                 if let GraphChange::NodeClicked { node } = c {

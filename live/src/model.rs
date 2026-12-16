@@ -3,8 +3,9 @@
 //! graph and the cone, this only draws what it is given.
 
 use crate::card::Card;
+use crate::wire::NoEdge;
 use eframe::egui::Color32;
-use egui_graphs::{DefaultEdgeShape, Graph};
+use egui_graphs::Graph;
 use petgraph::{stable_graph::DefaultIx, Directed};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -83,7 +84,7 @@ pub struct Input {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Payload(pub u64);
 
-pub type TaskGraph = Graph<Payload, (), Directed, DefaultIx, Card, DefaultEdgeShape>;
+pub type TaskGraph = Graph<Payload, (), Directed, DefaultIx, Card, NoEdge>;
 
 const TITLE_CHARS: usize = 64;
 
