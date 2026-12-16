@@ -5,7 +5,7 @@ description: Work the task file of the nearest .tf (walking up from the current 
 
 # tf
 
-Read `$HOME/.tf/skill/base.md` (the format, states and links) and the `tf.md` of the nearest
+Read `$HOME/.tf/skill/base.md` (the format, states and links) and query the `tf.md` of the nearest
 `.tf` (rule 1) from disk before acting. A command is typed by the owner and run by the agent. The
 work of each kind of item is described in its own skill, which you load with the Skill tool when
 step 1 below sends you there: `tf-task` (questions, tasks, bugs), `tf-job`,
@@ -24,8 +24,22 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    folder with none above it); outside `$HOME`, `$HOME/.tf/tf.md`. Never search below the
    current directory. Tell the owner which `tf.md` you work. Read `base.md` and that
    `tf.md` from disk, even if you read them earlier in the session: the owner edits them
-   between commands, so a remembered state is stale. Load `tf.md` in full into context, so you
-   know all the tasks and jobs while working the current one.
+   between commands, so a remembered state is stale. Use fresh `tf list` queries for the nearest file.
+   Load only the relevant entries into context. List available jobs with `tf list --state job`.
+
+   * For `tf` use `tf list --limit 1`, for `tf <n>` use `tf list --limit <n>`. These are goals
+     in file order. `tf list --next` gives the first work item, which may be a prerequisite.
+     Always plan the goal with its dependencies in `tf deps` order.
+   * For rule 5, use `tf list --id <id>` and verify the state, or narrow candidates with
+     `tf list --scope text -r <pattern>` (add `--state job` for jobs). Escape literal regex
+     characters and broaden the search as needed before deciding a reference is unique.
+   * Read each selected task or job in full with `tf list --full --id <id>` (repeat
+     `--id` for several). Include the open prerequisites, directly linked tasks from either
+     side (`tf list --state all --link <id>`), and relevant jobs and search results.
+   * For rule 9 search across states with `tf list --state all --scope all -r <pattern>`
+     for words and files, and `tf list --state all --tag <tag>` for related areas.
+     Use `tf list --state all` for the tag vocabulary. Recheck affected entries before edits.
+     Report query errors instead of treating them as empty results.
 
 2. Touch only the items the command works on. Keep the owner's wording and the other items as they
    are; reflow only to stay within the format. Never rip an item (🪦, `~~...~~`) yourself.

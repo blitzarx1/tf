@@ -12,7 +12,7 @@ your llm: while the agent works, you plan the next moves.
 
 - **Code-first.** One plain-text file in your repo. It reads well in any editor, diffs cleanly.
   The format is written down in `skill/base.md`, not hidden in a tool.
-- **You control the llm.** The agent takes only the first open task (⬜ or ❔) and the tasks it is
+- **You control the llm.** The agent takes only the first open task (⬜, ❔ or 🌱) and the tasks it is
   blocked by, plans before it changes anything and asks about what the task leaves open. The
   💤 backlog is never touched unless a plan promotes a task.
 - **Human-first.** You write tasks in your own words; the agent records what it did and why.
@@ -83,6 +83,7 @@ agent does the same thing:
   ids and cycles are refused), `-b` creates the task in the backlog and `-q` as a question;
 * `tf todo|backlog|done|rip <id>...` moves tasks to a state and to its group; `rip` strikes the
   title, `done` refuses while a `<` task is open, a 🔁 job never changes;
+* `tf list` lists and filters tasks, see [list](#list) below.
 * `tf deps <id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]` shows the deps of a task, see `## deps`
   below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
   instead of the checkout, so the same commit gives the same picture whatever is checked out; a
@@ -106,6 +107,45 @@ agent does the same thing:
 
 A file that does not parse cleanly is never written.
 
+### list
+
+`tf list` reads the nearest task file on disk. Each result starts with the relative path and
+one-based heading line for editor navigation. The default shows open goals (⬜ ❔ 🌱) in file order.
+
+```sh
+tf list -b -r auth
+tf list --tag cli --blocked
+tf list --project /backend --link '<123'
+tf list --state all --scope all -r 'parser.rs'
+tf list --sort graph
+tf list --next -i
+tf list --full --id 123 --id 345
+```
+
+* `--state` accepts `todo`, `question`, `draft`, `backlog`, `done`, `rip`, `job` or `all`.
+  `-b` / `--backlog` adds backlog. Exact `--id` queries default to all states.
+* `--project` matches an exact chip (`/` for no project), `--tag` an exact tag.
+  `--link 123` matches direct neighbors on either side. Quote `'<123'` for tasks that
+  depend on 123 or `'>123'` for tasks that 123 depends on. Either end can declare the edge.
+  Combine filters to narrow results. Repeated states, projects and IDs give alternatives.
+  Repeated tags and links must all match.
+* `-r` / `--regex` uses Rust regex syntax, case sensitive unless you add `(?i)`.
+  `--scope header` searches the raw heading and chips (default), `text` the title and
+  description, `all` the entire entry including notes.
+* `--sort file` preserves file order. `id` sorts numerically and `weight` by the number of
+  written `<` chips, ascending with file order for ties. `graph` visits open prerequisites
+  first in chip order, showing each matching task once. Headers identify ready tasks and
+  direct open blockers, even hidden ones. Filter these with `--ready` or `--blocked`.
+* `--limit N` takes the first N results. `--next` accepts only output options and returns
+  the first work item from `tf deps` of the first goal, even a backlog prerequisite.
+* `-i` / `--id-only` and `-t` / `--title-only` give one value per line. `--full` prints
+  complete Markdown entries. Short flags combine (`-bi`). Empty results succeed silently.
+  Invalid options or patterns exit 2. File, parse and traversal errors exit 1.
+
+The agent queries goals with `tf list --limit 1` or `--limit N`, then retrieves selected tasks,
+dependencies, jobs and related matches with `--full --id`. This keeps unrelated history out
+of the context while allowing searches across all states.
+
 ### deps
 
 The deps of a task are its upper cone: the tasks that block it, directly or through other tasks,
@@ -113,8 +153,8 @@ following the `<` links of either side (a link written on one side is enough). A
 not a line: it branches where a task has several blockers and rejoins where two tasks share one.
 `tf deps <id>` prints it as one line in the order of the work: every task stands after all the
 tasks that block it, siblings in the order of the chips, and the asked task is last. Each task is
-`id[state]` (`todo`, `question`, `backlog`, `done`, `rip`, `job`), the asked task is marked with
-`*`. Without `-f` only the open tasks (⬜ ❔ 💤) are shown. The agent plans exactly this set, in
+`id[state]` (`todo`, `question`, `draft`, `backlog`, `done`, `rip`, `job`), the asked task is marked with
+`*`. Without `-f` only the open tasks (⬜ ❔ 🌱 💤) are shown. The agent plans exactly this set, in
 this order, and a branching cone has more than one valid order: the one printed is the one tf uses.
 
 ```
@@ -178,7 +218,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 
 | You type | The agent |
 |---|---|
-| `tf` | loads the `tf.md` of the nearest `.tf` (walking up from the current folder) and works the first open task (⬜ or ❔) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the feature branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to ✅ with a summary. A 🔁 job is never closed: its run counter goes up. |
+| `tf` | queries the `tf.md` of the nearest `.tf` (walking up from the current folder) and works the first open task (⬜, ❔ or 🌱) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the feature branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to ✅ with a summary. A 🔁 job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. One `tf` per session: later messages in it are follow-ups, recorded as readable `A:` notes on that task; a second `tf` is declined, start a fresh session. |
@@ -187,7 +227,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 Edit `tf.md` yourself whenever you like. Add tasks, move them between the states by changing the
 pic, write the description under the header and add `C:` comments. The agent answers in `A:`
 notes and re-reads the file every time. The file is plain GFM markdown, so GitHub, GitLab or any previewer renders it as it
-is. The tasks stay grouped by state: ⬜ and ❔ first, then 💤, then ✅ and 🪦, then 🔁.
+is. The tasks stay grouped by state: ⬜, ❔ and 🌱 first, then 💤, then ✅ and 🪦, then 🔁.
 
 ## Example
 
