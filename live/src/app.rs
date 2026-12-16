@@ -9,7 +9,7 @@ use crate::model::{self, Input, TaskGraph};
 use eframe::egui::{self, Color32, RichText};
 use egui_graphs::{
     set_layout_state, GraphChange, GraphView, LayoutHierarchicalOrientation, LayoutLayered,
-    LayoutStateLayered, SettingsInteraction, SettingsNavigation, SettingsStyle,
+    LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation, SettingsStyle,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -38,6 +38,10 @@ pub fn wants_all() -> bool {
 /// The frames after a change of the tree in which the view is fitted to the screen, so that the
 /// layout has settled when the fit is done.
 const FIT_FRAMES: u8 = 5;
+
+/// The fit looks at the centres of the cards only, so a graph of one card or a few close ones would
+/// be zoomed until a card fills the page; the fit never zooms in beyond the real size of a card.
+const MAX_FIT_ZOOM: f32 = 1.0;
 
 pub struct App {
     input: Input,
@@ -224,6 +228,16 @@ impl eframe::App for App {
                 )
                 .with_styles(&SettingsStyle::new().with_labels_always(true))
                 .show(ui, &mut self.graph);
+            if fit {
+                let mut meta = MetadataFrame::new(None).load(ui);
+                if meta.zoom > MAX_FIT_ZOOM {
+                    let centre = out.response.rect.center().to_vec2();
+                    let on_canvas = (centre - meta.pan) / meta.zoom;
+                    meta.pan = centre - on_canvas * MAX_FIT_ZOOM;
+                    meta.zoom = MAX_FIT_ZOOM;
+                    meta.save(ui);
+                }
+            }
             let mut clicked = false;
             for c in &out.changes {
                 if let GraphChange::NodeClicked { node } = c {
