@@ -199,15 +199,15 @@ fn edit_file(cmd: &str, edit: impl FnOnce(&mut Document) -> Result<String, Strin
     }
 }
 
-const NEW_USAGE: &str = "usage: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
+pub const NEW_USAGE: &str = "usage: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
   --agent   the caller is an agent: the task is open (⬜); without it the task is a draft (🌱), the
             task of an owner that is not prepared yet, and the agent proposes its tags in its plan
-  -t        writes the tags it is given; the cli never chooses a tag, the agent does  -d -      read the description (markdown) from stdin
+  -t        writes the tags it is given; the cli never chooses a tag, the agent does
+  -d        the description (markdown); `-d -` reads it from stdin
   --after   the new task is blocked by these tasks (`<id` chips)
   --before  the new task blocks these tasks (`>id` chips)
   -b, -q    create it in the backlog (💤), or as a question (❔)";
 
-/// The title and the options of `tf new` from its arguments; `stdin` gives the description of `-d -`.
 /// Whether a word is an option, known or not: `--word` or `-` and a letter, with no space in it.
 /// An unknown one is an error: it must never end up in a title.
 fn is_flag(s: &str) -> bool {
@@ -215,6 +215,7 @@ fn is_flag(s: &str) -> bool {
     !s.contains(' ') && (s.starts_with("--") && b.len() > 2 || b.len() > 1 && b[0] == b'-' && b[1].is_ascii_alphabetic())
 }
 
+/// The title and the options of `tf new` from its arguments; `stdin` gives the description of `-d -`.
 fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Result<(String, NewTask), String> {
     #[derive(Clone, Copy, PartialEq)]
     enum In {
@@ -266,10 +267,6 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
 }
 
 pub fn run_new(args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{NEW_USAGE}");
-        return ExitCode::SUCCESS;
-    }
     let stdin = || {
         let mut s = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map_err(|e| format!("stdin: {e}"))?;

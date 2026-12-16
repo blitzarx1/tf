@@ -2,6 +2,7 @@ mod deps;
 mod init;
 mod live;
 mod live_assets;
+mod session;
 mod task;
 mod tfmd;
 mod update;
@@ -18,13 +19,69 @@ commands:
           move tasks to a state (done refuses while a blocking task is open)
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   live    serve the live graph of tf.md on 127.0.0.1: tf live [--port <n>] [--ref <ref>] [--no-open]
+  session hand the tasks of a plan to the running tf live: tf session start|update|end ...
   update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it
           is the latest: tf update [--force]
   version print the version of this tf: tag and commit
+  help    tf help [<command>]; every command takes -h or --help as well
 "#;
+
+/// The commands that have a help text of their own.
+const COMMANDS: [&str; 11] =
+    ["init", "new", "todo", "backlog", "done", "rip", "deps", "live", "session", "update", "version"];
+
+/// The help of a command: its usage and what its options do.
+fn help(cmd: &str) -> Option<String> {
+    let text = match cmd {
+        "init" => "usage: tf init\n  creates the .tf folder (and its tf.md) of the current project".to_string(),
+        "new" => task::NEW_USAGE.to_string(),
+        "todo" | "backlog" | "done" | "rip" => format!(
+            "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file; a rip title is struck\n  through; `done` refuses while a task it is blocked by is open"
+        ),
+        "deps" => deps::USAGE.to_string(),
+        "live" => live::USAGE.to_string(),
+        "session" => session::USAGE.to_string(),
+        "update" => "usage: tf update [--force]\n  updates tf in ~/.tf to the latest version and lists the files touched; does nothing when it\n  is the latest\n  --force, -f  update anyway".to_string(),
+        "version" => "usage: tf version\n  prints the version of this tf: tag and commit".to_string(),
+        _ => return None,
+    };
+    Some(text)
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // help comes before everything else: a flag it recognises never reaches a command
+    match args.first().map(String::as_str) {
+        None => {}
+        Some("-h" | "--help") => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Some("help") => {
+            return match args.get(1).map(|c| (c, help(c))) {
+                None => {
+                    println!("{USAGE}");
+                    ExitCode::SUCCESS
+                }
+                Some((_, Some(text))) => {
+                    println!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Some((c, None)) => {
+                    eprintln!("tf: no help for `{c}`\n\n{USAGE}");
+                    ExitCode::from(2)
+                }
+            };
+        }
+        Some(cmd) => {
+            if args[1..].iter().any(|a| a == "-h" || a == "--help") {
+                if let Some(text) = help(cmd) {
+                    println!("{text}");
+                    return ExitCode::SUCCESS;
+                }
+            }
+        }
+    }
     match args.first().map(String::as_str) {
         Some("init") if args.len() == 1 => init::run(),
         Some("init") => {
@@ -47,6 +104,7 @@ fn main() -> ExitCode {
         Some("new") => task::run_new(&args[1..]),
         Some("deps") => deps::run(&args[1..]),
         Some("live") => live::run(&args[1..]),
+        Some("session") => session::run(&args[1..]),
         Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
             let state = match c {
                 "todo" => task::State::Todo,
@@ -64,5 +122,20 @@ fn main() -> ExitCode {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_has_a_help_and_is_in_the_usage() {
+        for c in COMMANDS {
+            let h = help(c).unwrap_or_else(|| panic!("no help for {c}"));
+            assert!(h.starts_with(&format!("usage: tf {c}")), "{c}: {h}");
+            assert!(USAGE.contains(&format!("\n  {c}")) || ["todo", "backlog", "done", "rip"].contains(&c), "{c} is not in the usage");
+        }
+        assert!(help("nope").is_none());
     }
 }
