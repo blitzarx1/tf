@@ -48,9 +48,6 @@ const MAX_FIT_ZOOM: f32 = 1.0;
 /// the zoom per point of the mouse wheel, without a modifier key (the factor is `exp(delta * speed)`)
 const WHEEL_ZOOM_SPEED: f32 = 0.002;
 
-/// The part of the way to the frame of all the cards that the view goes each frame of a replay.
-const FOLLOW_EASE: f32 = 0.12;
-
 /// The knobs of the view, for a quick setup by hand; the defaults are what the page looked like
 /// before they existed.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,8 +124,8 @@ struct Replay {
 }
 
 pub struct App {
-    /// During a replay the view follows the cards (the checkbox `follow`).
-    follow: bool,
+    /// Fit the view to the cards when the drawn set changes (the checkbox `fit`); space fits once.
+    fit: bool,
     replay: Option<Replay>,
     view: View,
     areas: areas::Params,
@@ -176,7 +173,7 @@ impl App {
         let input = Input::default();
         Self {
             replay: None,
-            follow: true,
+            fit: true,
             view: View::Tree,
             areas: areas::Params::default(),
             gradient: true,
@@ -207,7 +204,7 @@ impl App {
             match m {
                 Msg::Graph(input) => {
                     if shape(&input) != shape(&self.input) {
-                        self.fit_frames = FIT_FRAMES;
+                        self.auto_fit();
                     }
                     self.input = input;
                     self.rebuild();
@@ -344,26 +341,11 @@ impl App {
         from(along, across)
     }
 
-    /// During a replay the view eases towards the frame that holds all the cards, so that a card
-    /// added outside the screen comes into it without the jump of a refit.
-    fn follow(&self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let (w, h) = card::size();
-        let mut bounds: Option<egui::Rect> = None;
-        for (_, n) in self.graph.nodes_iter() {
-            let c = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
-            bounds = Some(bounds.map_or(c, |b| b.union(c)));
+    /// Fits the view to the cards after a change of the drawn set, when the `fit` box is on.
+    fn auto_fit(&mut self) {
+        if self.fit {
+            self.fit_frames = FIT_FRAMES;
         }
-        let Some(b) = bounds else { return };
-        let room = rect.size() - egui::vec2(80.0, 80.0);
-        let target = (room.x / b.width())
-            .min(room.y / b.height())
-            .clamp(0.02, MAX_FIT_ZOOM);
-        let mut meta = MetadataFrame::new(None).load(ui);
-        let pan = rect.size() / 2.0 - b.center().to_vec2() * target;
-        meta.zoom += (target - meta.zoom) * FOLLOW_EASE;
-        meta.pan += (pan - meta.pan) * FOLLOW_EASE;
-        meta.save(ui);
-        ui.ctx().request_repaint();
     }
 
     /// The replay: `R` starts it on the tasks shown now, Esc stops it, a new search ends it. A task
@@ -855,7 +837,7 @@ impl App {
             self.wires_for.clear();
             if self.settings.relayouts(&old) {
                 self.rebuild();
-                self.fit_frames = FIT_FRAMES;
+                self.auto_fit();
             }
         }
     }
@@ -888,7 +870,7 @@ impl App {
         if self.view != view {
             self.epoch += 1;
             self.rebuild();
-            self.fit_frames = FIT_FRAMES;
+            self.auto_fit();
         }
         ui.add_space(4.0);
         flat_input(ui, &mut self.query, "search id, title, text");
@@ -898,11 +880,8 @@ impl App {
                 ALL.with(|a| a.set(all));
             }
             ui.checkbox(&mut self.filter, "only found");
-            ui.checkbox(&mut self.follow, "follow")
-                .on_hover_text("while the replay (R) runs, keep all the cards in view");
-            if ui.button("fit").on_hover_text("space").clicked() {
-                self.fit_frames = FIT_FRAMES;
-            }
+            ui.checkbox(&mut self.fit, "fit")
+                .on_hover_text("fit the view when the tasks change; space fits once");
             // the layout as the layered layout makes it, with no dragged card, then the fit
             if ui.button("reset").clicked() {
                 self.rebuild();
@@ -1027,7 +1006,7 @@ impl eframe::App for App {
         let want: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
         if !same_set(&self.built_for, &want) && !(self.replay.is_some() && self.grow()) {
             self.rebuild();
-            self.fit_frames = FIT_FRAMES;
+            self.auto_fit();
         }
         // space fits the view to the cards, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
@@ -1077,9 +1056,6 @@ impl eframe::App for App {
                     meta.zoom = MAX_FIT_ZOOM;
                     meta.save(ui);
                 }
-            }
-            if !fit && self.follow && self.replay.is_some() {
-                self.follow(ui, out.response.rect);
             }
             self.route();
             self.draw_wires(ui, out.response.rect);
