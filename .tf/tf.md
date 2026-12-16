@@ -168,6 +168,47 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: tag chips on the task node
+`1797432445` `live`
+
+add tags chips to task node in live
+
+<details><summary>A</summary>
+
+A: Each card shows its tags as small chips in the tag colour, in a row at the bottom.
+
+   * `live/src/model.rs`: the label has the tags as a third line (test added);
+   * `live/src/card.rs`: the chip row, with a `+N` chip for the tags that do not fit; a dimmed card
+     fades them; the default card height is 96 (was 80), so the row does not meet a two-line title;
+   * `tag_color` in `live/src/app.rs` is `pub(crate)` and reused.
+
+   `cargo test` and the wasm check pass; not looked at in a browser.
+
+   Branch `live-tag-chips-on-the-card`, committed and pushed (options 1, 2, 3).
+   Merge request: https://github.com/blitzarx1/tf/compare/live-tag-chips-on-the-card?expand=1
+
+   Deploy: run `tf update` to get the new live page.
+
+</details>
+
+## ✅ live: the counters move from the logo line to the filter block
+`1797432240` `live`
+
+move counters from the logo line to the filter block after line with closed and only found
+checkboxes
+
+<details><summary>A</summary>
+
+A: The counters now stand on their own line under the `closed` / `only found` checkboxes.
+
+   The logo line holds only the logo (`live/src/app.rs`, `panel`). Only `cargo build` was run;
+   the page was not looked at.
+
+   Branch `live-counters-in-filter`, committed in d24cef3 and pushed (options 1, 2, 3).
+   Merge request: https://github.com/blitzarx1/tf/compare/live-counters-in-filter?expand=1
+
+</details>
+
 ## ✅ as every task's id is timestamp we can show animation of the tasks and links creation
 `1797426917` `live`
 

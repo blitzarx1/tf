@@ -905,10 +905,7 @@ impl App {
             count = format!("{} found · {count}", self.found().len());
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            logo(ui);
-            ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
-        });
+        ui.horizontal(logo);
         ui.add_space(4.0);
         let view = self.view;
         ui.horizontal(|ui| {
@@ -929,6 +926,7 @@ impl App {
             }
             ui.checkbox(&mut self.filter, "only found");
         });
+        ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
             View::Tree => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
@@ -1170,7 +1168,7 @@ fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Respons
 }
 
 /// The colour of a tag, from its name; the same in the chips and in the areas.
-fn tag_color(tag: &str) -> Color32 {
+pub(crate) fn tag_color(tag: &str) -> Color32 {
     egui::ecolor::Hsva::new(areas::tag_hue(tag), 0.55, 0.85, 1.0).into()
 }
 
