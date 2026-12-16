@@ -759,6 +759,11 @@ impl App {
                     egui::Slider::new(&mut p.tag_pull, 0.0..=3.0).text("pull by a shared tag"),
                 );
                 ui.add_enabled(
+                    p.areas,
+                    egui::Slider::new(&mut p.alien_push, 0.0..=3.0)
+                        .text("push aliens out of an area"),
+                );
+                ui.add_enabled(
                     p.links,
                     egui::Slider::new(&mut p.link_pull, 0.0..=1.0).text("pull by a link"),
                 );
@@ -929,7 +934,7 @@ impl App {
         let offset = area.left_top().to_vec2();
         let z = meta.canvas_to_screen_size(1.0);
         for (tag, points) in by_tag.iter().filter(|(_, p)| p.len() >= 2) {
-            let pad = 30.0;
+            let pad = areas::AREA_PAD;
             let (mut lo, mut hi) = (points[0], points[0]);
             for p in points {
                 lo = lo.min(*p);
