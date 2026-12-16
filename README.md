@@ -75,7 +75,7 @@ The other commands read and edit the `tf.md` of the nearest `.tf`; the agent use
 agent does the same thing:
 
 * `tf new <title> [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]`
-  writes a ⬜ task with a fresh id after the last open task and prints the id. The description is
+  writes a ⬜ task with a fresh id, first of the open tasks, and prints the id. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
   ids and cycles are refused), `-b` creates the task in the backlog and `-q` as a question;

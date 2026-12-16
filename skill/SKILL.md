@@ -172,7 +172,7 @@ The new task is not picked from the file; it is made by this command.
    task": the heading with ⬜ (or ❔ for a question), the title (one sentence, lowercase start), the
    id (a unix timestamp, unique in the file), the header lines that differ from the default and the
    description with the owner's words kept as they are; a job is not created this way. It also names the `.tf`
-   that gets it and its projects (`## projects`), and puts it after the last open task. When the
+   that gets it and its projects (`## projects`), and puts it first of the open tasks. When the
    words are several pieces of work, the plan makes several tasks and links them (rule 9). The next
    items are the plan of `tf-task`.
 3. The owner's approval of the plan is the approval to write that task (the exception to rule 2:

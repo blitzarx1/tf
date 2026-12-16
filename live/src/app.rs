@@ -44,6 +44,10 @@ pub struct App {
     cli_highlight: HashSet<u64>,
     selected: Option<u64>,
     query: String,
+    /// Hide the tasks the search does not find.
+    filter: bool,
+    /// The `(filter, query)` the graph was built for.
+    built_for: (bool, String),
     graph: TaskGraph,
     relayout: bool,
     fit_frames: u8,
@@ -63,6 +67,8 @@ impl App {
             cli_highlight: HashSet::new(),
             selected: None,
             query: String::new(),
+            filter: false,
+            built_for: (false, String::new()),
             relayout: true,
             fit_frames: FIT_FRAMES,
         }
@@ -77,14 +83,29 @@ impl App {
                         self.fit_frames = FIT_FRAMES;
                     }
                     self.input = input;
-                    self.graph = model::build(&self.input);
-                    self.relayout = true;
-                    if self.selected.is_some_and(|id| !self.input.nodes.iter().any(|t| t.id == id)) {
-                        self.selected = None;
-                    }
+                    self.rebuild();
                 }
                 Msg::Highlight(h) => self.cli_highlight = h,
             }
+        }
+    }
+
+    /// The tasks drawn: all of them, or only those the search finds when the filter is on.
+    fn shown(&self) -> Input {
+        if self.filter && !self.query.trim().is_empty() {
+            model::only(&self.input, &model::search(&self.input, &self.query))
+        } else {
+            self.input.clone()
+        }
+    }
+
+    fn rebuild(&mut self) {
+        let shown = self.shown();
+        self.graph = model::build(&shown);
+        self.built_for = (self.filter, self.query.clone());
+        self.relayout = true;
+        if self.selected.is_some_and(|id| !shown.nodes.iter().any(|t| t.id == id)) {
+            self.selected = None;
         }
     }
 
@@ -127,6 +148,7 @@ impl App {
             ui.label("search");
             ui.text_edit_singleline(&mut self.query);
         });
+        ui.checkbox(&mut self.filter, "hide the tasks the search does not find");
         ui.separator();
         let Some(task) = self.selected.and_then(|id| self.input.nodes.iter().find(|t| t.id == id)) else {
             ui.label("click a task to see it, its blockers and what waits for it");
@@ -181,6 +203,10 @@ impl eframe::App for App {
             self.relayout = false;
         }
         egui::Panel::right("details").default_size(320.0).show(ui, |ui| self.panel(ui));
+        if self.built_for != (self.filter, self.query.clone()) {
+            self.rebuild();
+            self.fit_frames = FIT_FRAMES;
+        }
         self.paint();
         egui::CentralPanel::default().show(ui, |ui| {
             let fit = self.fit_frames > 0;
