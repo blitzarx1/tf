@@ -142,11 +142,15 @@ impl Task {
         task
     }
 
+    pub fn header(&self) -> &[String] {
+        let chips = self.lines.iter().skip(1).take_while(|l| l.starts_with('`')).count();
+        &self.lines[..(1 + chips).min(self.lines.len())]
+    }
+
     /// The lines of the body: after the header (the lines under the heading that start with a
     /// backtick) and the blank line.
     fn body_lines(&self) -> &[String] {
-        let skip = 1 + self.lines.iter().skip(1).take_while(|l| l.starts_with('`')).count();
-        &self.lines[skip.min(self.lines.len())..]
+        &self.lines[self.header().len()..]
     }
 
     /// The description: the body text up to the fold, as markdown. A code block of the format has

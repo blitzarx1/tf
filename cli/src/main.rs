@@ -1,5 +1,6 @@
 mod deps;
 mod init;
+mod list;
 mod live;
 mod live_assets;
 mod session;
@@ -17,6 +18,7 @@ commands:
   new     create a task: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
   todo|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open)
+  list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   live    serve the live graph of tf.md on 127.0.0.1: tf live [--port <n>] [--ref <ref>] [--no-open]
   session hand the tasks of a plan to the running tf live: tf session start|update|end ...
@@ -28,8 +30,8 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 11] =
-    ["init", "new", "todo", "backlog", "done", "rip", "deps", "live", "session", "update", "version"];
+const COMMANDS: [&str; 12] =
+    ["init", "new", "todo", "backlog", "done", "rip", "list", "deps", "live", "session", "update", "version"];
 
 /// The help of a command: its usage and what its options do.
 fn help(cmd: &str) -> Option<String> {
@@ -39,6 +41,7 @@ fn help(cmd: &str) -> Option<String> {
         "todo" | "backlog" | "done" | "rip" => format!(
             "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file; a rip title is struck\n  through; `done` refuses while a task it is blocked by is open"
         ),
+        "list" => list::USAGE.to_string(),
         "deps" => deps::USAGE.to_string(),
         "live" => live::USAGE.to_string(),
         "session" => session::USAGE.to_string(),
@@ -103,6 +106,7 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Some("new") => task::run_new(&args[1..]),
+        Some("list") => list::run(&args[1..]),
         Some("deps") => deps::run(&args[1..]),
         Some("live") => live::run(&args[1..]),
         Some("session") => session::run(&args[1..]),
