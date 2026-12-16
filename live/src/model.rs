@@ -8,7 +8,7 @@ use eframe::egui::Color32;
 use egui_graphs::Graph;
 use petgraph::{stable_graph::DefaultIx, Directed};
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The state of a task as the cli names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -129,23 +129,31 @@ pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
     out
 }
 
-/// The tasks whose id, title or description holds `query`, ignoring case; none for an empty query.
-/// The notes (`C:`, `A:`) are not searched.
-pub fn search(input: &Input, query: &str) -> HashSet<u64> {
+/// The tasks that match the search: the text is in the id, title or description (ignoring case)
+/// and the task has every tag of `tags`. An empty text and no tags is no search: none match. The
+/// notes (`C:`, `A:`) are not searched.
+pub fn find(input: &Input, query: &str, tags: &BTreeSet<String>) -> HashSet<u64> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() {
+    if q.is_empty() && tags.is_empty() {
         return HashSet::new();
     }
     input
         .nodes
         .iter()
         .filter(|t| {
-            t.title.to_lowercase().contains(&q)
+            (q.is_empty()
+                || t.title.to_lowercase().contains(&q)
                 || t.body.to_lowercase().contains(&q)
-                || t.id.to_string().contains(&q)
+                || t.id.to_string().contains(&q))
+                && tags.iter().all(|g| t.tags.contains(g))
         })
         .map(|t| t.id)
         .collect()
+}
+
+/// The tasks whose id, title or description holds `query`; none for an empty query.
+pub fn search(input: &Input, query: &str) -> HashSet<u64> {
+    find(input, query, &BTreeSet::new())
 }
 
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
@@ -243,6 +251,17 @@ mod tests {
         // the description is searched, the notes are not
         assert_eq!(search(&i, "hidden"), HashSet::from([2]));
         assert!(search(&i, "only in a note").is_empty());
+    }
+
+    #[test]
+    fn the_tags_and_the_text_narrow_each_other() {
+        let i = input();
+        let t = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(find(&i, "", &t(&["t"])), HashSet::from([1]));
+        assert!(find(&i, "second", &t(&["t"])).is_empty());
+        assert_eq!(find(&i, "first", &t(&["t"])), HashSet::from([1]));
+        assert!(find(&i, "", &t(&["t", "other"])).is_empty());
+        assert!(find(&i, " ", &t(&[])).is_empty());
     }
 
     #[test]

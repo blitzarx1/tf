@@ -89,14 +89,13 @@ impl Sim {
         self.alpha < REST
     }
 
-    /// One step. `size` is the size of a card, `edges` the links between the bodies, `off` the tags
-    /// that do not pull, `pinned` the bodies that stay where they are (a card in the hand).
+    /// One step. `size` is the size of a card, `edges` the links between the bodies, `pinned` the
+    /// bodies that stay where they are (a card in the hand).
     pub fn step(
         &mut self,
         p: &Params,
         size: (f32, f32),
         edges: &[(u64, u64)],
-        off: &HashSet<String>,
         pinned: &HashSet<u64>,
     ) {
         let n = self.bodies.len();
@@ -131,11 +130,7 @@ impl Sim {
                 force[i].1 -= uy * push;
                 force[j].0 += ux * push;
                 force[j].1 += uy * push;
-                let shared = a
-                    .tags
-                    .iter()
-                    .filter(|t| !off.contains(*t) && b.tags.contains(t))
-                    .count();
+                let shared = a.tags.iter().filter(|t| b.tags.contains(t)).count();
                 if shared > 0 && dist > rest {
                     let pull = p.tag_pull * shared as f32 * (dist - rest) * 0.05;
                     force[i].0 += ux * pull;
@@ -182,6 +177,14 @@ impl Sim {
     }
 }
 
+/// The hue, 0..1, of a tag: from its name, so the same on every run.
+pub fn tag_hue(tag: &str) -> f32 {
+    let hash = tag
+        .bytes()
+        .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    (hash % 360) as f32 / 360.0
+}
+
 /// The tags that make an area: those of at least two of the tasks, sorted.
 pub fn area_tags(input: &Input) -> Vec<String> {
     let mut count: HashMap<&str, usize> = HashMap::new();
@@ -221,7 +224,7 @@ mod tests {
 
     fn run(sim: &mut Sim, p: &Params, edges: &[(u64, u64)], pinned: &HashSet<u64>) {
         for _ in 0..600 {
-            sim.step(p, (240.0, 80.0), edges, &HashSet::new(), pinned);
+            sim.step(p, (240.0, 80.0), edges, pinned);
         }
     }
 

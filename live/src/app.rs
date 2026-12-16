@@ -15,7 +15,7 @@ use egui_graphs::{
     LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation, SettingsStyle,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// What the page tells the app.
 pub enum Msg {
@@ -115,8 +115,17 @@ enum View {
 pub struct App {
     view: View,
     areas: areas::Params,
-    /// The tags that do not pull and make no area.
-    tags_off: HashSet<String>,
+    /// Draw the area of every tag.
+    show_areas: bool,
+    /// Draw the areas with edges that fade out, so that they fuse into each other.
+    gradient: bool,
+    /// The tags a task must carry to match the search.
+    tag_sel: BTreeSet<String>,
+    tag_query: String,
+    /// The list of tags under the tag box is open.
+    tag_open: bool,
+    /// Counts the switches of the view: the collapsed settings start closed again.
+    epoch: u32,
     /// The force layout of the areas view; None until the view needs it.
     sim: Option<areas::Sim>,
     settings: Settings,
@@ -148,7 +157,12 @@ impl App {
         Self {
             view: View::Tree,
             areas: areas::Params::default(),
-            tags_off: HashSet::new(),
+            show_areas: true,
+            gradient: true,
+            tag_sel: BTreeSet::new(),
+            tag_query: String::new(),
+            tag_open: false,
+            epoch: 0,
             sim: None,
             settings: Settings::default(),
             graph: model::build(&input, TITLE_CHARS),
@@ -184,8 +198,8 @@ impl App {
 
     /// The tasks drawn: all of them, or only those the search finds when the filter is on.
     fn shown(&self) -> Input {
-        if self.filter && !self.query.trim().is_empty() {
-            model::only(&self.input, &model::search(&self.input, &self.query))
+        if self.filter && self.searching() {
+            model::only(&self.input, &self.found())
         } else {
             self.input.clone()
         }
@@ -205,13 +219,23 @@ impl App {
         }
     }
 
+    /// Is there a search, by text or by tags?
+    fn searching(&self) -> bool {
+        !self.query.trim().is_empty() || !self.tag_sel.is_empty()
+    }
+
+    /// The tasks the search finds: the text and the tags together.
+    fn found(&self) -> HashSet<u64> {
+        model::find(&self.input, &self.query, &self.tag_sel)
+    }
+
     fn highlight(&self) -> HashSet<u64> {
         if !self.cli_highlight.is_empty() {
             self.cli_highlight.clone()
         } else if let Some(id) = self.selected {
             model::cone(&self.input, id)
         } else {
-            model::search(&self.input, &self.query)
+            self.found()
         }
     }
 
@@ -362,10 +386,16 @@ impl App {
 
     /// The collapsed settings of the areas view; a change heats the picture up again.
     fn areas_ui(&mut self, ui: &mut egui::Ui) {
-        let (old, old_off) = (self.areas.clone(), self.tags_off.clone());
+        let old = self.areas.clone();
         egui::CollapsingHeader::new("areas settings")
+            .id_salt(("areas settings", self.epoch))
             .default_open(false)
             .show(ui, |ui| {
+                ui.checkbox(&mut self.show_areas, "show the areas");
+                ui.add_enabled(
+                    self.show_areas,
+                    egui::Checkbox::new(&mut self.gradient, "areas fade out at the edges"),
+                );
                 let p = &mut self.areas;
                 ui.checkbox(&mut p.links, "dependency links");
                 ui.add(egui::Slider::new(&mut p.tag_pull, 0.0..=3.0).text("pull by a shared tag"));
@@ -382,22 +412,78 @@ impl App {
                         *p = areas::Params::default();
                     }
                 });
-                egui::CollapsingHeader::new("tags").show(ui, |ui| {
-                    for tag in areas::area_tags(&self.input) {
-                        let mut on = !self.tags_off.contains(&tag);
-                        if ui.checkbox(&mut on, &tag).changed() {
-                            if on {
-                                self.tags_off.remove(&tag);
-                            } else {
-                                self.tags_off.insert(tag);
-                            }
-                        }
-                    }
-                });
             });
-        if self.areas != old || self.tags_off != old_off {
+        if self.areas != old {
             if let Some(sim) = &mut self.sim {
                 sim.reheat();
+            }
+        }
+    }
+
+    /// The tag box of the search: the chosen tags as chips, a box, and the five tags that fit the
+    /// text, as chips of their colour. A task must carry all the chosen tags.
+    fn tag_search_ui(&mut self, ui: &mut egui::Ui) {
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        for t in &self.input.nodes {
+            for g in &t.tags {
+                *count.entry(g).or_default() += 1;
+            }
+        }
+        let mut remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for tag in &self.tag_sel {
+                if ui.add(chip(&format!("{tag} ×"), tag_color(tag))).clicked() {
+                    remove = Some(tag.clone());
+                }
+            }
+        });
+        if let Some(tag) = remove {
+            self.tag_sel.remove(&tag);
+        }
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut self.tag_query)
+                .hint_text("search by tag")
+                .desired_width(f32::INFINITY),
+        );
+        if resp.has_focus() {
+            self.tag_open = true;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.tag_open = false;
+        }
+        let mut list_rect = resp.rect;
+        if self.tag_open {
+            let q = self.tag_query.trim().to_lowercase();
+            let mut fit: Vec<(&str, usize)> = count
+                .iter()
+                .filter(|(g, _)| !self.tag_sel.contains(**g) && g.to_lowercase().contains(&q))
+                .map(|(g, n)| (*g, *n))
+                .collect();
+            fit.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            let mut pick = None;
+            ui.horizontal_wrapped(|ui| {
+                for (tag, n) in fit.iter().take(5) {
+                    let r = ui.add(chip(&format!("{tag} {n}"), tag_color(tag)));
+                    list_rect = list_rect.union(r.rect);
+                    if r.clicked() {
+                        pick = Some(tag.to_string());
+                    }
+                }
+                if fit.is_empty() {
+                    ui.weak("no such tag");
+                }
+            });
+            if let Some(tag) = pick {
+                self.tag_sel.insert(tag);
+                self.tag_query.clear();
+                self.tag_open = false;
+            }
+        }
+        // a click anywhere else closes the list
+        if self.tag_open && ui.input(|i| i.pointer.any_click()) {
+            let at = ui.input(|i| i.pointer.interact_pos());
+            if at.is_some_and(|p| !list_rect.contains(p)) {
+                self.tag_open = false;
             }
         }
     }
@@ -436,9 +522,8 @@ impl App {
         if !pinned.is_empty() {
             sim.reheat();
         }
-        let was_rest = sim.at_rest();
         if !sim.at_rest() {
-            sim.step(&self.areas, card::size(), &edges, &self.tags_off, &pinned);
+            sim.step(&self.areas, card::size(), &edges, &pinned);
         }
         let rest = sim.at_rest();
         let places: Vec<(u64, (f32, f32))> = sim.bodies.iter().map(|b| (b.id, b.pos)).collect();
@@ -456,14 +541,13 @@ impl App {
         if fresh || !rest {
             ctx.request_repaint();
         }
-        // the picture has settled: fit it to the screen once
-        if rest && !was_rest {
-            self.fit_frames = FIT_FRAMES;
-        }
     }
 
     /// Draws the area of every tag under the cards: a soft box round the cards that carry it.
     fn draw_areas(&self, ui: &egui::Ui, area: egui::Rect) {
+        if !self.show_areas {
+            return;
+        }
         let meta = MetadataFrame::new(None).load(ui);
         let (w, h) = card::size();
         let at: std::collections::HashMap<u64, egui::Pos2> = self
@@ -474,7 +558,7 @@ impl App {
         let mut by_tag: BTreeMap<&str, Vec<egui::Pos2>> = BTreeMap::new();
         for t in &self.input.nodes {
             let Some(p) = at.get(&t.id) else { continue };
-            for tag in t.tags.iter().filter(|g| !self.tags_off.contains(*g)) {
+            for tag in t.tags.iter() {
                 by_tag.entry(tag).or_default().push(*p);
             }
         }
@@ -492,19 +576,28 @@ impl App {
                 meta.canvas_to_screen_pos(lo - egui::vec2(w / 2.0 + pad, h / 2.0 + pad)) + offset,
                 meta.canvas_to_screen_pos(hi + egui::vec2(w / 2.0 + pad, h / 2.0 + pad)) + offset,
             );
-            // the colour comes from the name of the tag, the same on every run
-            let hash = tag
-                .bytes()
-                .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
-            let hue = (hash % 360) as f32 / 360.0;
-            let color: Color32 = egui::ecolor::Hsva::new(hue, 0.55, 0.85, 1.0).into();
-            painter.rect(
-                rect,
-                egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8),
-                color.gamma_multiply(0.12),
-                egui::Stroke::new((1.5 * z).max(1.0), color.gamma_multiply(0.5)),
-                egui::StrokeKind::Inside,
-            );
+            let color = tag_color(tag);
+            if self.gradient {
+                // no border: layers of one colour, each a little smaller than the one under it, so
+                // the area is faint at its edge and full inside, and two areas fuse where they meet
+                const LAYERS: u32 = 10;
+                let spread = 45.0 * z;
+                let inner = rect.shrink(spread * 0.5);
+                for k in 0..LAYERS {
+                    let grow = spread * (LAYERS - k) as f32 / LAYERS as f32;
+                    painter.rect_filled(
+                        inner.expand(grow),
+                        egui::CornerRadius::same((24.0 * z + grow).clamp(2.0, 90.0) as u8),
+                        color.gamma_multiply(0.016),
+                    );
+                }
+            } else {
+                painter.rect_filled(
+                    rect,
+                    egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8),
+                    color.gamma_multiply(0.15),
+                );
+            }
             painter.text(
                 rect.left_top() + egui::vec2(12.0, 6.0) * z,
                 egui::Align2::LEFT_TOP,
@@ -519,6 +612,7 @@ impl App {
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let old = self.settings.clone();
         egui::CollapsingHeader::new("view settings")
+            .id_salt(("view settings", self.epoch))
             .default_open(false)
             .show(ui, |ui| {
                 let s = &mut self.settings;
@@ -561,6 +655,7 @@ impl App {
             ui.selectable_value(&mut self.view, View::Areas, "tag areas");
         });
         if self.view != view {
+            self.epoch += 1;
             self.rebuild();
             self.fit_frames = FIT_FRAMES;
         }
@@ -593,6 +688,7 @@ impl App {
             ui.label("search (id, title, text)");
             ui.text_edit_singleline(&mut self.query);
         });
+        self.tag_search_ui(ui);
         ui.checkbox(&mut self.filter, "hide the tasks the search does not find");
         match self.view {
             View::Tree => self.settings_ui(ui),
@@ -775,4 +871,21 @@ impl eframe::App for App {
             }
         });
     }
+}
+
+/// The colour of a tag, from its name; the same in the chips and in the areas.
+fn tag_color(tag: &str) -> Color32 {
+    egui::ecolor::Hsva::new(areas::tag_hue(tag), 0.55, 0.85, 1.0).into()
+}
+
+/// A small button in the colour of a tag.
+fn chip(text: &str, color: Color32) -> egui::Button<'static> {
+    egui::Button::new(
+        RichText::new(text.to_string())
+            .color(Color32::from_rgb(20, 22, 26))
+            .size(12.0),
+    )
+    .fill(color)
+    .corner_radius(10)
+    .small()
 }
