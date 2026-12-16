@@ -97,8 +97,9 @@ The graph of links orders the work:
   open.
 * A cycle can never be worked.
 * The agent decides when to link tasks, in plan mode: when `tf <description>` turns into several
-  tasks it links them, and when it spots related tasks in `tf.md` it links those too; approving the
-  plan approves the links.
+  tasks it links them, and when it spots related tasks in `tf.md` it links those too, done (✅)
+  ones included, so that the dependency stays visible after the work; only the direct ones, never
+  the blockers of a blocker (one level); approving the plan approves the links.
 * The weight of a task is the number of its `<` chips; it is counted, never written.
 
 ## task body

@@ -66,7 +66,7 @@ its `<summary>` right and hang the text at column 3. Teach the agent in `tf-foll
 
 ## ⬜ `tf deps --live`: highlight the cone in the live page and bring the browser to front
 `1797368580` `live` `graph`\
-`<1797368579`
+`<1797368579` `<1797342879`
 
 A new flag of `tf deps` (`parse_args` and `Opts` in `cli/src/deps.rs`). It looks for `.tf/.live`,
 checks that the server answers, and posts the cone, with `-r` and `-f` as given, to `/highlight`.
@@ -168,8 +168,28 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ the agent links the done tasks a task directly depends on, one level only
+`1797433175` `skill` `graph`
+
+now the agent is not linking tasks blocked by if the candidate is done. I think we need to include
+such candidates to the blocked by, otherwise when doing tasks one by one there is no connections
+appear but dependency link is clear. we should not do blocked by of blocked by. only 1 level. modify
+agent instruction for this
+
+and do the rebuild of all the trees
+
+<details><summary>A</summary>
+
+A: Rule 9 of `skill/SKILL.md` and `## links` of `skill/base.md` now say that a done (✅) task the
+   work directly builds on is linked too, one level only. 30 `<` chips were added to existing
+   tasks by that rule (approved by the owner); `tf deps` finds no cycle. Branch:
+   `link-done-blockers-one-level`.
+
+</details>
+
 ## ✅ live: `/` focuses the search input
-`1797432834` `live`
+`1797432834` `live`\
+`<1797414517`
 
 when press `/` the search input should focus
 
@@ -208,7 +228,8 @@ A: Each card shows its tags as small chips in the tag colour, in a row at the bo
 </details>
 
 ## ✅ live: the counters move from the logo line to the filter block
-`1797432240` `live`
+`1797432240` `live`\
+`<1797414517`
 
 move counters from the logo line to the filter block after line with closed and only found
 checkboxes
@@ -226,7 +247,8 @@ A: The counters now stand on their own line under the `closed` / `only found` ch
 </details>
 
 ## ✅ as every task's id is timestamp we can show animation of the tasks and links creation
-`1797426917` `live`
+`1797426917` `live`\
+`<1797368579`
 
 Project evolution animation. The diff between the task appearance on the screen should be
 proportional to the diff between last appeared task id and the next task id. Should be
@@ -305,7 +327,8 @@ A: Follow-up: with `fit` on, the view is fitted whenever a card moves.
 </details>
 
 ## ✅ live: rework of the header area of the side panel
-`1797430363` `live`
+`1797430363` `live`\
+`<1797417988`
 
 Owner's words: live header area rework
 
@@ -467,7 +490,8 @@ A: Follow-up: the wires were offset from the cards by a fixed amount, not by a z
 </details>
 
 ## ✅ the mouse wheel zooms the live graph without a modifier key
-`1797426131` `live`
+`1797426131` `live`\
+`<1797368584`
 
 let mousewheel zoom in/out without pressing modifier key
 
@@ -538,7 +562,8 @@ A: Follow-up: the wires are built, not searched, so a drag does not lag; a "rese
 </details>
 
 ## ✅ live: the title in the right bar is a header of the body
-`1797425161` `live`
+`1797425161` `live`\
+`<1797417988`
 
 Owner's words: title in the rightbar task screen is not visible. move it from task meta, to lower
 task body and make it header (#) in the markdown preview.
@@ -556,7 +581,8 @@ A: The title of the task leaves the meta of the right bar and is the `#` header 
 </details>
 
 ## ✅ `tf new` marks a human task as a draft; the agent tags it in its plan
-`1797417985` `cli` `skill`
+`1797417985` `cli` `skill`\
+`<1797368575`
 
 Owner's words: when an agent calls `tf new` it should automatically search for the task tree this
 task belongs to and add the corresponding tag or tags, if it belongs to several trees. When a human
@@ -634,7 +660,8 @@ A: The panel shows the description as markdown and the `C:`/`A:` notes collapsed
 </details>
 
 ## ✅ `tf new` should create new task and put it as the FIRST in todo section, not last as it does now
-`1797414389` `cli`
+`1797414389` `cli`\
+`<1797368575`
 
 <details><summary>A</summary>
 
@@ -701,7 +728,8 @@ A: Follow-up: typing in the search box no longer flashes the screen.
 </details>
 
 ## ✅ live mode search shoul have filter checkbox to hide the tasks which are not highlighted by the search
-`1797414517` `live`
+`1797414517` `live`\
+`<1797368584`
 
 <details><summary>A</summary>
 
@@ -720,7 +748,8 @@ A: live search has a checkbox that hides the tasks the search does not find.
 </details>
 
 ## ✅ `tf update` should check version before doing update. if version is the lates do not do the update
-`1797413707` `cli` `install`
+`1797413707` `cli` `install`\
+`<1797246482` `<1797347620`
 
 <details><summary>A</summary>
 
@@ -845,7 +874,8 @@ A: `tf deps --ref <ref>` reads `tf.md` from a git ref instead of the checkout.
 </details>
 
 ## ✅ tf update and the installer show their progress
-`1797372259` `cli` `install`
+`1797372259` `cli` `install`\
+`<1797246482`
 
 `tf update` printed nothing between the clone and the report: it runs `cargo build -q`, and the
 build takes about half a minute even when cached. The owner took it for stuck. A clean build also
@@ -1000,7 +1030,8 @@ A: the live ui crate `live/` draws the task graph with `egui_graphs`.
 </details>
 
 ## ✅ `tf new` keeps the markdown of the description and sets the links and the state
-`1797368575` `cli`
+`1797368575` `cli`\
+`<1796993935`
 
 `tf new` flattened the bullets of a description into one paragraph: `run_new` joins the `-d`
 words with spaces and `wrap` splits on whitespace, so every newline is lost. It has no way to set
@@ -1040,7 +1071,8 @@ A: `tf new` keeps the markdown of a description and sets links and state.
 </details>
 
 ## ✅ `tf version` command replaces VERSION file
-`1797347620` `cli`
+`1797347620` `cli`\
+`<1796916238`
 
 <details><summary>A</summary>
 
@@ -1147,7 +1179,8 @@ A: The three values are in `AGENTS.md` (`## core values`), in the `README.md` (`
 </details>
 
 ## ✅ tf deps replaces tf chain: the upper cone of a task
-`1797342879` `cli`
+`1797342879` `cli`\
+`<1797340778`
 
 Follow-up on the closed tasks `tf chain`: `tf deps <id>` shows the upper cone of a task (the tasks
 that block it, directly or through others) in a valid order of the work with the task last, `-r` the
@@ -1175,7 +1208,8 @@ A: `tf deps <id> [-f] [-r] [-v] [-t]` replaces `tf chain`.
 </details>
 
 ## ✅ tf chain: one line, states, current mark, flags -r and -v
-`1797340778` `cli`
+`1797340778` `cli`\
+`<1797321893`
 
 Follow-up on the closed task `tf chain`: both chains on one line in the order of the work, the state
 after each id (`1797336596[todo]`), the task asked for marked with `*`; `-r` reverses (`<`, `^`),
@@ -1307,7 +1341,8 @@ A: `tf chain <task_id> [-f]` is in, and a link needs to be written on one side o
 </details>
 
 ## ✅ support for custom `/tf` skills
-`1797258750` `skill`
+`1797258750` `skill`\
+`<1796373042`
 
 We need to make sure that use can define custom per project set of skills to be used during `tf`
 sessions. Maybe we can define format and place where to put custom tf skills inside the `.tf`
@@ -1388,7 +1423,8 @@ A: Done on the branch `cleanup-pre-1-0-policy-migration-scripts-agent-setup-comp
 </details>
 
 ## ✅ implement `tf update`, the built-in replacement of update.sh
-`1797246482` `cli`
+`1797246482` `cli`\
+`<1796916238`
 
 implement `tf update` - replacement for update.sh. It can have the update.sh in the repo, but no
 need to pull it to ~/.tf. better to have update.sh baked to the cli. it should explicitly list the
@@ -1412,7 +1448,8 @@ A: Done: `tf update` is a cli command (`cli/src/update.rs`) that replaces `updat
 </details>
 
 ## ✅ `tf init` starts the new `tf.md` with a completed task that explains tf
-`1797245528` `cli`
+`1797245528` `cli`\
+`<1796916238`
 
 Replace the stub root `tf.md` by this: `tf init` writes the first task of the new `tf.md`,
 already ✅, titled "set up `tf` in this project", with its id from the time of the init, and
@@ -1683,7 +1720,8 @@ A: The description has no label any more: it is the text under the header at col
 </details>
 
 ## ✅ move the backlog group after the open tasks
-`1796930200` `format`
+`1796930200` `format`\
+`<1796901673`
 
 move backlog section after todo
 
@@ -2408,7 +2446,8 @@ A: `M-.` on a path of the `/ ` line no longer hangs: the `tf` xref backend now t
 </details>
 
 ## ✅ worktrees reference rework
-`1795689902` `git` `skill`
+`1795689902` `git` `skill`\
+`<1794912891`
 
 1. Worktrees folders should be called by task id. Now they are called with natural language -
    replace with task id.
@@ -2521,7 +2560,8 @@ A: tf now lives only in `~/.tf`: no tree search, one `tasks.tfmd`, one skill ori
 </details>
 
 ## ✅ do not create `.tf-worktrees` in the project `.tf`
-`1795450010` `git`
+`1795450010` `git`\
+`<1794912891`
 
 The `.tf-worktrees` are only make sense outside of the project. So project `.tf` should
 not have sibling `.tf-worktrees`.
@@ -2578,7 +2618,8 @@ A: `base.md` now forbids pushing to the default branch unless the task explicitl
 </details>
 
 ## ✅ add body prop `L :` which for list of linked tasks by id
-`1795012660` `format`
+`1795012660` `format`\
+`<1794906029`
 
 Add the `L :` body prop with grammar and emacs highlighting, indentatation giving full
 support as any other body field.
@@ -2615,7 +2656,8 @@ A: `L :` is a new body field holding the ids of linked tasks, and `C-c C-l` adds
 </details>
 
 ## ✅ fix the invalid paths in R : body prop
-`1794997522` `format`
+`1794997522` `format`\
+`<1794906029`
 
 Whey the `R :` is created by agent it usually puts path relative to the agent working dir,
 but it is placed into `.tf/tasks.tfmd` - on level lower than agent working dir, which
@@ -3344,7 +3386,8 @@ A: Split into 7 tasks, in dependency order, all tagged `e1794820364`:
 </details>
 
 ## ✅ `/tf` command when the first item in todo was a job has not started in plan mode
-`1794581802` `skill` `jobs`
+`1794581802` `skill` `jobs`\
+`<1794578833`
 
 Every call to `/tf` especially in clean session should enable plan mode. Independently
 from task type
@@ -3394,7 +3437,8 @@ A: Done: the `C :`, `A :` and `J :` highlight covers only the label, from the li
 </details>
 
 ## ✅ new `/tf` parameters `-t`, `-j` which accepts either id or natural language description of a task in `# todo` or job in `# jobs`
-`1794580486` `skill`
+`1794580486` `skill`\
+`<1794579957`
 
 This way we can specify the exact task or job to be taken by `tf` and make the
 identification less formal by allowing a natural language identification.
@@ -3742,7 +3786,8 @@ A: Done: `A : ` is the agent's field. base.md (`skill/` and `.tf/skill/`, kept i
 </details>
 
 ## ✅ `C-c v` for epic
-`1793363948` `emacs` `epic`
+`1793363948` `emacs` `epic`\
+`<1793363846`
 
 `C-c v` for epic should have additional checks. The goal is to minimize the state loss
 on accidental `C-c v` over epic in # todo.
@@ -4045,7 +4090,8 @@ C: Cancelled: C-j is Emacs's newline without indent when `electric-indent-mode` 
 </details>
 
 ## ✅ run update.sh from emacs
-`1796929841` `emacs` `install`
+`1796929841` `emacs` `install`\
+`<1796929843`
 
 Add `tf-ts-mode-update`: asks for confirmation (`yes-or-no-p`), runs `.tf/update.sh` from
 the project root (the directory with `.tf/tasks.tfmd`) asynchronously with its output in a
@@ -4061,7 +4107,8 @@ C: Done: `tf-ts-mode-update` on `C-c C-u` asks for confirmation, runs `.tf/updat
 </details>
 
 ## ✅ advance task stage in emacs
-`1796929842` `emacs`
+`1796929842` `emacs`\
+`<1796929843`
 
 Add `tf-ts-mode-advance-task` on `C-c C-v`: moves the task at point one stage forward in
 the loop backlog -> todo -> done -> cancelled -> backlog, with no prompt.
@@ -4117,7 +4164,8 @@ C: Split into `advance task stage in emacs` and `run update.sh from emacs`, both
 </details>
 
 ## ✅ implement ts grammar and indentation and keybindings for emacs
-`1796929844` `emacs`
+`1796929844` `emacs`\
+`<1796929846`
 
 We need to implement `grammar.js` and other files in the `tree-sitter-tfmd` dir,
 which I inited as starting point. What should be parsed:
