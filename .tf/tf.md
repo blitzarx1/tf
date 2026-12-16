@@ -177,7 +177,8 @@ the area. maybe use more compact and clear name for it.
 
 <details><summary>A</summary>
 
-A: The areas view has a new force, the alien push: a card that lacks the tag of an area is pushed out of it.
+A: The areas view has a new force, the alien push: a card that lacks the tag of an area is
+   pushed out of it.
 
    * `Params::alien_push` (default 0.5) in `live/src/areas.rs`: for every tag on two or more cards,
      a card without it whose centre is inside the area box is pushed out through the nearest edge;
