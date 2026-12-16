@@ -905,10 +905,7 @@ impl App {
             count = format!("{} found · {count}", self.found().len());
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            logo(ui);
-            ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
-        });
+        ui.horizontal(logo);
         ui.add_space(4.0);
         let view = self.view;
         ui.horizontal(|ui| {
@@ -929,6 +926,7 @@ impl App {
             }
             ui.checkbox(&mut self.filter, "only found");
         });
+        ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
             View::Tree => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
