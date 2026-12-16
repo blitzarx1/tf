@@ -18,7 +18,8 @@ commands:
           move tasks to a state (done refuses while a blocking task is open)
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   live    serve the live graph of tf.md on 127.0.0.1: tf live [--port <n>] [--ref <ref>] [--no-open]
-  update  update tf in ~/.tf to the latest version and list the files touched
+  update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it
+          is the latest: tf update [--force]
   version print the version of this tf: tag and commit
 "#;
 
@@ -30,9 +31,12 @@ fn main() -> ExitCode {
             eprintln!("tf init takes no arguments\n\n{USAGE}");
             ExitCode::from(2)
         }
-        Some("update") if args.len() == 1 => update::run(),
+        Some("update") if args.len() == 1 => update::run(false),
+        Some("update") if args.len() == 2 && matches!(args[1].as_str(), "--force" | "-f") => {
+            update::run(true)
+        }
         Some("update") => {
-            eprintln!("tf update takes no arguments\n\n{USAGE}");
+            eprintln!("tf update takes only --force\n\n{USAGE}");
             ExitCode::from(2)
         }
         Some("version") if args.len() == 1 => version::run(),

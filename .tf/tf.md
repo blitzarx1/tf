@@ -168,6 +168,31 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ `tf update` should check version before doing update. if version is the lates do not do the update
+`1797413707`
+
+<details><summary>A</summary>
+
+A: `tf update` checks the version first and does nothing when tf is the latest.
+
+   * one `git ls-remote` of `TF_REPO` (at `TF_REF` if set) gives the remote commit; when the
+     installed binary's commit (from `tf version`) starts it, it prints that tf is already the
+     latest and stops, with no clone and no build;
+   * when the check cannot be made (remote down, installed version without a commit) it says so
+     and runs the full update; `tf update --force` (`-f`) skips the check;
+   * `README.md` and `skill/tf-update/SKILL.md` say it; 53 cli tests pass (1 new);
+   * checked with a scratch `HOME`: "already the latest" in under a second; the path with a newer
+     commit and `--force` were not run end to end.
+
+   Branch `tf-update-checks-the-version`, closed with commit, push and merge into `main` (options
+   1-4, the owner's choice, rule 10). Merge request:
+   https://github.com/blitzarx1/tf/compare/tf-update-checks-the-version?expand=1
+
+   Deploy: run `tf update` to get the check (the installed tf has to be the new one for it to
+   apply).
+
+</details>
+
 ## ✅ live: controls in the page: pan to the cone, dim the rest, click a task to show it
 `1797368584` `live` `graph`\
 `<1797368579`
