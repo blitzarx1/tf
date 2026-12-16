@@ -28,7 +28,8 @@ Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to th
    Run `tf deps <id>` and `tf deps -r <id>` first (`## deps` of `tf`): the plan names what comes
    before the task and what the task affects.
    Plan (plan mode, rule 3) the implementation and ask about anything it leaves open;
-   implement only after the owner approves the plan. The plan covers the open tasks behind the
+   implement only after the owner approves the plan, and start the live session (rule 12 of `tf`) as
+   the first action after it. The plan covers the open tasks behind the
    task as the skill `tf` says (`## deps`): the order, any 🪦 task, any 💤 task it promotes, a
    job it runs, and where it proposes to stop. Implement them in that order and close each as
    `tf-followup` says. A task created by `tf <description>` is worked the same way once written;

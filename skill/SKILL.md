@@ -100,9 +100,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
-12. Live session: when `tf` is on the `PATH`, right after the owner approves the plan (never in plan
-    mode, rule 3), hand the tasks of the plan to the running `tf live`: `tf session start <id>...`
-    with the tasks in the order of `tf deps` (the task the plan is for last, or all the tasks of
+12. Live session: required, not optional. When `tf` is on the `PATH`, the first action after the
+    owner approves the plan (never in plan mode, rule 3), before the first edit, the first command
+    of the work or even the writing of the task, is to hand the tasks of the plan to the running
+    `tf live`: `tf session start <id>...` with the tasks in the order of `tf deps` (the task the plan is for last, or all the tasks of
     `tf <n>` in file order); the first id names the session. While you work send `tf session
     update <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and
     `tf session update <goal> --add <id>` for a task the plan grows by. The close of the last task
@@ -173,8 +174,8 @@ open, take those and say so.
 2. Tasks: one plan (plan mode, rule 3) for all of them, with a section per task in file order,
    plus what they share (common files, the order the links give, conflicts between their specs).
    Ask all open questions at once.
-3. After the owner approves the plan once, implement the tasks one by one. Close each
-   (`tf-followup`) as soon as it is finished and verified.
+3. After the owner approves the plan once, start the live session first (rule 12), then implement
+   the tasks one by one. Close each (`tf-followup`) as soon as it is finished and verified.
 4. If a task gets blocked midway, stop there and report it; leave it and the tasks after it open.
 
 ### `tf <description>`
@@ -192,8 +193,9 @@ The new task is not picked from the file; it is made by this command.
    that gets it and its projects (`## projects`), and puts it first of the open tasks. When the
    words are several pieces of work, the plan makes several tasks and links them (rule 9). The next
    items are the plan of `tf-task`.
-3. The owner's approval of the plan is the approval to write that task (the exception to rule 2:
-   the plan holds the exact text). After it, write the task first, then work it as `tf-task` says.
+3. Right after the approval, start the live session (rule 12) with the id of the new task, which
+   is written next. The owner's approval of the plan is the approval to write that task (the
+   exception to rule 2: the plan holds the exact text). After it, write the task first, then work it as `tf-task` says.
 4. Close it as `tf-followup` says; until then it stays open.
 
 ### `tf update`
