@@ -283,19 +283,19 @@ pub fn replay_delay(gap: u64) -> f64 {
     (gap as f64 * SECS_PER_ID).clamp(MIN_DELAY, MAX_DELAY)
 }
 
-/// The state chips of the panel: which kinds of task are shown. Jobs have no chip, they are always
-/// shown.
+/// The state chips of the panel: which kinds of task are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chips {
     pub todo: bool,
     pub backlog: bool,
     pub done: bool,
     pub rip: bool,
+    pub job: bool,
 }
 
 impl Default for Chips {
     fn default() -> Self {
-        Chips { todo: true, backlog: true, done: false, rip: false }
+        Chips { todo: true, backlog: true, done: false, rip: false, job: true }
     }
 }
 
@@ -306,7 +306,7 @@ impl Chips {
             State::Backlog => self.backlog,
             State::Done => self.done,
             State::Rip => self.rip,
-            State::Job => true,
+            State::Job => self.job,
         }
     }
 }
@@ -545,13 +545,23 @@ mod tests {
         let mut i = input();
         i.nodes[0].state = State::Done;
         i.nodes[1].state = State::Rip;
-        let all = Chips { todo: true, backlog: true, done: true, rip: true };
+        let all = Chips { todo: true, backlog: true, done: true, rip: true, job: true };
         assert_eq!(by_state(&i, all).nodes.len(), i.nodes.len());
-        let none = Chips { todo: false, backlog: false, done: false, rip: false };
+        let none = Chips { todo: false, backlog: false, done: false, rip: false, job: false };
         let only_done = Chips { done: true, ..none };
         let kept = by_state(&i, only_done);
         assert!(kept.nodes.iter().any(|t| t.state == State::Done));
         assert!(kept.nodes.iter().all(|t| t.state != State::Rip));
+    }
+
+    #[test]
+    fn the_job_chip_hides_the_jobs() {
+        let mut i = input();
+        i.nodes[0].state = State::Job;
+        let on = by_state(&i, Chips::default());
+        assert!(on.nodes.iter().any(|t| t.state == State::Job));
+        let off = by_state(&i, Chips { job: false, ..Chips::default() });
+        assert!(off.nodes.iter().all(|t| t.state != State::Job));
     }
 
     #[test]

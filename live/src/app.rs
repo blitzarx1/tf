@@ -1191,6 +1191,7 @@ impl App {
             filter_chip(ui, &mut c.backlog, "backlog", model::State::Backlog.color());
             filter_chip(ui, &mut c.done, "done", model::State::Done.color());
             filter_chip(ui, &mut c.rip, "rip", model::State::Rip.color());
+            filter_chip(ui, &mut c.job, "job", model::State::Job.color());
         });
         // the closed tasks come from the server only when it is asked for them
         ALL.with(|a| a.set(self.chips.done || self.chips.rip));
@@ -1335,8 +1336,9 @@ impl eframe::App for App {
         // typing rebuilds and refits only when the set of the drawn tasks changes; a replay only
         // adds the new cards, the others keep their places
         let want: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
-        // a replay, and a session that is shown already, change the drawn set in place
-        let in_place = self.replay.is_some() || (self.session_mode.is_some() && self.session_mode == self.built_session);
+        // a filter, a search, a replay and a session that is shown already change the drawn set in
+        // place when the graph holds cards: the cards that stay keep their places, no refit
+        let in_place = !self.built_for.is_empty() && self.session_mode == self.built_session;
         if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
             self.rebuild();
             self.auto_fit();
