@@ -169,7 +169,7 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            ui.label("search");
+            ui.label("search (id, title, text)");
             ui.text_edit_singleline(&mut self.query);
         });
         ui.checkbox(&mut self.filter, "hide the tasks the search does not find");

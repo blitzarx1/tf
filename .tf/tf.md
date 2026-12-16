@@ -1,3 +1,42 @@
+## ⬜ live: the details panel shows the description and the notes collapsed
+`1797417988` `live`
+
+Owner's words: show the task description and the collapsed follow-ups and comments in the right bar
+task preview area. Do it after the "blocked by" and "blocks" blocks. Render markdown if possible.
+
+## ⬜ live: search also looks in the task body
+`1797417987` `live`\
+`<1797417988`
+
+Owner's words: search should also search in the task body.
+
+The description only; the notes (`C:`, `A:`) stay out.
+
+## ⬜ live: arrows go round the cards on a micro-scheme layout
+`1797417986` `live`
+
+Owner's words: can we use a custom drawing layer for arrows to make them avoid the task blocks and
+be more like a microscheme layout?
+
+## ⬜ `tf new` marks a human task as a draft; the agent tags it in its plan
+`1797417985` `cli` `skill`
+
+Owner's words: when an agent calls `tf new` it should automatically search for the task tree this
+task belongs to and add the corresponding tag or tags, if it belongs to several trees. When a human
+calls `tf new` it should not provide any tags and the task is created without them, but with some
+metadata, which we could store as a task type with a type icon (signifying a not finished task
+preparation). And when an agent takes the task to work it proposes to add tags in the plan, so the
+human created task would be attached to some tree or trees as well.
+
+Settled in the plan: tags are areas, not trees (flat, overlapping, a link does not carry tags), and
+they are decided by the agent only, never by the cli.
+
+* a new pic 🌱 (draft), open, picked by `tf` like ⬜; `tf new --agent` creates ⬜ and takes `-t`; `tf
+  new` without `--agent` creates 🌱 and refuses `-t`; `tf todo` turns 🌱 into ⬜;
+* the skills (`base.md` `## tags`, `tf`, `tf-task`) say how the agent chooses tags;
+* a retrospective pass: the agent tags the tasks of this `tf.md` that have none and merges the
+  drifted tags, after the owner approves the table.
+
 ## ⬜ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `>1796901683` `>1796916239` `>1796916240`

@@ -118,7 +118,8 @@ pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
     out
 }
 
-/// The tasks whose id or title holds `query`, ignoring case; none for an empty query.
+/// The tasks whose id, title or description holds `query`, ignoring case; none for an empty query.
+/// The notes (`C:`, `A:`) are not searched.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -127,7 +128,11 @@ pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     input
         .nodes
         .iter()
-        .filter(|t| t.title.to_lowercase().contains(&q) || t.id.to_string().contains(&q))
+        .filter(|t| {
+            t.title.to_lowercase().contains(&q)
+                || t.body.to_lowercase().contains(&q)
+                || t.id.to_string().contains(&q)
+        })
         .map(|t| t.id)
         .collect()
 }
@@ -194,7 +199,7 @@ mod tests {
         serde_json::from_str(
             r#"{"nodes":[
                 {"id":1,"title":"first","state":"done","tags":["t"],"size":2},
-                {"id":2,"title":"second","state":"todo"},
+                {"id":2,"title":"second","state":"todo","body":"Has a Hidden word.","notes":[{"k":"A","text":"only in a note"}]},
                 {"id":3,"title":"a title that is much longer than the limit of the label of a card, so it is cut","state":"backlog"}],
                 "edges":[[1,2],[2,3],[2,99]]}"#,
         )
@@ -224,6 +229,9 @@ mod tests {
         assert_eq!(search(&i, "SEC"), HashSet::from([2]));
         assert_eq!(search(&i, "3"), HashSet::from([3]));
         assert!(search(&i, "  ").is_empty());
+        // the description is searched, the notes are not
+        assert_eq!(search(&i, "hidden"), HashSet::from([2]));
+        assert!(search(&i, "only in a note").is_empty());
     }
 
     #[test]
