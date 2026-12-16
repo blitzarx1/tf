@@ -26,6 +26,36 @@ pub enum Msg {
 thread_local! {
     static INBOX: RefCell<Vec<Msg>> = const { RefCell::new(Vec::new()) };
     static ALL: Cell<bool> = const { Cell::new(false) };
+    /// The sessions the owner dropped, by goal id; the page sends the `DELETE` for each.
+    static DROPS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The goals of the sessions the owner dropped since the last call.
+pub fn take_drops() -> Vec<u64> {
+    DROPS.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+/// Unix seconds now, by the clock of the browser; 0 outside of it.
+fn now_secs() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        (js_sys::Date::now() / 1000.0) as u64
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+    }
+}
+
+/// `5s`, `3m`, `2h`: how long ago, in the biggest whole unit.
+pub fn ago(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        _ => format!("{}h", secs / 3600),
+    }
 }
 
 /// Queues a message for the app; it is taken on the next frame.
@@ -205,16 +235,42 @@ impl App {
         let msgs: Vec<Msg> = INBOX.with(|i| std::mem::take(&mut *i.borrow_mut()));
         for m in msgs {
             match m {
-                Msg::Graph(input) => {
-                    if shape(&input) != shape(&self.input) {
-                        self.auto_fit();
-                    }
-                    self.input = input;
-                    self.rebuild();
-                }
+                Msg::Graph(input) => self.apply(input),
                 Msg::Highlight(h) => self.cli_highlight = h,
             }
         }
+    }
+
+    /// A new graph or a new state of the sessions is a patch: a card that stays is written again in
+    /// place, a new task is put near what it links to, and the cards that stay do not move. The
+    /// search, the filters, the view and the settings stay as the owner set them. The graph is
+    /// rebuilt, and the layout made again, only when a task or a link goes away or a link joins
+    /// tasks that are drawn already; the first graph also fits the view.
+    fn apply(&mut self, input: Input) {
+        let first = self.input.nodes.is_empty();
+        let (old_nodes, old_edges) = shape(&self.input);
+        let (new_nodes, new_edges) = shape(&input);
+        let only_adds = old_nodes.iter().all(|id| new_nodes.contains(id))
+            && old_edges.iter().all(|e| new_edges.contains(e))
+            && new_edges
+                .iter()
+                .filter(|e| !old_edges.contains(e))
+                .all(|(a, b)| !old_nodes.contains(a) || !old_nodes.contains(b));
+        self.input = input;
+        if first || !only_adds || self.replay.is_some() {
+            if first || (old_nodes != new_nodes || old_edges != new_edges) {
+                self.auto_fit();
+            }
+            self.rebuild();
+            return;
+        }
+        // the drawn set is the same, or the same plus new tasks: the filters decide what is drawn
+        if !self.grow() {
+            self.rebuild();
+            return;
+        }
+        let shown = self.shown();
+        model::relabel(&mut self.graph, &shown, self.settings.title_chars);
     }
 
     /// The tasks drawn: all of them, or only those the search finds when the filter is on.
@@ -905,6 +961,69 @@ impl App {
         }
     }
 
+    /// The running sessions at the top of the bar: a pulsing mark, the goal, its tasks in the order
+    /// of the plan with their status, and how long ago the agent spoke. "drop" ends a session the
+    /// owner does not trust any more; a silent one is never removed by a timer.
+    fn sessions_ui(&mut self, ui: &mut egui::Ui) {
+        if self.input.sessions.is_empty() {
+            return;
+        }
+        // the dot breathes while a session runs, so the bar needs frames
+        let t = ui.input(|i| i.time);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+        let pulse = 0.55 + 0.45 * ((t * 3.0).sin() as f32 * 0.5 + 0.5);
+        let live = Color32::from_rgb(94, 190, 120);
+        let muted = Color32::from_rgb(150, 158, 170);
+        let sessions = self.input.sessions.clone();
+        let mut select = None;
+        for s in &sessions {
+            let title = self
+                .input
+                .nodes
+                .iter()
+                .find(|t| t.id == s.id)
+                .map_or(String::new(), |t| t.title.clone());
+            ui.add_space(4.0);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(r.center(), 4.0, live.gamma_multiply(pulse));
+                    ui.label(RichText::new("session running").strong());
+                    let last = now_secs().saturating_sub(s.at);
+                    ui.label(RichText::new(format!("{} ago", ago(last))).small().color(muted));
+                    if ui.small_button("drop").clicked() {
+                        DROPS.with(|d| d.borrow_mut().push(s.id));
+                    }
+                });
+                ui.add(egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap());
+                for st in &s.tasks {
+                    let task = self.input.nodes.iter().find(|t| t.id == st.id);
+                    let merged = task.is_some_and(|t| t.merge == model::Merge::Merged && t.state == model::State::Done);
+                    let (mark, color) = match (merged, st.status) {
+                        (true, _) => ("✔ merged", live),
+                        (_, model::Status::Done) => ("done", muted),
+                        (_, model::Status::Working) => ("▶ working", Color32::from_rgb(96, 165, 250)),
+                        (_, model::Status::Blocked) => ("■ blocked", Color32::from_rgb(251, 146, 60)),
+                        (_, model::Status::Pending) => ("·", muted),
+                    };
+                    let name = task.map_or(String::new(), |t| t.title.clone());
+                    let mut text = RichText::new(format!("{mark}  {}  {name}", st.id)).color(color);
+                    if st.status == model::Status::Done {
+                        text = text.strikethrough();
+                    }
+                    if ui.link(text).clicked() {
+                        select = Some(st.id);
+                    }
+                }
+            });
+        }
+        if select.is_some() {
+            self.selected = select;
+        }
+        ui.separator();
+    }
+
     fn panel(&mut self, ui: &mut egui::Ui) {
         let mut all = wants_all();
         let shown = self.shown();
@@ -921,6 +1040,7 @@ impl App {
         }
         ui.add_space(6.0);
         ui.horizontal(logo);
+        self.sessions_ui(ui);
         ui.add_space(4.0);
         let view = self.view;
         ui.horizontal(|ui| {

@@ -25,7 +25,8 @@ request is made); the options of rule 8 and rule 10 stay.
    says in `## After the push`; never cut the push output so that the link is lost. A 🔁 job is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
    `#1`). Each task of the deps is closed on its own, with its own `A:`; when the deps were cut
-   short, the goal stays open. Later follow-ups (rule 6) keep the last choice unless the owner
+   short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update
+   <goal> <id> done` for each task closed, and `tf session end <goal>` when the last is. Later follow-ups (rule 6) keep the last choice unless the owner
    says otherwise.
 
 ## Rules

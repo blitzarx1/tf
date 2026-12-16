@@ -49,6 +49,12 @@ mod web {
         crate::app::wants_all()
     }
 
+    /// The goals of the sessions the owner dropped since the last call, as a JSON array.
+    #[wasm_bindgen]
+    pub fn take_drops() -> String {
+        format!("{:?}", crate::app::take_drops())
+    }
+
     #[wasm_bindgen]
     pub fn set_highlight(json: &str) -> Result<(), JsValue> {
         let ids: Vec<u64> =

@@ -27,6 +27,7 @@ commands:
 "#;
 
 /// The commands that have a help text of their own.
+#[cfg(test)]
 const COMMANDS: [&str; 11] =
     ["init", "new", "todo", "backlog", "done", "rip", "deps", "live", "session", "update", "version"];
 

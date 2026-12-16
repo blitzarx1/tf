@@ -80,6 +80,34 @@ impl Merge {
     }
 }
 
+/// The status of a task of a session, as the agent reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    #[default]
+    Pending,
+    Working,
+    Blocked,
+    Done,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SessionTask {
+    pub id: u64,
+    #[serde(default)]
+    pub status: Status,
+}
+
+/// A session of an agent: the tasks of its plan in order, the first is the goal that names it, and
+/// the unix time of its last update.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Session {
+    pub id: u64,
+    #[serde(default)]
+    pub at: u64,
+    pub tasks: Vec<SessionTask>,
+}
+
 /// The colour of a closed task that waits for its merge.
 const UNMERGED: Color32 = Color32::from_rgb(251, 146, 60);
 
@@ -131,6 +159,8 @@ pub struct Input {
     pub nodes: Vec<Task>,
     #[serde(default)]
     pub edges: Vec<(u64, u64)>,
+    #[serde(default)]
+    pub sessions: Vec<Session>,
 }
 
 /// The payload of a node: the id of its task.
@@ -142,7 +172,7 @@ pub type TaskGraph = Graph<Payload, (), Directed, DefaultIx, Card, NoEdge>;
 /// The default number of characters of a title on a card.
 pub const TITLE_CHARS: usize = 64;
 
-fn label(t: &Task, title_chars: usize) -> String {
+pub fn label(t: &Task, title_chars: usize) -> String {
     let mut chars = t.title.chars();
     let mut title: String = chars.by_ref().take(title_chars).collect();
     if chars.next().is_some() {
@@ -245,6 +275,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
             .filter(|(a, b)| keep.contains(a) && keep.contains(b))
             .copied()
             .collect(),
+        sessions: input.sessions.clone(),
     }
 }
 
@@ -269,6 +300,17 @@ pub fn trees(input: &Input) -> usize {
     ids.into_iter()
         .filter(|id| root(&mut parent, *id) == *id)
         .count()
+}
+
+/// Writes the label of every card again from `input`; the cards, their places and their links stay.
+pub fn relabel(g: &mut TaskGraph, input: &Input, title_chars: usize) {
+    let tasks: HashMap<u64, &Task> = input.nodes.iter().map(|t| (t.id, t)).collect();
+    let ids: Vec<_> = g.nodes_iter().map(|(i, n)| (i, n.payload().0)).collect();
+    for (i, id) in ids {
+        if let (Some(t), Some(n)) = (tasks.get(&id), g.node_mut(i)) {
+            n.set_label(label(t, title_chars));
+        }
+    }
 }
 
 /// The graph of `input`; an edge with an unknown end is skipped.
@@ -352,6 +394,20 @@ mod tests {
         assert_eq!(label(&input.nodes[2], 64), "3\nc");
         assert_ne!(input.nodes[0].color(), State::Done.color());
         assert_eq!(input.nodes[2].color(), State::Done.color());
+    }
+
+    #[test]
+    fn sessions_come_with_the_graph() {
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[],"sessions":[{"id":5,"at":9,"tasks":[{"id":5,"status":"working"},{"id":6,"status":"pending"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(i.sessions[0].tasks[0].status, Status::Working);
+        assert_eq!(i.sessions[0].tasks.len(), 2);
+        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#).unwrap().sessions.is_empty());
+        assert_eq!(crate::app::ago(5), "5s");
+        assert_eq!(crate::app::ago(125), "2m");
+        assert_eq!(crate::app::ago(7300), "2h");
     }
 
     fn input() -> Input {
