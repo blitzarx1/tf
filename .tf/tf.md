@@ -168,6 +168,35 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: a link whose route is not found is drawn as a straight line through the cards
+`1797425424` `live`\
+`<1797417986`
+
+Owner's words: bug in arrow visualization, do you see it? also here different bugs with arrows.
+
+Screenshots: some links are diagonal straight lines that cut through cards, and the wires of one
+card clump into one point on its left side. The cause is the straight fallback of `route()` in
+`live/src/route.rs` when the search finds no way.
+
+<details><summary>A</summary>
+
+A: The wires keep their own heights and find a way through narrow gaps; a failed search gets a
+   tighter second try before the straight line.
+
+   * `live/src/route.rs`: cell and padding 8, the run from a card to its port is free, the step limit
+     scales with the grid, a second grid with padding 2;
+   * 2 new tests (dense layered graph, big graph); the `live` tests pass.
+
+   Committed in 1f4d6e9 on the branch `live-links-no-straight-fallback`; merged into `main` and
+   pushed.
+
+   Note: the clump was reproduced by a test, the diagonals were not (the old code routed that layout);
+   not checked in a browser.
+
+   Deploy: run `tf update` to get the new live page.
+
+</details>
+
 ## ✅ live: the title in the right bar is a header of the body
 `1797425161` `live`
 

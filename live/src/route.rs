@@ -11,14 +11,15 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 /// The size of a cell; also the distance between two parallel wires.
-const CELL: f32 = 16.0;
+const CELL: f32 = 8.0;
 /// The free space round a card.
-const PAD: f32 = 12.0;
+const PAD: f32 = 8.0;
+/// The free space round a card on the second try, when the first finds no way.
+const TIGHT: f32 = 2.0;
 const TURN: u32 = 4;
 const SHARED: u32 = 8;
 const CROSSING: u32 = 4;
 const MAX_CELLS: usize = 4_000_000;
-const MAX_STEPS: usize = 400_000;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Card {
@@ -51,7 +52,7 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(cards: &[Card]) -> Option<Grid> {
+    fn new(cards: &[Card], pad: f32) -> Option<Grid> {
         let margin = 6.0 * CELL;
         let min = (
             cards.iter().map(|c| c.x0).fold(f32::MAX, f32::min) - margin,
@@ -77,13 +78,13 @@ impl Grid {
         };
         for c in cards {
             let (a, b) = (
-                g.cell(c.x0 - PAD, c.y0 - PAD),
-                g.cell(c.x1 + PAD, c.y1 + PAD),
+                g.cell(c.x0 - pad, c.y0 - pad),
+                g.cell(c.x1 + pad, c.y1 + pad),
             );
             for y in a.1..=b.1 {
                 for x in a.0..=b.0 {
                     let (cx, cy) = g.centre((x, y));
-                    if cx > c.x0 - PAD && cx < c.x1 + PAD && cy > c.y0 - PAD && cy < c.y1 + PAD {
+                    if cx > c.x0 - pad && cx < c.x1 + pad && cy > c.y0 - pad && cy < c.y1 + pad {
                         if let Some(i) = g.at((x, y)) {
                             g.wall[i] = true;
                         }
@@ -116,15 +117,15 @@ impl Grid {
 
 /// The cell, and its centre, where a wire meets a card: a cell outside the free space of the card,
 /// on the side (`east`: right, else left), at the height `y`.
-fn port(g: &mut Grid, c: &Card, y: f32, east: bool) -> Cell {
-    let x = if east {
-        c.x1 + PAD + CELL
-    } else {
-        c.x0 - PAD - CELL
-    };
-    let cell = g.cell(x, y);
-    if let Some(i) = g.at(cell) {
-        g.wall[i] = false;
+fn port(g: &mut Grid, c: &Card, y: f32, east: bool, pad: f32) -> Cell {
+    let (edge, step) = if east { (c.x1, CELL) } else { (c.x0, -CELL) };
+    let cell = g.cell(edge + step + step.signum() * pad, y);
+    // the whole run from the card to the port is free, not only the port
+    let from = g.cell(edge + step.signum() * 0.5, y);
+    for x in cell.0.min(from.0)..=cell.0.max(from.0) {
+        if let Some(i) = g.at((x, cell.1)) {
+            g.wall[i] = false;
+        }
     }
     cell
 }
@@ -156,7 +157,7 @@ fn search(g: &Grid, start: Cell, goal: Cell) -> Option<Vec<Cell>> {
             return Some(path);
         }
         steps += 1;
-        if steps > MAX_STEPS {
+        if steps > g.wall.len() * 4 {
             return None;
         }
         for (nd, (dx, dy)) in DIRS.iter().enumerate() {
@@ -219,9 +220,11 @@ pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
         .collect();
     edges.sort_unstable();
     edges.dedup();
-    let Some(mut g) = Grid::new(cards) else {
+    let pads = [PAD, TIGHT];
+    let mut grids: Vec<Option<Grid>> = pads.iter().map(|p| Grid::new(cards, *p)).collect();
+    if grids[0].is_none() {
         return edges.iter().map(|e| straight(&by_id, *e)).collect();
-    };
+    }
     // the wires that share a side of a card meet it at different heights
     let slot = |card: u64, mine: u64, out: bool| -> f32 {
         let mut others: Vec<u64> = edges
@@ -238,11 +241,21 @@ pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
         let (ca, cb) = (by_id[&a], by_id[&b]);
         let ya = ca.y0 + (ca.y1 - ca.y0) * slot(a, b, true);
         let yb = cb.y0 + (cb.y1 - cb.y0) * slot(b, a, false);
-        let (s, e) = (port(&mut g, ca, ya, true), port(&mut g, cb, yb, false));
-        let Some(path) = search(&g, s, e) else {
+        // the free space round the cards first, a tighter one when it finds no way
+        let mut found = None;
+        for (gi, pad) in pads.iter().enumerate() {
+            let Some(g) = grids[gi].as_mut() else { continue };
+            let (s, e) = (port(g, ca, ya, true, *pad), port(g, cb, yb, false, *pad));
+            if let Some(path) = search(g, s, e) {
+                found = Some((gi, path));
+                break;
+            }
+        }
+        let Some((gi, path)) = found else {
             wires.push(straight(&by_id, (a, b)));
             continue;
         };
+        let g = grids[gi].as_mut().unwrap();
         for w in path.windows(2) {
             let horizontal = w[0].1 == w[1].1;
             for c in [w[0], w[1]] {
@@ -255,7 +268,7 @@ pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
                 }
             }
         }
-        let mut points = corners(&g, &path);
+        let mut points = corners(g, &path);
         let (first, last) = (points[0], *points.last().unwrap());
         points.insert(0, (ca.x1, first.1));
         points.push((cb.x0, last.1));
@@ -383,6 +396,91 @@ mod tests {
         let (a, b) = (route(&cards, &edges), route(&cards, &edges));
         assert_eq!(a, b);
         assert_eq!(a.len(), 4);
+    }
+
+    /// Cards placed like the layered layout of the app: columns `W + 110` apart, rows `H + 40`.
+    fn layered(cols: u64, rows: u64) -> Vec<Card> {
+        let mut v = vec![];
+        for c in 0..cols {
+            for r in 0..rows {
+                let (x, y) = (c as f32 * 350.0, r as f32 * 120.0);
+                v.push(Card {
+                    id: c * 100 + r + 1,
+                    x0: x,
+                    y0: y,
+                    x1: x + 240.0,
+                    y1: y + 80.0,
+                });
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn links_across_a_dense_layered_graph_are_routed_not_straight() {
+        let cards = layered(8, 8);
+        let mut edges = vec![];
+        for c in 0..6u64 {
+            for r in 0..8u64 {
+                let jump = 1 + (r + c) % 4;
+                edges.push((c * 100 + r + 1, (c + jump) * 100 + (r * 3 + 1) % 8 + 1));
+            }
+        }
+        // several links end in one card
+        for r in 0..6u64 {
+            edges.push((r * 100 + 1, 700 + 4));
+        }
+        let wires = route(&cards, &edges);
+        let by_id: HashMap<u64, &Card> = cards.iter().map(|c| (c.id, c)).collect();
+        let mut bad = vec![];
+        for w in &wires {
+            let (a, b) = (by_id[&w.from], by_id[&w.to]);
+            let orthogonal = w.points.windows(2).all(|s| s[0].0 == s[1].0 || s[0].1 == s[1].1);
+            let through = cards.iter().any(|c| {
+                c.id != w.from
+                    && c.id != w.to
+                    && w.points.windows(2).any(|s| crosses(c, s[0], s[1]))
+            });
+            let ends = w.points[0].0 == a.x1 && w.points.last().unwrap().0 == b.x0;
+            if !orthogonal || through || !ends {
+                bad.push((w.from, w.to));
+            }
+        }
+        assert!(bad.is_empty(), "{} of {}: {bad:?}", bad.len(), wires.len());
+        // the wires that end in one card meet it at different heights
+        let mut ys: Vec<i32> = wires
+            .iter()
+            .filter(|w| w.to == 704)
+            .map(|w| w.points.last().unwrap().1 as i32)
+            .collect();
+        let n = ys.len();
+        ys.sort_unstable();
+        ys.dedup();
+        assert_eq!(ys.len(), n, "wires clump into one point");
+    }
+
+    #[test]
+    fn a_big_graph_has_no_wire_through_a_card() {
+        let cards = layered(25, 14);
+        let mut edges = vec![];
+        for c in 0..22u64 {
+            for r in 0..14u64 {
+                let jump = 1 + (r * 7 + c) % 3;
+                edges.push((c * 100 + r + 1, (c + jump) * 100 + (r * 5 + c) % 14 + 1));
+            }
+        }
+        let wires = route(&cards, &edges);
+        let through = wires
+            .iter()
+            .filter(|w| {
+                cards.iter().any(|c| {
+                    c.id != w.from
+                        && c.id != w.to
+                        && w.points.windows(2).any(|s| crosses(c, s[0], s[1]))
+                })
+            })
+            .count();
+        assert_eq!(through, 0, "of {}", wires.len());
     }
 
     #[test]
