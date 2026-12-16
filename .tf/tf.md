@@ -188,10 +188,20 @@ A: The shaft ends at the base of the head, 1.6 head sizes back from the tip alon
 The arrows of the links on the zoom-out go upper and upper; they are not scaled with the graph. They
 should be fixed to the graph and scaled accordingly.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: The head and the stroke of a wire scale with the zoom, with no floor (`draw_wires` in
    `live/src/app.rs`). Branch `live-arrow-scale`, merged into `main` and pushed.
+
+A: Follow-up: the wires were offset from the cards by a fixed amount, not by a zoom rate.
+
+   `egui_graphs` stores the pan relative to its widget and adds the widget's top-left when it draws
+   the cards; `draw_wires` did not, so every wire and head was shifted by that offset. It showed
+   more the further out the zoom, because the cards got smaller. `draw_wires` now adds
+   `area.left_top()` to every wire point. Branch `live-wires-widget-offset`, merged into `main` and
+   pushed.
+
+   Deploy: rebuild the live UI and restart `tf live`.
 
 </details>
 
