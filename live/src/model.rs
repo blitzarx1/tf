@@ -298,9 +298,9 @@ pub struct Chips {
 impl Default for Chips {
     fn default() -> Self {
         Chips {
-            all: true,
-            todo: false,
-            backlog: false,
+            all: false,
+            todo: true,
+            backlog: true,
             done: false,
             rip: false,
             job: false,
@@ -599,16 +599,38 @@ mod tests {
         let mut i = input();
         i.nodes[0].state = State::Done;
         i.nodes[1].state = State::Rip;
-        assert_eq!(by_state(&i, Chips::default()).nodes.len(), i.nodes.len());
+        let every = Chips {
+            all: true,
+            todo: false,
+            backlog: false,
+            ..Chips::default()
+        };
+        assert_eq!(by_state(&i, every).nodes.len(), i.nodes.len());
         assert!(by_state(
             &i,
             Chips {
                 all: false,
+                todo: false,
+                backlog: false,
                 ..Chips::default()
             }
         )
         .nodes
         .is_empty());
+    }
+
+    #[test]
+    fn by_default_only_the_todo_and_backlog_chips_are_on() {
+        let mut i = input();
+        i.nodes[0].state = State::Done;
+        i.nodes[1].state = State::Backlog;
+        i.nodes[2].state = State::Todo;
+        let shown = by_state(&i, Chips::default());
+        assert!(shown
+            .nodes
+            .iter()
+            .all(|t| matches!(t.state, State::Todo | State::Backlog)));
+        assert!(shown.nodes.iter().any(|t| t.state == State::Backlog));
     }
 
     #[test]
