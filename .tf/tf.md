@@ -142,6 +142,25 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ `tf live stop` stops the live server of the project, `--all` stops all of them
+`1797510750` `cli` `live`\
+`<1797368579`
+
+stop live server with `tf live stop` --all optional param stop all live servers
+
+<details><summary>A</summary>
+
+A: `tf live stop` stops the live of the project, `tf live stop --all` stops every registered one.
+
+   It checks that the port answers as the live of that project before it kills the pid, so a
+   stale record never kills another process. Every live now registers in `~/.tf/.live.d/<port>`.
+   Committed in cf87db0 on the branch `tf-live-stop-stops-the-live-server`; the owner chose
+   close, commit, merge into `main` and push.
+
+   Note: lives started by an older build have no registry entry; `--all` does not see them.
+
+</details>
+
 ## ✅ pressing r in live mode should reset the view, not do the replay animation
 `1797506427` `live`\
 `<1797426917`
