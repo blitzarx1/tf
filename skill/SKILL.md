@@ -42,6 +42,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
      Use `tf list --state all` for the tag vocabulary. Recheck affected entries before edits.
      Report query errors instead of treating them as empty results.
 
+   The next step is always rule 11 (the custom skills), before plan mode and before any
+   investigation. Reading the `tf.md` and the skills is not the plan: do both first.
+
 2. Touch only the items the command works on. Keep the owner's wording and the other items as they
    are; reflow only to stay within the format. Never rip an item (🪦, `~~...~~`) yourself.
    Edit a `tf.md` only after the owner explicitly approves that edit, since the owner may
@@ -51,7 +54,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
 3. Every execution plan (the plans of `tf-task` and `tf-job`, the plan of `tf <n>`) is made in plan
    mode (Claude Code: `EnterPlanMode`), even if the session is in auto mode or another permission
-   mode: enter it before investigating, and leave it only when the owner approves the plan. Never
+   mode: enter it before investigating (the custom skills of rule 11 come first: reading them is
+   not investigating), and leave it only when the owner approves the plan. Never
    write the plan in chat instead. An agent without a plan-mode tool (Codex: `/plan` when the owner has turned
    it on) states the plan and waits for approval.
 
@@ -120,11 +124,20 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is not that choice. Never force-push the default branch.
 
 11. Custom skills: the owner flavors tf with skills of their own in `<.tf>/skill/<name>/SKILL.md`
-    (`base.md`, `## custom skills`). Right after rule 1, look for them: every `skill/*/SKILL.md`
-    in the nearest `.tf` and in each `.tf` above it up to `$HOME/.tf` (`$HOME/.tf/skill` is the
-    shipped set, not custom). Read their frontmatter (`name`, `description`) from disk, tell the
-    owner which ones you found and where, and load the ones whose description fits the step you
-    are on (the plan, writing a task, a branch, the merge request, the close). They have priority
+    (`base.md`, `## custom skills`). Discovery is a required step of every command but `update`: it
+    comes right after rule 1 and before plan mode (rule 3), in every command and in the first
+    message of a session that works an item, even when the nearest `.tf` has no `skill` folder: the
+    skills are often in a `.tf` above it. Run `tf skills`: it walks up from the current folder
+    through every `.tf` up to `$HOME` (not including it), the same way every time, and prints
+    `<name>`, the path of `SKILL.md` and the description, nearest `.tf` first (a line ending in
+    `shadowed by <path>` is replaced by the nearer skill: do not load it). `$HOME/.tf/skill` is the
+    shipped set, not custom. Without `tf` on the `PATH`, do by hand what the command does: every
+    `skill/*/SKILL.md` in the nearest `.tf` and in each `.tf` above it, one by one, up to `$HOME`.
+    Read their frontmatter (`name`, `description`) from disk, tell the owner which ones you found
+    and where (or that none was found, with the command that said so), and load the ones whose
+    description fits the step you are on (the plan, writing a task, a branch, the merge request,
+    the close). The plan names the custom skills it applies and what each changes. Reading these
+    files changes nothing, so plan mode does not stop it. They have priority
     over the shipped skills: on a conflict the custom skill wins, the nearest `.tf` over the
     farther ones, and a custom skill named like a shipped one replaces it. Exception: rules 2, 3
     and 10 (the owner's approval before a `tf.md` edit, plan mode, the
@@ -135,7 +148,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     command of `tf` (but `update`) is `tf live` as a background command (Codex has none: run it
     detached, `tf live --no-open >/dev/null 2>&1 &`): it opens the tab `tf <project path>` in the
     browser, and does nothing when the view of this project already runs. A bare `tf` stops there
-    (`### tf`). The next action of `tf <n>`, `-t` and `-j` is to hand the tasks it picked to the
+    (`### tf`). The next action of `tf <n>`, `-t`, `-j` and `<description>` is the discovery of the
+    custom skills, `tf skills` (rule 11); then, for `tf <n>`, `-t` and `-j`, to hand the tasks it picked to the
     running `tf live`, before plan mode (rule 3)
     and before anything else: `tf session start <id>...` with the picked tasks and the open tasks
     behind them in the order of `tf deps` (the task the plan is for last, or all the tasks of
@@ -211,7 +225,8 @@ task is picked, nothing is planned.
 
 Work the open task `-t` names (rule 5), or run the job `-j` names.
 
-1. Take the open task (⬜, ❔ or 🌱) that `<ref>` names. With `-j`, go to `tf-job` instead. Never
+1. Rule 11: the custom skills first (`tf skills`), before anything else but `tf live`. Then take
+   the open task (⬜, ❔ or 🌱) that `<ref>` names. With `-j`, go to `tf-job` instead. Never
    pick a 💤 or 🔁 task otherwise. Work it with the tasks behind it, as `## deps` says.
 
 Then, by the pic:
@@ -229,6 +244,7 @@ the tasks that are ⬜, ❔ or 🌱 (not ✅, 🪦, 💤 or 🔁); every open ta
 there is no filter by the current folder. The tasks behind them (`## deps`) are part of their plans
 and are not counted. If fewer are open, take those and say so; if none, say so and stop.
 
+0. Rule 11: the custom skills first (`tf skills`), before anything else but `tf live`.
 1. Questions (❔) among them: answer in the same reply and close them as `tf-task` and `tf-followup`
    say.
 2. Tasks: one plan (plan mode, rule 3) for all of them, with a section per task in file order,
@@ -244,8 +260,8 @@ Create a task from the owner's words and work it in one go. The description is n
 (not a number, not `update`, not starting with `-t`/`-j`); rule 7 applies (it is worked in the session mode).
 The new task is not picked from the file; it is made by this command.
 
-1. Read `base.md` and the nearest `tf.md` (rule 1). Read the tasks that look connected, and
-   propose links in the plan (rule 9).
+1. Read `base.md` and the nearest `tf.md` (rule 1), then discover the custom skills (rule 11:
+   `tf skills`). Read the tasks that look connected, and propose links in the plan (rule 9).
 2. Enter plan mode (rule 3) and investigate. The first item of the plan is always "create the
    task": the heading with ⬜ (or ❔ for a question), the title, the tags it picks (`base.md`, `## tags`) (one sentence, lowercase start), the
    id (a unix timestamp, unique in the file), the header lines that differ from the default and the

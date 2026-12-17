@@ -101,6 +101,11 @@ agent does the same thing:
   task keeps the tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no ref and no markers. It never
   writes `tf.md`; the port and the pid are in `.tf/.live`. `tf live stop` stops the live of the
   project; `tf live stop --all` stops every live of the user (each registers in `~/.tf/.live.d`).
+* `tf skills` lists the custom skills (`## Customization`): it walks up from the current folder
+  through every `.tf` up to (not including) `~`, and prints one line per skill, nearest `.tf` first:
+  its name, the path of its `SKILL.md` and its description (`shadowed by <path>` ends the line of a
+  skill that a nearer one replaces). The agent runs it before it plans, in every command, so a
+  skill of a `.tf` above the project is never missed. It reads files and changes nothing.
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works.
@@ -381,9 +386,10 @@ Every task you create gets the Jira key as a tag chip (`TOMS-123`). Find the tic
 skill, or ask the owner for the key. Put the key in the branch name too.
 ```
 
-* no link and no install step: `tf` walks up from the current folder, reads the `name` and the
-  `description` of every `.tf/skill/*/SKILL.md` it passes (up to `~/.tf`), says which it found, and
-  loads those whose description fits the step it is on;
+* no link and no install step: `tf skills` walks up from the current folder, reads the `name` and
+  the `description` of every `.tf/skill/*/SKILL.md` it passes (up to `~`, whose `.tf/skill` is the
+  shipped set), and the agent says which it found and loads those whose description fits the step
+  it is on; it does it in every command, before plan mode;
 * a `.tf` serves its file tree: a skill in `~/dev/work/.tf` works for every project below it, as
   the shipped skills of `~/.tf` work everywhere;
 * the priority: the nearest `.tf`, then the ones above, then the shipped skills. A custom skill
