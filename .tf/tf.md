@@ -142,6 +142,28 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ tf update installs the Codex prompt as the installer does
+`1797499521` `cli` `install`\
+`<1797498247`
+
+do the fix so tf update should be enough
+
+<details><summary>A</summary>
+
+A: `tf update` now installs the Codex prompt `~/.codex/prompts/tf.md`, as the installer does.
+
+   The text is one file, `codex/tf.md`, read by `install_from` in `cli/src/update.rs` and by
+   `install.sh`; it is written only when `~/.codex` exists and is a no-op the next time. A test
+   covers it.
+
+   Branch `tf-4-mode-codex-live`, merged into `main` and pushed as the owner chose.
+
+   Deploy: once, run the install one-liner, or `tf update` and then `tf update --force` (the running
+   binary is the old one, so the first update cannot write the prompt). After that `tf update` is
+   enough.
+
+</details>
+
 ## ✅ one branch per session: all the tasks of a session are worked on the same branch
 `1797498943` `skill` `git`\
 `<1797498153`
