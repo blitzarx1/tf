@@ -51,9 +51,10 @@ Tasks live in the `tf.md` of the `.tf` of their project: `<project>/.tf/tf.md` (
 holds `skill/` too, if you add custom skills); the agent works the nearest `.tf` walking up from where it was started, and
 `$HOME/.tf/tf.md` holds the tasks of no project in particular. The installer asks nothing:
 - clones the repository into a temporary folder, builds the cli from `cli/` and installs it as
-  `~/.tf/bin/tf`; copies `skill/`. Nothing else is copied: `~/.tf` is not a git
+  `~/.tf/bin/tf`; copies `skill/` and, with Codex, the prompt `codex/tf.md`. Nothing else is copied: `~/.tf` is not a git
   repository and has no `install.sh`;
-- writes the Codex prompt `~/.codex/prompts/tf.md` (when `~/.codex` exists), so `/prompts:tf <args>` is `tf <args>`;
+- writes the Codex prompt `~/.codex/prompts/tf.md` (from `codex/tf.md`, when `~/.codex` exists), so
+  `/prompts:tf <args>` is `tf <args>`; `tf update` does the same as the installer;
 - links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original, and
   each sub-skill (`tf-task`, `tf-job`, `tf-followup`, `tf-update`) to `~/.tf/skill/<name>`;
 - adds `@.tf/skill/AGENTS.md` to `~/CLAUDE.md` and a pointer line to `~/AGENTS.md`; agents started
@@ -412,6 +413,7 @@ curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 | `tf.md` | Your tasks |
 | `skill/base.md` | The format, the states and the links (tf's; replaced by updates) |
 | `skill/AGENTS.md` | Points the agent to `skill/base.md` and `tf.md` |
+| `codex/tf.md` | The Codex prompt (`/prompts:tf`), written to `~/.codex/prompts/tf.md` by the installer and `tf update` |
 | `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
 | `skill/tf-task/`, `tf-job/`, `tf-followup/`, `tf-update/` | The skills `tf` loads for a task, a job, closing and follow-ups, and `tf update`; each is linked next to `tf` in the skills folders |
 | `bin/tf` | The cli, built by the installer from `cli/` of the repository; `tf version` prints its version: the release tag and the commit hash |
