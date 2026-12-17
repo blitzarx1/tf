@@ -99,7 +99,8 @@ agent does the same thing:
   it as it changes. The completion of a task is its merge: against the tip of the default branch
   (or `--ref`) a closed task is `merged` or `unmerged`, an open one `new` or `changed`; an unmerged
   task keeps the tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no ref and no markers. It never
-  writes `tf.md`; the port and the pid are in `.tf/.live`.
+  writes `tf.md`; the port and the pid are in `.tf/.live`. `tf live stop` stops the live of the
+  project; `tf live stop --all` stops every live of the user (each registers in `~/.tf/.live.d`).
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works.
