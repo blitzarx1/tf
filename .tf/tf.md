@@ -1,22 +1,3 @@
-## ⬜ live: filter chips in groups: match / blocked by, unblocks / draft, todo, backlog, done, rip, job
-`1797511887` `live`\
-`<1797448354` `<1797438252`
-
-1. Filtering clean up:
-
-we need to configure filtering chips by groups. between groups the relation is AND, inside groups -
-OR. every group on its own line
-
-`all` is not a group and we move it abot search inputs. works as before. (enables, disables any
-filtering)
-
-* first group: match
-* second group (all new): `blocked by`, `unblocks`
-* third group: draft (new), todo, backlog, done, rip, job
-
-New blocked by and ublocks filters should show corresponding blocked by conde and unblocks cone, for
-the present filtered tasks.
-
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
@@ -160,6 +141,41 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ live: filter chips in groups: match / blocked by, unblocks / draft, todo, backlog, done, rip, job
+`1797511887` `live`\
+`<1797448354` `<1797438252`
+
+1. Filtering clean up:
+
+we need to configure filtering chips by groups. between groups the relation is AND, inside groups -
+OR. every group on its own line
+
+`all` is not a group and we move it abot search inputs. works as before. (enables, disables any
+filtering)
+
+* first group: match
+* second group (all new): `blocked by`, `unblocks`
+* third group: draft (new), todo, backlog, done, rip, job
+
+New blocked by and ublocks filters should show corresponding blocked by conde and unblocks cone, for
+the present filtered tasks.
+
+<details><summary>A</summary>
+
+A: The live panel has `all` above the search inputs and three groups of chips, one per line: `match`;
+   `blocked by`, `unblocks`; `draft`, `todo`, `backlog`, `done`, `rip`, `job`. Between groups the
+   relation is AND, inside a group OR.
+
+   `blocked by` and `unblocks` add the tasks that block, or are blocked by, the tasks the other
+   chips show, whatever their state; both on give the union. They also ask the server for the
+   closed tasks. `draft` is on by default.
+
+   Committed in f5a40f2 on the branch `live-filter-groups`, merged into `main` and pushed.
+
+   Note: not tried in a browser; the tests pass and the wasm build compiles.
+
+</details>
 
 ## ✅ `tf live stop` stops the live server of the project, `--all` stops all of them
 `1797510750` `cli` `live`\
