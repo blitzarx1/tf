@@ -105,7 +105,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> --agent
    [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]` (a description
    is markdown, pass a long one with `-d -` and a heredoc), `tf todo|backlog|done|rip <id>...`.
-   They move the task to its group, strike a rip title and refuse a `done` while a `<` task is
+   `tf new --batch <title>...` makes one task of each quoted title, with no description (several
+   pieces of work at once). They move the task to its group, strike a rip title and refuse a `done` while a `<` task is
    open. An agent always passes `--agent`: without it
    the cli writes a 🌱 draft, which is what a task typed by the owner is. `-t` writes the tags it is
    given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
@@ -130,15 +131,27 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
-12. Live session: required, not optional. When `tf` is on the `PATH`, the first action after the
-    owner approves the plan (never in plan mode, rule 3), before the first edit, the first command
-    of the work or even the writing of the task, is to hand the tasks of the plan to the running
-    `tf live`: `tf session start <id>...` with the tasks in the order of `tf deps` (the task the plan is for last, or all the tasks of
-    `tf <n>` in file order); the first id names the session. While you work send `tf session
-    update <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and
-    `tf session update <goal> --add <id>` for a task the plan grows by. The close of the last task
-    ends it: `tf session end <goal>`. With no live view running the commands say so and succeed:
-    carry on. A session is the agent's word to the owner's screen; it changes nothing in `tf.md`.
+12. Live session: required, not optional. When `tf` is on the `PATH`, the first action of `tf`, `tf <n>`,
+    `-t` and `-j` is to hand the tasks it picked to the running `tf live`, before plan mode (rule 3)
+    and before anything else: `tf session start <id>...` with the picked tasks and the open tasks
+    behind them in the order of `tf deps` (the task the plan is for last, or all the tasks of
+    `tf <n>` in file order); the first id names the session. It changes nothing in `tf.md`, so
+    plan mode does not stop it. For `tf <description>` the task does not exist yet: the session
+    starts right after the owner approves the plan, with the id of the task, before it is written.
+    The owner may pick more tasks on the live page (multiselect): before the plan is final run
+    `tf session picked` (one id per line, nothing when none or with no live view); the picked
+    tasks are tasks of the plan, one line each, and are added after the approval. The owner may
+    also press play on the page for one task or a multiselect: right after the start run `tf
+    session wait` as a background command (Codex has none: run it between the steps of the work);
+    it exits when a play comes, printing the ids on one line (exit 3 after its timeout: run it
+    again while the session runs). Those tasks are worked as `tf -t <id>`, or as `tf <n>` for
+    several, in the same session: plan mode (rule 3), the plan in `tf deps` order, `--add` for
+    each after the approval. While you work
+    send `tf session update <goal> <id> working|blocked|done` when a task starts, is blocked, and
+    is closed, and `tf session update <goal> --add <id>` for a task the plan grows by. The close of
+    the last task ends it: `tf session end <goal>`. With no live view running the commands say so
+    and succeed: carry on. A session is the agent's word to the owner's screen; it changes nothing
+    in `tf.md`.
 
 ## deps
 
@@ -204,8 +217,8 @@ open, take those and say so.
 2. Tasks: one plan (plan mode, rule 3) for all of them, with a section per task in file order,
    plus what they share (common files, the order the links give, conflicts between their specs).
    Ask all open questions at once.
-3. After the owner approves the plan once, start the live session first (rule 12), then implement
-   the tasks one by one. Close each (`tf-followup`) as soon as it is finished and verified.
+3. The live session is already running (rule 12, started before the plan); after the owner approves
+   the plan once, add the tasks the plan grows by, then implement the tasks one by one. Close each (`tf-followup`) as soon as it is finished and verified.
 4. If a task gets blocked midway, stop there and report it; leave it and the tasks after it open.
 
 ### `tf <description>`

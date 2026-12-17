@@ -15,6 +15,7 @@ use crate::tfmd::{
     self,
     parser::{Document, Pic},
 };
+use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -310,6 +311,12 @@ struct State {
     version: u64,
     loaded: Loaded,
     sessions: Vec<Session>,
+    /// The tasks the owner picked on the page (multiselect); the agent reads them with
+    /// `tf session picked`. Not part of the graph: a change of them is no `graph` event.
+    picked: Vec<u64>,
+    /// The plays of the page (the play button), oldest first: each is the tasks of one click. The
+    /// agent takes them with `tf session wait`.
+    plays: VecDeque<Vec<u64>>,
     open: String,
     all: String,
 }
@@ -320,6 +327,8 @@ impl State {
             version: 1,
             loaded,
             sessions: Vec::new(),
+            picked: Vec::new(),
+            plays: VecDeque::new(),
             open: String::new(),
             all: String::new(),
         };
@@ -361,6 +370,7 @@ impl State {
         // a goal that starts again replaces its running session and its place in the history
         self.sessions.retain(|x| x.id != goal);
         self.sessions.push(s);
+        self.picked.clear();
         Ok(goal)
     }
 
@@ -406,6 +416,8 @@ impl State {
             .find(|s| s.id == goal && s.ended.is_none())
             .ok_or("no such session")?;
         s.ended = Some(now());
+        self.picked.clear();
+        self.plays.clear();
         // the oldest ended ones go out
         while self.sessions.iter().filter(|s| s.ended.is_some()).count() > HISTORY {
             let oldest = (0..self.sessions.len())
@@ -507,6 +519,105 @@ fn session(
     }
 }
 
+/// `POST /pick` (body: the ids the page has picked, empty for none) and `GET /pick` (the ids, one
+/// per line). The ids the file does not have are skipped.
+fn pick(s: &mut TcpStream, shared: &Shared, method: &str, body: &str) -> std::io::Result<()> {
+    let mut st = shared.state.lock().unwrap();
+    match method {
+        "POST" => {
+            let ids: Result<Vec<u64>, _> = body
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter(|w| !w.is_empty())
+                .map(|w| w.parse::<u64>())
+                .collect();
+            match ids {
+                Ok(ids) => {
+                    st.picked = ids.into_iter().filter(|&id| st.known(id)).collect();
+                    respond(s, "200 OK", "text/plain", b"ok")
+                }
+                Err(_) => respond(
+                    s,
+                    "400 Bad Request",
+                    "text/plain",
+                    b"body is the picked ids",
+                ),
+            }
+        }
+        "GET" => {
+            let text: String = st.picked.iter().map(|id| format!("{id}\n")).collect();
+            respond(s, "200 OK", "text/plain", text.as_bytes())
+        }
+        _ => respond(s, "405 Method Not Allowed", "text/plain", b"GET or POST"),
+    }
+}
+
+/// The longest `wait` a request may ask for, in seconds.
+const MAX_WAIT: u64 = 600;
+
+/// `POST /play` (body: the ids of one click on the play button; a session must run) and
+/// `GET /play[?wait=<secs>]`: the ids of the oldest play on one line, or `204` when there is none
+/// (after the wait). The ids the file does not have are skipped.
+fn play(
+    s: &mut TcpStream,
+    shared: &Shared,
+    method: &str,
+    query: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    let mut st = shared.state.lock().unwrap();
+    match method {
+        "POST" => {
+            let ids: Result<Vec<u64>, _> = body
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .filter(|w| !w.is_empty())
+                .map(|w| w.parse::<u64>())
+                .collect();
+            let Ok(ids) = ids else {
+                return respond(
+                    s,
+                    "400 Bad Request",
+                    "text/plain",
+                    b"body is the played ids",
+                );
+            };
+            let ids: Vec<u64> = ids.into_iter().filter(|&id| st.known(id)).collect();
+            if ids.is_empty() {
+                return respond(s, "400 Bad Request", "text/plain", b"no known task");
+            }
+            if !st.sessions.iter().any(|x| x.ended.is_none()) {
+                return respond(s, "409 Conflict", "text/plain", b"no session is running");
+            }
+            st.plays.push_back(ids);
+            shared.changed.notify_all();
+            respond(s, "200 OK", "text/plain", b"ok")
+        }
+        "GET" => {
+            let wait: u64 = query
+                .split('&')
+                .find_map(|p| p.strip_prefix("wait=")?.parse().ok())
+                .unwrap_or(0)
+                .min(MAX_WAIT);
+            let (mut st, _) = shared
+                .changed
+                .wait_timeout_while(st, Duration::from_secs(wait), |st| st.plays.is_empty())
+                .unwrap();
+            match st.plays.pop_front() {
+                Some(ids) => {
+                    let line: Vec<String> = ids.iter().map(u64::to_string).collect();
+                    respond(
+                        s,
+                        "200 OK",
+                        "text/plain",
+                        format!("{}\n", line.join(" ")).as_bytes(),
+                    )
+                }
+                None => respond(s, "204 No Content", "text/plain", b""),
+            }
+        }
+        _ => respond(s, "405 Method Not Allowed", "text/plain", b"GET or POST"),
+    }
+}
+
 fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
     let mut reader = BufReader::new(s.try_clone()?);
     let mut line = String::new();
@@ -527,6 +638,29 @@ fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
     let mut parts = line.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let path = target.split('?').next().unwrap_or("");
+    if path == "/play" {
+        if length > MAX_BODY {
+            return respond(&mut s, "413 Payload Too Large", "text/plain", b"too large");
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        let query = target.split_once('?').map_or("", |(_, q)| q);
+        return play(
+            &mut s,
+            shared,
+            method,
+            query,
+            &String::from_utf8_lossy(&body),
+        );
+    }
+    if path == "/pick" {
+        if length > MAX_BODY {
+            return respond(&mut s, "413 Payload Too Large", "text/plain", b"too large");
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        return pick(&mut s, shared, method, &String::from_utf8_lossy(&body));
+    }
     if path == "/session" || path.starts_with("/session/") {
         if length > MAX_BODY {
             return respond(&mut s, "413 Payload Too Large", "text/plain", b"too large");
@@ -908,6 +1042,71 @@ mod tests {
         // the same goal starts again: it runs, and its old entry leaves the history
         assert!(call(port, "POST", "/session", "2").ends_with("\r\n\r\n2"));
         assert!(sessions(port).ends_with("\"history\":[]}"));
+    }
+
+    #[test]
+    fn picks_go_through_the_server_and_a_session_clears_them() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        serve(
+            listener,
+            || {
+                Ok(Loaded {
+                    doc: Document::parse(DOC),
+                    base: Ok(None),
+                })
+            },
+            Duration::from_millis(20),
+        )
+        .unwrap();
+        assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n"));
+        assert!(call(port, "POST", "/pick", "x").starts_with("HTTP/1.1 400"));
+        assert!(call(port, "POST", "/pick", "4 99 2").starts_with("HTTP/1.1 200"));
+        assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n4\n2\n"));
+        assert!(call(port, "POST", "/pick", "").starts_with("HTTP/1.1 200"));
+        assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n"));
+        call(port, "POST", "/pick", "4");
+        assert!(call(port, "POST", "/session", "2").ends_with("\r\n\r\n2"));
+        assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n"));
+        call(port, "POST", "/pick", "4");
+        call(port, "DELETE", "/session/2", "");
+        assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n"));
+    }
+
+    #[test]
+    fn plays_queue_up_for_a_running_session_and_are_taken_in_order() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        serve(
+            listener,
+            || {
+                Ok(Loaded {
+                    doc: Document::parse(DOC),
+                    base: Ok(None),
+                })
+            },
+            Duration::from_millis(20),
+        )
+        .unwrap();
+        // nothing runs: a play is refused
+        assert!(call(port, "POST", "/play", "2").starts_with("HTTP/1.1 409"));
+        assert!(call(port, "POST", "/session", "2").ends_with("\r\n\r\n2"));
+        assert!(call(port, "POST", "/play", "x").starts_with("HTTP/1.1 400"));
+        assert!(call(port, "POST", "/play", "99").starts_with("HTTP/1.1 400"));
+        assert!(call(port, "POST", "/play", "4 99 2").starts_with("HTTP/1.1 200"));
+        assert!(call(port, "POST", "/play", "5").starts_with("HTTP/1.1 200"));
+        // one click is one entry, the clicks go in order
+        assert!(call(port, "GET", "/play", "").ends_with("\r\n\r\n4 2\n"));
+        assert!(call(port, "GET", "/play?wait=1", "").ends_with("\r\n\r\n5\n"));
+        assert!(call(port, "GET", "/play?wait=1", "").starts_with("HTTP/1.1 204"));
+        // a play that arrives during the wait ends it
+        let waiter = std::thread::spawn(move || call(port, "GET", "/play?wait=20", ""));
+        std::thread::sleep(Duration::from_millis(200));
+        call(port, "POST", "/play", "2");
+        assert!(waiter.join().unwrap().ends_with("\r\n\r\n2\n"));
+        call(port, "POST", "/play", "2");
+        call(port, "DELETE", "/session/2", "");
+        assert!(call(port, "GET", "/play", "").starts_with("HTTP/1.1 204"));
     }
 
     #[test]

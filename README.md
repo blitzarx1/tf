@@ -76,13 +76,15 @@ already.
 The other commands read and edit the `tf.md` of the nearest `.tf`; the agent uses them so that every
 agent does the same thing:
 
-* `tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]`
+* `tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]`
   writes a task with a fresh id (⬜ with `--agent`, which the agent always passes; without it a 🌱
   draft, a task of the owner that is not prepared: the agent proposes its tags in its plan; `-t`
   writes the tags it is given, the cli never chooses one), first of the open tasks, and prints the id. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
   ids and cycles are refused), `-b` creates the task in the backlog and `-q` as a question;
+  `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
+  same options and no description, the first title first;
 * `tf todo|backlog|done|rip <id>...` moves tasks to a state and to its group; `rip` strikes the
   title, `done` refuses while a `<` task is open, a 🔁 job never changes;
 * `tf list` lists and filters tasks, see [list](#list) below.
@@ -97,9 +99,14 @@ agent does the same thing:
   task keeps the tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no ref and no markers. It never
   writes `tf.md`; the port and the pid are in `.tf/.live`.
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
-  and `tf session end <goal>` connect the agent to the running `tf live`: it hands the tasks of
-  its approved plan over and sends updates while it works. The page shows a block per session in
-  the left bar: the running ones, then the history of the ended and dropped ones (kept in the
+  and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
+  before it plans (so the page shows them at once) and sends updates while it works.
+  `tf session picked` prints the tasks the owner picked on the page (ctrl, cmd or shift click: a
+  multiselect, the union of their cones is highlighted), one id per line, for the plan. The
+  `▶ play` button in the details of a task, or of a multiselect, asks the running session to plan
+  it: `tf session wait [--timeout <secs>]` blocks until a play comes and prints its ids on one line
+  (exit 3 on a timeout), and the agent runs it in the background. The page shows a block per session in
+  the left bar: the running ones, then the history of the ended ones (kept in the
   memory of the server, gone when it stops); a click on a title of either shows only its tasks.
   Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`. The page
   applies the updates in place (the filters and the layout stay), and a blocked task that a

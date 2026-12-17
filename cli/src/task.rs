@@ -245,7 +245,9 @@ fn edit_file(cmd: &str, edit: impl FnOnce(&mut Document) -> Result<String, Strin
     }
 }
 
-pub const NEW_USAGE: &str = "usage: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
+pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
+  --batch   every word of the title part is a title of its own (quote the ones with spaces); the
+            options apply to all of them; no description. The first title goes first
   --agent   the caller is an agent: the task is open (⬜); without it the task is a draft (🌱), the
             task of an owner that is not prepared yet, and the agent proposes its tags in its plan
   -t        writes the tags it is given; the cli never chooses a tag, the agent does
@@ -267,7 +269,7 @@ fn is_flag(s: &str) -> bool {
 fn parse_new(
     args: &[String],
     stdin: impl FnOnce() -> Result<String, String>,
-) -> Result<(String, NewTask), String> {
+) -> Result<(Vec<String>, NewTask), String> {
     #[derive(Clone, Copy, PartialEq)]
     enum In {
         Title,
@@ -278,10 +280,11 @@ fn parse_new(
         Nothing,
     }
     let (mut title, mut n, mut cur, mut agent) = (vec![], NewTask::default(), In::Title, false);
-    let mut desc: Vec<&str> = vec![];
+    let (mut desc, mut batch): (Vec<&str>, bool) = (vec![], false);
     for a in args {
         match a.as_str() {
             "--agent" => agent = true,
+            "--batch" => batch = true,
             "-t" => cur = In::Tags,
             "-d" => cur = In::Desc,
             "--after" => cur = In::After,
@@ -320,6 +323,9 @@ fn parse_new(
     if title.is_empty() {
         return Err("the title is missing".into());
     }
+    if batch && !desc.is_empty() {
+        return Err("--batch takes no description".into());
+    }
     if !agent && n.pic == Pic::Todo {
         n.pic = Pic::Draft;
     }
@@ -328,7 +334,12 @@ fn parse_new(
     } else {
         desc.join(" ")
     };
-    Ok((title.join(" "), n))
+    let titles = if batch {
+        title.iter().map(|t| t.to_string()).collect()
+    } else {
+        vec![title.join(" ")]
+    };
+    Ok((titles, n))
 }
 
 pub fn run_new(args: &[String]) -> ExitCode {
@@ -338,13 +349,19 @@ pub fn run_new(args: &[String]) -> ExitCode {
             .map_err(|e| format!("stdin: {e}"))?;
         Ok(s)
     };
-    let (title, n) = match parse_new(args, stdin) {
+    let (titles, n) = match parse_new(args, stdin) {
         Ok(x) => x,
         Err(e) => return fail(&format!("tf new: {e}\n{NEW_USAGE}")),
     };
     edit_file("new", |doc| {
-        let id = new_task(doc, &title, &n, unix_now())?;
-        Ok(format!("created {id}"))
+        // the last one is made first, so that the first title ends up first of the open tasks
+        let mut ids = vec![];
+        for title in titles.iter().rev() {
+            ids.push(new_task(doc, title, &n, unix_now())?);
+        }
+        ids.reverse();
+        let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+        Ok(format!("created {}", ids.join(" ")))
     })
 }
 
@@ -385,8 +402,18 @@ mod tests {
         );
         assert!(a(&["t", "-d", "--nope"]).is_err());
         let (t, n) = a(&["a", "title", "-d", "- one", "-3 items"]).unwrap();
-        assert_eq!((t.as_str(), n.desc.as_str()), ("a title", "- one -3 items"));
+        assert_eq!(
+            (t[0].as_str(), n.desc.as_str()),
+            ("a title", "- one -3 items")
+        );
         assert!(a(&["t", "-d", "-"]).is_ok());
+        assert_eq!(
+            a(&["--batch", "one two", "three"]).unwrap().0,
+            ["one two", "three"]
+        );
+        assert_eq!(a(&["one", "two"]).unwrap().0, ["one two"]);
+        assert!(a(&["--batch", "a", "-d", "x"]).is_err());
+        assert!(a(&["--batch"]).is_err());
     }
 
     #[test]
@@ -412,6 +439,20 @@ mod tests {
             new_task(&mut d, "y", &NewTask::default(), 100).unwrap(),
             101
         );
+    }
+
+    #[test]
+    fn a_batch_makes_the_titles_in_order_at_the_top() {
+        let mut d = Document::parse(DOC);
+        let n = NewTask::default();
+        let mut ids = vec![];
+        for t in ["x", "y", "z"].iter().rev() {
+            ids.push(new_task(&mut d, t, &n, 100).unwrap());
+        }
+        ids.reverse();
+        assert_eq!(ids, [102, 101, 100]);
+        assert_eq!(order(&d)[..3], [102, 101, 100]);
+        assert_eq!(d.tasks[0].title, "x");
     }
 
     #[test]
@@ -557,7 +598,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            (t.as_str(), n.tags, n.desc.as_str()),
+            (t[0].as_str(), n.tags, n.desc.as_str()),
             ("my title", vec!["a".to_string(), "b".into()], "some words")
         );
         assert_eq!(

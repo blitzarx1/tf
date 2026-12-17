@@ -28,13 +28,21 @@ thread_local! {
     static ALL: Cell<bool> = const { Cell::new(false) };
     /// The session mode is on: the closed tasks of the session are needed whatever `ALL` says.
     static SESSION_MODE: Cell<bool> = const { Cell::new(false) };
-    /// The sessions the owner dropped, by goal id; the page sends the `DELETE` for each.
-    static DROPS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    /// The picked tasks (the selection) when they changed; the page sends them to the server.
+    static PICK: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
+    /// The tasks of a click on the play button; the page sends them to the server.
+    static PLAY: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
 }
 
-/// The goals of the sessions the owner dropped since the last call.
-pub fn take_drops() -> Vec<u64> {
-    DROPS.with(|d| std::mem::take(&mut *d.borrow_mut()))
+/// The tasks the owner sent to the running session with the play button, if any since the last
+/// call.
+pub fn take_play() -> Option<Vec<u64>> {
+    PLAY.with(|p| p.borrow_mut().take())
+}
+
+/// The picked tasks if they changed since the last call.
+pub fn take_pick() -> Option<Vec<u64>> {
+    PICK.with(|p| p.borrow_mut().take())
 }
 
 /// Unix seconds now, by the clock of the browser; 0 outside of it.
@@ -185,6 +193,10 @@ pub struct App {
     input: Input,
     cli_highlight: HashSet<u64>,
     selected: Option<u64>,
+    /// The tasks of a multiselect (ctrl, cmd or shift click); empty while one task is selected.
+    multi: BTreeSet<u64>,
+    /// The picks last handed to the page, to send only a change.
+    published: BTreeSet<u64>,
     query: String,
     /// The chip `match`: hide the tasks the search does not find.
     matching: bool,
@@ -237,6 +249,8 @@ impl App {
             input,
             cli_highlight: HashSet::new(),
             selected: None,
+            multi: BTreeSet::new(),
+            published: BTreeSet::new(),
             query: String::new(),
             matching: false,
             chips: model::Chips::default(),
@@ -373,6 +387,7 @@ impl App {
         if self.selected.is_some_and(|id| !want.contains(&id)) {
             self.selected = None;
         }
+        self.multi.retain(|id| want.contains(id));
         let areas = self.view == View::Areas;
         for t in shown.nodes.iter().filter(|t| !have.contains(&t.id)) {
             let at = self.spot(&shown, t.id);
@@ -655,6 +670,50 @@ impl App {
         {
             self.selected = None;
         }
+        let known: HashSet<u64> = shown.nodes.iter().map(|t| t.id).collect();
+        self.multi.retain(|id| known.contains(id));
+    }
+
+    /// The picked tasks: the multiselect, else the selected one.
+    fn picks(&self) -> BTreeSet<u64> {
+        if self.multi.is_empty() {
+            self.selected.into_iter().collect()
+        } else {
+            self.multi.clone()
+        }
+    }
+
+    /// A click on a task: with `add` it toggles the task in the multiselect, else it is the one
+    /// selected.
+    fn click(&mut self, id: u64, add: bool) {
+        if !add {
+            self.multi.clear();
+            self.selected = Some(id);
+            return;
+        }
+        if self.multi.is_empty() {
+            self.multi.extend(self.selected);
+        }
+        if !self.multi.remove(&id) {
+            self.multi.insert(id);
+            self.selected = Some(id);
+        } else if self.selected == Some(id) {
+            self.selected = self.multi.last().copied();
+        }
+        // one task is the plain selection, none is no selection
+        if self.multi.len() <= 1 {
+            self.selected = self.multi.iter().next().copied();
+            self.multi.clear();
+        }
+    }
+
+    /// Hands a change of the picks to the page, which sends it to the server.
+    fn publish_picks(&mut self) {
+        let now = self.picks();
+        if now != self.published {
+            PICK.with(|p| *p.borrow_mut() = Some(now.iter().copied().collect()));
+            self.published = now;
+        }
     }
 
     /// Is there a search, by text or by tags?
@@ -670,8 +729,8 @@ impl App {
     fn highlight(&self) -> HashSet<u64> {
         if !self.cli_highlight.is_empty() {
             self.cli_highlight.clone()
-        } else if let Some(id) = self.selected {
-            model::cone(&self.input, id)
+        } else if !self.picks().is_empty() {
+            model::cones(&self.input, &self.picks())
         } else {
             self.found()
         }
@@ -710,9 +769,10 @@ impl App {
             .nodes_iter()
             .map(|(i, n)| (i, n.payload().0))
             .collect();
+        let picks = self.picks();
         for (i, id) in ids {
             if let Some(n) = self.graph.node_mut(i) {
-                n.set_selected(self.selected == Some(id));
+                n.set_selected(picks.contains(&id));
             }
         }
     }
@@ -1113,9 +1173,8 @@ impl App {
     }
 
     /// The left bar: the running sessions (a pulsing mark, the goal, its tasks in the order of the
-    /// plan with their status, how long ago the agent spoke, and "drop" for a session the owner
-    /// does not trust any more; a silent one is never removed by a timer), then the history of the
-    /// ended ones. A click on the title of either shows only its tasks.
+    /// plan with their status and how long ago the agent spoke; a silent one is never removed by a
+    /// timer), then the history of the ended ones. A click on the title of either shows only its tasks.
     fn sessions_ui(&mut self, ui: &mut egui::Ui) {
         let muted = Color32::from_rgb(150, 158, 170);
         ui.add_space(6.0);
@@ -1148,6 +1207,7 @@ impl App {
             }
         }
         if select.is_some() {
+            self.multi.clear();
             self.selected = select;
         }
         if let Some(goal) = toggle {
@@ -1211,9 +1271,6 @@ impl App {
                         .small()
                         .color(muted),
                 );
-                if running && ui.small_button("drop").clicked() {
-                    DROPS.with(|d| d.borrow_mut().push(s.id));
-                }
             });
             ui.add(
                 egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap(),
@@ -1358,6 +1415,10 @@ impl App {
                 .color(Color32::from_rgb(150, 158, 170)),
         );
         ui.separator();
+        if self.multi.len() > 1 {
+            self.multi_ui(ui);
+            return;
+        }
         let Some(task) = self
             .selected
             .and_then(|id| self.input.nodes.iter().find(|t| t.id == id))
@@ -1372,6 +1433,7 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                self.play_button(ui, &[id]);
                 let (merge, color) = (task_merge, task_color);
                 let word = merge.mark().map_or(String::new(), |m| format!("  {m}"));
                 ui.label(
@@ -1431,6 +1493,56 @@ impl App {
                 }
             });
         if jump.is_some() {
+            self.multi.clear();
+            self.selected = jump;
+        }
+    }
+}
+
+impl App {
+    /// The play button: asks the running session to pick the tasks and plan them. It is off while
+    /// no session runs.
+    fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
+        let running = !self.input.sessions.is_empty();
+        let text = if ids.len() > 1 {
+            format!("▶ play {} tasks", ids.len())
+        } else {
+            "▶ play".to_string()
+        };
+        let hint = if running {
+            "ask the running session to plan it"
+        } else {
+            "no session is running"
+        };
+        if ui
+            .add_enabled(running, egui::Button::new(text))
+            .on_hover_text(hint)
+            .on_disabled_hover_text(hint)
+            .clicked()
+        {
+            PLAY.with(|p| *p.borrow_mut() = Some(ids.to_vec()));
+        }
+    }
+
+    /// The details of a multiselect: the picked tasks and one play button for all of them.
+    fn multi_ui(&mut self, ui: &mut egui::Ui) {
+        let ids: Vec<u64> = self.multi.iter().copied().collect();
+        ui.label(RichText::new(format!("{} tasks picked", ids.len())).strong());
+        self.play_button(ui, &ids);
+        ui.add_space(8.0);
+        let mut jump = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for t in self.input.nodes.iter().filter(|t| ids.contains(&t.id)) {
+                    let text = RichText::new(format!("{}  {}", t.id, t.title)).color(t.color());
+                    if ui.link(text).clicked() {
+                        jump = Some(t.id);
+                    }
+                }
+            });
+        if jump.is_some() {
+            self.multi.clear();
             self.selected = jump;
         }
     }
@@ -1554,15 +1666,20 @@ impl eframe::App for App {
             self.route();
             self.draw_wires(ui, out.response.rect);
             let mut clicked = false;
+            let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             for c in &out.changes {
                 if let GraphChange::NodeClicked { node } = c {
                     clicked = true;
-                    self.selected = self.graph.node(*node).map(|n| n.payload().0);
+                    if let Some(id) = self.graph.node(*node).map(|n| n.payload().0) {
+                        self.click(id, add);
+                    }
                 }
             }
             if !clicked && out.response.clicked() && self.graph.hovered_node().is_none() {
+                self.multi.clear();
                 self.selected = None;
             }
+            self.publish_picks();
         });
     }
 }
