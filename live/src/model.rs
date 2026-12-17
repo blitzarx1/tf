@@ -226,6 +226,11 @@ pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
     out
 }
 
+/// The union of the cones of `ids`: what a multiselect highlights.
+pub fn cones(input: &Input, ids: &BTreeSet<u64>) -> HashSet<u64> {
+    ids.iter().flat_map(|&id| cone(input, id)).collect()
+}
+
 /// `ids` and every task that blocks one of them, directly or through others: the upper cone of the
 /// set (the tasks `input` holds only).
 pub fn upper(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
@@ -540,6 +545,8 @@ mod tests {
         assert_eq!(cone(&i, 2), HashSet::from([1, 2, 3]));
         assert_eq!(cone(&i, 1), HashSet::from([1, 2, 3]));
         assert_eq!(cone(&i, 3), HashSet::from([1, 2, 3]));
+        assert_eq!(cones(&i, &BTreeSet::from([1, 3])), HashSet::from([1, 2, 3]));
+        assert!(cones(&i, &BTreeSet::new()).is_empty());
         assert_eq!(search(&i, "SEC"), HashSet::from([2]));
         assert_eq!(search(&i, "3"), HashSet::from([3]));
         assert!(search(&i, "  ").is_empty());

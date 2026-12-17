@@ -12,7 +12,7 @@
   <body>
     <canvas id="tf_live"></canvas>
     <script type="module">
-      import init, { start, set_graph, wants_all, take_drops } from "./tf_live.js";
+      import init, { start, set_graph, wants_all, take_pick, take_play } from "./tf_live.js";
       await init();
       await start("tf_live");
       let all = null;
@@ -24,8 +24,16 @@
       new EventSource("events").addEventListener("graph", load);
       // the "show closed" box of the page changes the url of the graph
       setInterval(() => wants_all() !== all && load(), 200);
-      // "drop" on a session of the bar ends it on the server
-      setInterval(() => JSON.parse(take_drops()).forEach((goal) => fetch(`session/${goal}`, { method: "DELETE" })), 200);
+      // the picked tasks of the page go to the server, where the agent reads them
+      setInterval(() => {
+        const ids = JSON.parse(take_pick());
+        if (ids) fetch("pick", { method: "POST", body: ids.join(" ") });
+      }, 200);
+      // the play button asks the running session to plan the tasks
+      setInterval(() => {
+        const ids = JSON.parse(take_play());
+        if (ids) fetch("play", { method: "POST", body: ids.join(" ") });
+      }, 200);
     </script>
   </body>
 </html>

@@ -14,8 +14,16 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
        tf session update <goal_id> <task_id> working|blocked|done
        tf session update <goal_id> --add <task_id>
        tf session end <goal_id>
-  start     hand the tasks of the plan to the running tf live; the first is the goal that names the
-            session; the agent starts it after the plan is approved, never in plan mode
+       tf session picked
+       tf session wait [--timeout <secs>]
+  start     hand the tasks to the running tf live; the first is the goal that names the session; the
+            agent starts it first, before plan mode (a task that is not written yet joins later)
+  picked    print the tasks the owner picked on the live page (multiselect), one id per line;
+            nothing with no live view
+  wait      wait until the owner presses play on the live page and print the ids it sent, on one
+            line: the tasks to pick and plan together (`tf deps` order is yours to apply). Exit 3
+            after `--timeout` seconds (default 600, at most 600) with none; with no live view it
+            prints nothing and succeeds. A background command: the agent is told when it exits
   update    a status of a task of the session, or a task added to it
   end       the session is over
   With no live view running the command says so and succeeds.";
@@ -26,6 +34,8 @@ struct Request {
     method: &'static str,
     path: String,
     body: String,
+    /// How long the answer may take, in seconds.
+    wait: u64,
 }
 
 fn id(s: &str) -> Result<u64, String> {
@@ -42,22 +52,49 @@ fn parse(args: &[String]) -> Result<Request, String> {
                 method: "POST",
                 path: "/session".into(),
                 body: ids.join(" "),
+                wait: 0,
             })
         }
         ["update", goal, "--add", task] => Ok(Request {
             method: "POST",
             path: format!("/session/{}/update", id(goal)?),
             body: format!("add {}", id(task)?),
+            wait: 0,
         }),
         ["update", goal, task, status @ ("working" | "blocked" | "done")] => Ok(Request {
             method: "POST",
             path: format!("/session/{}/update", id(goal)?),
             body: format!("{} {status}", id(task)?),
+            wait: 0,
+        }),
+        ["wait", rest @ ..] => {
+            let secs = match rest {
+                [] => 600,
+                ["--timeout", n] => n
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| (1..=600).contains(n))
+                    .ok_or("--timeout is 1 to 600 seconds")?,
+                _ => return Err("bad arguments".into()),
+            };
+            Ok(Request {
+                method: "GET",
+                path: format!("/play?wait={secs}"),
+                body: String::new(),
+                wait: secs,
+            })
+        }
+        ["picked"] => Ok(Request {
+            method: "GET",
+            path: "/pick".into(),
+            body: String::new(),
+            wait: 0,
         }),
         ["end", goal] => Ok(Request {
             method: "DELETE",
             path: format!("/session/{}", id(goal)?),
             body: String::new(),
+            wait: 0,
         }),
         _ => Err("bad arguments".into()),
     }
@@ -81,7 +118,7 @@ fn send(port: u16, r: &Request) -> Result<Option<(u16, String)>, String> {
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
         return Ok(None);
     };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5 + r.wait)));
     write!(
         s,
         "{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -115,7 +152,10 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     let none = || {
-        println!("tf session: no live view is running, nothing sent");
+        // no live view is no pick and no play: the ids are all that those print
+        if req.path != "/pick" && !req.path.starts_with("/play") {
+            println!("tf session: no live view is running, nothing sent");
+        }
         ExitCode::SUCCESS
     };
     let port = match port() {
@@ -129,6 +169,10 @@ pub fn run(args: &[String]) -> ExitCode {
     match send(port, &req) {
         Ok(None) => none(),
         Ok(Some((200, body))) => {
+            if req.path == "/pick" || req.path.starts_with("/play") {
+                print!("{body}");
+                return ExitCode::SUCCESS;
+            }
             println!(
                 "tf session: {}",
                 if req.method == "POST" && req.path == "/session" {
@@ -139,6 +183,7 @@ pub fn run(args: &[String]) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
+        Ok(Some((204, _))) => ExitCode::from(3),
         Ok(Some((code, body))) => {
             eprintln!("tf session: the live view answered {code}: {body}");
             ExitCode::FAILURE
@@ -165,17 +210,26 @@ mod tests {
             Request {
                 method: "POST",
                 path: "/session".into(),
-                body: "5 6".into()
+                body: "5 6".into(),
+                wait: 0
             }
         );
         assert_eq!(p(&["update", "5", "6", "done"]).unwrap().body, "6 done");
         assert_eq!(p(&["update", "5", "--add", "9"]).unwrap().body, "add 9");
         assert_eq!(p(&["end", "5"]).unwrap().method, "DELETE");
+        assert_eq!(p(&["picked"]).unwrap().path, "/pick");
+        assert_eq!(p(&["wait"]).unwrap().path, "/play?wait=600");
+        assert_eq!(p(&["wait", "--timeout", "30"]).unwrap().wait, 30);
         for bad in [
             &["start"][..],
             &["start", "x"],
             &["update", "5", "6", "odd"],
             &["end"],
+            &["picked", "5"],
+            &["wait", "--timeout"],
+            &["wait", "--timeout", "0"],
+            &["wait", "--timeout", "601"],
+            &["wait", "5"],
             &["go"],
             &[],
         ] {

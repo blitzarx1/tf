@@ -49,10 +49,16 @@ mod web {
         crate::app::wants_all()
     }
 
-    /// The goals of the sessions the owner dropped since the last call, as a JSON array.
+    /// The picked tasks as a JSON array when they changed since the last call, else `null`.
     #[wasm_bindgen]
-    pub fn take_drops() -> String {
-        format!("{:?}", crate::app::take_drops())
+    pub fn take_pick() -> String {
+        serde_json::to_string(&crate::app::take_pick()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// The tasks of a click on the play button as a JSON array, else `null`.
+    #[wasm_bindgen]
+    pub fn take_play() -> String {
+        serde_json::to_string(&crate::app::take_play()).unwrap_or_else(|_| "null".into())
     }
 
     #[wasm_bindgen]

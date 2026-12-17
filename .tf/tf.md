@@ -142,6 +142,102 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ remove the drop button from the session card
+`1797502014` `live`
+
+Remove the drop button from the session card. We do not need it: for now the live mode is read only,
+it can not affect the agent.
+
+<details><summary>A</summary>
+
+A: Done: the drop button, `DROPS` and `take_drops` are gone from the page; the server keeps `DELETE
+   /session/<goal>` for `tf session end`.
+
+   Committed on `multiselect-pick-play-batch-new`, merged into `main` and pushed.
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
+## ✅ the details of a multiselect: a play button plans all the picked tasks in the running session
+`1797502013` `live` `skill`\
+`<1797502008` `<1797500702`
+
+Multiselect details: when several tasks are selected, their details also show a play button, which
+plans all of them in the running session.
+
+<details><summary>A</summary>
+
+A: Done: with several tasks picked the details list them with one `▶ play`; one click is one queue
+   entry, so they are planned together.
+
+   Committed on `multiselect-pick-play-batch-new`, merged into `main` and pushed.
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
+## ✅ a play button in the details of the selected task: the running session picks it and plans its implementation
+`1797502008` `live` `cli` `skill`\
+`<1797501167`
+
+A play button in the selected task menu, which instructs the running session to pick it and plan its
+implementation.
+
+<details><summary>A</summary>
+
+A: Done: `▶ play` in the details sends `POST /play`; `tf session wait [--timeout <secs>]` takes the
+   next play (exit 3 on a timeout) and rule 12 runs it in the background.
+
+   Committed on `multiselect-pick-play-batch-new`, merged into `main` and pushed.
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
+## ✅ `tf new` should have --batch option which will accept several titles divided by spaces and no description
+`1797500774` `cli`
+
+<details><summary>A</summary>
+
+A: Done: `tf new --batch <title>...` makes one task of each quoted title, with no description, the
+   first title first.
+
+   Committed on `multiselect-pick-play-batch-new`, merged into `main` and pushed.
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
+## ✅ we should start session as the firs action in tf mode - even before enabling plan mode. it will allow us to select the task in live mode which will be touched by the session
+`1797501167` `skill` `cli` `live`\
+`<1797500702` `<1797436167` `<1797498943`
+
+<details><summary>A</summary>
+
+A: Done: rule 12 starts the session before plan mode; `tf session picked` prints the tasks picked on
+   the live page.
+
+   Committed on `multiselect-pick-play-batch-new`, merged into `main` and pushed.
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
+## ✅ allow multiselect of task
+`1797500702` `live` `graph`
+
+<details><summary>A</summary>
+
+A: Done: ctrl, cmd or shift click multiselects; the union of the cones is highlighted and the picks
+   go to the server.
+
+   Committed on `multiselect-pick-play-batch-new`, merged into `main` and pushed.
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
 ## ✅ tf update installs the Codex prompt as the installer does
 `1797499521` `cli` `install`\
 `<1797498247`
