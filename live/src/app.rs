@@ -343,7 +343,7 @@ impl App {
     }
 
     /// The tasks drawn: those the state chips show, and only those the search finds when `match`
-    /// is on. Session mode takes the tasks of its session whatever the state chips say.
+    /// is on, plus the cones the chips `blocked by` and `unblocks` ask for. Session mode takes the tasks of its session whatever the state chips say.
     fn shown(&self) -> Input {
         let set = if self.session_mode.is_some() {
             self.input.clone()
@@ -352,6 +352,16 @@ impl App {
         };
         let set = if self.matching && self.searching() {
             model::only(&set, &self.found())
+        } else {
+            set
+        };
+        // the chips of the second group add the cones of what the others let through
+        let set = if self.chips.blocked_by || self.chips.unblocks {
+            let base: HashSet<u64> = set.nodes.iter().map(|t| t.id).collect();
+            model::only(
+                &self.input,
+                &model::with_cones(&self.input, &base, self.chips),
+            )
         } else {
             set
         };
@@ -1382,6 +1392,16 @@ impl App {
             self.auto_fit();
         }
         ui.add_space(4.0);
+        // `all` is no group: it switches every filter off; the chip pressed last wins
+        let before = (self.chips, self.matching);
+        ui.horizontal(|ui| {
+            filter_chip(
+                ui,
+                &mut self.chips.all,
+                "all",
+                Color32::from_rgb(190, 190, 200),
+            );
+        });
         flat_input(
             ui,
             &mut self.query,
@@ -1389,36 +1409,65 @@ impl App {
             egui::Id::new(SEARCH_ID),
         );
         self.tag_search_ui(ui);
+        // the groups: one line each; a task passes every group, and inside a group any chip
         ui.horizontal_wrapped(|ui| {
-            let before = (self.chips, self.matching);
-            let c = &mut self.chips;
-            filter_chip(ui, &mut c.all, "all", Color32::from_rgb(190, 190, 200));
             filter_chip(
                 ui,
                 &mut self.matching,
                 "match",
                 Color32::from_rgb(120, 170, 230),
             );
+        });
+        let c = &mut self.chips;
+        ui.horizontal_wrapped(|ui| {
+            let grey = Color32::from_rgb(190, 190, 200);
+            filter_chip(ui, &mut c.blocked_by, "blocked by", grey);
+            filter_chip(ui, &mut c.unblocks, "unblocks", grey);
+        });
+        ui.horizontal_wrapped(|ui| {
+            filter_chip(ui, &mut c.draft, "draft", model::State::Draft.color());
             filter_chip(ui, &mut c.todo, "todo", model::State::Todo.color());
             filter_chip(ui, &mut c.backlog, "backlog", model::State::Backlog.color());
             filter_chip(ui, &mut c.done, "done", model::State::Done.color());
             filter_chip(ui, &mut c.rip, "rip", model::State::Rip.color());
             filter_chip(ui, &mut c.job, "job", model::State::Job.color());
-            // `all` and the others exclude each other: the chip pressed last wins
-            let others = |c: &model::Chips, m: bool| [m, c.todo, c.backlog, c.done, c.rip, c.job];
-            if c.all && !before.0.all {
-                c.todo = false;
-                c.backlog = false;
-                c.done = false;
-                c.rip = false;
-                c.job = false;
-                self.matching = false;
-            } else if others(c, self.matching) != others(&before.0, before.1) {
-                c.all = false;
-            }
         });
+        let others = |c: &model::Chips, m: bool| {
+            [
+                m,
+                c.blocked_by,
+                c.unblocks,
+                c.draft,
+                c.todo,
+                c.backlog,
+                c.done,
+                c.rip,
+                c.job,
+            ]
+        };
+        if c.all && !before.0.all {
+            c.blocked_by = false;
+            c.unblocks = false;
+            c.draft = false;
+            c.todo = false;
+            c.backlog = false;
+            c.done = false;
+            c.rip = false;
+            c.job = false;
+            self.matching = false;
+        } else if others(c, self.matching) != others(&before.0, before.1) {
+            c.all = false;
+        }
         // the closed tasks come from the server only when it is asked for them
-        ALL.with(|a| a.set(self.chips.all || self.chips.done || self.chips.rip));
+        ALL.with(|a| {
+            a.set(
+                self.chips.all
+                    || self.chips.done
+                    || self.chips.rip
+                    || self.chips.blocked_by
+                    || self.chips.unblocks,
+            )
+        });
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
             View::Tree => self.settings_ui(ui),
