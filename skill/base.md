@@ -332,6 +332,9 @@ The owner flavors tf with skills of their own, in any `.tf`: `<.tf>/skill/<name>
 layout and the frontmatter (`name`, `description`) of the shipped skills. No link or install step: the
 agent finds them by walking up (rule 11 of `tf`).
 
+* `tf skills` lists them: it walks up from the current folder through every `.tf` up to (not
+  including) `$HOME`, so the same tree always gives the same answer; the agent runs it before plan
+  mode, in every command (rule 11 of `tf`);
 * a `.tf` serves its file tree, so its custom skills apply to every `.tf` below it, as the shipped
   skills of `$HOME/.tf` apply to all;
 * the priority: the nearest `.tf`, then the farther ones up to `$HOME/.tf`, then the shipped skills;

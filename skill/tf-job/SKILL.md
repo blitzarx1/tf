@@ -9,7 +9,9 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 
 ## Create a job
 
-Custom skills (rule 11 of `tf`) may add steps to creating and running a job.
+Custom skills (rule 11 of `tf`) may add steps to creating and running a job. They are discovered
+first: if `tf skills` was not run in this session yet, run it now, before plan mode; the plan names
+the custom skills it applies, or says none was found.
 
 A job is written into the 🔁 group when the owner or the agent proposes it and the owner approves
 (`base.md`, `## jobs`, and rule 2). The plan that creates it says which kind it is; approving the

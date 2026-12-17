@@ -15,7 +15,9 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 
 ## Task or bug (⬜)
 
-Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to the branch.
+Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to the branch. They
+are discovered first: if `tf skills` was not run in this session yet, run it now, before plan mode
+and before reading the code; the plan names the custom skills it applies, or says none was found.
 
 3. Task (⬜; find the root cause of a bug first): its description and its `C:` are the spec (`A:` holds
    earlier agent notes). Project files are changed only as `## projects` says: on the session
