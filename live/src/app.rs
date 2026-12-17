@@ -26,8 +26,6 @@ pub enum Msg {
 thread_local! {
     static INBOX: RefCell<Vec<Msg>> = const { RefCell::new(Vec::new()) };
     static ALL: Cell<bool> = const { Cell::new(false) };
-    /// The session mode is on: the closed tasks of the session are needed whatever `ALL` says.
-    static SESSION_MODE: Cell<bool> = const { Cell::new(false) };
     /// The picked tasks (the selection) when they changed; the page sends them to the server.
     static PICK: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     /// The tasks of a click on the play button; the page sends them to the server.
@@ -75,7 +73,7 @@ pub fn send(m: Msg) {
 
 /// Whether the closed tasks are asked for too; the page reads it to pick the url of the graph.
 pub fn wants_all() -> bool {
-    ALL.with(Cell::get) || SESSION_MODE.with(Cell::get)
+    ALL.with(Cell::get)
 }
 
 /// The frames after a change of the tree in which the view is fitted to the screen, so that the
@@ -164,8 +162,6 @@ struct Replay {
 }
 
 pub struct App {
-    /// The goal of the session the page shows alone (session mode), by a click on its block.
-    session_mode: Option<u64>,
     /// The left bar (the sessions) and the right bar (the details) are shown.
     left_open: bool,
     right_open: bool,
@@ -204,8 +200,6 @@ pub struct App {
     chips: model::Chips,
     /// The ids of the tasks the graph was built for.
     built_for: Vec<u64>,
-    /// The session of the session mode the graph was built for.
-    built_session: Option<u64>,
     graph: TaskGraph,
     relayout: bool,
     fit_frames: u8,
@@ -232,7 +226,6 @@ impl App {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let input = Input::default();
         Self {
-            session_mode: None,
             left_open: true,
             right_open: true,
             replay: None,
@@ -258,7 +251,6 @@ impl App {
             matching: false,
             chips: model::Chips::default(),
             built_for: Vec::new(),
-            built_session: None,
             relayout: true,
             fit_frames: FIT_FRAMES,
             fit_once: 0,
@@ -276,7 +268,6 @@ impl App {
                 Msg::Highlight(h) => self.cli_highlight = h,
             }
         }
-        self.check_session_mode();
     }
 
     /// A new graph or a new state of the sessions is a patch: a card that stays is written again in
@@ -315,41 +306,10 @@ impl App {
         model::relabel(&mut self.graph, &shown, self.settings.title_chars);
     }
 
-    /// The tasks of the session of the session mode; None when the mode is off.
-    fn session_tasks(&self) -> Option<HashSet<u64>> {
-        let goal = self.session_mode?;
-        let s = self
-            .input
-            .sessions
-            .iter()
-            .chain(&self.input.history)
-            .find(|s| s.id == goal)?;
-        Some(s.tasks.iter().map(|t| t.id).collect())
-    }
-
-    /// What the session mode draws: the tasks of the session and the tasks that block them, the
-    /// upper cone.
-    fn session_view(&self) -> Option<HashSet<u64>> {
-        let own = self.session_tasks()?;
-        Some(model::upper(&self.input, &own))
-    }
-
-    /// The session mode ends with its session: dropped, ended, or the server restarted.
-    fn check_session_mode(&mut self) {
-        if self.session_mode.is_some() && self.session_tasks().is_none() {
-            self.session_mode = None;
-        }
-        SESSION_MODE.with(|m| m.set(self.session_mode.is_some()));
-    }
-
     /// The tasks drawn: those the state chips show, and only those the search finds when `match`
-    /// is on, plus the cones the chips `blocked by` and `unblocks` ask for. Session mode takes the tasks of its session whatever the state chips say.
+    /// is on, plus the cones the chips `blocked by` and `unblocks` ask for.
     fn shown(&self) -> Input {
-        let set = if self.session_mode.is_some() {
-            self.input.clone()
-        } else {
-            model::by_state(&self.input, self.chips)
-        };
+        let set = model::by_state(&self.input, self.chips);
         let set = if self.matching && self.searching() {
             model::only(&set, &self.found())
         } else {
@@ -364,11 +324,6 @@ impl App {
             )
         } else {
             set
-        };
-        // session mode: only the tasks of the session, inside what the filters let through
-        let set = match self.session_view() {
-            Some(keep) => model::only(&set, &keep),
-            None => set,
         };
         match &self.replay {
             Some(r) => model::only(&set, &r.order[..r.shown].iter().copied().collect()),
@@ -686,7 +641,6 @@ impl App {
         let shown = self.shown();
         self.graph = model::build(&shown, self.settings.title_chars);
         self.built_for = shown.nodes.iter().map(|t| t.id).collect();
-        self.built_session = self.session_mode;
         self.relayout = true;
         self.sim = None;
         if self
@@ -1199,7 +1153,7 @@ impl App {
 
     /// The left bar: the running sessions (a pulsing mark, the goal, its tasks in the order of the
     /// plan with their status and how long ago the agent spoke; a silent one is never removed by a
-    /// timer), then the history of the ended ones. A click on the title of either shows only its tasks.
+    /// timer), then the history of the ended ones.
     fn sessions_ui(&mut self, ui: &mut egui::Ui) {
         let muted = Color32::from_rgb(150, 158, 170);
         ui.add_space(6.0);
@@ -1214,44 +1168,29 @@ impl App {
             return;
         }
         let mut select = None;
-        let mut toggle = None;
         if !self.input.sessions.is_empty() {
             // the dot breathes while a session runs, so the bar needs frames
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
             ui.label(RichText::new("running").strong());
             for s in &self.input.sessions {
-                self.session_block(ui, s, &mut select, &mut toggle);
+                self.session_block(ui, s, &mut select);
             }
         }
         if !self.input.history.is_empty() {
             ui.add_space(10.0);
             ui.label(RichText::new("history").strong());
             for s in &self.input.history {
-                self.session_block(ui, s, &mut select, &mut toggle);
+                self.session_block(ui, s, &mut select);
             }
         }
         if select.is_some() {
             self.multi.clear();
             self.selected = select;
         }
-        if let Some(goal) = toggle {
-            self.session_mode = if self.session_mode == Some(goal) {
-                None
-            } else {
-                Some(goal)
-            };
-            self.check_session_mode();
-        }
     }
 
-    fn session_block(
-        &self,
-        ui: &mut egui::Ui,
-        s: &model::Session,
-        select: &mut Option<u64>,
-        toggle: &mut Option<u64>,
-    ) {
+    fn session_block(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>) {
         let live = Color32::from_rgb(94, 190, 120);
         let muted = Color32::from_rgb(150, 158, 170);
         let running = s.ended.is_none();
@@ -1272,24 +1211,12 @@ impl App {
                 } else {
                     ui.painter().circle_filled(r.center(), 3.0, muted);
                 }
-                // a click on the title shows only the tasks of this session, a second one ends it
-                let on = self.session_mode == Some(s.id);
                 let name = if running {
                     "session running"
                 } else {
                     "session ended"
                 };
-                if ui
-                    .selectable_label(on, RichText::new(name).strong())
-                    .on_hover_text(if on {
-                        "show all the tasks again"
-                    } else {
-                        "show only the tasks of this session"
-                    })
-                    .clicked()
-                {
-                    *toggle = Some(s.id);
-                }
+                ui.label(RichText::new(name).strong());
                 let since = s.ended.unwrap_or(s.at);
                 ui.label(
                     RichText::new(format!("{} ago", ago(now_secs().saturating_sub(since))))
@@ -1371,9 +1298,6 @@ impl App {
             model::trees(&shown),
             tags.len()
         );
-        if let Some(goal) = self.session_mode {
-            count = format!("session {goal} only · {count}");
-        }
         // a search that only highlights: say how many it finds
         if self.searching() && !self.matching {
             count = format!("{} found · {count}", self.found().len());
@@ -1666,9 +1590,9 @@ impl eframe::App for App {
         // typing rebuilds and refits only when the set of the drawn tasks changes; a replay only
         // adds the new cards, the others keep their places
         let want: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
-        // a filter, a search, a replay and a session that is shown already change the drawn set in
-        // place when the graph holds cards: the cards that stay keep their places, no refit
-        let in_place = !self.built_for.is_empty() && self.session_mode == self.built_session;
+        // a filter, a search and a replay already change the drawn set in place when the graph
+        // holds cards: the cards that stay keep their places, no refit
+        let in_place = !self.built_for.is_empty();
         if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
             self.rebuild();
             self.auto_fit();

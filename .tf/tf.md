@@ -142,6 +142,30 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: remove the session mode (a click on a session shows only its tasks)
+`1797512757` `live`\
+`<1797436173` `<1797437626`
+
+no need to have special session view. remove it for now.
+
+Remove the session mode of the live page: a click on a session in the left bar shows only its tasks.
+The left bar with the running and ended sessions stays.
+
+<details><summary>A</summary>
+
+A: the session mode is removed from the live page.
+
+   * a click on a session in the left bar no longer filters the graph, its title is a plain label;
+     the `session <goal> only` count and the fetch of closed tasks for the mode are gone;
+   * the left bar (running and ended sessions) stays; `model::upper` stays, the chips use it;
+   * `cargo fmt`, `cargo clippy` and `cargo test` pass; not tried in a browser;
+   * branch `live-remove-the-session-mode`, merged into `main` and pushed, option 4, the owner's
+     choice (rule 10).
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
 ## ✅ live: filter chips in groups: match / blocked by, unblocks / draft, todo, backlog, done, rip, job
 `1797511887` `live`\
 `<1797448354` `<1797438252`
