@@ -142,6 +142,24 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ `/tf` opens the live view (tab `tf <project path>`) and waits for the prompt or play; `tf <n>` works tasks and opens it too
+`1797504406` `cli` `skill` `live`\
+`<1797501167` `<1797502008` `<1797502013`
+
+Calling `/tf` in the agent should now open the live view, with the browser tab named `tf <project
+path>`, and wait for the owner's input from either the live session window or the prompt. To start
+the 1st task of `tf.md` the owner calls `/tf 1`, which also opens the live session.
+
+<details><summary>A</summary>
+
+A: Done on the branch `tf-opens-live-view-and-waits`, option 3 (close, commit, push the branch).
+   `tf live` names the tab `tf <project path>`, starts nothing when the project's view runs, and
+   takes a free port when 7878 is another project's; a pending `tf session wait` makes the page
+   `listening`, so play works with no session; bare `tf` opens the view and waits, `tf 1` is the
+   old bare `tf`.
+
+</details>
+
 ## ✅ remove the drop button from the session card
 `1797502014` `live`
 

@@ -93,7 +93,9 @@ agent does the same thing:
   instead of the checkout, so the same commit gives the same picture whatever is checked out; a
   `.tf` outside a git repository ignores it, with a note on stderr.
 * `tf live [--port <n>] [--ref <ref>] [--no-open]` serves the live picture of the task graph on
-  `127.0.0.1` (default port 7878) and opens the browser. It draws the `tf.md` on the disk and follows
+  `127.0.0.1` (default port 7878, any free one when another project holds it) and opens the
+  browser; the tab is named `tf <project path>`. It starts nothing when the view of the project
+  already runs. It draws the `tf.md` on the disk and follows
   it as it changes. The completion of a task is its merge: against the tip of the default branch
   (or `--ref`) a closed task is `merged` or `unmerged`, an open one `new` or `changed`; an unmerged
   task keeps the tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no ref and no markers. It never
@@ -103,8 +105,9 @@ agent does the same thing:
   before it plans (so the page shows them at once) and sends updates while it works.
   `tf session picked` prints the tasks the owner picked on the page (ctrl, cmd or shift click: a
   multiselect, the union of their cones is highlighted), one id per line, for the plan. The
-  `▶ play` button in the details of a task, or of a multiselect, asks the running session to plan
-  it: `tf session wait [--timeout <secs>]` blocks until a play comes and prints its ids on one line
+  `▶ play` button in the details of a task, or of a multiselect, asks the agent to plan
+  it, whether a session runs or an agent only waits (a bare `tf`): `tf session wait [--timeout
+  <secs>]` blocks until a play comes and prints its ids on one line
   (exit 3 on a timeout), and the agent runs it in the background. The page shows a block per session in
   the left bar: the running ones, then the history of the ended ones (kept in the
   memory of the server, gone when it stops); a click on a title of either shows only its tasks.
@@ -227,7 +230,8 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 
 | You type | The agent |
 |---|---|
-| `tf` | queries the `tf.md` of the nearest `.tf` (walking up from the current folder) and works the first open task (⬜, ❔ or 🌱) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the session branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to ✅ with a summary. A 🔁 job is never closed: its run counter goes up. |
+| `tf` | opens the live view (`tf live`, the browser tab is named `tf <project path>`) and waits: for a message in the agent, or for a play on the live page (a task or a multiselect). It picks nothing by itself: this is the entry of the tf session mode. |
+| `tf 1` | queries the `tf.md` of the nearest `.tf` (walking up from the current folder) and works the first open task and opens the live view (⬜, ❔ or 🌱) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the session branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to ✅ with a summary. A 🔁 job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
