@@ -91,7 +91,13 @@ fn escape(s: &str) -> String {
 /// task that a session works (a task of `sessions`): the agent plans it after the blocker. The
 /// sessions go out as they are, with their tasks that the file has: the running ones in `sessions`,
 /// the ended ones (`ended` is set) in `history`, the newest first.
-fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all: bool) -> String {
+fn graph_json(
+    doc: &Document,
+    base: Option<&Document>,
+    sessions: &[Session],
+    waiting: bool,
+    all: bool,
+) -> String {
     let g = Graph::new(doc);
     let tasks: Vec<_> = doc
         .tasks
@@ -214,11 +220,12 @@ fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all
     ended.sort_by_key(|s| std::cmp::Reverse(s.ended));
     let history: Vec<String> = ended.into_iter().map(render).collect();
     format!(
-        "{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}]}}",
+        "{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"listening\":{}}}",
         nodes.join(","),
         edges.join(","),
         running.join(","),
-        history.join(",")
+        history.join(","),
+        waiting || !running.is_empty()
     )
 }
 
@@ -317,6 +324,9 @@ struct State {
     /// The plays of the page (the play button), oldest first: each is the tasks of one click. The
     /// agent takes them with `tf session wait`.
     plays: VecDeque<Vec<u64>>,
+    /// The `tf session wait` requests that are pending: an agent listens for a play, with or
+    /// without a session. The page gets it as `listening`.
+    waiting: usize,
     open: String,
     all: String,
 }
@@ -329,6 +339,7 @@ impl State {
             sessions: Vec::new(),
             picked: Vec::new(),
             plays: VecDeque::new(),
+            waiting: 0,
             open: String::new(),
             all: String::new(),
         };
@@ -339,13 +350,33 @@ impl State {
     /// Makes the graphs again; true when the picture changed.
     fn render(&mut self) -> bool {
         let base = self.loaded.base.as_ref().ok().and_then(Option::as_ref);
-        let all = graph_json(&self.loaded.doc, base, &self.sessions, true);
+        let all = graph_json(
+            &self.loaded.doc,
+            base,
+            &self.sessions,
+            self.waiting > 0,
+            true,
+        );
         let changed = all != self.all;
         if changed {
-            self.open = graph_json(&self.loaded.doc, base, &self.sessions, false);
+            self.open = graph_json(
+                &self.loaded.doc,
+                base,
+                &self.sessions,
+                self.waiting > 0,
+                false,
+            );
             self.all = all;
         }
         changed
+    }
+
+    /// Renders again and, when the picture changed, tells the pages.
+    fn render_and_tell(&mut self, shared: &Shared) {
+        if self.render() {
+            self.version += 1;
+            shared.changed.notify_all();
+        }
     }
 
     fn known(&self, id: u64) -> bool {
@@ -432,6 +463,53 @@ impl State {
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    /// The page, with the title of this project in it.
+    index: Vec<u8>,
+}
+
+/// The name of the project in the tab: `tf <home folder of the .tf>`, the home of the user as `~`.
+fn tab_title(tf_md: &Path, home: Option<&Path>) -> String {
+    let folder = tf_md
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(Path::new("."));
+    let shown = match home.and_then(|h| folder.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => folder.display().to_string(),
+    };
+    format!("tf {shown}")
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// The page with its `<title>` set to `title`.
+fn page(title: &str) -> Vec<u8> {
+    let html = String::from_utf8_lossy(live_assets::INDEX_HTML);
+    html.replace(
+        "<title>tf live</title>",
+        &format!("<title>{}</title>", html_escape(title)),
+    )
+    .into_bytes()
+}
+
+/// True when a live of this project answers on `port`: the page carries the title of the project.
+fn running_on(port: u16, title: &str) -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+    if write!(s, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").is_err() {
+        return false;
+    }
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    out.contains(&format!("<title>{}</title>", html_escape(title)))
 }
 
 fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io::Result<()> {
@@ -584,8 +662,8 @@ fn play(
             if ids.is_empty() {
                 return respond(s, "400 Bad Request", "text/plain", b"no known task");
             }
-            if !st.sessions.iter().any(|x| x.ended.is_none()) {
-                return respond(s, "409 Conflict", "text/plain", b"no session is running");
+            if st.waiting == 0 && !st.sessions.iter().any(|x| x.ended.is_none()) {
+                return respond(s, "409 Conflict", "text/plain", b"no agent is listening");
             }
             st.plays.push_back(ids);
             shared.changed.notify_all();
@@ -597,10 +675,19 @@ fn play(
                 .find_map(|p| p.strip_prefix("wait=")?.parse().ok())
                 .unwrap_or(0)
                 .min(MAX_WAIT);
-            let (mut st, _) = shared
-                .changed
-                .wait_timeout_while(st, Duration::from_secs(wait), |st| st.plays.is_empty())
-                .unwrap();
+            let mut st = st;
+            if wait > 0 && st.plays.is_empty() {
+                // an agent that waits is listening: the page learns it from the graph
+                st.waiting += 1;
+                st.render_and_tell(shared);
+                st = shared
+                    .changed
+                    .wait_timeout_while(st, Duration::from_secs(wait), |st| st.plays.is_empty())
+                    .unwrap()
+                    .0;
+                st.waiting -= 1;
+                st.render_and_tell(shared);
+            }
             match st.plays.pop_front() {
                 Some(ids) => {
                     let line: Vec<String> = ids.iter().map(u64::to_string).collect();
@@ -679,12 +766,7 @@ fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
         return respond(&mut s, "405 Method Not Allowed", "text/plain", b"GET only");
     }
     match path {
-        "/" | "/index.html" => respond(
-            &mut s,
-            "200 OK",
-            "text/html; charset=utf-8",
-            live_assets::INDEX_HTML,
-        ),
+        "/" | "/index.html" => respond(&mut s, "200 OK", "text/html; charset=utf-8", &shared.index),
         "/tf_live.js" => respond(&mut s, "200 OK", "text/javascript", live_assets::JS),
         "/tf_live_bg.wasm" => respond(&mut s, "200 OK", "application/wasm", live_assets::WASM),
         "/graph" => {
@@ -703,7 +785,7 @@ fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
 
 /// Starts the poller and the accept loop on `listener`; `source` reads the current documents.
 /// Returns once both threads run; the threads live as long as the process.
-fn serve<F>(listener: TcpListener, source: F, poll: Duration) -> Result<(), String>
+fn serve<F>(listener: TcpListener, source: F, poll: Duration, index: Vec<u8>) -> Result<(), String>
 where
     F: Fn() -> Result<Loaded, String> + Send + 'static,
 {
@@ -714,6 +796,7 @@ where
     let shared = Arc::new(Shared {
         state: Mutex::new(State::new(first)),
         changed: Condvar::new(),
+        index,
     });
     let poller = Arc::clone(&shared);
     thread::spawn(move || {
@@ -809,9 +892,10 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     match start(opts) {
-        Ok(()) => loop {
+        Ok(true) => loop {
             thread::park();
         },
+        Ok(false) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE
@@ -819,16 +903,36 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn start(opts: Opts) -> Result<(), String> {
+/// Starts the server; Ok(false) when a live of this project already runs: nothing is started.
+fn start(opts: Opts) -> Result<bool, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("tf live: {e}"))?;
     let path = tfmd::find_tf_md(&cwd).ok_or("tf live: no .tf/tf.md found")?;
-    let (git_ref, source) = make_source(&path, opts.git_ref)?;
-    let port = opts.port.unwrap_or(DEFAULT_PORT);
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("tf live: cannot listen on 127.0.0.1:{port}: {e}"))?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    serve(listener, source, POLL).map_err(|e| e.to_string())?;
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let title = tab_title(&path, home.as_deref());
     let live_file = path.with_file_name(".live");
+    // one live per project: the agent runs `tf live` every time it needs the view
+    let running = std::fs::read_to_string(&live_file)
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("port=")?.trim().parse().ok())
+        })
+        .filter(|&p| running_on(p, &title));
+    if let Some(p) = running {
+        eprintln!("tf live: http://127.0.0.1:{p}/ is running already");
+        return Ok(false);
+    }
+    let (git_ref, source) = make_source(&path, opts.git_ref)?;
+    let listener = match opts.port {
+        Some(port) => TcpListener::bind(("127.0.0.1", port))
+            .map_err(|e| format!("tf live: cannot listen on 127.0.0.1:{port}: {e}"))?,
+        // the default port may be a live of another project: any free port then
+        None => TcpListener::bind(("127.0.0.1", DEFAULT_PORT))
+            .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))
+            .map_err(|e| format!("tf live: cannot listen on 127.0.0.1: {e}"))?,
+    };
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    serve(listener, source, POLL, page(&title)).map_err(|e| e.to_string())?;
     std::fs::write(
         &live_file,
         format!("port={port}\npid={}\n", std::process::id()),
@@ -845,7 +949,7 @@ fn start(opts: Opts) -> Result<(), String> {
     if !opts.no_open {
         open_browser(&url);
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -864,17 +968,17 @@ mod tests {
     #[test]
     fn json_escapes_and_keeps_known_edges() {
         let doc = Document::parse(DOC);
-        let json = graph_json(&doc, None, &[], true);
+        let json = graph_json(&doc, None, &[], false, true);
         assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"size\":2,\"body\":\"\",\"notes\":[],\"merge\":\"merged\",\"blocked\":false}"));
         assert!(
-            json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[]}")
+            json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"listening\":false}")
         );
     }
 
     #[test]
     fn json_has_the_body_and_the_notes() {
         let doc = Document::parse("## ⬜ a\n`1`\n\nSome *words*.\n\n<details><summary>A</summary>\n\nA: noted\n\n</details>\n");
-        let json = graph_json(&doc, None, &[], true);
+        let json = graph_json(&doc, None, &[], false, true);
         assert!(json.contains("\"body\":\"Some *words*.\",\"notes\":[{\"k\":\"A\",\"text\":\"noted\"}],\"merge\":\"open\""), "{json}");
     }
 
@@ -882,16 +986,16 @@ mod tests {
     fn trees_come_biggest_first_and_closed_loners_only_with_all() {
         let doc = Document::parse(DOC);
         assert_eq!(
-            ids(&graph_json(&doc, None, &[], false)),
+            ids(&graph_json(&doc, None, &[], false, false)),
             [6, 7, 8, 1, 2, 4, 5]
         );
         assert_eq!(
-            ids(&graph_json(&doc, None, &[], true)),
+            ids(&graph_json(&doc, None, &[], false, true)),
             [6, 7, 8, 1, 2, 4, 5, 3]
         );
         assert_eq!(
-            graph_json(&doc, None, &[], false),
-            graph_json(&Document::parse(DOC), None, &[], false)
+            graph_json(&doc, None, &[], false, false),
+            graph_json(&Document::parse(DOC), None, &[], false, false)
         );
     }
 
@@ -920,10 +1024,11 @@ mod tests {
     fn merge_is_against_the_ref_and_unmerged_keeps_the_blocked_blocked() {
         let base = Document::parse("## ✅ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\\\n`>4`\n\n## ⬜ d\n`4`\n\n## ⬜ e\n`5`\n");
         let disk = Document::parse("## ✅ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n\n## ✅ c\n`3`\\\n`>4`\n\n## ⬜ d\n`4`\n\n## ⬜ e renamed\n`5`\n\n## ⬜ f\n`6`\n");
-        let m: HashMap<u64, (String, bool)> = merges(&graph_json(&disk, Some(&base), &[], true))
-            .into_iter()
-            .map(|(i, m, b)| (i, (m, b)))
-            .collect();
+        let m: HashMap<u64, (String, bool)> =
+            merges(&graph_json(&disk, Some(&base), &[], false, true))
+                .into_iter()
+                .map(|(i, m, b)| (i, (m, b)))
+                .collect();
         assert_eq!(m[&1], ("merged".into(), false));
         assert_eq!(m[&3], ("unmerged".into(), false));
         assert_eq!(m[&4], ("open".into(), true)); // its blocker is closed on disk but not merged
@@ -931,7 +1036,7 @@ mod tests {
         assert_eq!(m[&5].0, "changed");
         assert_eq!(m[&6].0, "new");
         // without a ref every closed task is merged, and the closed blocker does not block
-        let m: HashMap<u64, (String, bool)> = merges(&graph_json(&disk, None, &[], true))
+        let m: HashMap<u64, (String, bool)> = merges(&graph_json(&disk, None, &[], false, true))
             .into_iter()
             .map(|(i, m, b)| (i, (m, b)))
             .collect();
@@ -943,8 +1048,11 @@ mod tests {
     fn an_unmerged_task_keeps_its_tree_in_the_open_picture() {
         let base = Document::parse("## ⬜ a\n`1`\n");
         let disk = Document::parse("## ✅ a\n`1`\n");
-        assert_eq!(ids(&graph_json(&disk, None, &[], false)), Vec::<u64>::new());
-        assert_eq!(ids(&graph_json(&disk, Some(&base), &[], false)), [1]);
+        assert_eq!(
+            ids(&graph_json(&disk, None, &[], false, false)),
+            Vec::<u64>::new()
+        );
+        assert_eq!(ids(&graph_json(&disk, Some(&base), &[], false, false)), [1]);
     }
 
     #[test]
@@ -957,7 +1065,7 @@ mod tests {
             at: 5,
             ended: None,
         };
-        let json = graph_json(&disk, Some(&base), std::slice::from_ref(&s), true);
+        let json = graph_json(&disk, Some(&base), std::slice::from_ref(&s), false, true);
         let m: HashMap<u64, (String, bool)> = merges(&json)
             .into_iter()
             .map(|(i, m, b)| (i, (m, b)))
@@ -966,7 +1074,7 @@ mod tests {
         assert!(!m[&2].1, "planned: the unmerged blocker does not block it");
         assert!(m[&3].1, "not planned: it stays blocked");
         // the unknown task 7 is left out of the sessions the page gets
-        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[]}"), "{json}");
+        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[],\"listening\":true}"), "{json}");
     }
 
     fn call(port: u16, method: &str, path: &str, body: &str) -> String {
@@ -995,6 +1103,7 @@ mod tests {
                 })
             },
             Duration::from_millis(20),
+            live_assets::INDEX_HTML.to_vec(),
         )
         .unwrap();
         let sessions = |port| {
@@ -1041,7 +1150,7 @@ mod tests {
         );
         // the same goal starts again: it runs, and its old entry leaves the history
         assert!(call(port, "POST", "/session", "2").ends_with("\r\n\r\n2"));
-        assert!(sessions(port).ends_with("\"history\":[]}"));
+        assert!(sessions(port).ends_with("\"history\":[],\"listening\":true}"));
     }
 
     #[test]
@@ -1057,6 +1166,7 @@ mod tests {
                 })
             },
             Duration::from_millis(20),
+            live_assets::INDEX_HTML.to_vec(),
         )
         .unwrap();
         assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n"));
@@ -1086,6 +1196,7 @@ mod tests {
                 })
             },
             Duration::from_millis(20),
+            live_assets::INDEX_HTML.to_vec(),
         )
         .unwrap();
         // nothing runs: a play is refused
@@ -1107,6 +1218,49 @@ mod tests {
         call(port, "POST", "/play", "2");
         call(port, "DELETE", "/session/2", "");
         assert!(call(port, "GET", "/play", "").starts_with("HTTP/1.1 204"));
+    }
+
+    #[test]
+    fn the_tab_is_named_after_the_project() {
+        let home = Path::new("/home/me");
+        let t = |p: &str| tab_title(Path::new(p), Some(home));
+        assert_eq!(t("/home/me/dev/tf/.tf/tf.md"), "tf ~/dev/tf");
+        assert_eq!(t("/home/me/.tf/tf.md"), "tf ~");
+        assert_eq!(t("/srv/x/.tf/tf.md"), "tf /srv/x");
+        assert_eq!(tab_title(Path::new("/srv/x/.tf/tf.md"), None), "tf /srv/x");
+        let html = String::from_utf8(page("tf ~/a<b>")).unwrap();
+        assert!(html.contains("<title>tf ~/a&lt;b&gt;</title>"), "{html}");
+        assert!(!html.contains("<title>tf live</title>"));
+    }
+
+    #[test]
+    fn a_waiting_agent_is_listening_and_takes_a_play_without_a_session() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        serve(
+            listener,
+            || {
+                Ok(Loaded {
+                    doc: Document::parse(DOC),
+                    base: Ok(None),
+                })
+            },
+            Duration::from_millis(20),
+            page("tf ~/x"),
+        )
+        .unwrap();
+        assert!(running_on(port, "tf ~/x"));
+        assert!(!running_on(port, "tf ~/y"));
+        let listening = |v: &str| call(port, "GET", "/graph", "").contains(v);
+        assert!(listening("\"listening\":false}"));
+        assert!(call(port, "POST", "/play", "2").starts_with("HTTP/1.1 409"));
+        let waiter = std::thread::spawn(move || call(port, "GET", "/play?wait=20", ""));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(listening("\"listening\":true}"));
+        assert!(call(port, "POST", "/play", "2").starts_with("HTTP/1.1 200"));
+        assert!(waiter.join().unwrap().ends_with("\r\n\r\n2\n"));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(listening("\"listening\":false}"));
     }
 
     #[test]
@@ -1143,7 +1297,7 @@ mod tests {
             .collect();
         assert_eq!(ended.len(), HISTORY);
         assert!(!ended.contains(&100), "the oldest went out");
-        let json = graph_json(&st.loaded.doc, None, &st.sessions, true);
+        let json = graph_json(&st.loaded.doc, None, &st.sessions, false, true);
         let h = json.split("\"history\":").nth(1).unwrap();
         assert!(h.starts_with("[{\"id\":2,"), "newest first: {h}");
     }
@@ -1183,6 +1337,7 @@ mod tests {
                 })
             },
             Duration::from_millis(20),
+            live_assets::INDEX_HTML.to_vec(),
         )
         .unwrap();
 
@@ -1194,12 +1349,14 @@ mod tests {
             &Document::parse(DOC),
             None,
             &[],
+            false,
             false
         )));
         assert!(get(port, "/graph?all=1").ends_with(&graph_json(
             &Document::parse(DOC),
             None,
             &[],
+            false,
             true
         )));
 

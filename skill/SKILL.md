@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (in Codex `$tf` or `/prompts:tf`; take the first open task, ⬜, ❔ or 🌱, and work it with the tasks it is blocked by; "-t <ref>" works the open task with that id or description instead, "-j <ref>" runs the 🔁 job with that id or description), "tf <n>" (plan and work the first n open tasks together), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (in Codex `$tf` or `/prompts:tf`; open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the 🔁 job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -28,7 +28,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    between commands, so a remembered state is stale. Use fresh `tf list` queries for the nearest file.
    Load only the relevant entries into context. List available jobs with `tf list --state job`.
 
-   * For `tf` use `tf list --limit 1`, for `tf <n>` use `tf list --limit <n>`. These are goals
+   * For `tf <n>` use `tf list --limit <n>` (`tf 1`: `--limit 1`). These are goals
      in file order. `tf list --next` gives the first work item, which may be a prerequisite.
      Always plan the goal with its dependencies in `tf deps` order.
    * For rule 5, use `tf list --id <id>` and verify the state, or narrow candidates with
@@ -59,7 +59,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    it is the description of a new task: work it as `tf <description>` says. If nothing follows
    `tf` that makes sense as a description, say so and list the built-ins.
 
-5. Flags `-t <ref>` and `-j <ref>` of `tf` pick an item instead of the first open one. `<ref>` is
+5. Flags `-t <ref>` and `-j <ref>` of `tf` pick an item. `<ref>` is
    a task or job id, or natural-language words. An id matches exactly; words are matched against
    the headings and descriptions of the candidates (`-t`: open tasks, ⬜, ❔ and 🌱; `-j`: the 🔁
    jobs). Name the one match in the plan; if several or none match, ask. They don't combine
@@ -79,7 +79,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
      and keeps the owner's wording in the description;
    * the words of a job (`-j`): `tf-job`;
    * about the task just worked: a follow-up (rule 6);
-   * a command of `tf` typed again (`tf`, `tf <n>`, `-t`): worked as the command says, in the same
+   * a command of `tf` typed again (`tf <n>`, `-t`; a bare `tf` only says the view is open): worked as the command says, in the same
      session; the tasks it picks join the live session (rule 12).
 
    One branch per session: all the tasks of the session are worked on one branch (`## projects`,
@@ -131,8 +131,12 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
-12. Live session: required, not optional. When `tf` is on the `PATH`, the first action of `tf`, `tf <n>`,
-    `-t` and `-j` is to hand the tasks it picked to the running `tf live`, before plan mode (rule 3)
+12. Live session: required, not optional. When `tf` is on the `PATH`, the first action of every
+    command of `tf` (but `update`) is `tf live` as a background command (Codex has none: run it
+    detached, `tf live --no-open >/dev/null 2>&1 &`): it opens the tab `tf <project path>` in the
+    browser, and does nothing when the view of this project already runs. A bare `tf` stops there
+    (`### tf`). The next action of `tf <n>`, `-t` and `-j` is to hand the tasks it picked to the
+    running `tf live`, before plan mode (rule 3)
     and before anything else: `tf session start <id>...` with the picked tasks and the open tasks
     behind them in the order of `tf deps` (the task the plan is for last, or all the tasks of
     `tf <n>` in file order); the first id names the session. It changes nothing in `tf.md`, so
@@ -189,14 +193,26 @@ For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 
 ## commands
 
-### `tf [-t <ref>] [-j <ref>]`
+### `tf`
 
-Work the first open task, or the one `-t` names (rule 5), or run the job `-j` names.
+Open the live view and wait for the owner. It is the entry of the tf session mode (rule 7): no
+task is picked, nothing is planned.
 
-1. Take the first task in the file that is ⬜, ❔ or 🌱 (not ✅, 🪦, 💤 or 🔁); with `-t`, the open task
-   that `<ref>` names. With `-j`, go to `tf-job` instead. Never pick a 💤 or 🔁 task otherwise.
-   If no open task is left, say so and stop. Every open task of the loaded `tf.md` counts; there
-   is no filter by the current folder. Work it with the tasks behind it, as `## deps` says.
+1. Rule 12: run `tf live` as a background command (the tab is named `tf <project path>`), then
+   `tf session wait` as a background command (Codex: between the steps, with `--timeout`). Tell
+   the owner which `tf.md` and which view, and that you wait for a message here or for a play
+   on the live page (a task, or a multiselect). Without `tf` on the `PATH` say so and wait for the
+   message only.
+2. A message of the owner is judged as rule 7 says. A play (the ids `tf session wait` printed) is
+   worked as `tf -t <id>`, or as `tf <n>` for several, in the same session (rule 12). After a
+   play, a message or a timeout (exit 3) run `tf session wait` again while the session mode lasts.
+
+### `tf -t <ref>` and `tf -j <ref>`
+
+Work the open task `-t` names (rule 5), or run the job `-j` names.
+
+1. Take the open task (⬜, ❔ or 🌱) that `<ref>` names. With `-j`, go to `tf-job` instead. Never
+   pick a 💤 or 🔁 task otherwise. Work it with the tasks behind it, as `## deps` says.
 
 Then, by the pic:
 
@@ -208,9 +224,10 @@ Then, by the pic:
 
 ### `tf <n>`
 
-Work the first `<n>` open tasks together (`tf` is `tf 1`). Pick them as step 1 of `tf` does; the
-tasks behind them (`## deps`) are part of their plans and are not counted. If fewer are
-open, take those and say so.
+Work the first `<n>` open tasks together (`tf 1` is the first one). Pick them in file order:
+the tasks that are ⬜, ❔ or 🌱 (not ✅, 🪦, 💤 or 🔁); every open task of the loaded `tf.md` counts,
+there is no filter by the current folder. The tasks behind them (`## deps`) are part of their plans
+and are not counted. If fewer are open, take those and say so; if none, say so and stop.
 
 1. Questions (❔) among them: answer in the same reply and close them as `tf-task` and `tf-followup`
    say.

@@ -78,7 +78,7 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 
 The graph of links orders the work:
 
-* `tf` takes the first ⬜, ❔ or 🌱, or the task named by `tf -t <ref>`, and checks its `<` chips. When
+* `tf 1` takes the first ⬜, ❔ or 🌱, or the task named by `tf -t <ref>`, and checks its `<` chips. When
   any of those tasks is open, the agent plans their work too, in the same plan: the deepest first,
   in the order of the `<` chips, then the task itself. The plan tells the owner so explicitly and
   names every task it covers.

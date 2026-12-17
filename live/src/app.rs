@@ -1181,7 +1181,7 @@ impl App {
         if self.input.sessions.is_empty() && self.input.history.is_empty() {
             ui.label(
                 RichText::new(
-                    "no session yet: an agent hands its plan over with `tf session start`",
+                    "no session yet: the agent waits for a play, or hands its plan over with `tf session start`",
                 )
                 .small()
                 .color(muted),
@@ -1500,19 +1500,19 @@ impl App {
 }
 
 impl App {
-    /// The play button: asks the running session to pick the tasks and plan them. It is off while
-    /// no session runs.
+    /// The play button: asks the agent to pick the tasks and plan them. It is off while no agent
+    /// waits and no session runs.
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
-        let running = !self.input.sessions.is_empty();
+        let running = self.input.listening;
         let text = if ids.len() > 1 {
             format!("▶ play {} tasks", ids.len())
         } else {
             "▶ play".to_string()
         };
         let hint = if running {
-            "ask the running session to plan it"
+            "ask the waiting agent to plan it"
         } else {
-            "no session is running"
+            "no agent is waiting"
         };
         if ui
             .add_enabled(running, egui::Button::new(text))

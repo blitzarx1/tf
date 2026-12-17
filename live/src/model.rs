@@ -167,6 +167,9 @@ pub struct Input {
     /// The ended sessions the server keeps in memory, the newest first.
     #[serde(default)]
     pub history: Vec<Session>,
+    /// An agent waits for a play (`tf session wait`) or a session runs: the play button works.
+    #[serde(default)]
+    pub listening: bool,
 }
 
 /// The payload of a node: the id of its task.
@@ -358,6 +361,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
             .collect(),
         sessions: input.sessions.clone(),
         history: input.history.clone(),
+        listening: input.listening,
     }
 }
 
@@ -476,6 +480,17 @@ mod tests {
         assert_eq!(label(&input.nodes[2], 64), "3\nc");
         assert_ne!(input.nodes[0].color(), State::Done.color());
         assert_eq!(input.nodes[2].color(), State::Done.color());
+    }
+
+    #[test]
+    fn listening_comes_with_the_graph() {
+        let on: Input = serde_json::from_str(r#"{"nodes":[],"listening":true}"#).unwrap();
+        assert!(on.listening);
+        assert!(
+            !serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
+                .unwrap()
+                .listening
+        );
     }
 
     #[test]

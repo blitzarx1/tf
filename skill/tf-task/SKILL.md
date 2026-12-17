@@ -1,6 +1,6 @@
 ---
 name: tf-task
-description: Work a question (❔), a draft (🌱), task or bug (⬜) of tf.md of the nearest .tf picked by `tf`, with the open tasks it is blocked by. Loaded by the tf skill.
+description: Work a question (❔), a draft (🌱), task or bug (⬜) of tf.md of the nearest .tf picked by `tf <n>`, with the open tasks it is blocked by. Loaded by the tf skill.
 ---
 
 # tf-task
