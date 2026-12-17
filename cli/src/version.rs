@@ -15,7 +15,10 @@ fn show(tag: &str, commit: &str) -> String {
 }
 
 pub fn run() -> ExitCode {
-    println!("{}", show(env!("TF_VERSION_TAG"), env!("TF_VERSION_COMMIT")));
+    println!(
+        "{}",
+        show(env!("TF_VERSION_TAG"), env!("TF_VERSION_COMMIT"))
+    );
     ExitCode::SUCCESS
 }
 

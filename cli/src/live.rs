@@ -11,7 +11,10 @@
 
 use crate::live_assets;
 use crate::tfmd::graph::{Dir, Graph};
-use crate::tfmd::{self, parser::{Document, Pic}};
+use crate::tfmd::{
+    self,
+    parser::{Document, Pic},
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -89,13 +92,33 @@ fn escape(s: &str) -> String {
 /// the ended ones (`ended` is set) in `history`, the newest first.
 fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all: bool) -> String {
     let g = Graph::new(doc);
-    let tasks: Vec<_> = doc.tasks.iter().filter_map(|t| Some((t.id?, t.pic?, t))).collect();
-    let index: HashMap<u64, usize> = tasks.iter().enumerate().map(|(i, (id, _, _))| (*id, i)).collect();
-    let base_tasks: HashMap<u64, &tfmd::parser::Task> =
-        base.map(|b| b.tasks.iter().filter_map(|t| Some((t.id?, t))).collect()).unwrap_or_default();
-    let merge: HashMap<u64, &'static str> =
-        tasks.iter().map(|(id, pic, t)| (*id, merge_of(*pic, t, base.map(|_| base_tasks.get(id).copied())))).collect();
-    let in_session: HashSet<u64> = sessions.iter().filter(|s| s.ended.is_none()).flat_map(|s| s.tasks.iter().map(|(t, _)| *t)).collect();
+    let tasks: Vec<_> = doc
+        .tasks
+        .iter()
+        .filter_map(|t| Some((t.id?, t.pic?, t)))
+        .collect();
+    let index: HashMap<u64, usize> = tasks
+        .iter()
+        .enumerate()
+        .map(|(i, (id, _, _))| (*id, i))
+        .collect();
+    let base_tasks: HashMap<u64, &tfmd::parser::Task> = base
+        .map(|b| b.tasks.iter().filter_map(|t| Some((t.id?, t))).collect())
+        .unwrap_or_default();
+    let merge: HashMap<u64, &'static str> = tasks
+        .iter()
+        .map(|(id, pic, t)| {
+            (
+                *id,
+                merge_of(*pic, t, base.map(|_| base_tasks.get(id).copied())),
+            )
+        })
+        .collect();
+    let in_session: HashSet<u64> = sessions
+        .iter()
+        .filter(|s| s.ended.is_none())
+        .flat_map(|s| s.tasks.iter().map(|(t, _)| *t))
+        .collect();
     let mut edges = BTreeSet::new();
     let mut root: Vec<usize> = (0..tasks.len()).collect();
     fn find(root: &mut [usize], mut i: usize) -> usize {
@@ -119,7 +142,14 @@ fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all
         let r = find(&mut root, i);
         trees.entry(r).or_default().push(i);
     }
-    let mut trees: Vec<Vec<usize>> = trees.into_values().filter(|t| all || t.iter().any(|&i| tasks[i].1.is_open() || merge[&tasks[i].0] == "unmerged")).collect();
+    let mut trees: Vec<Vec<usize>> = trees
+        .into_values()
+        .filter(|t| {
+            all || t
+                .iter()
+                .any(|&i| tasks[i].1.is_open() || merge[&tasks[i].0] == "unmerged")
+        })
+        .collect();
     trees.sort_by_key(|t| (std::cmp::Reverse(t.len()), t[0]));
     let mut nodes = Vec::new();
     let mut shown = HashSet::new();
@@ -127,17 +157,21 @@ fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all
         for &i in tree {
             let (id, pic, t) = &tasks[i];
             shown.insert(*id);
-            let tags: Vec<String> = t.tags.iter().map(|g| format!("\"{}\"", escape(g))).collect();
+            let tags: Vec<String> = t
+                .tags
+                .iter()
+                .map(|g| format!("\"{}\"", escape(g)))
+                .collect();
             let notes: Vec<String> = t
                 .notes()
                 .iter()
                 .map(|(k, text)| format!("{{\"k\":\"{k}\",\"text\":\"{}\"}}", escape(text)))
                 .collect();
             let planned = in_session.contains(id);
-            let blocked = g
-                .next(*id, Dir::BlockedBy)
-                .iter()
-                .any(|b| g.pic(*b).is_some_and(Pic::is_open) || (merge.get(b) == Some(&"unmerged") && !planned));
+            let blocked = g.next(*id, Dir::BlockedBy).iter().any(|b| {
+                g.pic(*b).is_some_and(Pic::is_open)
+                    || (merge.get(b) == Some(&"unmerged") && !planned)
+            });
             nodes.push(format!(
                 "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"merge\":\"{}\",\"blocked\":{blocked}}}",
                 escape(&t.title),
@@ -156,16 +190,25 @@ fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all
         .map(|(a, b)| format!("[{a},{b}]"))
         .collect();
     let render = |s: &Session| {
-            let tasks: Vec<String> = s
-                .tasks
-                .iter()
-                .filter(|(t, _)| index.contains_key(t))
-                .map(|(t, st)| format!("{{\"id\":{t},\"status\":\"{}\"}}", st.name()))
-                .collect();
-            let ended = s.ended.map_or(String::new(), |e| format!(",\"ended\":{e}"));
-            format!("{{\"id\":{},\"at\":{}{ended},\"tasks\":[{}]}}", s.id, s.at, tasks.join(","))
+        let tasks: Vec<String> = s
+            .tasks
+            .iter()
+            .filter(|(t, _)| index.contains_key(t))
+            .map(|(t, st)| format!("{{\"id\":{t},\"status\":\"{}\"}}", st.name()))
+            .collect();
+        let ended = s.ended.map_or(String::new(), |e| format!(",\"ended\":{e}"));
+        format!(
+            "{{\"id\":{},\"at\":{}{ended},\"tasks\":[{}]}}",
+            s.id,
+            s.at,
+            tasks.join(",")
+        )
     };
-    let running: Vec<String> = sessions.iter().filter(|s| s.ended.is_none()).map(render).collect();
+    let running: Vec<String> = sessions
+        .iter()
+        .filter(|s| s.ended.is_none())
+        .map(render)
+        .collect();
     let mut ended: Vec<&Session> = sessions.iter().filter(|s| s.ended.is_some()).collect();
     ended.sort_by_key(|s| std::cmp::Reverse(s.ended));
     let history: Vec<String> = ended.into_iter().map(render).collect();
@@ -180,7 +223,11 @@ fn graph_json(doc: &Document, base: Option<&Document>, sessions: &[Session], all
 
 /// The merge state of a task against the ref. `in_base` is `None` without a ref, `Some(None)` for a
 /// task the ref does not have.
-fn merge_of(pic: Pic, t: &tfmd::parser::Task, in_base: Option<Option<&tfmd::parser::Task>>) -> &'static str {
+fn merge_of(
+    pic: Pic,
+    t: &tfmd::parser::Task,
+    in_base: Option<Option<&tfmd::parser::Task>>,
+) -> &'static str {
     let closed = matches!(pic, Pic::Done | Pic::Rip);
     match (in_base, closed) {
         (None, true) => "merged",
@@ -223,7 +270,9 @@ impl Status {
     }
 
     fn parse(s: &str) -> Option<Status> {
-        [Status::Working, Status::Blocked, Status::Done].into_iter().find(|st| st.name() == s)
+        [Status::Working, Status::Blocked, Status::Done]
+            .into_iter()
+            .find(|st| st.name() == s)
     }
 }
 
@@ -242,7 +291,9 @@ struct Session {
 const HISTORY: usize = 50;
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// What a poll reads: the document on the disk and, in a repository, the one of the ref (an error
@@ -265,7 +316,13 @@ struct State {
 
 impl State {
     fn new(loaded: Loaded) -> State {
-        let mut st = State { version: 1, loaded, sessions: Vec::new(), open: String::new(), all: String::new() };
+        let mut st = State {
+            version: 1,
+            loaded,
+            sessions: Vec::new(),
+            open: String::new(),
+            all: String::new(),
+        };
         st.render();
         st
     }
@@ -295,7 +352,12 @@ impl State {
             }
         }
         let goal = tasks.first().ok_or("no known task in the list")?.0;
-        let s = Session { id: goal, tasks, at: now(), ended: None };
+        let s = Session {
+            id: goal,
+            tasks,
+            at: now(),
+            ended: None,
+        };
         // a goal that starts again replaces its running session and its place in the history
         self.sessions.retain(|x| x.id != goal);
         self.sessions.push(s);
@@ -305,7 +367,11 @@ impl State {
     /// `<task> <status>` sets the status of a task of the session, `add <task>` adds a task to it.
     fn update(&mut self, goal: u64, body: &str) -> Result<(), &'static str> {
         let known: Vec<u64> = self.loaded.doc.tasks.iter().filter_map(|t| t.id).collect();
-        let s = self.sessions.iter_mut().find(|s| s.id == goal && s.ended.is_none()).ok_or("no such session")?;
+        let s = self
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == goal && s.ended.is_none())
+            .ok_or("no such session")?;
         let w: Vec<&str> = body.split_whitespace().collect();
         match w.as_slice() {
             ["add", id] => {
@@ -320,7 +386,11 @@ impl State {
             [id, status] => {
                 let id: u64 = id.parse().map_err(|_| "bad task id")?;
                 let status = Status::parse(status).ok_or("status is working, blocked or done")?;
-                let t = s.tasks.iter_mut().find(|(t, _)| *t == id).ok_or("the task is not in the session")?;
+                let t = s
+                    .tasks
+                    .iter_mut()
+                    .find(|(t, _)| *t == id)
+                    .ok_or("the task is not in the session")?;
                 t.1 = status;
             }
             _ => return Err("body is `<task> <status>` or `add <task>`"),
@@ -330,11 +400,17 @@ impl State {
     }
 
     fn end(&mut self, goal: u64) -> Result<(), &'static str> {
-        let s = self.sessions.iter_mut().find(|s| s.id == goal && s.ended.is_none()).ok_or("no such session")?;
+        let s = self
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == goal && s.ended.is_none())
+            .ok_or("no such session")?;
         s.ended = Some(now());
         // the oldest ended ones go out
         while self.sessions.iter().filter(|s| s.ended.is_some()).count() > HISTORY {
-            let oldest = (0..self.sessions.len()).filter(|&i| self.sessions[i].ended.is_some()).min_by_key(|&i| self.sessions[i].ended);
+            let oldest = (0..self.sessions.len())
+                .filter(|&i| self.sessions[i].ended.is_some())
+                .min_by_key(|&i| self.sessions[i].ended);
             self.sessions.remove(oldest.unwrap());
         }
         Ok(())
@@ -364,7 +440,9 @@ fn events(s: &mut TcpStream, shared: &Shared) -> std::io::Result<()> {
     loop {
         let (guard, timeout) = shared
             .changed
-            .wait_timeout_while(shared.state.lock().unwrap(), KEEP_ALIVE, |st| st.version == seen)
+            .wait_timeout_while(shared.state.lock().unwrap(), KEEP_ALIVE, |st| {
+                st.version == seen
+            })
             .unwrap();
         if timeout.timed_out() {
             s.write_all(b": keep-alive\n\n")?;
@@ -382,7 +460,13 @@ const MAX_BODY: usize = 64 * 1024;
 /// `POST /session` (body: the ids of the plan, the first is the goal), `POST /session/<goal>/update`
 /// (body: `<task> <status>` or `add <task>`) and `DELETE /session/<goal>`. The sessions go to the
 /// page inside the graph, so a change of them is a `graph` event like any other.
-fn session(s: &mut TcpStream, shared: &Shared, method: &str, path: &str, body: &str) -> std::io::Result<()> {
+fn session(
+    s: &mut TcpStream,
+    shared: &Shared,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let result = {
         let mut st = shared.state.lock().unwrap();
@@ -396,12 +480,16 @@ fn session(s: &mut TcpStream, shared: &Shared, method: &str, path: &str, body: &
                 Ok(ids) => st.start(&ids).map(|g| g.to_string()),
                 Err(_) => Err("body is the ids of the plan"),
             },
-            ("POST", ["session", goal, "update"]) => {
-                goal.parse().map_err(|_| "bad session id").and_then(|g| st.update(g, body)).map(|_| "ok".to_string())
-            }
-            ("DELETE", ["session", goal]) => {
-                goal.parse().map_err(|_| "bad session id").and_then(|g| st.end(g)).map(|_| "ok".to_string())
-            }
+            ("POST", ["session", goal, "update"]) => goal
+                .parse()
+                .map_err(|_| "bad session id")
+                .and_then(|g| st.update(g, body))
+                .map(|_| "ok".to_string()),
+            ("DELETE", ["session", goal]) => goal
+                .parse()
+                .map_err(|_| "bad session id")
+                .and_then(|g| st.end(g))
+                .map(|_| "ok".to_string()),
             _ => Err("not found"),
         };
         if r.is_ok() && st.render() {
@@ -412,7 +500,9 @@ fn session(s: &mut TcpStream, shared: &Shared, method: &str, path: &str, body: &
     };
     match result {
         Ok(text) => respond(s, "200 OK", "text/plain", text.as_bytes()),
-        Err("not found" | "no such session") => respond(s, "404 Not Found", "text/plain", b"not found"),
+        Err("not found" | "no such session") => {
+            respond(s, "404 Not Found", "text/plain", b"not found")
+        }
         Err(e) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
     }
 }
@@ -443,17 +533,30 @@ fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
         }
         let mut body = vec![0; length];
         reader.read_exact(&mut body)?;
-        return session(&mut s, shared, method, path, &String::from_utf8_lossy(&body));
+        return session(
+            &mut s,
+            shared,
+            method,
+            path,
+            &String::from_utf8_lossy(&body),
+        );
     }
     if method != "GET" {
         return respond(&mut s, "405 Method Not Allowed", "text/plain", b"GET only");
     }
     match path {
-        "/" | "/index.html" => respond(&mut s, "200 OK", "text/html; charset=utf-8", live_assets::INDEX_HTML),
+        "/" | "/index.html" => respond(
+            &mut s,
+            "200 OK",
+            "text/html; charset=utf-8",
+            live_assets::INDEX_HTML,
+        ),
         "/tf_live.js" => respond(&mut s, "200 OK", "text/javascript", live_assets::JS),
         "/tf_live_bg.wasm" => respond(&mut s, "200 OK", "application/wasm", live_assets::WASM),
         "/graph" => {
-            let all = target.split_once('?').is_some_and(|(_, q)| q.split('&').any(|p| p == "all=1"));
+            let all = target
+                .split_once('?')
+                .is_some_and(|(_, q)| q.split('&').any(|p| p == "all=1"));
             let st = shared.state.lock().unwrap();
             let json = if all { st.all.clone() } else { st.open.clone() };
             drop(st);
@@ -474,7 +577,10 @@ where
     if let Err(e) = &first.base {
         eprintln!("{e}");
     }
-    let shared = Arc::new(Shared { state: Mutex::new(State::new(first)), changed: Condvar::new() });
+    let shared = Arc::new(Shared {
+        state: Mutex::new(State::new(first)),
+        changed: Condvar::new(),
+    });
     let poller = Arc::clone(&shared);
     thread::spawn(move || {
         let mut failing = false;
@@ -516,7 +622,11 @@ where
 }
 
 fn open_browser(url: &str) {
-    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
     if Command::new(opener).arg(url).output().is_err() {
         eprintln!("tf live: cannot run `{opener}`, open {url} yourself");
     }
@@ -524,12 +634,29 @@ fn open_browser(url: &str) {
 
 /// The reader of the file: the disk, and the ref (the tip of the default branch unless `--ref`
 /// names one) as the base of the merge; a `.tf` outside git has no ref.
-fn make_source(path: &Path, git_ref: Option<String>) -> Result<(Option<String>, impl Fn() -> Result<Loaded, String>), String> {
+fn make_source(
+    path: &Path,
+    git_ref: Option<String>,
+) -> Result<(Option<String>, impl Fn() -> Result<Loaded, String>), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let git_ref = match (tfmd::repo_root(dir), git_ref) {
         (None, _) => None,
         (Some(_), Some(r)) => Some(r),
-        (Some(root), None) => Some(tfmd::default_branch_ref(&root).map_err(|e| format!("tf live: {e}"))?),
+        (Some(root), None) => {
+            Some(tfmd::default_branch_ref(&root).map_err(|e| format!("tf live: {e}"))?)
+        }
+    };
+    // a `tf.md` that is only local (not in the ref) has no base: no markers, like outside git
+    let git_ref = match git_ref {
+        Some(r) if tfmd::tracked_at_ref(path, &r) => Some(r),
+        Some(r) if tfmd::ref_exists(path, &r) => {
+            eprintln!(
+                "tf live: {} is not in {r}, no markers are drawn",
+                path.display()
+            );
+            None
+        }
+        other => other,
     };
     let r = git_ref.clone();
     Ok((git_ref, move || {
@@ -568,11 +695,17 @@ fn start(opts: Opts) -> Result<(), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     serve(listener, source, POLL).map_err(|e| e.to_string())?;
     let live_file = path.with_file_name(".live");
-    std::fs::write(&live_file, format!("port={port}\npid={}\n", std::process::id()))
-        .map_err(|e| format!("tf live: {}: {e}", live_file.display()))?;
+    std::fs::write(
+        &live_file,
+        format!("port={port}\npid={}\n", std::process::id()),
+    )
+    .map_err(|e| format!("tf live: {}: {e}", live_file.display()))?;
     let url = format!("http://127.0.0.1:{port}/");
     match &git_ref {
-        Some(r) => eprintln!("tf live: {url} reads {} from the disk, merged is against {r}", path.display()),
+        Some(r) => eprintln!(
+            "tf live: {url} reads {} from the disk, merged is against {r}",
+            path.display()
+        ),
         None => eprintln!("tf live: {url} reads {} from the disk", path.display()),
     }
     if !opts.no_open {
@@ -588,7 +721,10 @@ mod tests {
     const DOC: &str = "## ✅ first \"one\"\n`1` `t`\\\n`>2`\n\n## ⬜ second\n`2`\\\n`<1` `>99`\n\n## ✅ lone\n`3`\n\n## ⬜ small\n`4`\\\n`>5`\n\n## ⬜ end\n`5`\n\n## ✅ big a\n`6`\\\n`>7`\n\n## ⬜ big b\n`7`\\\n`>8`\n\n## ⬜ big c\n`8`\n";
 
     fn ids(json: &str) -> Vec<u64> {
-        json.split("\"id\":").skip(1).map(|r| r.split(',').next().unwrap().parse().unwrap()).collect()
+        json.split("\"id\":")
+            .skip(1)
+            .map(|r| r.split(',').next().unwrap().parse().unwrap())
+            .collect()
     }
 
     #[test]
@@ -596,7 +732,9 @@ mod tests {
         let doc = Document::parse(DOC);
         let json = graph_json(&doc, None, &[], true);
         assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"size\":2,\"body\":\"\",\"notes\":[],\"merge\":\"merged\",\"blocked\":false}"));
-        assert!(json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[]}"));
+        assert!(
+            json.ends_with("\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[]}")
+        );
     }
 
     #[test]
@@ -609,9 +747,18 @@ mod tests {
     #[test]
     fn trees_come_biggest_first_and_closed_loners_only_with_all() {
         let doc = Document::parse(DOC);
-        assert_eq!(ids(&graph_json(&doc, None, &[], false)), [6, 7, 8, 1, 2, 4, 5]);
-        assert_eq!(ids(&graph_json(&doc, None, &[], true)), [6, 7, 8, 1, 2, 4, 5, 3]);
-        assert_eq!(graph_json(&doc, None, &[], false), graph_json(&Document::parse(DOC), None, &[], false));
+        assert_eq!(
+            ids(&graph_json(&doc, None, &[], false)),
+            [6, 7, 8, 1, 2, 4, 5]
+        );
+        assert_eq!(
+            ids(&graph_json(&doc, None, &[], true)),
+            [6, 7, 8, 1, 2, 4, 5, 3]
+        );
+        assert_eq!(
+            graph_json(&doc, None, &[], false),
+            graph_json(&Document::parse(DOC), None, &[], false)
+        );
     }
 
     fn merges(json: &str) -> Vec<(u64, String, bool)> {
@@ -622,7 +769,14 @@ mod tests {
             .skip(1)
             .map(|n| {
                 let id = n.split(',').next().unwrap().parse().unwrap();
-                let m = n.split("\"merge\":\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+                let m = n
+                    .split("\"merge\":\"")
+                    .nth(1)
+                    .unwrap()
+                    .split('"')
+                    .next()
+                    .unwrap()
+                    .to_string();
                 (id, m, n.contains("\"blocked\":true"))
             })
             .collect()
@@ -632,8 +786,10 @@ mod tests {
     fn merge_is_against_the_ref_and_unmerged_keeps_the_blocked_blocked() {
         let base = Document::parse("## ✅ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\\\n`>4`\n\n## ⬜ d\n`4`\n\n## ⬜ e\n`5`\n");
         let disk = Document::parse("## ✅ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n\n## ✅ c\n`3`\\\n`>4`\n\n## ⬜ d\n`4`\n\n## ⬜ e renamed\n`5`\n\n## ⬜ f\n`6`\n");
-        let m: HashMap<u64, (String, bool)> =
-            merges(&graph_json(&disk, Some(&base), &[], true)).into_iter().map(|(i, m, b)| (i, (m, b))).collect();
+        let m: HashMap<u64, (String, bool)> = merges(&graph_json(&disk, Some(&base), &[], true))
+            .into_iter()
+            .map(|(i, m, b)| (i, (m, b)))
+            .collect();
         assert_eq!(m[&1], ("merged".into(), false));
         assert_eq!(m[&3], ("unmerged".into(), false));
         assert_eq!(m[&4], ("open".into(), true)); // its blocker is closed on disk but not merged
@@ -641,8 +797,10 @@ mod tests {
         assert_eq!(m[&5].0, "changed");
         assert_eq!(m[&6].0, "new");
         // without a ref every closed task is merged, and the closed blocker does not block
-        let m: HashMap<u64, (String, bool)> =
-            merges(&graph_json(&disk, None, &[], true)).into_iter().map(|(i, m, b)| (i, (m, b))).collect();
+        let m: HashMap<u64, (String, bool)> = merges(&graph_json(&disk, None, &[], true))
+            .into_iter()
+            .map(|(i, m, b)| (i, (m, b)))
+            .collect();
         assert_eq!(m[&3], ("merged".into(), false));
         assert_eq!(m[&4], ("open".into(), false));
     }
@@ -659,9 +817,17 @@ mod tests {
     fn a_session_unblocks_what_it_plans_and_stays_out_of_the_rest() {
         let base = Document::parse("## ⬜ a\n`1`\\\n`>2` `>3`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\n");
         let disk = Document::parse("## ✅ a\n`1`\\\n`>2` `>3`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\n");
-        let s = Session { id: 2, tasks: vec![(2, Status::Working), (7, Status::Pending)], at: 5, ended: None };
+        let s = Session {
+            id: 2,
+            tasks: vec![(2, Status::Working), (7, Status::Pending)],
+            at: 5,
+            ended: None,
+        };
         let json = graph_json(&disk, Some(&base), std::slice::from_ref(&s), true);
-        let m: HashMap<u64, (String, bool)> = merges(&json).into_iter().map(|(i, m, b)| (i, (m, b))).collect();
+        let m: HashMap<u64, (String, bool)> = merges(&json)
+            .into_iter()
+            .map(|(i, m, b)| (i, (m, b)))
+            .collect();
         assert_eq!(m[&1].0, "unmerged");
         assert!(!m[&2].1, "planned: the unmerged blocker does not block it");
         assert!(m[&3].1, "not planned: it stays blocked");
@@ -671,7 +837,12 @@ mod tests {
 
     fn call(port: u16, method: &str, path: &str, body: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(s, "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        write!(
+            s,
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out
@@ -681,26 +852,59 @@ mod tests {
     fn sessions_start_update_and_end_through_the_server() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        serve(listener, || Ok(Loaded { doc: Document::parse(DOC), base: Ok(None) }), Duration::from_millis(20)).unwrap();
-        let sessions = |port| get(port, "/graph?all=1").split("\"sessions\":").nth(1).unwrap().to_string();
+        serve(
+            listener,
+            || {
+                Ok(Loaded {
+                    doc: Document::parse(DOC),
+                    base: Ok(None),
+                })
+            },
+            Duration::from_millis(20),
+        )
+        .unwrap();
+        let sessions = |port| {
+            get(port, "/graph?all=1")
+                .split("\"sessions\":")
+                .nth(1)
+                .unwrap()
+                .to_string()
+        };
 
         assert!(call(port, "POST", "/session", "x").starts_with("HTTP/1.1 400"));
-        assert!(call(port, "POST", "/session", "99").starts_with("HTTP/1.1 400"), "no known task");
+        assert!(
+            call(port, "POST", "/session", "99").starts_with("HTTP/1.1 400"),
+            "no known task"
+        );
         assert!(call(port, "POST", "/session", "2 4 99 2").ends_with("\r\n\r\n2"));
-        assert!(sessions(port).contains("\"tasks\":[{\"id\":2,\"status\":\"pending\"},{\"id\":4,\"status\":\"pending\"}]"));
+        assert!(sessions(port).contains(
+            "\"tasks\":[{\"id\":2,\"status\":\"pending\"},{\"id\":4,\"status\":\"pending\"}]"
+        ));
         assert!(call(port, "POST", "/session/2/update", "4 working").starts_with("HTTP/1.1 200"));
         assert!(call(port, "POST", "/session/2/update", "add 5").starts_with("HTTP/1.1 200"));
-        assert!(call(port, "POST", "/session/2/update", "8 done").starts_with("HTTP/1.1 400"), "not in the session");
+        assert!(
+            call(port, "POST", "/session/2/update", "8 done").starts_with("HTTP/1.1 400"),
+            "not in the session"
+        );
         assert!(call(port, "POST", "/session/2/update", "4 odd").starts_with("HTTP/1.1 400"));
         assert!(call(port, "POST", "/session/9/update", "4 done").starts_with("HTTP/1.1 404"));
         let now = sessions(port);
-        assert!(now.contains("{\"id\":4,\"status\":\"working\"},{\"id\":5,\"status\":\"pending\"}"), "{now}");
+        assert!(
+            now.contains("{\"id\":4,\"status\":\"working\"},{\"id\":5,\"status\":\"pending\"}"),
+            "{now}"
+        );
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 404"));
         let ended = sessions(port);
-        assert!(ended.starts_with("[],\"history\":[{\"id\":2,\"at\":"), "{ended}");
+        assert!(
+            ended.starts_with("[],\"history\":[{\"id\":2,\"at\":"),
+            "{ended}"
+        );
         assert!(ended.contains(",\"ended\":"));
-        assert!(call(port, "POST", "/session/2/update", "4 done").starts_with("HTTP/1.1 404"), "ended is not running");
+        assert!(
+            call(port, "POST", "/session/2/update", "4 done").starts_with("HTTP/1.1 404"),
+            "ended is not running"
+        );
         // the same goal starts again: it runs, and its old entry leaves the history
         assert!(call(port, "POST", "/session", "2").ends_with("\r\n\r\n2"));
         assert!(sessions(port).ends_with("\"history\":[]}"));
@@ -708,18 +912,36 @@ mod tests {
 
     #[test]
     fn the_history_is_newest_first_and_capped() {
-        let mut st = State::new(Loaded { doc: Document::parse(DOC), base: Ok(None) });
+        let mut st = State::new(Loaded {
+            doc: Document::parse(DOC),
+            base: Ok(None),
+        });
         st.sessions.clear();
         for i in 0..(HISTORY as u64 + 3) {
-            st.sessions.push(Session { id: 100 + i, tasks: vec![(2, Status::Done)], at: 1, ended: None });
+            st.sessions.push(Session {
+                id: 100 + i,
+                tasks: vec![(2, Status::Done)],
+                at: 1,
+                ended: None,
+            });
         }
         for i in 0..(HISTORY as u64 + 3) {
             st.sessions[i as usize].ended = Some(10 + i);
         }
         // one more ending trims the oldest
-        st.sessions.push(Session { id: 2, tasks: vec![(2, Status::Working)], at: 1, ended: None });
+        st.sessions.push(Session {
+            id: 2,
+            tasks: vec![(2, Status::Working)],
+            at: 1,
+            ended: None,
+        });
         st.end(2).unwrap();
-        let ended: Vec<u64> = st.sessions.iter().filter(|s| s.ended.is_some()).map(|s| s.id).collect();
+        let ended: Vec<u64> = st
+            .sessions
+            .iter()
+            .filter(|s| s.ended.is_some())
+            .map(|s| s.id)
+            .collect();
         assert_eq!(ended.len(), HISTORY);
         assert!(!ended.contains(&100), "the oldest went out");
         let json = graph_json(&st.loaded.doc, None, &st.sessions, true);
@@ -732,7 +954,10 @@ mod tests {
         let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(a(&[]), Ok(Opts::default()));
         let o = a(&["--port", "0", "--ref=main", "--no-open"]).unwrap();
-        assert_eq!((o.port, o.git_ref.as_deref(), o.no_open), (Some(0), Some("main"), true));
+        assert_eq!(
+            (o.port, o.git_ref.as_deref(), o.no_open),
+            (Some(0), Some("main"), true)
+        );
         assert!(a(&["--port", "x"]).is_err() && a(&["--ref"]).is_err() && a(&["go"]).is_err());
     }
 
@@ -750,14 +975,34 @@ mod tests {
         let t = Arc::clone(&text);
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        serve(listener, move || Ok(Loaded { doc: Document::parse(&t.lock().unwrap()), base: Ok(None) }), Duration::from_millis(20)).unwrap();
+        serve(
+            listener,
+            move || {
+                Ok(Loaded {
+                    doc: Document::parse(&t.lock().unwrap()),
+                    base: Ok(None),
+                })
+            },
+            Duration::from_millis(20),
+        )
+        .unwrap();
 
         assert!(get(port, "/").starts_with("HTTP/1.1 200 OK"));
         assert!(get(port, "/tf_live.js").contains("text/javascript"));
         assert!(get(port, "/tf_live_bg.wasm").contains("application/wasm"));
         assert!(get(port, "/nope").starts_with("HTTP/1.1 404"));
-        assert!(get(port, "/graph").ends_with(&graph_json(&Document::parse(DOC), None, &[], false)));
-        assert!(get(port, "/graph?all=1").ends_with(&graph_json(&Document::parse(DOC), None, &[], true)));
+        assert!(get(port, "/graph").ends_with(&graph_json(
+            &Document::parse(DOC),
+            None,
+            &[],
+            false
+        )));
+        assert!(get(port, "/graph?all=1").ends_with(&graph_json(
+            &Document::parse(DOC),
+            None,
+            &[],
+            true
+        )));
 
         let mut ev = TcpStream::connect(("127.0.0.1", port)).unwrap();
         ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();

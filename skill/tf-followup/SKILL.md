@@ -31,9 +31,9 @@ request is made); the options of rule 8 and rule 10 stay.
 
 ## Rules
 
-6. Session follow-ups: a session belongs to the task it worked. Any later owner message in the
-   session is worked as a follow-up and its outcome is appended as a new `A: Follow-up: ...`
-   note on that task (it stays ✅; no new task, never `C:`). After `tf <k>`, the
+6. Session follow-ups: a later owner message that is about a task already worked in the session
+   (rule 7 of `tf` decides what a message is) is a follow-up, and its outcome is appended as a new
+   `A: Follow-up: ...` note on that task (it stays ✅; never `C:`). With several tasks worked, the
    follow-up goes to the item it concerns; ask if it is unclear. Write it for a human reader:
 
    * the first line is the outcome in one sentence; details follow in short paragraphs, a blank

@@ -53,6 +53,7 @@ holds `skill/` too, if you add custom skills); the agent works the nearest `.tf`
 - clones the repository into a temporary folder, builds the cli from `cli/` and installs it as
   `~/.tf/bin/tf`; copies `skill/`. Nothing else is copied: `~/.tf` is not a git
   repository and has no `install.sh`;
+- writes the Codex prompt `~/.codex/prompts/tf.md` (when `~/.codex` exists), so `/prompts:tf <args>` is `tf <args>`;
 - links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original, and
   each sub-skill (`tf-task`, `tf-job`, `tf-followup`, `tf-update`) to `~/.tf/skill/<name>`;
 - adds `@.tf/skill/AGENTS.md` to `~/CLAUDE.md` and a pointer line to `~/AGENTS.md`; agents started
@@ -92,7 +93,7 @@ agent does the same thing:
   `127.0.0.1` (default port 7878) and opens the browser. It draws the `tf.md` on the disk and follows
   it as it changes. The completion of a task is its merge: against the tip of the default branch
   (or `--ref`) a closed task is `merged` or `unmerged`, an open one `new` or `changed`; an unmerged
-  task keeps the tasks it blocks blocked. A `.tf` outside git has no ref and no markers. It never
+  task keeps the tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no ref and no markers. It never
   writes `tf.md`; the port and the pid are in `.tf/.live`.
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands the tasks of
@@ -218,11 +219,15 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 
 | You type | The agent |
 |---|---|
-| `tf` | queries the `tf.md` of the nearest `.tf` (walking up from the current folder) and works the first open task (⬜, ❔ or 🌱) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the feature branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to ✅ with a summary. A 🔁 job is never closed: its run counter goes up. |
+| `tf` | queries the `tf.md` of the nearest `.tf` (walking up from the current folder) and works the first open task (⬜, ❔ or 🌱) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the session branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to ✅ with a summary. A 🔁 job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
-| `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. One `tf` per session: later messages in it are follow-ups, recorded as readable `A:` notes on that task; a second `tf` is declined, start a fresh session. |
+| `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
 | `tf -j <ref>` | runs the 🔁 job with that id or description, following its description (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |
+
+After the first `tf` the session is a tf session: you just write. The agent decides whether a message is a
+question, a new task, a job or a follow-up, and records it (asking in one line when unclear); every task of
+the session shows in `tf live`.
 
 Edit `tf.md` yourself whenever you like. Add tasks, move them between the states by changing the
 pic, write the description under the header and add `C:` comments. The agent answers in `A:`
@@ -331,8 +336,9 @@ of a git repository itself, also inside a repository; a plain subfolder never is
 several projects in the `.tf` of their nearest common folder (else `~/.tf`); one whose project folder
 does not exist stays in `~/.tf`.
 
-A task that changes the files of one project is worked on a feature branch in the project folder
-itself. If the working tree has uncommitted changes, the plan asks you what to do with them: take
+A task that changes the files of one project is worked on the session branch in the project folder
+itself: one branch per session, shared by all its tasks and never asked about again. If the working
+tree has uncommitted changes, the first plan asks you once what to do with them: take
 them into the task, commit them first as a separate commit, stash them and restore them, or work in
 a clone.
 
@@ -369,7 +375,7 @@ skill, or ask the owner for the key. Put the key in the branch name too.
   the shipped skills of `~/.tf` work everywhere;
 * the priority: the nearest `.tf`, then the ones above, then the shipped skills. A custom skill
   extends, flavors or patches the shipped behavior; named like a shipped skill it replaces it;
-* it cannot override the owner's approval before a `tf.md` edit, plan mode, one `tf` per session
+* it cannot override the owner's approval before a `tf.md` edit, plan mode
   and the owner's choice before a push to the default branch, nor the format of `tf.md`.
 
 **A plain `AGENTS.md` or `CLAUDE.md`**, for short rules that always hold (code style, conventions,

@@ -38,7 +38,11 @@ fn parse(args: &[String]) -> Result<Request, String> {
         ["start", ids @ ..] if !ids.is_empty() => {
             let ids: Result<Vec<u64>, _> = ids.iter().map(|s| id(s)).collect();
             let ids: Vec<String> = ids?.iter().map(u64::to_string).collect();
-            Ok(Request { method: "POST", path: "/session".into(), body: ids.join(" ") })
+            Ok(Request {
+                method: "POST",
+                path: "/session".into(),
+                body: ids.join(" "),
+            })
         }
         ["update", goal, "--add", task] => Ok(Request {
             method: "POST",
@@ -50,7 +54,11 @@ fn parse(args: &[String]) -> Result<Request, String> {
             path: format!("/session/{}/update", id(goal)?),
             body: format!("{} {status}", id(task)?),
         }),
-        ["end", goal] => Ok(Request { method: "DELETE", path: format!("/session/{}", id(goal)?), body: String::new() }),
+        ["end", goal] => Ok(Request {
+            method: "DELETE",
+            path: format!("/session/{}", id(goal)?),
+            body: String::new(),
+        }),
         _ => Err("bad arguments".into()),
     }
 }
@@ -59,14 +67,20 @@ fn parse(args: &[String]) -> Result<Request, String> {
 fn port() -> Result<Option<u16>, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("tf session: {e}"))?;
     let path = tfmd::find_tf_md(&cwd).ok_or("tf session: no .tf/tf.md found")?;
-    let Ok(text) = std::fs::read_to_string(path.with_file_name(".live")) else { return Ok(None) };
-    Ok(text.lines().find_map(|l| l.strip_prefix("port=")?.trim().parse().ok()))
+    let Ok(text) = std::fs::read_to_string(path.with_file_name(".live")) else {
+        return Ok(None);
+    };
+    Ok(text
+        .lines()
+        .find_map(|l| l.strip_prefix("port=")?.trim().parse().ok()))
 }
 
 /// Sends the request; Ok(None) when nothing answers on the port.
 fn send(port: u16, r: &Request) -> Result<Option<(u16, String)>, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else { return Ok(None) };
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
+        return Ok(None);
+    };
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     write!(
         s,
@@ -78,9 +92,17 @@ fn send(port: u16, r: &Request) -> Result<Option<(u16, String)>, String> {
     )
     .map_err(|e| format!("tf session: {e}"))?;
     let mut out = String::new();
-    s.read_to_string(&mut out).map_err(|e| format!("tf session: {e}"))?;
-    let status = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-    let body = out.split_once("\r\n\r\n").map_or("", |(_, b)| b).to_string();
+    s.read_to_string(&mut out)
+        .map_err(|e| format!("tf session: {e}"))?;
+    let status = out
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    let body = out
+        .split_once("\r\n\r\n")
+        .map_or("", |(_, b)| b)
+        .to_string();
     Ok(Some((status, body)))
 }
 
@@ -107,7 +129,14 @@ pub fn run(args: &[String]) -> ExitCode {
     match send(port, &req) {
         Ok(None) => none(),
         Ok(Some((200, body))) => {
-            println!("tf session: {}", if req.method == "POST" && req.path == "/session" { format!("started {body}") } else { "ok".into() });
+            println!(
+                "tf session: {}",
+                if req.method == "POST" && req.path == "/session" {
+                    format!("started {body}")
+                } else {
+                    "ok".into()
+                }
+            );
             ExitCode::SUCCESS
         }
         Ok(Some((code, body))) => {
@@ -131,11 +160,25 @@ mod tests {
 
     #[test]
     fn the_arguments_become_requests() {
-        assert_eq!(p(&["start", "5", "6"]).unwrap(), Request { method: "POST", path: "/session".into(), body: "5 6".into() });
+        assert_eq!(
+            p(&["start", "5", "6"]).unwrap(),
+            Request {
+                method: "POST",
+                path: "/session".into(),
+                body: "5 6".into()
+            }
+        );
         assert_eq!(p(&["update", "5", "6", "done"]).unwrap().body, "6 done");
         assert_eq!(p(&["update", "5", "--add", "9"]).unwrap().body, "add 9");
         assert_eq!(p(&["end", "5"]).unwrap().method, "DELETE");
-        for bad in [&["start"][..], &["start", "x"], &["update", "5", "6", "odd"], &["end"], &["go"], &[]] {
+        for bad in [
+            &["start"][..],
+            &["start", "x"],
+            &["update", "5", "6", "odd"],
+            &["end"],
+            &["go"],
+            &[],
+        ] {
             assert!(p(bad).is_err(), "{bad:?}");
         }
     }

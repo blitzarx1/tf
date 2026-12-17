@@ -48,7 +48,10 @@ fn blocks(text: &str) -> Vec<Block> {
                 out.push(Block::Blank);
             }
         } else if let Some(m) = marker_len(line) {
-            out.push(Block::Item(line[..m].to_string(), line[m..].trim().to_string()));
+            out.push(Block::Item(
+                line[..m].to_string(),
+                line[m..].trim().to_string(),
+            ));
         } else {
             let words = line.trim();
             match out.last_mut() {
@@ -121,7 +124,13 @@ mod tests {
         let t = "Intro line\nsecond line.\n\n* one\n* two\n  continues here\n1. first\n";
         assert_eq!(
             markdown(t),
-            ["Intro line second line.", "", "* one", "* two continues here", "1. first"]
+            [
+                "Intro line second line.",
+                "",
+                "* one",
+                "* two continues here",
+                "1. first"
+            ]
         );
     }
 
@@ -140,7 +149,17 @@ mod tests {
         let t = "Run:\n\n```\n    a  b   c\n\n    long long long\n```\n\nDone.";
         assert_eq!(
             markdown(t),
-            ["Run:", "", "```", "    a  b   c", "", "    long long long", "```", "", "Done."]
+            [
+                "Run:",
+                "",
+                "```",
+                "    a  b   c",
+                "",
+                "    long long long",
+                "```",
+                "",
+                "Done."
+            ]
         );
     }
 
@@ -151,7 +170,11 @@ mod tests {
 
     #[test]
     fn wrapping_twice_changes_nothing() {
-        let t = format!("{}\n\n* {}\n\n```\nx\n```", "text ".repeat(50), "item ".repeat(50));
+        let t = format!(
+            "{}\n\n* {}\n\n```\nx\n```",
+            "text ".repeat(50),
+            "item ".repeat(50)
+        );
         let once = markdown(&t);
         assert_eq!(markdown(&once.join("\n")), once);
     }

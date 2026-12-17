@@ -161,7 +161,7 @@ pub struct App {
     /// The left bar (the sessions) and the right bar (the details) are shown.
     left_open: bool,
     right_open: bool,
-    /// Fit the view to the cards when the drawn set changes (the checkbox `fit`); space fits once.
+    /// Fit the view to the cards when the drawn set changes (the checkbox `fit`, off by default); space fits once.
     fit: bool,
     /// The card places the view was last fitted for.
     fitted_for: Vec<(u64, i32, i32)>,
@@ -221,7 +221,7 @@ impl App {
             left_open: true,
             right_open: true,
             replay: None,
-            fit: true,
+            fit: false,
             fitted_for: Vec::new(),
             grab: None,
             view: View::Tree,

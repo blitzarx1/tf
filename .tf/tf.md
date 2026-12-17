@@ -142,6 +142,126 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ one branch per session: all the tasks of a session are worked on the same branch
+`1797498943` `skill` `git`\
+`<1797498153`
+
+when we are in tf mode, what about branches? one branch per session, all changes in 1 session go to
+1 branch, without need to ask the user about it
+
+<details><summary>A</summary>
+
+A: One branch per session: the session branch is made by the first task that changes project files,
+   every later task is committed on it, and the owner is not asked again.
+
+   `skill/base.md` (`## projects`), `skill/tf-task/SKILL.md`, `skill/SKILL.md` (rules 7 and 10),
+   `skill/tf-job/SKILL.md` and the README say so; with several repositories there is one branch per
+   repository, same name.
+
+   Branch `tf-4-mode-codex-live`, merged into `main` and pushed as the owner chose.
+
+</details>
+
+## ✅ not all tf.md will be on remote, some uthers would have it only locally
+`1797497223` `live` `git` `cli`\
+`<1797436167`
+
+`tf live` works with a `tf.md` that is only local: with no file in the ref there is no base, no
+markers.
+
+```
+tf live: cannot read .tf/tf.md at origin/main: fatal: path '.tf/tf.md' exists on disk, but not in 'origin/main'
+```
+
+<details><summary>A</summary>
+
+A: `tf live` works with a `tf.md` that is not in the ref: no base, no markers, one line on stderr.
+
+   New `tfmd::tracked_at_ref` and `tfmd::ref_exists`, used by `make_source` in `cli/src/live.rs`; a
+   ref that does not exist is still an error and `tf deps --ref` is unchanged.
+
+   Branch `tf-4-mode-codex-live`, merged into `main` and pushed as the owner chose.
+
+   Deploy: run the install one-liner to rebuild `tf`.
+
+   Note: `session::tests::nothing_listening_is_not_an_answer` is flaky (a port race), also without
+   this change.
+
+</details>
+
+## ✅ by default fit checkbox should be off
+`1797497321` `live`
+
+The `fit` checkbox of the live view starts unchecked.
+
+<details><summary>A</summary>
+
+A: The `fit` checkbox of the live view starts unchecked; space still fits once.
+
+   Branch `tf-4-mode-codex-live`, merged into `main` and pushed as the owner chose. `cargo fmt` was
+   run over `cli`, so many of its files changed too.
+
+   Deploy: run the install one-liner to rebuild the live view.
+
+</details>
+
+## ✅ improve codex integration
+`1797498247` `skill` `install` `docs`\
+`<1797498153`
+
+Codex does not have notion of commands. So we need to think of workaround to imitate the Clayde
+behavior.
+
+<details><summary>A</summary>
+
+A: The installer writes the Codex prompt `~/.codex/prompts/tf.md` when `~/.codex` exists, so
+   `/prompts:tf <args>` is `tf <args>`.
+
+   The skill and the README name `$tf`, `/prompts:tf` and the plan-mode fallback for agents without
+   it (Codex `/plan`, else state the plan and wait).
+
+   Branch `tf-4-mode-codex-live`, merged into `main` and pushed as the owner chose.
+
+   Deploy: run the install one-liner.
+
+</details>
+
+## ✅ /tf is not a one time command it is a mode
+`1797498153` `skill` `docs`\
+`<1797436173`
+
+After once calling `/tf`. The agent handles all the following user input as potential tasks or
+questions or jobs descriptions. User should not need to explicitly say to agent `do the following as
+a follow up` or `do the following as a new task`. The agent should decide itself the nature of the
+prompt and do the corresponding changes in the `tf.md` or enter plan mode if it suspects that the
+prompt should be handled as new task. It decides the task header props and body itself, from the
+context and from the user prompt. All tasks created or solved during one session should be handled
+correspondingly regarding `live` updates.
+
+IMPORTANT: the limitation for 1 session = 1 task does not hold anymore, u can remove it. After once
+calling `/tf`. The agent handles all the following user input as potential tasks or questions or
+jobs descriptions. User should not need to explicitly say to agent `do the following as a follow up`
+or `do the following as a new task`. The agent should decide itself the nature of the prompt and do
+the corresponding changes in the `tf.md` or enter plan mode if it suspects that the prompt should be
+handled as new task. It decides the task header props and body itself, from the context and from the
+user prompt. All tasks created or solved during one session should be handled correspondingly
+regarding `live` updates.
+
+<details><summary>A</summary>
+
+A: After the first `tf` the session is a tf session: the agent judges every later message (question,
+   new task, job, follow-up, repeated `tf` command) and asks in one line when unclear. One `tf` per
+   session is gone.
+
+   Rule 7 of `skill/SKILL.md` is now the session mode; rule 6 of `tf-followup`, rule 11, `base.md`
+   and the README follow.
+
+   Branch `tf-4-mode-codex-live`, merged into `main` and pushed as the owner chose.
+
+   Deploy: run the install one-liner.
+
+</details>
+
 ## ✅ the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `<1796993935` `<1797342879` `<1796901675` `<1796916243` `<1794579957`

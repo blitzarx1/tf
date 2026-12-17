@@ -69,4 +69,4 @@ A task that has a job as a `<` link is worked by running that job (as above, in 
 task, with the parameter values from the task's description), before the task's own work. The job is not
 closed and does not hold the task open.
 
-After the push of a feature branch give the merge request link as `tf-task` says (section "After the push").
+After the push of the session branch give the merge request link as `tf-task` says (section "After the push").
