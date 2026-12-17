@@ -209,6 +209,9 @@ pub struct App {
     graph: TaskGraph,
     relayout: bool,
     fit_frames: u8,
+    /// The frames left in which the view is fitted to the cards without hiding them: one for
+    /// space, a few for `r`, which lays the cards out again first.
+    fit_once: u8,
     markdown: CommonMarkCache,
     /// The wires and the card positions they were routed for.
     wires: Vec<route::Wire>,
@@ -258,6 +261,7 @@ impl App {
             built_session: None,
             relayout: true,
             fit_frames: FIT_FRAMES,
+            fit_once: 0,
             markdown: CommonMarkCache::default(),
             wires: Vec::new(),
             wires_for: Vec::new(),
@@ -494,20 +498,31 @@ impl App {
     /// by a replay, the force layout at work, a new layout, a card in the hand (every frame of the
     /// drag in which its place differs from the previous frame).
     fn fit_moved(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let mut at: Vec<(u64, i32, i32)> = Vec::new();
-        let (w, h) = card::size();
-        let mut bounds: Option<egui::Rect> = None;
-        for (_, n) in self.graph.nodes_iter() {
-            let p = n.location();
-            at.push((n.payload().0, p.x as i32, p.y as i32));
-            let c = egui::Rect::from_center_size(p, egui::vec2(w, h));
-            bounds = Some(bounds.map_or(c, |b| b.union(c)));
-        }
+        let mut at: Vec<(u64, i32, i32)> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| {
+                let p = n.location();
+                (n.payload().0, p.x as i32, p.y as i32)
+            })
+            .collect();
         at.sort_unstable();
         if at == self.fitted_for {
             return;
         }
         self.fitted_for = at;
+        self.fit_view(ui, rect);
+    }
+
+    /// Sets the zoom and the pan so that every card is in view, at most `MAX_FIT_ZOOM`. The cards
+    /// stay painted: the library's own fit hides them for some frames.
+    fn fit_view(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let (w, h) = card::size();
+        let mut bounds: Option<egui::Rect> = None;
+        for (_, n) in self.graph.nodes_iter() {
+            let c = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
+            bounds = Some(bounds.map_or(c, |b| b.union(c)));
+        }
         let Some(b) = bounds else { return };
         let room = rect.size() - egui::vec2(80.0, 80.0);
         let zoom = (room.x / b.width())
@@ -585,7 +600,7 @@ impl App {
         }
     }
 
-    /// The replay: `R` starts it on the tasks shown now, Esc stops it, a new search ends it. A task
+    /// The replay: `P` starts it on the tasks shown now, Esc stops it, a new search ends it. A task
     /// is revealed after a pause proportional to its id gap to the previous one, capped.
     fn step_replay(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
@@ -604,7 +619,7 @@ impl App {
             ctx.memory_mut(|m| m.request_focus(egui::Id::new(SEARCH_ID)));
         }
         if !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.key_pressed(egui::Key::R) && !i.modifiers.any())
+            && ctx.input(|i| i.key_pressed(egui::Key::P) && !i.modifiers.any())
         {
             self.replay = None;
             let mut order: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
@@ -1611,7 +1626,15 @@ impl eframe::App for App {
         }
         // space fits the view to the cards, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
-            self.fit_frames = FIT_FRAMES;
+            self.fit_once = 1;
+        }
+        // `r` resets the view: the replay stops, the layout is made again and the view is fitted
+        if !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::R) && !i.modifiers.any())
+        {
+            self.replay = None;
+            self.relayout = true;
+            self.fit_once = 3;
         }
         self.step_replay(ui.ctx());
         self.step_areas(ui.ctx());
@@ -1661,6 +1684,10 @@ impl eframe::App for App {
             }
             if self.fit && !fit {
                 self.fit_moved(ui, out.response.rect);
+            }
+            if self.fit_once > 0 {
+                self.fit_once -= 1;
+                self.fit_view(ui, out.response.rect);
             }
             self.bar_toggles(ui.ctx(), out.response.rect);
             self.route();

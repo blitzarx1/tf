@@ -142,6 +142,36 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ pressing r in live mode should reset the view, not do the replay animation
+`1797506427` `live`\
+`<1797426917`
+
+<details><summary>A</summary>
+
+A: `r` resets the view: stops a replay, lays the cards out again and fits the view.
+
+   The replay animation moved to `p`.
+
+   Note: not checked in a browser.
+
+   Committed in c5d7e18 on `space-fit-without-blink`, merged into `main` and pushed (option 4).
+
+</details>
+
+## ✅ pressing space multiple times makes task card blinking, while arrows are not blinking. can we make task cards not blink
+`1797506428` `live`\
+`<1797497321`
+
+<details><summary>A</summary>
+
+A: Space fits the view without hiding the cards.
+
+   The library fit hid the graph for 5 frames; space now sets zoom and pan directly (`fit_view`).
+
+   Committed in c5d7e18 on `space-fit-without-blink`, merged into `main` and pushed (option 4).
+
+</details>
+
 ## ✅ `/tf` opens the live view (tab `tf <project path>`) and waits for the prompt or play; `tf <n>` works tasks and opens it too
 `1797504406` `cli` `skill` `live`\
 `<1797501167` `<1797502008` `<1797502013`
