@@ -26,6 +26,9 @@ use std::thread;
 use std::time::Duration;
 
 pub const USAGE: &str = "usage: tf live [--port <n>] [--ref <ref>] [--no-open]
+       tf live stop [--all]
+  stop      stop the live of this project; --all stops every live of the user (the ones that
+            registered in ~/.tf/.live.d, started by this version)
   --port    the port on 127.0.0.1 (default 7878)
   --ref     the git ref the merge is judged against (default: the default branch)
   --no-open do not open the browser";
@@ -38,10 +41,23 @@ struct Opts {
     port: Option<u16>,
     git_ref: Option<String>,
     no_open: bool,
+    stop: bool,
+    all: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Opts, ()> {
     let mut o = Opts::default();
+    if args.first().map(String::as_str) == Some("stop") {
+        o.stop = true;
+        return match &args[1..] {
+            [] => Ok(o),
+            [a] if a == "--all" => {
+                o.all = true;
+                Ok(o)
+            }
+            _ => Err(()),
+        };
+    }
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--no-open" {
@@ -891,6 +907,15 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
+    if opts.stop {
+        return match stop(opts.all) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match start(opts) {
         Ok(true) => loop {
             thread::park();
@@ -900,6 +925,117 @@ pub fn run(args: &[String]) -> ExitCode {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The registry of the running lives: a file `<port>` with `pid=` and `tf=` (the path of the
+/// `tf.md`) in `$HOME/.tf/.live.d`; it lets `stop --all` find the lives of every project.
+fn registry_dir() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".tf/.live.d"))
+}
+
+/// The value of `key=` in the lines of a `.live` file or a registry entry.
+fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .find_map(|l| Some(l.strip_prefix(key)?.strip_prefix('=')?.trim()))
+}
+
+/// Stops the live on `port` with the process `pid`, when it is the live of `title`. Ok(false) when
+/// none answers there (a stale record): nothing is killed, so a reused pid is never hit.
+fn stop_server(port: u16, pid: u32, title: &str) -> Result<bool, String> {
+    if !running_on(port, title) {
+        return Ok(false);
+    }
+    let killed = Command::new("kill")
+        .arg(pid.to_string())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !killed {
+        return Err(format!("tf live: cannot stop pid {pid} (port {port})"));
+    }
+    for _ in 0..20 {
+        if !running_on(port, title) {
+            return Ok(true);
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("tf live: pid {pid} still answers on port {port}"))
+}
+
+/// `tf live stop [--all]`: stops the live of this project, or every registered one.
+fn stop(all: bool) -> Result<(), String> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let mut failed = Vec::new();
+    let mut stopped = 0;
+    let mut report = |tf_md: &Path, port: u16, pid: u32| {
+        let title = tab_title(tf_md, home.as_deref());
+        let live_file = tf_md.with_file_name(".live");
+        match stop_server(port, pid, &title) {
+            Ok(true) => {
+                stopped += 1;
+                println!("tf live: stopped http://127.0.0.1:{port}/ ({title})");
+            }
+            Ok(false) => println!("tf live: {title} is not running on port {port}, record dropped"),
+            Err(e) => {
+                failed.push(e);
+                return;
+            }
+        }
+        // a record of another run on this port is not ours to remove
+        if std::fs::read_to_string(&live_file)
+            .ok()
+            .as_deref()
+            .and_then(|t| field(t, "port"))
+            == Some(&port.to_string())
+        {
+            let _ = std::fs::remove_file(&live_file);
+        }
+        if let Some(dir) = registry_dir() {
+            let _ = std::fs::remove_file(dir.join(port.to_string()));
+        }
+    };
+    if all {
+        let entries = registry_dir().and_then(|d| std::fs::read_dir(d).ok());
+        let mut found: Vec<(u16, u32, std::path::PathBuf)> = entries
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let port = e.file_name().to_str()?.parse().ok()?;
+                let text = std::fs::read_to_string(e.path()).ok()?;
+                Some((
+                    port,
+                    field(&text, "pid")?.parse().ok()?,
+                    field(&text, "tf")?.into(),
+                ))
+            })
+            .collect();
+        found.sort();
+        for (port, pid, tf_md) in found {
+            report(&tf_md, port, pid);
+        }
+    } else {
+        let cwd = std::env::current_dir().map_err(|e| format!("tf live: {e}"))?;
+        let path = tfmd::find_tf_md(&cwd).ok_or("tf live: no .tf/tf.md found")?;
+        let record = std::fs::read_to_string(path.with_file_name(".live")).ok();
+        let port = record
+            .as_deref()
+            .and_then(|t| field(t, "port")?.parse().ok());
+        let pid = record
+            .as_deref()
+            .and_then(|t| field(t, "pid")?.parse().ok());
+        match (port, pid) {
+            (Some(port), Some(pid)) => report(&path, port, pid),
+            _ => println!("tf live: no live of this project is running"),
+        }
+    }
+    if all {
+        println!("tf live: {stopped} stopped");
+    }
+    match failed.is_empty() {
+        true => Ok(()),
+        false => Err(failed.join("\n")),
     }
 }
 
@@ -938,6 +1074,18 @@ fn start(opts: Opts) -> Result<bool, String> {
         format!("port={port}\npid={}\n", std::process::id()),
     )
     .map_err(|e| format!("tf live: {}: {e}", live_file.display()))?;
+    if let Some(dir) = registry_dir() {
+        let entry = format!("pid={}\ntf={}\n", std::process::id(), path.display());
+        if std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(dir.join(port.to_string()), entry))
+            .is_err()
+        {
+            eprintln!(
+                "tf live: cannot register in {}, `stop --all` will not see it",
+                dir.display()
+            );
+        }
+    }
     let url = format!("http://127.0.0.1:{port}/");
     match &git_ref {
         Some(r) => eprintln!(
@@ -1312,6 +1460,24 @@ mod tests {
             (Some(0), Some("main"), true)
         );
         assert!(a(&["--port", "x"]).is_err() && a(&["--ref"]).is_err() && a(&["go"]).is_err());
+        let o = a(&["stop"]).unwrap();
+        assert!(o.stop && !o.all);
+        let o = a(&["stop", "--all"]).unwrap();
+        assert!(o.stop && o.all);
+        assert!(a(&["stop", "--now"]).is_err() && a(&["stop", "--all", "x"]).is_err());
+    }
+
+    #[test]
+    fn a_record_is_read_by_key_and_a_stale_one_kills_nothing() {
+        assert_eq!(field("port=7\npid=9\n", "pid"), Some("9"));
+        assert_eq!(field("port=7\n", "pid"), None);
+        // nothing answers on a free port: stale, Ok(false), no kill
+        let port = TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert_eq!(stop_server(port, std::process::id(), "tf ~/x"), Ok(false));
     }
 
     fn get(port: u16, path: &str) -> String {
