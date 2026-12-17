@@ -251,6 +251,23 @@ pub fn upper(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
     out
 }
 
+/// `ids` and every task that waits for one of them, directly or through others: the lower cone of
+/// the set (the tasks `input` holds only).
+pub fn lower(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
+    let mut out = ids.clone();
+    let mut stack: Vec<u64> = ids.iter().copied().collect();
+    while let Some(at) = stack.pop() {
+        for (a, b) in &input.edges {
+            if *a == at && out.insert(*b) {
+                stack.push(*b);
+            }
+        }
+    }
+    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+    out.retain(|t| known.contains(t));
+    out
+}
+
 /// The tasks that match the search: the text is in the id, title or description (ignoring case)
 /// and the task has every tag of `tags`. An empty text and no tags is no search: none match. The
 /// notes (`C:`, `A:`) are not searched.
@@ -296,6 +313,11 @@ pub fn replay_delay(gap: u64) -> f64 {
 pub struct Chips {
     /// Every task, whatever its state; the other chips are off while it is on.
     pub all: bool,
+    /// Group `blocked by`, `unblocks`: add the cones of the tasks the other chips show.
+    pub blocked_by: bool,
+    pub unblocks: bool,
+    /// Group of the state: `draft`, `todo`, `backlog`, `done`, `rip`, `job`.
+    pub draft: bool,
     pub todo: bool,
     pub backlog: bool,
     pub done: bool,
@@ -307,6 +329,9 @@ impl Default for Chips {
     fn default() -> Self {
         Chips {
             all: false,
+            blocked_by: false,
+            unblocks: false,
+            draft: true,
             todo: true,
             backlog: true,
             done: false,
@@ -322,7 +347,8 @@ impl Chips {
             return true;
         }
         match state {
-            State::Draft | State::Todo | State::Question => self.todo,
+            State::Draft => self.draft,
+            State::Todo | State::Question => self.todo,
             State::Backlog => self.backlog,
             State::Done => self.done,
             State::Rip => self.rip,
@@ -342,6 +368,19 @@ pub fn by_state(input: &Input, chips: Chips) -> Input {
             .map(|t| t.id)
             .collect(),
     )
+}
+
+/// `base` and, by the chips `blocked by` and `unblocks`, the tasks that block them (upper cone) and
+/// the tasks they block (lower cone), taken in the whole `input`, whatever their state.
+pub fn with_cones(input: &Input, base: &HashSet<u64>, chips: Chips) -> HashSet<u64> {
+    let mut out = base.clone();
+    if chips.blocked_by {
+        out.extend(upper(input, base));
+    }
+    if chips.unblocks {
+        out.extend(lower(input, base));
+    }
+    out
 }
 
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
@@ -595,6 +634,9 @@ mod tests {
         i.nodes[1].state = State::Rip;
         let all = Chips {
             all: false,
+            blocked_by: false,
+            unblocks: false,
+            draft: true,
             todo: true,
             backlog: true,
             done: true,
@@ -604,6 +646,9 @@ mod tests {
         assert_eq!(by_state(&i, all).nodes.len(), i.nodes.len());
         let none = Chips {
             all: false,
+            blocked_by: false,
+            unblocks: false,
+            draft: false,
             todo: false,
             backlog: false,
             done: false,
@@ -686,6 +731,56 @@ mod tests {
         // without the middle task the two ends are two trees
         assert_eq!(trees(&only(&input(), &HashSet::from([1, 3]))), 2);
         assert_eq!(trees(&Input::default()), 0);
+    }
+
+    #[test]
+    fn the_draft_chip_hides_the_drafts_and_the_todo_chip_keeps_the_todo() {
+        let mut i = input();
+        i.nodes[0].state = State::Draft;
+        i.nodes[1].state = State::Todo;
+        let off = Chips {
+            draft: false,
+            ..Chips::default()
+        };
+        let kept = by_state(&i, off);
+        assert!(kept.nodes.iter().all(|t| t.state != State::Draft));
+        assert!(kept.nodes.iter().any(|t| t.state == State::Todo));
+        assert!(by_state(&i, Chips::default())
+            .nodes
+            .iter()
+            .any(|t| t.state == State::Draft));
+    }
+
+    #[test]
+    fn the_cone_chips_add_the_blockers_and_the_blocked_whatever_their_state() {
+        let mut i = input();
+        i.edges = vec![(1, 2), (2, 3), (4, 3)];
+        i.nodes = (1..=5)
+            .map(|id| Task {
+                id,
+                state: if id == 2 { State::Todo } else { State::Done },
+                ..i.nodes[0].clone()
+            })
+            .collect();
+        let base = HashSet::from([2]);
+        let none = Chips::default();
+        assert_eq!(with_cones(&i, &base, none), base);
+        let up = Chips {
+            blocked_by: true,
+            ..none
+        };
+        assert_eq!(with_cones(&i, &base, up), HashSet::from([1, 2]));
+        let down = Chips {
+            unblocks: true,
+            ..none
+        };
+        assert_eq!(with_cones(&i, &base, down), HashSet::from([2, 3]));
+        let both = Chips {
+            blocked_by: true,
+            unblocks: true,
+            ..none
+        };
+        assert_eq!(with_cones(&i, &base, both), HashSet::from([1, 2, 3]));
     }
 
     #[test]

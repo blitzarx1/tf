@@ -1,3 +1,22 @@
+## ⬜ live: filter chips in groups: match / blocked by, unblocks / draft, todo, backlog, done, rip, job
+`1797511887` `live`\
+`<1797448354` `<1797438252`
+
+1. Filtering clean up:
+
+we need to configure filtering chips by groups. between groups the relation is AND, inside groups -
+OR. every group on its own line
+
+`all` is not a group and we move it abot search inputs. works as before. (enables, disables any
+filtering)
+
+* first group: match
+* second group (all new): `blocked by`, `unblocks`
+* third group: draft (new), todo, backlog, done, rip, job
+
+New blocked by and ublocks filters should show corresponding blocked by conde and unblocks cone, for
+the present filtered tasks.
+
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
