@@ -337,8 +337,18 @@ mod tests {
     #[test]
     fn ref_flag_forms() {
         let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(a(&["--ref", "main", "7"]).unwrap().1.git_ref.as_deref(), Some("main"));
-        assert_eq!(a(&["7", "--ref=origin/main", "-f"]).unwrap().1.git_ref.as_deref(), Some("origin/main"));
+        assert_eq!(
+            a(&["--ref", "main", "7"]).unwrap().1.git_ref.as_deref(),
+            Some("main")
+        );
+        assert_eq!(
+            a(&["7", "--ref=origin/main", "-f"])
+                .unwrap()
+                .1
+                .git_ref
+                .as_deref(),
+            Some("origin/main")
+        );
         assert_eq!(a(&["7"]).unwrap().1.git_ref, None);
         assert!(a(&["7", "--ref"]).is_err());
     }

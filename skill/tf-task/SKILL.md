@@ -18,11 +18,11 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
 Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to the branch.
 
 3. Task (⬜; find the root cause of a bug first): its description and its `C:` are the spec (`A:` holds
-   earlier agent notes). Project files are changed only as `## projects` says: on a feature
+   earlier agent notes). Project files are changed only as `## projects` says: on the session
    branch in the project folder, or, only when the task spans several repositories, in the task's
    worktree folder (which project or projects it needs, from its project chips or the spec, and
    which of the two ways applies, is part of the plan). With one project whose working tree has
-   uncommitted changes, ask the owner in the plan (`AskUserQuestion` in plan mode) what to do with
+   uncommitted changes and no session branch yet, ask the owner in the plan (`AskUserQuestion` in plan mode) what to do with
    them, giving the options of `## projects`; never decide it, and never touch them before the
    answer.
    Run `tf deps <id>` and `tf deps -r <id>` first (`## deps` of `tf`): the plan names what comes
@@ -50,7 +50,7 @@ preparation, which the owner approves with the plan (rule 2):
 
 ## After the push
 
-After the feature branch is pushed, give the owner the link to create the merge request by hand,
+After the session branch is pushed, give the owner the link to create the merge request by hand,
 in chat and in the `A:` summary. Build it from `git remote get-url origin` (ssh or https form) and
 the pushed branch:
 

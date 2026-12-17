@@ -30,8 +30,10 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 12] =
-    ["init", "new", "todo", "backlog", "done", "rip", "list", "deps", "live", "session", "update", "version"];
+const COMMANDS: [&str; 12] = [
+    "init", "new", "todo", "backlog", "done", "rip", "list", "deps", "live", "session", "update",
+    "version",
+];
 
 /// The help of a command: its usage and what its options do.
 fn help(cmd: &str) -> Option<String> {
@@ -139,7 +141,11 @@ mod tests {
         for c in COMMANDS {
             let h = help(c).unwrap_or_else(|| panic!("no help for {c}"));
             assert!(h.starts_with(&format!("usage: tf {c}")), "{c}: {h}");
-            assert!(USAGE.contains(&format!("\n  {c}")) || ["todo", "backlog", "done", "rip"].contains(&c), "{c} is not in the usage");
+            assert!(
+                USAGE.contains(&format!("\n  {c}"))
+                    || ["todo", "backlog", "done", "rip"].contains(&c),
+                "{c} is not in the usage"
+            );
         }
         assert!(help("nope").is_none());
     }

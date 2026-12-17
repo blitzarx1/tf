@@ -12,7 +12,9 @@ use std::process::Command;
 
 fn git(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// The version of the `wasm-bindgen` crate that `live/Cargo.lock` pins: the CLI must match it.
@@ -41,18 +43,28 @@ fn build_live() {
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../live");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("live");
     // `tf update` and the installer build `live/` first, visibly, into the folder this names
-    let target_dir = std::env::var_os("TF_LIVE_TARGET_DIR").map_or_else(|| out.join("target"), PathBuf::from);
+    let target_dir =
+        std::env::var_os("TF_LIVE_TARGET_DIR").map_or_else(|| out.join("target"), PathBuf::from);
     let version = locked_wasm_bindgen(&root.join("Cargo.lock"));
 
     let has_target = Command::new("rustc")
-        .args(["--print", "target-libdir", "--target", "wasm32-unknown-unknown"])
+        .args([
+            "--print",
+            "target-libdir",
+            "--target",
+            "wasm32-unknown-unknown",
+        ])
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
-        .is_some_and(|dir| Path::new(dir.trim()).join("libcore.rlib").exists() || {
-            std::fs::read_dir(dir.trim()).is_ok_and(|mut d| d.any(|e| {
-                e.is_ok_and(|e| e.file_name().to_string_lossy().starts_with("libcore"))
-            }))
+        .is_some_and(|dir| {
+            Path::new(dir.trim()).join("libcore.rlib").exists() || {
+                std::fs::read_dir(dir.trim()).is_ok_and(|mut d| {
+                    d.any(|e| {
+                        e.is_ok_and(|e| e.file_name().to_string_lossy().starts_with("libcore"))
+                    })
+                })
+            }
         });
     if !has_target {
         panic!("tf build: the wasm32 target is required for the live ui, install it: rustup target add wasm32-unknown-unknown");
@@ -69,7 +81,13 @@ fn build_live() {
 
     run(
         Command::new("cargo")
-            .args(["build", "--release", "--locked", "--target", "wasm32-unknown-unknown"])
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--target",
+                "wasm32-unknown-unknown",
+            ])
             .arg("--manifest-path")
             .arg(root.join("Cargo.toml"))
             .env("CARGO_TARGET_DIR", &target_dir),

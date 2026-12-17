@@ -42,7 +42,9 @@ fn template(now: u64) -> String {
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// What `init_in` did, or why it did nothing.
@@ -121,7 +123,12 @@ mod tests {
     }
 
     fn git_init(dir: &Path) {
-        let ok = Command::new("git").arg("-C").arg(dir).args(["init", "-q"]).status().unwrap();
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
         assert!(ok.success());
     }
 
@@ -166,7 +173,15 @@ mod tests {
         let dir = tmp("template");
         init_in(&dir).unwrap();
         let t = fs::read_to_string(dir.join(".tf/tf.md")).unwrap();
-        let id: u64 = t.lines().nth(1).unwrap().split('`').nth(1).unwrap().parse().unwrap();
+        let id: u64 = t
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split('`')
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
         assert!(id.abs_diff(unix_now()) < 60);
         fs::remove_dir_all(&dir).unwrap();
     }

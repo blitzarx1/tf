@@ -82,7 +82,14 @@ fn add_line(file: &Path, line: &str, r: &mut Report) -> std::io::Result<()> {
     text.push('\n');
     let existed = file.exists();
     fs::write(file, text)?;
-    r.touch(file, if existed { "line added" } else { "created, line added" });
+    r.touch(
+        file,
+        if existed {
+            "line added"
+        } else {
+            "created, line added"
+        },
+    );
     Ok(())
 }
 
@@ -103,13 +110,23 @@ pub fn install_from(
         let skill = e.path().join("SKILL.md");
         if e.path().is_dir() && skill.is_file() {
             let name = e.file_name().to_string_lossy().into_owned();
-            put(&fs::read(&skill)?, &tf.join("skill").join(&name).join("SKILL.md"), None, r)?;
+            put(
+                &fs::read(&skill)?,
+                &tf.join("skill").join(&name).join("SKILL.md"),
+                None,
+                r,
+            )?;
             subskills.push(name);
         }
     }
     subskills.sort();
     for f in ["AGENTS.md", "SKILL.md", "base.md"] {
-        put(&fs::read(src.join("skill").join(f))?, &tf.join("skill").join(f), None, r)?;
+        put(
+            &fs::read(src.join("skill").join(f))?,
+            &tf.join("skill").join(f),
+            None,
+            r,
+        )?;
     }
 
     for dir in [home.join(".claude/skills"), home.join(".agents/skills")] {
@@ -120,7 +137,11 @@ pub fn install_from(
     }
 
     add_line(&home.join("CLAUDE.md"), "@.tf/skill/AGENTS.md", r)?;
-    add_line(&home.join("AGENTS.md"), "Tasks: follow .tf/skill/AGENTS.md (tf task flow).", r)?;
+    add_line(
+        &home.join("AGENTS.md"),
+        "Tasks: follow .tf/skill/AGENTS.md (tf task flow).",
+        r,
+    )?;
     let rc = match shell {
         "zsh" => ".zshenv",
         "bash" => ".bashrc",
@@ -180,7 +201,9 @@ fn remote_commit(repo: &str, git_ref: Option<&str>) -> Result<String, String> {
         Some(r) => cmd.args([r.to_string(), format!("refs/tags/{r}^{{}}")]),
         None => cmd.arg("HEAD"),
     };
-    let out = cmd.output().map_err(|e| format!("git ls-remote failed: {e}"))?;
+    let out = cmd
+        .output()
+        .map_err(|e| format!("git ls-remote failed: {e}"))?;
     if !out.status.success() {
         return Err(format!("git ls-remote failed ({})", out.status));
     }
@@ -196,7 +219,10 @@ fn update(force: bool) -> Result<(), String> {
     let home = PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?);
     let tf = home.join(".tf");
     if !tf.is_dir() {
-        return Err(format!("no {}; run the installer first (see the README)", tf.display()));
+        return Err(format!(
+            "no {}; run the installer first (see the README)",
+            tf.display()
+        ));
     }
     need("git", "https://git-scm.com")?;
     need("cargo", "https://rustup.rs")?;
@@ -205,7 +231,10 @@ fn update(force: bool) -> Result<(), String> {
     if !force {
         let installed = version_of(&tf.join("bin/tf"));
         let git_ref = env::var("TF_REF").ok();
-        match (installed.as_deref().and_then(commit_of), remote_commit(&repo, git_ref.as_deref())) {
+        match (
+            installed.as_deref().and_then(commit_of),
+            remote_commit(&repo, git_ref.as_deref()),
+        ) {
             (Some(have), Ok(remote)) if is_latest(have, &remote) => {
                 println!(
                     "tf {} is already the latest (use --force to update anyway)",
@@ -249,7 +278,13 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
     println!("building the live ui for wasm (the first build takes minutes)");
     sh(
         Command::new("cargo")
-            .args(["build", "--release", "--locked", "--target", "wasm32-unknown-unknown"])
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--target",
+                "wasm32-unknown-unknown",
+            ])
             .arg("--manifest-path")
             .arg(clone.join("live/Cargo.toml"))
             .env("CARGO_TARGET_DIR", &live_target),
@@ -268,7 +303,9 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
     let new = version_of(&clone.join("cli/target/release/tf")).unwrap_or_else(|| "unknown".into());
 
     let shell = env::var("SHELL").unwrap_or_default();
-    let shell = Path::new(&shell).file_name().map(|s| s.to_string_lossy().into_owned());
+    let shell = Path::new(&shell)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned());
     let mut r = Report::default();
     install_from(
         &clone,
@@ -286,7 +323,10 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
     if r.touched.is_empty() {
         println!("tf {new} in {} (already up to date)", tf.display());
     } else if old == new {
-        println!("tf {new} in {} (same version, files refreshed)", tf.display());
+        println!(
+            "tf {new} in {} (same version, files refreshed)",
+            tf.display()
+        );
     } else {
         println!("tf {old} -> {new} in {}", tf.display());
     }
@@ -331,8 +371,14 @@ mod tests {
         assert_eq!(commit_of("(abcdef0)"), Some("abcdef0"));
         assert_eq!(commit_of("0.3.0"), None);
         assert_eq!(commit_of("unknown"), None);
-        assert!(is_latest("536d243", "536d243c155e1c4f4c2e5b0a1d2e3f4a5b6c7d8e"));
-        assert!(!is_latest("536d243", "c155e1c4f4c2e5b0a1d2e3f4a5b6c7d8e9f0a1b2"));
+        assert!(is_latest(
+            "536d243",
+            "536d243c155e1c4f4c2e5b0a1d2e3f4a5b6c7d8e"
+        ));
+        assert!(!is_latest(
+            "536d243",
+            "c155e1c4f4c2e5b0a1d2e3f4a5b6c7d8e9f0a1b2"
+        ));
         assert!(!is_latest("", "536d243"));
     }
 
@@ -344,7 +390,10 @@ mod tests {
         put(b"one", &f, None, &mut r).unwrap();
         put(b"one", &f, None, &mut r).unwrap();
         put(b"two", &f, None, &mut r).unwrap();
-        assert_eq!(r.touched, vec![(f.clone(), "created"), (f.clone(), "updated")]);
+        assert_eq!(
+            r.touched,
+            vec![(f.clone(), "created"), (f.clone(), "updated")]
+        );
         assert_eq!(r.unchanged, 1);
         assert_eq!(fs::read(&f).unwrap(), b"two");
         assert!(!d.join("a/b.txt.new").exists());
@@ -368,7 +417,10 @@ mod tests {
         assert!(paths.contains(&home.join(".zshenv")));
         assert!(!home.join(".tf/.git").exists());
         assert_eq!(fs::read_to_string(home.join(".tf/tf.md")).unwrap(), "mine");
-        let mode = fs::metadata(home.join(".tf/bin/tf")).unwrap().permissions().mode();
+        let mode = fs::metadata(home.join(".tf/bin/tf"))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o111, 0o111);
 
         let mut again = Report::default();

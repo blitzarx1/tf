@@ -54,11 +54,27 @@ mod tests {
 
     #[test]
     fn heading_inside_a_fence_is_text() {
-        let src = ["## ⬜ a", "", "```", "## ⬜ b", "```", "<details><summary>A</summary>", "</details>"];
+        let src = [
+            "## ⬜ a",
+            "",
+            "```",
+            "## ⬜ b",
+            "```",
+            "<details><summary>A</summary>",
+            "</details>",
+        ];
         let kinds: Vec<Kind> = lex(&src).iter().map(|t| t.kind).collect();
         assert_eq!(
             kinds,
-            [Kind::Heading, Kind::Blank, Kind::Fence, Kind::Text, Kind::Fence, Kind::DetailsOpen, Kind::DetailsClose]
+            [
+                Kind::Heading,
+                Kind::Blank,
+                Kind::Fence,
+                Kind::Text,
+                Kind::Fence,
+                Kind::DetailsOpen,
+                Kind::DetailsClose
+            ]
         );
     }
 }

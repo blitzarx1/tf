@@ -293,14 +293,14 @@ does not exist stays in `$HOME/.tf`.
 * A task that changes files of a project is worked in one of two ways, and a worktree is only for
   work that spans several repositories:
 
-  * one project (one git repository): no clone and no worktree; the agent makes a feature branch
-    in the project folder (named from the task title, lowercase words joined by `-`, or by the
-    project's own branch convention), changes the code and commits only there. It records the
-    branch in an `A:` note of the task. When the working tree has uncommitted changes (other than
-    in `.tf`, which is bookkeeping and goes with the closing commit), the agent never touches them
-    on its own: the plan, in plan mode, asks the owner what to do with them, with the options built
-    from the context, for example: take them into the task (they come to the feature branch and
-    are committed with it); commit them first, as a separate commit on the feature branch; stash
+  * one project (one git repository): no clone and no worktree; the agent works on the session
+    branch in the project folder (`Branches` below), changes the code and commits only there. It
+    records the branch in an `A:` note of the task. When the working tree has uncommitted changes
+    (other than in `.tf`, which is bookkeeping and goes with the closing commit), the agent never
+    touches them on its own: the plan of the task that opens the session branch, in plan mode, asks
+    the owner what to do with them, once for the session, with the options built
+    from the context, for example: take them into the task (they come to the session branch and
+    are committed with it); commit them first, as a separate commit on the session branch; stash
     them and restore them after the work; or work in a clone (the worktree below), which leaves
     them out of the branch. The answer is part of the approved plan and is recorded in the `A:`
     note;
@@ -313,9 +313,14 @@ does not exist stays in `$HOME/.tf`.
     from the start, or renames the existing folder when a task joins it, and fixes the paths in the
     earlier `A:` notes. The clone link is the `origin` of the project folder; if there is none, the
     agent asks the owner for it. The folder's path is recorded in an `A:` note of the task.
-* Branches: when the work starts (project folder), or right after cloning (worktree), the agent
-  creates a feature branch (named from the task title, lowercase words joined by `-`, or by the
-  project's own branch convention) and commits only there. It pushes only that branch
+* Branches: one branch per session. When the first task of the session that changes project files
+  starts (project folder), or right after cloning (worktree), the agent creates the session branch
+  (named from the title of that task, lowercase words joined by `-`, or by the project's own branch
+  convention, or the existing branch the owner names) and commits only there. Every later task of
+  the session is committed on the same branch, and the owner is not asked about it again: neither
+  which branch, nor what to do with uncommitted changes. With several repositories there is one
+  branch per repository, with the same name; a task that first touches a repository creates the
+  branch there. A new session makes a new branch. The agent pushes only that branch
   (`git push -u origin <branch>`); a push or a merge to the default branch is the owner's choice
   (rule 10 of `tf`).
 * Not covered: edits of `tf.md` and the other files of `.tf` (bookkeeping), and work that
@@ -333,7 +338,7 @@ agent finds them by walking up (rule 11 of `tf`).
   a custom skill named like a shipped one replaces it;
 * the `description` says when the skill applies (the step of the flow); the agent loads it only then;
 * a custom skill may extend, flavor or patch the behavior of the shipped skills; it cannot override
-  rules 2, 3, 7 and 10 of `tf` or the format of this file.
+  rules 2, 3 and 10 of `tf` or the format of this file.
 
 ## commands
 

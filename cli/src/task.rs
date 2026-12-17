@@ -8,7 +8,9 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn check_tag(tag: &str) -> Result<(), String> {
@@ -28,9 +30,15 @@ fn check_tag(tag: &str) -> Result<(), String> {
 fn insert_at(doc: &Document, group: u8, top: bool) -> usize {
     let g = |t: &Task| t.pic.map_or(0, Pic::group);
     if top {
-        doc.tasks.iter().position(|t| g(t) >= group).unwrap_or(doc.tasks.len())
+        doc.tasks
+            .iter()
+            .position(|t| g(t) >= group)
+            .unwrap_or(doc.tasks.len())
     } else {
-        doc.tasks.iter().rposition(|t| g(t) <= group).map_or(0, |i| i + 1)
+        doc.tasks
+            .iter()
+            .rposition(|t| g(t) <= group)
+            .map_or(0, |i| i + 1)
     }
 }
 
@@ -48,7 +56,13 @@ pub struct NewTask {
 
 impl Default for NewTask {
     fn default() -> Self {
-        NewTask { tags: vec![], desc: String::new(), after: vec![], before: vec![], pic: Pic::Todo }
+        NewTask {
+            tags: vec![],
+            desc: String::new(),
+            after: vec![],
+            before: vec![],
+            pic: Pic::Todo,
+        }
     }
 }
 
@@ -98,8 +112,11 @@ pub fn new_task(doc: &mut Document, title: &str, n: &NewTask, now: u64) -> Resul
         header.push(wrap_words("", "", &links.join(" ")).join("\n"));
     }
     let last = header.len() - 1;
-    let header: Vec<String> =
-        header.into_iter().enumerate().map(|(i, h)| if i < last { format!("{h}\\") } else { h }).collect();
+    let header: Vec<String> = header
+        .into_iter()
+        .enumerate()
+        .map(|(i, h)| if i < last { format!("{h}\\") } else { h })
+        .collect();
     let mut text = format!("## {} {title}\n{}", n.pic.glyph(), header.join("\n"));
     let desc = markdown(&n.desc);
     if !desc.is_empty() {
@@ -133,8 +150,16 @@ impl State {
 }
 
 fn set_heading(task: &mut Task, pic: Pic) {
-    let title = task.title.trim_start_matches("~~").trim_end_matches("~~").to_string();
-    let title = if pic == Pic::Rip { format!("~~{title}~~") } else { title };
+    let title = task
+        .title
+        .trim_start_matches("~~")
+        .trim_end_matches("~~")
+        .to_string();
+    let title = if pic == Pic::Rip {
+        format!("~~{title}~~")
+    } else {
+        title
+    };
     task.title = title.clone();
     task.pic = Some(pic);
     task.lines[0] = format!("## {} {title}", pic.glyph());
@@ -144,26 +169,44 @@ fn set_heading(task: &mut Task, pic: Pic) {
 pub fn set_state(doc: &mut Document, ids: &[u64], state: State) -> Result<(), String> {
     let mut work = doc.clone();
     for &id in ids {
-        let i = work.find(id).ok_or_else(|| format!("no task with id {id}"))?;
-        let cur = work.tasks[i].pic.ok_or_else(|| format!("task {id} has no valid pic"))?;
+        let i = work
+            .find(id)
+            .ok_or_else(|| format!("no task with id {id}"))?;
+        let cur = work.tasks[i]
+            .pic
+            .ok_or_else(|| format!("task {id} has no valid pic"))?;
         if cur == Pic::Job {
             return Err(format!("task {id} is a job: a job never changes its pic"));
         }
         let want = state.pic();
         if state == State::Done {
             if cur == Pic::Draft {
-                return Err(format!("task {id} is a draft: prepare it first (`tf todo {id}`)"));
+                return Err(format!(
+                    "task {id} is a draft: prepare it first (`tf todo {id}`)"
+                ));
             }
             let g = Graph::new(&work);
-            if let Some(b) = g.next(id, Dir::BlockedBy).iter().find(|&&b| g.pic(b).is_some_and(Pic::is_open)) {
+            if let Some(b) = g
+                .next(id, Dir::BlockedBy)
+                .iter()
+                .find(|&&b| g.pic(b).is_some_and(Pic::is_open))
+            {
                 return Err(format!("task {id} is blocked by the open task {b}"));
             }
         }
         // `todo` keeps a question a question.
-        let want = if state == State::Todo && cur == Pic::Question { cur } else { want };
+        let want = if state == State::Todo && cur == Pic::Question {
+            cur
+        } else {
+            want
+        };
         let mut task = work.tasks.remove(i);
         set_heading(&mut task, want);
-        let at = insert_at(&work, want.group(), matches!(state, State::Done | State::Rip));
+        let at = insert_at(
+            &work,
+            want.group(),
+            matches!(state, State::Done | State::Rip),
+        );
         work.tasks.insert(at, task);
     }
     *doc = work;
@@ -185,7 +228,10 @@ fn edit_file(cmd: &str, edit: impl FnOnce(&mut Document) -> Result<String, Strin
         for d in &doc.diagnostics {
             eprintln!("{}:{}: {}", path.display(), d.line, d.message);
         }
-        return fail(&format!("tf {cmd}: {} has problems; nothing written", path.display()));
+        return fail(&format!(
+            "tf {cmd}: {} has problems; nothing written",
+            path.display()
+        ));
     }
     match edit(&mut doc) {
         Ok(msg) => match tfmd::save(&path, &doc) {
@@ -212,11 +258,16 @@ pub const NEW_USAGE: &str = "usage: tf new <title> [--agent] [-t <tag>...] [-d <
 /// An unknown one is an error: it must never end up in a title.
 fn is_flag(s: &str) -> bool {
     let b = s.as_bytes();
-    !s.contains(' ') && (s.starts_with("--") && b.len() > 2 || b.len() > 1 && b[0] == b'-' && b[1].is_ascii_alphabetic())
+    !s.contains(' ')
+        && (s.starts_with("--") && b.len() > 2
+            || b.len() > 1 && b[0] == b'-' && b[1].is_ascii_alphabetic())
 }
 
 /// The title and the options of `tf new` from its arguments; `stdin` gives the description of `-d -`.
-fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) -> Result<(String, NewTask), String> {
+fn parse_new(
+    args: &[String],
+    stdin: impl FnOnce() -> Result<String, String>,
+) -> Result<(String, NewTask), String> {
     #[derive(Clone, Copy, PartialEq)]
     enum In {
         Title,
@@ -236,7 +287,11 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
             "--after" => cur = In::After,
             "--before" => cur = In::Before,
             "-b" | "-q" => {
-                let pic = if a == "-b" { Pic::Backlog } else { Pic::Question };
+                let pic = if a == "-b" {
+                    Pic::Backlog
+                } else {
+                    Pic::Question
+                };
                 if n.pic != Pic::Todo {
                     return Err("-b and -q do not combine".into());
                 }
@@ -249,8 +304,14 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
                 In::Tags => n.tags.push(s.to_string()),
                 In::Desc => desc.push(s),
                 In::After | In::Before => {
-                    let id = s.parse::<u64>().map_err(|_| format!("`{s}` is not a task id"))?;
-                    if cur == In::After { n.after.push(id) } else { n.before.push(id) }
+                    let id = s
+                        .parse::<u64>()
+                        .map_err(|_| format!("`{s}` is not a task id"))?;
+                    if cur == In::After {
+                        n.after.push(id)
+                    } else {
+                        n.before.push(id)
+                    }
                 }
                 In::Nothing => return Err(format!("unexpected `{s}`")),
             },
@@ -262,14 +323,19 @@ fn parse_new(args: &[String], stdin: impl FnOnce() -> Result<String, String>) ->
     if !agent && n.pic == Pic::Todo {
         n.pic = Pic::Draft;
     }
-    n.desc = if desc == ["-"] { stdin()? } else { desc.join(" ") };
+    n.desc = if desc == ["-"] {
+        stdin()?
+    } else {
+        desc.join(" ")
+    };
     Ok((title.join(" "), n))
 }
 
 pub fn run_new(args: &[String]) -> ExitCode {
     let stdin = || {
         let mut s = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map_err(|e| format!("stdin: {e}"))?;
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
+            .map_err(|e| format!("stdin: {e}"))?;
         Ok(s)
     };
     let (title, n) = match parse_new(args, stdin) {
@@ -298,7 +364,8 @@ pub fn run_state(cmd: &str, state: State, args: &[String]) -> ExitCode {
 mod tests {
     use super::*;
 
-    const DOC: &str = "## ⬜ a\n`1`\n\n## ❔ q\n`2`\n\n## 💤 b\n`3`\n\n## ✅ old\n`4`\n\n## 🔁 j\n`5`\n";
+    const DOC: &str =
+        "## ⬜ a\n`1`\n\n## ❔ q\n`2`\n\n## 💤 b\n`3`\n\n## ✅ old\n`4`\n\n## 🔁 j\n`5`\n";
 
     fn order(d: &Document) -> Vec<u64> {
         d.tasks.iter().filter_map(|t| t.id).collect()
@@ -306,8 +373,16 @@ mod tests {
 
     #[test]
     fn an_unknown_option_is_an_error_not_a_title() {
-        let a = |v: &[&str]| parse_new(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), || Ok(String::new()));
-        assert!(a(&["--help"]).is_err() && a(&["title", "--bogus"]).is_err() && a(&["t", "-x"]).is_err());
+        let a = |v: &[&str]| {
+            parse_new(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), || {
+                Ok(String::new())
+            })
+        };
+        assert!(
+            a(&["--help"]).is_err()
+                && a(&["title", "--bogus"]).is_err()
+                && a(&["t", "-x"]).is_err()
+        );
         assert!(a(&["t", "-d", "--nope"]).is_err());
         let (t, n) = a(&["a", "title", "-d", "- one", "-3 items"]).unwrap();
         assert_eq!((t.as_str(), n.desc.as_str()), ("a title", "- one -3 items"));
@@ -317,13 +392,26 @@ mod tests {
     #[test]
     fn new_goes_first_of_the_open() {
         let mut d = Document::parse(DOC);
-        let n = NewTask { tags: vec!["cli".into()], desc: "some words".into(), ..NewTask::default() };
+        let n = NewTask {
+            tags: vec!["cli".into()],
+            desc: "some words".into(),
+            ..NewTask::default()
+        };
         let id = new_task(&mut d, "fresh one", &n, 100).unwrap();
         assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
-        assert_eq!(d.tasks[0].lines, ["## ⬜ fresh one", "`100` `cli`", "", "some words"]);
-        let bad = NewTask { tags: vec!["123".into()], ..NewTask::default() };
+        assert_eq!(
+            d.tasks[0].lines,
+            ["## ⬜ fresh one", "`100` `cli`", "", "some words"]
+        );
+        let bad = NewTask {
+            tags: vec!["123".into()],
+            ..NewTask::default()
+        };
         assert!(new_task(&mut d, "x", &bad, 100).is_err());
-        assert_eq!(new_task(&mut d, "y", &NewTask::default(), 100).unwrap(), 101);
+        assert_eq!(
+            new_task(&mut d, "y", &NewTask::default(), 100).unwrap(),
+            101
+        );
     }
 
     #[test]
@@ -344,7 +432,9 @@ mod tests {
     fn done_refuses_while_blocked_and_is_atomic() {
         let mut d = Document::parse("## ⬜ a\n`1`\\\n`<2`\n\n## ⬜ b\n`2`\n");
         let before = d.render();
-        assert!(set_state(&mut d, &[1], State::Done).unwrap_err().contains("blocked by the open task 2"));
+        assert!(set_state(&mut d, &[1], State::Done)
+            .unwrap_err()
+            .contains("blocked by the open task 2"));
         assert!(set_state(&mut d, &[2, 9], State::Done).is_err());
         assert_eq!(d.render(), before);
         set_state(&mut d, &[2, 1], State::Done).unwrap();
@@ -373,16 +463,34 @@ mod tests {
         new_task(&mut d, "linked", &n, 100).unwrap();
         assert_eq!(
             d.tasks[0].lines,
-            ["## ⬜ linked", "`100`\\", "`<1` `>3`", "", "Words", "", "* one", "* two"]
+            [
+                "## ⬜ linked",
+                "`100`\\",
+                "`<1` `>3`",
+                "",
+                "Words",
+                "",
+                "* one",
+                "* two"
+            ]
         );
     }
 
     #[test]
     fn new_in_the_backlog_and_as_a_question() {
         let mut d = Document::parse(DOC);
-        let b = NewTask { pic: Pic::Backlog, ..NewTask::default() };
-        let q = NewTask { pic: Pic::Question, ..NewTask::default() };
-        let (bid, qid) = (new_task(&mut d, "b", &b, 100).unwrap(), new_task(&mut d, "q", &q, 100).unwrap());
+        let b = NewTask {
+            pic: Pic::Backlog,
+            ..NewTask::default()
+        };
+        let q = NewTask {
+            pic: Pic::Question,
+            ..NewTask::default()
+        };
+        let (bid, qid) = (
+            new_task(&mut d, "b", &b, 100).unwrap(),
+            new_task(&mut d, "q", &q, 100).unwrap(),
+        );
         assert_eq!(order(&d), [qid, 1, 2, bid, 3, 4, 5]);
         assert_eq!(d.tasks[0].lines[0], "## ❔ q");
         assert_eq!(d.tasks[3].lines[0], "## 💤 b");
@@ -391,11 +499,22 @@ mod tests {
     #[test]
     fn new_refuses_unknown_ids_and_cycles() {
         let mut d = Document::parse("## ⬜ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n");
-        let unknown = NewTask { after: vec![9], ..NewTask::default() };
-        assert!(new_task(&mut d, "x", &unknown, 100).unwrap_err().contains("no task with id 9"));
+        let unknown = NewTask {
+            after: vec![9],
+            ..NewTask::default()
+        };
+        assert!(new_task(&mut d, "x", &unknown, 100)
+            .unwrap_err()
+            .contains("no task with id 9"));
         // 1 blocks 2: a task blocked by 2 cannot block 1
-        let cycle = NewTask { after: vec![2], before: vec![1], ..NewTask::default() };
-        assert!(new_task(&mut d, "x", &cycle, 100).unwrap_err().contains("cycle"));
+        let cycle = NewTask {
+            after: vec![2],
+            before: vec![1],
+            ..NewTask::default()
+        };
+        assert!(new_task(&mut d, "x", &cycle, 100)
+            .unwrap_err()
+            .contains("cycle"));
         assert_eq!(d.tasks.len(), 2);
     }
 
@@ -404,13 +523,27 @@ mod tests {
         let none = || Err("no stdin".to_string());
         let (_, n) = parse_new(&args("t -t a"), none).unwrap();
         assert_eq!((n.pic, n.tags), (Pic::Draft, vec!["a".to_string()]));
-        assert_eq!(parse_new(&args("--agent t"), none).unwrap().1.pic, Pic::Todo);
-        assert_eq!(parse_new(&args("t --agent -b"), none).unwrap().1.pic, Pic::Backlog);
+        assert_eq!(
+            parse_new(&args("--agent t"), none).unwrap().1.pic,
+            Pic::Todo
+        );
+        assert_eq!(
+            parse_new(&args("t --agent -b"), none).unwrap().1.pic,
+            Pic::Backlog
+        );
         assert_eq!(parse_new(&args("t -q"), none).unwrap().1.pic, Pic::Question);
         let mut d = Document::parse(DOC);
-        let id = new_task(&mut d, "mine", &parse_new(&args("mine"), none).unwrap().1, 100).unwrap();
+        let id = new_task(
+            &mut d,
+            "mine",
+            &parse_new(&args("mine"), none).unwrap().1,
+            100,
+        )
+        .unwrap();
         assert_eq!(d.tasks[0].lines[0], "## 🌱 mine");
-        assert!(set_state(&mut d, &[id], State::Done).unwrap_err().contains("draft"));
+        assert!(set_state(&mut d, &[id], State::Done)
+            .unwrap_err()
+            .contains("draft"));
         set_state(&mut d, &[id], State::Todo).unwrap();
         assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## ⬜ mine");
     }
@@ -418,9 +551,19 @@ mod tests {
     #[test]
     fn arguments_of_new() {
         let none = || Err("no stdin".to_string());
-        let (t, n) = parse_new(&args("my title --agent -t a b -d some words --after 1 2 --before 3 -b"), none).unwrap();
-        assert_eq!((t.as_str(), n.tags, n.desc.as_str()), ("my title", vec!["a".to_string(), "b".into()], "some words"));
-        assert_eq!((n.after, n.before, n.pic), (vec![1, 2], vec![3], Pic::Backlog));
+        let (t, n) = parse_new(
+            &args("my title --agent -t a b -d some words --after 1 2 --before 3 -b"),
+            none,
+        )
+        .unwrap();
+        assert_eq!(
+            (t.as_str(), n.tags, n.desc.as_str()),
+            ("my title", vec!["a".to_string(), "b".into()], "some words")
+        );
+        assert_eq!(
+            (n.after, n.before, n.pic),
+            (vec![1, 2], vec![3], Pic::Backlog)
+        );
         assert!(parse_new(&args("t -b stray"), none).is_err());
         assert!(parse_new(&args("t --after x"), none).is_err());
         assert!(parse_new(&args("t -b -q"), none).is_err());

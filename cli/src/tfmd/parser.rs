@@ -42,9 +42,17 @@ impl Pic {
     }
 
     pub fn from_glyph(s: &str) -> Option<Pic> {
-        [Pic::Draft, Pic::Todo, Pic::Question, Pic::Done, Pic::Rip, Pic::Backlog, Pic::Job]
-            .into_iter()
-            .find(|p| p.glyph() == s)
+        [
+            Pic::Draft,
+            Pic::Todo,
+            Pic::Question,
+            Pic::Done,
+            Pic::Rip,
+            Pic::Backlog,
+            Pic::Job,
+        ]
+        .into_iter()
+        .find(|p| p.glyph() == s)
     }
 
     /// The group of the file order: open, backlog, closed, jobs.
@@ -103,16 +111,26 @@ impl Task {
         while lines.last().is_some_and(|l| l.trim().is_empty()) {
             lines.pop();
         }
-        let heading = lines.first().map(|l| l.trim_start_matches("## ")).unwrap_or("");
+        let heading = lines
+            .first()
+            .map(|l| l.trim_start_matches("## "))
+            .unwrap_or("");
         let (glyph, rest) = heading.split_once(' ').unwrap_or((heading, ""));
         let pic = Pic::from_glyph(glyph);
         if pic.is_none() {
-            diags.push(Diagnostic { line, message: format!("unknown pic `{glyph}`") });
+            diags.push(Diagnostic {
+                line,
+                message: format!("unknown pic `{glyph}`"),
+            });
         }
         let mut task = Task {
             line,
             pic,
-            title: if pic.is_some() { rest.to_string() } else { heading.to_string() },
+            title: if pic.is_some() {
+                rest.to_string()
+            } else {
+                heading.to_string()
+            },
             id: None,
             runs: None,
             tags: vec![],
@@ -129,13 +147,25 @@ impl Task {
             }
         }
         if task.id.is_none() {
-            diags.push(Diagnostic { line, message: "the task has no id".into() });
+            diags.push(Diagnostic {
+                line,
+                message: "the task has no id".into(),
+            });
         }
         let tokens = lex(&lines);
-        let opens = tokens.iter().filter(|t| t.kind == Kind::DetailsOpen).count();
-        let closes = tokens.iter().filter(|t| t.kind == Kind::DetailsClose).count();
+        let opens = tokens
+            .iter()
+            .filter(|t| t.kind == Kind::DetailsOpen)
+            .count();
+        let closes = tokens
+            .iter()
+            .filter(|t| t.kind == Kind::DetailsClose)
+            .count();
         if opens != closes {
-            diags.push(Diagnostic { line, message: "unbalanced `<details>`".into() });
+            diags.push(Diagnostic {
+                line,
+                message: "unbalanced `<details>`".into(),
+            });
         }
         task.has_fold = opens > 0;
         task.lines = lines;
@@ -143,7 +173,12 @@ impl Task {
     }
 
     pub fn header(&self) -> &[String] {
-        let chips = self.lines.iter().skip(1).take_while(|l| l.starts_with('`')).count();
+        let chips = self
+            .lines
+            .iter()
+            .skip(1)
+            .take_while(|l| l.starts_with('`'))
+            .count();
         &self.lines[..(1 + chips).min(self.lines.len())]
     }
 
@@ -157,7 +192,10 @@ impl Task {
     /// its lines 4 columns deeper than the fence; they are moved back to the fence.
     pub fn description(&self) -> String {
         let tokens = lex(self.body_lines());
-        let end = tokens.iter().find(|t| t.kind == Kind::DetailsOpen).map_or(tokens.len(), |t| t.line);
+        let end = tokens
+            .iter()
+            .find(|t| t.kind == Kind::DetailsOpen)
+            .map_or(tokens.len(), |t| t.line);
         let mut out = vec![];
         let mut fence = false;
         for l in &self.body_lines()[..end] {
@@ -198,7 +236,10 @@ impl Task {
                 }
             }
         }
-        notes.into_iter().map(|(c, t)| (c, t.join("\n").trim().to_string())).collect()
+        notes
+            .into_iter()
+            .map(|(c, t)| (c, t.join("\n").trim().to_string()))
+            .collect()
     }
 
     fn add_chip(&mut self, chip: &str, line: usize, diags: &mut Vec<Diagnostic>) {
@@ -214,12 +255,18 @@ impl Task {
         } else if let Some(rest) = chip.strip_prefix('<') {
             match number(rest) {
                 Some(id) => self.blocked_by.push(id),
-                None => diags.push(Diagnostic { line, message: format!("bad link `{chip}`") }),
+                None => diags.push(Diagnostic {
+                    line,
+                    message: format!("bad link `{chip}`"),
+                }),
             }
         } else if let Some(rest) = chip.strip_prefix('>') {
             match number(rest) {
                 Some(id) => self.blocking.push(id),
-                None => diags.push(Diagnostic { line, message: format!("bad link `{chip}`") }),
+                None => diags.push(Diagnostic {
+                    line,
+                    message: format!("bad link `{chip}`"),
+                }),
             }
         } else {
             self.tags.push(chip.to_string());
@@ -231,8 +278,11 @@ impl Document {
     pub fn parse(src: &str) -> Document {
         let all: Vec<String> = src.lines().map(str::to_string).collect();
         let tokens = lex(&all);
-        let starts: Vec<usize> =
-            tokens.iter().filter(|t| t.kind == Kind::Heading).map(|t| t.line).collect();
+        let starts: Vec<usize> = tokens
+            .iter()
+            .filter(|t| t.kind == Kind::Heading)
+            .map(|t| t.line)
+            .collect();
         let mut doc = Document::default();
         let first = starts.first().copied().unwrap_or(all.len());
         doc.preamble = all[..first].to_vec();
@@ -240,19 +290,26 @@ impl Document {
             doc.preamble.pop();
         }
         if !doc.preamble.is_empty() {
-            doc.diagnostics.push(Diagnostic { line: 1, message: "text before the first task".into() });
+            doc.diagnostics.push(Diagnostic {
+                line: 1,
+                message: "text before the first task".into(),
+            });
         }
         let mut diags = vec![];
         for (i, &start) in starts.iter().enumerate() {
             let end = starts.get(i + 1).copied().unwrap_or(all.len());
-            doc.tasks.push(Task::parse(start + 1, all[start..end].to_vec(), &mut diags));
+            doc.tasks
+                .push(Task::parse(start + 1, all[start..end].to_vec(), &mut diags));
         }
         doc.diagnostics.extend(diags);
         let mut seen = std::collections::HashSet::new();
         for t in &doc.tasks {
             if let Some(id) = t.id {
                 if !seen.insert(id) {
-                    doc.diagnostics.push(Diagnostic { line: t.line, message: format!("duplicate id {id}") });
+                    doc.diagnostics.push(Diagnostic {
+                        line: t.line,
+                        message: format!("duplicate id {id}"),
+                    });
                 }
             }
         }

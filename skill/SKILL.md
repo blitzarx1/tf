@@ -1,12 +1,13 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (take the first open task, ⬜, ❔ or 🌱, and work it with the tasks it is blocked by; "-t <ref>" works the open task with that id or description instead, "-j <ref>" runs the 🔁 job with that id or description), "tf <n>" (plan and work the first n open tasks together), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (in Codex `$tf` or `/prompts:tf`; take the first open task, ⬜, ❔ or 🌱, and work it with the tasks it is blocked by; "-t <ref>" works the open task with that id or description instead, "-j <ref>" runs the 🔁 job with that id or description), "tf <n>" (plan and work the first n open tasks together), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
 
 Read `$HOME/.tf/skill/base.md` (the format, states and links) and query the `tf.md` of the nearest
-`.tf` (rule 1) from disk before acting. A command is typed by the owner and run by the agent. The
+`.tf` (rule 1) from disk before acting. A command is typed by the owner and run by the agent (Codex has no commands of skills: `$tf <args>`, or
+`/prompts:tf <args>` from the prompt the installer writes; the words after it are the same). The
 work of each kind of item is described in its own skill, which you load with the Skill tool when
 step 1 below sends you there: `tf-task` (questions, tasks, bugs), `tf-job`,
 `tf-followup` (closing, follow-ups, options), `tf-update`.
@@ -51,8 +52,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 3. Every execution plan (the plans of `tf-task` and `tf-job`, the plan of `tf <n>`) is made in plan
    mode (Claude Code: `EnterPlanMode`), even if the session is in auto mode or another permission
    mode: enter it before investigating, and leave it only when the owner approves the plan. Never
-   write the plan in chat instead. An agent without plan mode states the plan and waits for
-   approval.
+   write the plan in chat instead. An agent without a plan-mode tool (Codex: `/plan` when the owner has turned
+   it on) states the plan and waits for approval.
 
 4. If the owner types `tf <something>` that is not `update`, a number `<n>`, or a `-t`/`-j` flag,
    it is the description of a new task: work it as `tf <description>` says. If nothing follows
@@ -67,13 +68,23 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    the words that name the job are the reference, the rest are the values; if the split is
    unclear, ask.
 
-7. One `tf` per session: if a `tf` command already ran in this
-   session, decline a new one. Warn the owner that this breaks the session-per-task flow, name
-   the task of the session, and ask them to start a fresh session (`/clear` or a new one) and
-   type `tf` there. Don't work the next item; you can't clear your own context. Exception: if
-   the session's last `tf` stopped before the end of its deps (the plan said where
-   it proposed to stop), a new `tf` is allowed when the task it picks is the goal of those deps or
-   another task of them; any other item is declined as above.
+7. Session mode: the first `tf` of a session turns it into a tf session, and it stays one: every
+   later owner message is judged by the agent, the owner never says what kind it is. By its
+   nature:
+
+   * a question about the project: answer it as `tf-task` says (❔), recorded when the owner
+     approves;
+   * work to do (a change, a bug, an idea): a new task, worked as `tf <description>` says: plan
+     mode (rule 3), the agent picks the tags, links and projects from the context and the words,
+     and keeps the owner's wording in the description;
+   * the words of a job (`-j`): `tf-job`;
+   * about the task just worked: a follow-up (rule 6);
+   * a command of `tf` typed again (`tf`, `tf <n>`, `-t`): worked as the command says, in the same
+     session; the tasks it picks join the live session (rule 12).
+
+   One branch per session: all the tasks of the session are worked on one branch (`## projects`,
+   Branches), without asking the owner about it. When the nature is unclear, ask in one line. Every task created or worked in the session is
+   handed to the live session (rule 12) and closed as `tf-followup` says.
 
 9. Links: the `<` and `>` chips of a task (`base.md`, `## links`) tie it to tasks of the same
    `tf.md`. Before planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
@@ -101,7 +112,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    owner who knows what they are doing may pass `-t` too. Rule 2 still holds: ask before running
    them on `tf.md`.
 
-10. Pushes: the work goes on a feature branch (`## projects`, Branches) and is pushed there. A
+10. Pushes: the work goes on the session branch (`## projects`, Branches) and is pushed there. A
     push or a merge to the default branch of a repository (`main`, `master`, or what `origin/HEAD`
     points to) happens only when the owner chose that option in the options of rule 8; the option
     names the branch (`merge into main and push`). An approved plan or an earlier choice of "push"
@@ -114,8 +125,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner which ones you found and where, and load the ones whose description fits the step you
     are on (the plan, writing a task, a branch, the merge request, the close). They have priority
     over the shipped skills: on a conflict the custom skill wins, the nearest `.tf` over the
-    farther ones, and a custom skill named like a shipped one replaces it. Exception: rules 2, 3,
-    7 and 10 (the owner's approval before a `tf.md` edit, plan mode, one `tf` per session, the
+    farther ones, and a custom skill named like a shipped one replaces it. Exception: rules 2, 3
+    and 10 (the owner's approval before a `tf.md` edit, plan mode, the
     owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
@@ -200,7 +211,7 @@ open, take those and say so.
 ### `tf <description>`
 
 Create a task from the owner's words and work it in one go. The description is natural language
-(not a number, not `update`, not starting with `-t`/`-j`); rule 7 applies (one `tf` per session).
+(not a number, not `update`, not starting with `-t`/`-j`); rule 7 applies (it is worked in the session mode).
 The new task is not picked from the file; it is made by this command.
 
 1. Read `base.md` and the nearest `tf.md` (rule 1). Read the tasks that look connected, and

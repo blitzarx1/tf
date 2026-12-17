@@ -75,6 +75,17 @@ for dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
 	for name in $subskills; do link_skill "$dir" "$name" "$tf/skill/$name"; done
 done
 
+# Codex has no slash commands of skills: a custom prompt makes `/prompts:tf <args>` (`tf <args>`) work.
+# Only where Codex is installed; the text is the same on every run, so a run changes nothing.
+if [ -d "$HOME/.codex" ]; then
+	prompt="$HOME/.codex/prompts/tf.md"
+	mkdir -p "$HOME/.codex/prompts"
+	printf '%s\n' '---' 'description: tf, the task flow of the nearest .tf: tf, tf <n>, tf <description>, tf -t <ref>, tf -j <ref>, tf update' 'argument-hint: [n | description | -t ref | -j ref | update]' '---' \
+		'Use the skill `tf` and run its command `tf $ARGUMENTS` as the skill says.' > "$tmp/codex-tf.md"
+	if [ -f "$prompt" ] && cmp -s "$tmp/codex-tf.md" "$prompt"; then echo "  $prompt: unchanged"
+	else put "$tmp/codex-tf.md" "$prompt"; echo "  $prompt: installed"; fi
+fi
+
 # add_line FILE LINE: appends LINE to FILE (created if missing) unless it is already there; says
 # which of the two happened.
 add_line() {
