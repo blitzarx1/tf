@@ -448,6 +448,14 @@ A: `~/.tf/projects` is the index of every `.tf`, and the cli finds a `.tf` only 
    Deploy: `tf update`, then `tf sync` once: until a `.tf` is in the index the commands under it
    fail and say to register it.
 
+A: Follow-up: the owner chose "merge into `main` and push" for the six tasks of the session.
+
+   The branch `tf-index-and-one-live` (six commits, one per task, `eb55710` to `7f43c3a`) is
+   merged into `main` with a merge commit and `main` is pushed. The branch itself is not pushed.
+
+   Deploy: stop the old per-project lives with the old binary (`tf live stop --all`), then
+   `tf update`, `tf sync` and `tf live`.
+
 </details>
 
 ## ✅ live: remove the session mode (a click on a session shows only its tasks)
