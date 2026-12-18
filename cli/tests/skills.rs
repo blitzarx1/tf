@@ -22,14 +22,27 @@ impl Tree {
         fs::write(d.join("SKILL.md"), text).unwrap();
         d.join("SKILL.md")
     }
-    fn run(&self, cwd: &str) -> (String, String) {
+    /// Makes `<dir>/.tf/tf.md` and registers `<dir>` in the index of the fake `$HOME`.
+    fn register(&self, dir: &str) {
+        let d = self.0.join(dir);
+        fs::create_dir_all(d.join(".tf")).unwrap();
+        fs::write(d.join(".tf/tf.md"), "").unwrap();
+        let index = self.home().join(".tf/projects");
+        let mut text = fs::read_to_string(&index).unwrap_or_default();
+        text.push_str(&format!("{}\n", d.display()));
+        fs::write(index, text).unwrap();
+    }
+    fn output(&self, cwd: &str) -> std::process::Output {
         fs::create_dir_all(self.0.join(cwd)).unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_tf"))
+        Command::new(env!("CARGO_BIN_EXE_tf"))
             .current_dir(self.0.join(cwd))
             .env("HOME", self.home())
             .arg("skills")
             .output()
-            .unwrap();
+            .unwrap()
+    }
+    fn run(&self, cwd: &str) -> (String, String) {
+        let out = self.output(cwd);
         assert_eq!(out.status.code(), Some(0), "{out:?}");
         (
             String::from_utf8(out.stdout).unwrap(),
@@ -59,6 +72,8 @@ fn nested_nearest_first_sorted_and_shipped_set_skipped() {
     let far_a = t.skill("home/work", "a", &md("work-a", "far a"));
     let near = t.skill("home/work/proj", "z", &md("proj-z", "near z"));
     t.skill("home", "shipped", &md("tf-shipped", "the shipped set"));
+    t.register("home/work");
+    t.register("home/work/proj");
     let (out, err) = t.run("home/work/proj/src");
     assert_eq!(
         out,
@@ -77,6 +92,8 @@ fn same_name_is_shadowed_by_the_nearer_one() {
     let t = Tree::new("shadow");
     let far = t.skill("home/work", "x", &md("jira", "far"));
     let near = t.skill("home/work/proj", "x", &md("jira", "near"));
+    t.register("home/work");
+    t.register("home/work/proj");
     let (out, _) = t.run("home/work/proj");
     assert_eq!(
         out,
@@ -94,6 +111,7 @@ fn broken_frontmatter_is_reported_and_skipped() {
     let t = Tree::new("broken");
     let ok = t.skill("home/work", "ok", &md("ok", "fine"));
     let bad = t.skill("home/work", "bad", "no frontmatter\n");
+    t.register("home/work");
     let (out, err) = t.run("home/work");
     assert_eq!(out, format!("{}\n", line("ok", &ok, "fine")));
     assert!(err.contains(&bad.display().to_string()), "{err}");
@@ -108,9 +126,27 @@ fn none_found_prints_nothing() {
 }
 
 #[test]
-fn outside_home_every_tf_above_is_visited() {
+fn outside_home_a_registered_tf_above_is_visited() {
     let t = Tree::new("outside");
     let s = t.skill("elsewhere", "x", &md("outside", "not under home"));
+    t.register("elsewhere");
     let (out, _) = t.run("elsewhere/deep");
     assert_eq!(out, format!("{}\n", line("outside", &s, "not under home")));
+}
+
+#[test]
+fn a_tf_that_is_not_registered_is_refused() {
+    let t = Tree::new("unregistered");
+    t.skill("home/work", "x", &md("work-x", "far"));
+    let near = t.skill("home/work/proj", "y", &md("proj-y", "near"));
+    t.register("home/work");
+    fs::write(near.parent().unwrap().join("../../tf.md"), "").unwrap();
+    let out = t.output("home/work/proj/src");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        err.contains("home/work/proj/.tf is not registered") && err.contains("tf init"),
+        "{err}"
+    );
+    assert!(out.stdout.is_empty());
 }

@@ -103,12 +103,63 @@ pub struct SessionTask {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub id: u64,
+    /// The project the agent works in: the home folder of its `.tf`, relative to `~`.
+    #[serde(default)]
+    pub root: String,
     #[serde(default)]
     pub at: u64,
     /// The unix time the session ended or was dropped; None while it runs.
     #[serde(default)]
     pub ended: Option<u64>,
+    /// The agent the live started for it in the background, when it did.
+    #[serde(default)]
+    pub agent: Option<Started>,
     pub tasks: Vec<SessionTask>,
+}
+
+/// How far an agent the live started is: it plans while its process runs; then its plan is ready
+/// for the owner, or it failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum AgentState {
+    #[serde(rename = "planning")]
+    Planning,
+    #[serde(rename = "plan ready")]
+    Ready,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+impl AgentState {
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentState::Planning => "planning",
+            AgentState::Ready => "plan ready",
+            AgentState::Failed => "failed",
+        }
+    }
+
+    pub fn color(self) -> Color32 {
+        match self {
+            AgentState::Planning => Color32::from_rgb(96, 165, 250),
+            AgentState::Ready => Color32::from_rgb(94, 190, 120),
+            AgentState::Failed => Color32::from_rgb(251, 146, 60),
+        }
+    }
+}
+
+/// An agent the live started in the background for a play: its name, how far it is, the line the
+/// owner pastes in a terminal to resume its session (empty until the session is known), the file
+/// its output went to and, for a failed one, what went wrong.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Started {
+    pub name: String,
+    pub state: AgentState,
+    #[serde(default)]
+    pub resume: String,
+    #[serde(default)]
+    pub log: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// The colour of a closed task that waits for its merge.
@@ -121,6 +172,14 @@ pub struct Task {
     pub state: State,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The home folder of the `.tf` that holds the task, relative to `~` (`~` for the home itself):
+    /// a play of the task goes to an agent that listens there.
+    #[serde(default)]
+    pub root: String,
+    /// The projects of the task: its project chips as paths relative to `~`, or its `root` when it
+    /// has none.
+    #[serde(default)]
+    pub projects: Vec<String>,
     /// The number of tasks of its tree.
     #[serde(default)]
     pub size: usize,
@@ -167,9 +226,17 @@ pub struct Input {
     /// The ended sessions the server keeps in memory, the newest first.
     #[serde(default)]
     pub history: Vec<Session>,
-    /// An agent waits for a play (`tf session wait`) or a session runs: the play button works.
+    /// The projects (`Task::root`) where an agent waits for a play (`tf session wait`) or a session
+    /// runs: a play of a task that lives there is taken.
     #[serde(default)]
-    pub listening: bool,
+    pub listening: Vec<String>,
+    /// Those of them where an agent waits right now: it gets the play itself.
+    #[serde(default)]
+    pub waiting: Vec<String>,
+    /// The agent the live starts for a play of a project where none listens; empty when it starts
+    /// none.
+    #[serde(default)]
+    pub agent: String,
 }
 
 /// The payload of a node: the id of its task.
@@ -268,12 +335,49 @@ pub fn lower(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
     out
 }
 
+/// What a play of the tasks `ids` does, a line for each project they live in, and whether it can be
+/// played at all. By the rule of the server: an agent that waits in the project gets it; else it is
+/// queued for the session that runs there; else the live starts its agent.
+pub fn play_does(input: &Input, ids: &[u64]) -> (bool, Vec<String>) {
+    let roots: BTreeSet<&str> = input
+        .nodes
+        .iter()
+        .filter(|t| ids.contains(&t.id))
+        .map(|t| t.root.as_str())
+        .collect();
+    let has = |list: &[String], root: &str| list.iter().any(|l| l == root);
+    let mut can = !roots.is_empty();
+    let lines = roots
+        .iter()
+        .map(|root| {
+            let does = if has(&input.waiting, root) {
+                "goes to the waiting agent".to_string()
+            } else if has(&input.listening, root) {
+                "queued for the running session".to_string()
+            } else if !input.agent.is_empty() {
+                format!("starts {}", input.agent)
+            } else {
+                can = false;
+                "no agent is waiting, and the live starts none".to_string()
+            };
+            format!("{root}: {does}")
+        })
+        .collect();
+    (can, lines)
+}
+
 /// The tasks that match the search: the text is in the id, title or description (ignoring case)
-/// and the task has every tag of `tags`. An empty text and no tags is no search: none match. The
-/// notes (`C:`, `A:`) are not searched.
-pub fn find(input: &Input, query: &str, tags: &BTreeSet<String>) -> HashSet<u64> {
+/// and the task has every tag of `tags` and is of one of `projects` (of any, when none is chosen).
+/// An empty text, no tags and no projects is no search: none match. The notes (`C:`, `A:`) are not
+/// searched.
+pub fn find(
+    input: &Input,
+    query: &str,
+    tags: &BTreeSet<String>,
+    projects: &BTreeSet<String>,
+) -> HashSet<u64> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() && tags.is_empty() {
+    if q.is_empty() && tags.is_empty() && projects.is_empty() {
         return HashSet::new();
     }
     input
@@ -285,6 +389,7 @@ pub fn find(input: &Input, query: &str, tags: &BTreeSet<String>) -> HashSet<u64>
                 || t.body.to_lowercase().contains(&q)
                 || t.id.to_string().contains(&q))
                 && tags.iter().all(|g| t.tags.contains(g))
+                && (projects.is_empty() || t.projects.iter().any(|p| projects.contains(p)))
         })
         .map(|t| t.id)
         .collect()
@@ -292,7 +397,7 @@ pub fn find(input: &Input, query: &str, tags: &BTreeSet<String>) -> HashSet<u64>
 
 /// The tasks whose id, title or description holds `query`; none for an empty query.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
-    find(input, query, &BTreeSet::new())
+    find(input, query, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// The seconds of the replay per second of project time (ids are unix seconds): one per day.
@@ -400,7 +505,9 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
             .collect(),
         sessions: input.sessions.clone(),
         history: input.history.clone(),
-        listening: input.listening,
+        listening: input.listening.clone(),
+        waiting: input.waiting.clone(),
+        agent: input.agent.clone(),
     }
 }
 
@@ -523,13 +630,26 @@ mod tests {
 
     #[test]
     fn listening_comes_with_the_graph() {
-        let on: Input = serde_json::from_str(r#"{"nodes":[],"listening":true}"#).unwrap();
-        assert!(on.listening);
-        assert!(
-            !serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
-                .unwrap()
-                .listening
-        );
+        let on: Input = serde_json::from_str(r#"{"nodes":[],"listening":["dev/a","~"]}"#).unwrap();
+        assert_eq!(on.listening, ["dev/a", "~"]);
+        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
+            .unwrap()
+            .listening
+            .is_empty());
+    }
+
+    #[test]
+    fn the_project_comes_with_a_task_and_a_session() {
+        let input: Input = serde_json::from_str(
+            r#"{"nodes":[{"id":1,"title":"a","state":"todo","root":"dev/a","projects":["dev/a/sub"]},
+                {"id":2,"title":"b","state":"todo"}],
+                "sessions":[{"id":1,"root":"dev/a","tasks":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(input.nodes[0].root, "dev/a");
+        assert_eq!(input.nodes[0].projects, ["dev/a/sub"]);
+        assert!(input.nodes[1].root.is_empty() && input.nodes[1].projects.is_empty());
+        assert_eq!(input.sessions[0].root, "dev/a");
     }
 
     #[test]
@@ -613,11 +733,84 @@ mod tests {
     fn the_tags_and_the_text_narrow_each_other() {
         let i = input();
         let t = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-        assert_eq!(find(&i, "", &t(&["t"])), HashSet::from([1]));
-        assert!(find(&i, "second", &t(&["t"])).is_empty());
-        assert_eq!(find(&i, "first", &t(&["t"])), HashSet::from([1]));
-        assert!(find(&i, "", &t(&["t", "other"])).is_empty());
-        assert!(find(&i, " ", &t(&[])).is_empty());
+        let none = BTreeSet::new();
+        assert_eq!(find(&i, "", &t(&["t"]), &none), HashSet::from([1]));
+        assert!(find(&i, "second", &t(&["t"]), &none).is_empty());
+        assert_eq!(find(&i, "first", &t(&["t"]), &none), HashSet::from([1]));
+        assert!(find(&i, "", &t(&["t", "other"]), &none).is_empty());
+        assert!(find(&i, " ", &t(&[]), &none).is_empty());
+    }
+
+    #[test]
+    fn a_task_of_any_chosen_project_is_found_and_the_tags_still_narrow() {
+        let mut i = input();
+        i.nodes[0].projects = vec!["dev/a".into()];
+        i.nodes[1].projects = vec!["dev/b".into(), "dev/b/web".into()];
+        i.nodes[2].projects = vec!["dev/c".into()];
+        let t = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        let (a, b) = (i.nodes[0].id, i.nodes[1].id);
+        assert_eq!(find(&i, "", &t(&[]), &t(&["dev/a"])), HashSet::from([a]));
+        // any of the chosen projects, not all of them
+        assert_eq!(
+            find(&i, "", &t(&[]), &t(&["dev/a", "dev/b/web"])),
+            HashSet::from([a, b])
+        );
+        assert_eq!(
+            find(&i, "", &t(&["t"]), &t(&["dev/a", "dev/b"])),
+            HashSet::from([a])
+        );
+        assert!(find(&i, "first", &t(&[]), &t(&["dev/b"])).is_empty());
+        assert!(find(&i, "", &t(&[]), &t(&["dev"])).is_empty());
+    }
+
+    #[test]
+    fn a_play_says_what_it_does_in_each_project() {
+        let mut i = input();
+        i.nodes[0].root = "dev/a".into();
+        i.nodes[1].root = "dev/b".into();
+        i.nodes[2].root = "dev/c".into();
+        let (a, b, c) = (i.nodes[0].id, i.nodes[1].id, i.nodes[2].id);
+        // nobody anywhere and no agent to start: no play
+        let (can, lines) = play_does(&i, &[a]);
+        assert!(!can);
+        assert_eq!(
+            lines,
+            ["dev/a: no agent is waiting, and the live starts none"]
+        );
+        i.agent = "claude".into();
+        i.listening = vec!["dev/a".into(), "dev/b".into()];
+        i.waiting = vec!["dev/a".into()];
+        let (can, lines) = play_does(&i, &[c, a, b]);
+        assert!(can);
+        assert_eq!(
+            lines,
+            [
+                "dev/a: goes to the waiting agent",
+                "dev/b: queued for the running session",
+                "dev/c: starts claude"
+            ]
+        );
+        assert!(!play_does(&i, &[]).0);
+    }
+
+    #[test]
+    fn a_session_carries_the_agent_the_live_started() {
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[],"sessions":[
+                {"id":1,"root":"dev/a","tasks":[],"agent":{"name":"claude","state":"plan ready",
+                 "resume":"cd '/h/dev/a' && claude --resume u-1","log":"~/.tf/.agents/5.log","note":""}},
+                {"id":2,"tasks":[]}],
+              "agent":"claude","waiting":["dev/a"]}"#,
+        )
+        .unwrap();
+        let started = i.sessions[0].agent.as_ref().unwrap();
+        assert_eq!(
+            (started.name.as_str(), started.state),
+            ("claude", AgentState::Ready)
+        );
+        assert_eq!(started.resume, "cd '/h/dev/a' && claude --resume u-1");
+        assert_eq!(i.sessions[1].agent, None);
+        assert_eq!((i.agent.as_str(), i.waiting.len()), ("claude", 1));
     }
 
     #[test]

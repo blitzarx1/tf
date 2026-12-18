@@ -1,12 +1,17 @@
 //! `tf session start|update|end`: the agent talks to the running `tf live`. A session is the list of
 //! tasks of the plan of the agent; the live view marks them, keeps their status and lets an unmerged
-//! blocker not block them. The server is found by `.tf/.live` (port and pid), next to the `tf.md`
-//! of the nearest `.tf`. With no server running the command says so and succeeds: a missing live
-//! view never blocks the work. It sends nothing to `tf.md`.
+//! blocker not block them. The one server of the machine is found by `$HOME/.tf/.live` (port and
+//! pid). Every request carries the home folder of the nearest `.tf` (the `Tf-Root` header): the
+//! session is of that project, and the picks and the plays the agent gets are the ones of the
+//! tasks that live there. Several sessions run side by side. With no server running the command
+//! says so and succeeds: a missing live view never blocks the work. It sends nothing to `tf.md`.
 
+use crate::index;
+use crate::live;
 use crate::tfmd;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -16,14 +21,19 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
        tf session end <goal_id>
        tf session picked
        tf session wait [--timeout <secs>]
+  The one tf live of the machine serves every project; a session is of the project the command is
+  run in (the nearest .tf), and several sessions run side by side.
   start     hand the tasks to the running tf live; the first is the goal that names the session; the
             agent starts it first, before plan mode (a task that is not written yet joins later)
-  picked    print the tasks the owner picked on the live page (multiselect), one id per line;
-            nothing with no live view
-  wait      wait until the owner presses play on the live page and print the ids it sent, on one
-            line: the tasks to pick and plan together (`tf deps` order is yours to apply). Exit 3
-            after `--timeout` seconds (default 600, at most 600) with none; with no live view it
-            prints nothing and succeeds. A background command: the agent is told when it exits
+  picked    print the tasks of this project the owner picked on the live page (multiselect), one
+            id per line; nothing with no live view
+  wait      wait until the owner presses play on the live page for tasks of this project and print
+            their ids on one line: the tasks to pick and plan together (`tf deps` order is yours
+            to apply). When two agents wait in one project, the first to wait gets the play. Exit
+            3 after `--timeout` seconds (default 600, at most 600) with none; with no live view it
+            prints nothing and succeeds. A background command: the agent is told when it exits.
+            An agent the live started in the background (`TF_AGENT` is set) takes no play: for
+            it the command returns at once
   update    a status of a task of the session, or a task added to it
   end       the session is over
   With no live view running the command says so and succeeds.";
@@ -100,30 +110,38 @@ fn parse(args: &[String]) -> Result<Request, String> {
     }
 }
 
-/// The port of the running server, from `.tf/.live`; None when there is no such file.
-fn port() -> Result<Option<u16>, String> {
+/// The home folder of the nearest `.tf`: the project this agent works in.
+fn root() -> Result<PathBuf, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("tf session: {e}"))?;
-    let path = tfmd::find_tf_md(&cwd).ok_or("tf session: no .tf/tf.md found")?;
-    let Ok(text) = std::fs::read_to_string(path.with_file_name(".live")) else {
-        return Ok(None);
-    };
-    Ok(text
-        .lines()
-        .find_map(|l| l.strip_prefix("port=")?.trim().parse().ok()))
+    let path = tfmd::find_tf_md(&cwd).map_err(|e| format!("tf session: {e}"))?;
+    let root = path.parent().and_then(Path::parent);
+    Ok(root.unwrap_or(Path::new("/")).to_path_buf())
 }
 
-/// Sends the request; Ok(None) when nothing answers on the port.
-fn send(port: u16, r: &Request) -> Result<Option<(u16, String)>, String> {
+/// The port of the running server, from `$HOME/.tf/.live`; None when there is no record.
+fn port() -> Option<u16> {
+    live::recorded_port(&index::home()?)
+}
+
+/// Sends the request in the name of the project `root`; Ok(None) when nothing answers on the port.
+fn send(port: u16, r: &Request, root: &Path) -> Result<Option<(u16, String)>, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
         return Ok(None);
     };
     let _ = s.set_read_timeout(Some(Duration::from_secs(5 + r.wait)));
+    // an agent the server started says which one it is: its session takes the place of the one
+    // the server registered for it
+    let run = std::env::var("TF_AGENT_RUN")
+        .ok()
+        .and_then(|n| n.parse::<u64>().ok())
+        .map_or(String::new(), |n| format!("Tf-Run: {n}\r\n"));
     write!(
         s,
-        "{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTf-Root: {}\r\n{run}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
         r.method,
         r.path,
+        root.display(),
         r.body.len(),
         r.body
     )
@@ -158,15 +176,25 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ExitCode::SUCCESS
     };
-    let port = match port() {
-        Ok(Some(p)) => p,
-        Ok(None) => return none(),
+    // An agent the live started in the background plans and ends its turn: it takes no play. A
+    // wait would hold its process (and wake it again) long after the plan is ready.
+    if req.path.starts_with("/play") && std::env::var_os("TF_AGENT").is_some() {
+        eprintln!(
+            "tf session wait: an agent the live started takes no play: end the turn with the plan, the owner resumes this session"
+        );
+        return ExitCode::SUCCESS;
+    }
+    let root = match root() {
+        Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
         }
     };
-    match send(port, &req) {
+    let Some(port) = port() else {
+        return none();
+    };
+    match send(port, &req, &root) {
         Ok(None) => none(),
         Ok(Some((200, body))) => {
             if req.path == "/pick" || req.path.starts_with("/play") {
@@ -242,6 +270,7 @@ mod tests {
         let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = l.local_addr().unwrap().port();
         drop(l);
-        assert_eq!(send(port, &p(&["end", "1"]).unwrap()), Ok(None));
+        let sent = send(port, &p(&["end", "1"]).unwrap(), Path::new("/x"));
+        assert_eq!(sent, Ok(None));
     }
 }

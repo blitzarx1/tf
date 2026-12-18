@@ -1,4 +1,3 @@
 .tf/.jobs/*/.venv/
 cli/target
 live/target
-.tf/.live

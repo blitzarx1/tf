@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (in Codex `$tf` or `/prompts:tf`; open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the 🔁 job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (in Codex `$tf` or `/prompts:tf`; open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the 🔁 job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -19,14 +19,20 @@ Plans are made in plan mode (rule 3), also in auto mode.
 Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`. Custom skills
 (rule 11) may refine any step below, except as rule 11 says.
 
-1. The service files of tf (skills, `base.md`, `bin/tf`, `.worktrees`) are always in
-   `$HOME/.tf`; the custom skills of the owner are in the `.tf` folders (rule 11). The task file is the `tf.md` of the nearest `.tf`: the first `.tf/tf.md`
-   found walking up from the current directory (a project's own `.tf`, or `$HOME/.tf` for a
-   folder with none above it); outside `$HOME`, `$HOME/.tf/tf.md`. Never search below the
-   current directory. Tell the owner which `tf.md` you work. Read `base.md` and that
-   `tf.md` from disk, even if you read them earlier in the session: the owner edits them
-   between commands, so a remembered state is stale. Use fresh `tf list` queries for the nearest file.
-   Load only the relevant entries into context. List available jobs with `tf list --state job`.
+1. The service files of tf (skills, `base.md`, `bin/tf`, `.worktrees`) are always in `$HOME/.tf`;
+   the custom skills of the owner are in the `.tf` folders (rule 11). The task file is the `tf.md`
+   of the nearest `.tf`: of the `.tf` folders registered in the index (`$HOME/.tf/projects`,
+   `base.md`, `## projects`), the one whose home folder holds the current directory with the longest
+   path (a project's own `.tf`, or `$HOME/.tf` for a folder with none above it); outside `$HOME`,
+   `$HOME/.tf/tf.md`. The index decides, not the disk: never search for a `.tf` yourself, above or
+   below the current directory. `tf roots` prints the home folder of every registered `.tf` (its
+   file is `<root>/.tf/tf.md`), for when you need the tasks of another project. A command that fails
+   with `is not registered` met a `.tf` the index does not have: tell the owner, who runs `tf init`
+   there (or `tf sync` for all of them); never register it yourself. Tell the owner which `tf.md`
+   you work. Read `base.md` and that `tf.md` from disk, even if you read them earlier in the
+   session: the owner edits them between commands, so a remembered state is stale. Use fresh `tf
+   list` queries for the nearest file. Load only the relevant entries into context. List available
+   jobs with `tf list --state job`.
 
    * For `tf <n>` use `tf list --limit <n>` (`tf 1`: `--limit 1`). These are goals
      in file order. `tf list --next` gives the first work item, which may be a prerequisite.
@@ -41,6 +47,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
      for words and files, and `tf list --state all --tag <tag>` for related areas.
      Use `tf list --state all` for the tag vocabulary. Recheck affected entries before edits.
      Report query errors instead of treating them as empty results.
+   * For the tasks of other projects never open their `tf.md` by hand: add `--all` (every
+     registered `.tf`, in the order of `tf roots`) or `--root <path>` (one of them, a line of
+     `tf roots`) to any of the queries above; each row then starts with the path of its `tf.md`.
 
    The next step is always rule 11 (the custom skills), before plan mode and before any
    investigation. Reading the `tf.md` and the skills is not the plan: do both first.
@@ -66,7 +75,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 5. Flags `-t <ref>` and `-j <ref>` of `tf` pick an item. `<ref>` is
    a task or job id, or natural-language words. An id matches exactly; words are matched against
    the headings and descriptions of the candidates (`-t`: open tasks, ⬜, ❔ and 🌱; `-j`: the 🔁
-   jobs). Name the one match in the plan; if several or none match, ask. They don't combine
+   jobs). Name the one match in the plan; if several or none match, ask. Several ids after `-t`
+   (`tf -t <id> <id>`: the tasks of one play of the live page) are worked together, as `tf <n>`
+   works its tasks. They don't combine
    with `tf <n>` or `tf <description>` (say so). The text after `-j` may also hold
    the parameter values of the job in natural language (`tf -j release notes for version 2.1`):
    the words that name the job are the reference, the rest are the values; if the split is
@@ -90,8 +101,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    Branches), without asking the owner about it. When the nature is unclear, ask in one line. Every task created or worked in the session is
    handed to the live session (rule 12) and closed as `tf-followup` says.
 
-9. Links: the `<` and `>` chips of a task (`base.md`, `## links`) tie it to tasks of the same
-   `tf.md`. Before planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
+9. Links: the `<` and `>` chips of a task (`base.md`, `## links`) tie it to other tasks, of the
+   same `tf.md` or of another registered `.tf` (the id is enough; find such a task with `tf list
+   --all`, and link it when the work really depends on it, as for a task of the same file). Before
+   planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
    its chips name (by id; an id that is not found is skipped) to expand the context. While
    analysing and planning, search `tf.md` for the connected tasks (by words, tags and the files
    the work touches) and link every obvious one: the plan names each link in a line of its own,
@@ -127,12 +140,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     (`base.md`, `## custom skills`). Discovery is a required step of every command but `update`: it
     comes right after rule 1 and before plan mode (rule 3), in every command and in the first
     message of a session that works an item, even when the nearest `.tf` has no `skill` folder: the
-    skills are often in a `.tf` above it. Run `tf skills`: it walks up from the current folder
-    through every `.tf` up to `$HOME` (not including it), the same way every time, and prints
+    skills are often in a `.tf` above it. Run `tf skills`: it takes from the index every registered
+    `.tf` whose home folder holds the current folder, up to `$HOME` (not including it), the same
+    way every time, and prints
     `<name>`, the path of `SKILL.md` and the description, nearest `.tf` first (a line ending in
     `shadowed by <path>` is replaced by the nearer skill: do not load it). `$HOME/.tf/skill` is the
     shipped set, not custom. Without `tf` on the `PATH`, do by hand what the command does: every
-    `skill/*/SKILL.md` in the nearest `.tf` and in each `.tf` above it, one by one, up to `$HOME`.
+    `skill/*/SKILL.md` in the nearest `.tf` and in each registered `.tf` above it (the lines of
+    `$HOME/.tf/projects` that hold the current folder), one by one, up to `$HOME`.
     Read their frontmatter (`name`, `description`) from disk, tell the owner which ones you found
     and where (or that none was found, with the command that said so), and load the ones whose
     description fits the step you are on (the plan, writing a task, a branch, the merge request,
@@ -144,32 +159,49 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
-12. Live session: required, not optional. When `tf` is on the `PATH`, the first action of every
-    command of `tf` (but `update`) is `tf live` as a background command (Codex has none: run it
-    detached, `tf live --no-open >/dev/null 2>&1 &`): it opens the tab `tf <project path>` in the
-    browser, and does nothing when the view of this project already runs. A bare `tf` stops there
-    (`### tf`). The next action of `tf <n>`, `-t`, `-j` and `<description>` is the discovery of the
-    custom skills, `tf skills` (rule 11); then, for `tf <n>`, `-t` and `-j`, to hand the tasks it picked to the
-    running `tf live`, before plan mode (rule 3)
-    and before anything else: `tf session start <id>...` with the picked tasks and the open tasks
-    behind them in the order of `tf deps` (the task the plan is for last, or all the tasks of
-    `tf <n>` in file order); the first id names the session. It changes nothing in `tf.md`, so
-    plan mode does not stop it. For `tf <description>` the task does not exist yet: the session
-    starts right after the owner approves the plan, with the id of the task, before it is written.
-    The owner may pick more tasks on the live page (multiselect): before the plan is final run
-    `tf session picked` (one id per line, nothing when none or with no live view); the picked
-    tasks are tasks of the plan, one line each, and are added after the approval. The owner may
-    also press play on the page for one task or a multiselect: right after the start run `tf
-    session wait` as a background command (Codex has none: run it between the steps of the work);
-    it exits when a play comes, printing the ids on one line (exit 3 after its timeout: run it
-    again while the session runs). Those tasks are worked as `tf -t <id>`, or as `tf <n>` for
-    several, in the same session: plan mode (rule 3), the plan in `tf deps` order, `--add` for
-    each after the approval. While you work
-    send `tf session update <goal> <id> working|blocked|done` when a task starts, is blocked, and
-    is closed, and `tf session update <goal> --add <id>` for a task the plan grows by. The close of
-    the last task ends it: `tf session end <goal>`. With no live view running the commands say so
-    and succeed: carry on. A session is the agent's word to the owner's screen; it changes nothing
-    in `tf.md`.
+12. Live session: required, not optional. When `tf` is on the `PATH`, the first actions of every
+    command of `tf` (but `update`) are `tf agent set <your own name>` (Claude Code: `tf agent set
+    claude`; Codex: `tf agent set codex`) and then `tf live` (`tf live --no-open` for an agent with
+    no browser at hand). Both return at once, so they are plain commands, not background ones. There
+    is one live view for the whole machine, with the tasks of every registered `.tf` and the
+    sessions of every agent; `tf live` starts its server when none runs, opens the tab `tf live`
+    when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
+    for a play of a project where no agent listens it starts the agent that was set when it started,
+    in the background and up to its plan; that is why you set yourself first (a server that runs
+    already keeps its agent, and the command says so). Never stop it (`tf live stop`) unless the
+    owner asks: the sessions of other agents are in it. A bare `tf` stops there (`### tf`). The next
+    action of `tf <n>`, `-t`, `-j` and `<description>` is the discovery of the custom skills, `tf
+    skills` (rule 11); then, for `tf <n>`, `-t` and `-j`, to hand the tasks it picked to the running
+    `tf live`, before plan mode (rule 3) and before anything else: `tf session start <id>...` with
+    the picked tasks and the open tasks behind them in the order of `tf deps` (the task the plan is
+    for last, or all the tasks of `tf <n>` in file order); the first id names the session. It
+    changes nothing in `tf.md`, so plan mode does not stop it. For `tf <description>` the task does
+    not exist yet: the session starts right after the owner approves the plan, with the id of the
+    task, before it is written. A session belongs to the project of the folder the command is run
+    from (the nearest `.tf`), and other sessions, of other agents and projects, may run beside it:
+    run the `tf session` commands from the folder of the project, and touch only your own session.
+    The owner may pick more tasks on the live page (multiselect): before the plan is final run `tf
+    session picked` (the picked tasks of your project, one id per line, nothing when none or with no
+    live view); the picked tasks are tasks of the plan, one line each, and are added after the
+    approval. The owner may also press play on the page for one task or a multiselect: right after
+    the start run `tf session wait` as a background command (Codex has none: run it between the
+    steps of the work); it exits when a play of a task of your project comes, printing the ids on
+    one line (exit 3 after its timeout: run it again while the session runs). Those tasks are worked
+    as `tf -t <id>`, or as `tf <n>` for several, in the same session: plan mode (rule 3), the plan
+    in `tf deps` order, `--add` for each after the approval. While you work send `tf session update
+    <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session
+    update <goal> --add <id>` for a task the plan grows by. The close of the last task ends it: `tf
+    session end <goal>`. With no live view running the commands say so and succeed: carry on. A
+    session is the agent's word to the owner's screen; it changes nothing in `tf.md`.
+
+    An agent the live started (the environment has `TF_AGENT`): you run in the background, with no
+    terminal and nobody to answer, for a play of the page (`tf -t <ids>`). Work the command up to
+    the plan and no further: the plan is the last text of your turn, in full, and you change nothing
+    (rules 2 and 3 hold; there is no approval in this turn). Do not run `tf agent set` (the server
+    has its agent), and do not wait for a play: `tf session wait` returns at once for you, a
+    background wait would only hold your process. The owner sees `plan ready` on the live page,
+    copies the line that resumes this session into a terminal, reads the plan and answers there;
+    from that message on you work as any session does, `tf session wait` included.
 
 ## deps
 
@@ -187,6 +219,12 @@ chips by hand; it is the way to know what comes before the task and what the tas
   to look at in them. Run it before closing too, to name in the options what the close unblocks;
 * `tf deps --ref <ref> <id>` reads `tf.md` from a git ref (`main`) instead of the checkout, for the
   state of the default branch while another branch is checked out;
+* a task printed as `<id>[<state>]@<folder>` is a task of another registered `.tf`, whose home
+  folder is `<folder>` (relative to `$HOME`): read it with `tf list --all --full --id <id>`. It is
+  a dep like any other: an open one is planned in the same plan, worked in
+  its own project (`base.md`, `## projects`: several repositories mean a worktree) and closed with
+  the cli run from that project, because a state command moves only the tasks of the nearest
+  `tf.md`;
 * `tf deps -t <id>` (a tree, `-tv` downwards) when the shape matters: which tasks are independent,
   where the branches rejoin (a task drawn again is planned once; `...` after it means its blockers
   are drawn elsewhere), where to stop. The line is one valid order of a graph that may have
@@ -212,11 +250,11 @@ For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 Open the live view and wait for the owner. It is the entry of the tf session mode (rule 7): no
 task is picked, nothing is planned.
 
-1. Rule 12: run `tf live` as a background command (the tab is named `tf <project path>`), then
-   `tf session wait` as a background command (Codex: between the steps, with `--timeout`). Tell
-   the owner which `tf.md` and which view, and that you wait for a message here or for a play
-   on the live page (a task, or a multiselect). Without `tf` on the `PATH` say so and wait for the
-   message only.
+1. Rule 12: run `tf agent set <your own name>` and `tf live` (one view for every project, the tab is
+   named `tf live`), then `tf session wait` as a background command (Codex: between the steps, with
+   `--timeout`). Tell the owner which `tf.md` and the url of the view, and that you wait for a
+   message here or for a play on the live page (a task of this project, or a multiselect). Without
+   `tf` on the `PATH` say so and wait for the message only.
 2. A message of the owner is judged as rule 7 says. A play (the ids `tf session wait` printed) is
    worked as `tf -t <id>`, or as `tf <n>` for several, in the same session (rule 12). After a
    play, a message or a timeout (exit 3) run `tf session wait` again while the session mode lasts.

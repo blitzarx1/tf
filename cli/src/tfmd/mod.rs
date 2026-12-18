@@ -5,52 +5,176 @@ pub mod lexer;
 pub mod parser;
 pub mod wrap;
 
-use parser::Document;
+use crate::index;
+use parser::{Document, Task};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
-/// The `tf.md` of the nearest `.tf`: the first `.tf/tf.md` walking up from `dir`, else the one of
-/// `$HOME/.tf`.
-pub fn find_tf_md(dir: &Path) -> Option<PathBuf> {
-    for d in dir.ancestors() {
-        let p = d.join(".tf").join("tf.md");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let p = PathBuf::from(env::var_os("HOME")?)
-        .join(".tf")
-        .join("tf.md");
-    p.is_file().then_some(p)
+/// The `tf.md` of the nearest `.tf` of `dir`, by the index of `$HOME/.tf` (`index::nearest`): the
+/// registered home folder with the longest path that holds `dir`, else `$HOME/.tf`. The disk is not
+/// searched for it; an unregistered `.tf` on the way is an error, and so is no `tf.md` at all.
+pub fn find_tf_md(dir: &Path) -> Result<PathBuf, String> {
+    let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let home = index::home();
+    let entries = home.as_deref().map(index::read).unwrap_or_default();
+    index::nearest(&dir, home.as_deref(), &entries).map(|root| index::tf_md(&root))
 }
 
-/// Finds, reads and parses the `tf.md` of the current folder.
-pub fn load(cmd: &str) -> Result<(PathBuf, Document), String> {
-    load_ref(cmd, None)
-}
-
-/// Like `load`, but with `Some(ref)` the file is read from that git ref (`git show <ref>:<path>`),
-/// never from the checkout. A `.tf` outside a git repository has no refs: the disk is read and a
+/// Finds, reads and parses the `tf.md` of the current folder: from the disk, or with `Some(ref)`
+/// from that git ref (`git show <ref>:<path>`), never from the checkout. A `.tf` outside a git repository has no refs: the disk is read and a
 /// line on stderr says the ref was ignored.
 pub fn load_ref(cmd: &str, git_ref: Option<&str>) -> Result<(PathBuf, Document), String> {
     let cwd =
         env::current_dir().map_err(|e| format!("tf {cmd}: cannot read the current folder: {e}"))?;
-    let path = find_tf_md(&cwd).ok_or_else(|| format!("tf {cmd}: no .tf/tf.md found"))?;
+    let path = find_tf_md(&cwd).map_err(|e| format!("tf {cmd}: {e}"))?;
+    let doc = load_path(cmd, &path, git_ref)?;
+    Ok((path, doc))
+}
+
+/// `load_ref`, and the tasks of the other registered files (read from the disk): what a command
+/// that follows the links needs. Ids that two files share are named on stderr.
+pub fn load_all(cmd: &str, git_ref: Option<&str>) -> Result<(PathBuf, Document, Others), String> {
+    let (path, doc) = load_ref(cmd, git_ref)?;
+    let world = World::load(cmd);
+    world.warn_duplicates(cmd);
+    let others = world.others(&path, &doc);
+    Ok((path, doc, others))
+}
+
+/// Reads and parses the `tf.md` at `path`: from the disk, or from `git_ref` as `load_ref` says.
+pub fn load_path(cmd: &str, path: &Path, git_ref: Option<&str>) -> Result<Document, String> {
     let text = match git_ref {
-        None => read_disk(cmd, &path)?,
-        Some(r) => match read_at_ref(&path, r).map_err(|e| format!("tf {cmd}: {e}"))? {
+        None => read_disk(cmd, path)?,
+        Some(r) => match read_at_ref(path, r).map_err(|e| format!("tf {cmd}: {e}"))? {
             Some(text) => text,
             None => {
                 eprintln!(
                     "tf {cmd}: {} is not in a git repository, --ref {r} is ignored",
                     path.display()
                 );
-                read_disk(cmd, &path)?
+                read_disk(cmd, path)?
             }
         },
     };
-    Ok((path, Document::parse(&text)))
+    Ok(Document::parse(&text))
+}
+
+/// The `tf.md` of every registered `.tf`, parsed, in the order of the index (`tf roots`). A link
+/// may name a task of any of them, so the graph of a command is built over all: the file the
+/// command works and the tasks of the others (`others`). A file that cannot be read is named on
+/// stderr and left out.
+#[derive(Default)]
+pub struct World {
+    pub files: Vec<(PathBuf, Document)>,
+}
+
+/// The tasks of the other registered files, for a command that works one file: each with a known
+/// id that the file does not have, the first file in the order of the index winning an id that
+/// two of them share. `file` says where each lives.
+#[derive(Default)]
+pub struct Others {
+    pub tasks: Vec<Task>,
+    pub file: HashMap<u64, PathBuf>,
+}
+
+impl World {
+    /// Reads the registered files from the disk.
+    pub fn load(cmd: &str) -> World {
+        let Some(home) = index::home() else {
+            return World::default();
+        };
+        let roots = index::roots(&home, &index::read(&home));
+        World::of(cmd, &roots)
+    }
+
+    /// Reads the `tf.md` of `roots`.
+    pub fn of(cmd: &str, roots: &[PathBuf]) -> World {
+        let mut files = Vec::new();
+        for root in roots {
+            let path = index::tf_md(root);
+            match fs::read_to_string(&path) {
+                Ok(text) => files.push((path, Document::parse(&text))),
+                Err(e) => eprintln!("tf {cmd}: {}: {e}", path.display()),
+            }
+        }
+        World { files }
+    }
+
+    /// The tasks of every file but `path`, whose ids `doc` (the document of `path`, as the command
+    /// read it) does not have.
+    pub fn others(&self, path: &Path, doc: &Document) -> Others {
+        let mut seen: HashSet<u64> = doc.tasks.iter().filter_map(|t| t.id).collect();
+        let mut out = Others::default();
+        for (p, d) in self.files.iter().filter(|(p, _)| p != path) {
+            for t in &d.tasks {
+                let Some(id) = t.id else { continue };
+                if seen.insert(id) {
+                    out.file.insert(id, p.clone());
+                    out.tasks.push(t.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The ids that two files share: for each pair of files (the earlier one first), how many ids
+    /// and the smallest of them. An id is unique across the registered files; of the tasks that
+    /// share one, a command sees the one of its own file, else the one of the earlier file.
+    pub fn duplicates(&self) -> Vec<(PathBuf, PathBuf, usize, u64)> {
+        let mut first: HashMap<u64, usize> = HashMap::new();
+        let mut pairs: BTreeMap<(usize, usize), Vec<u64>> = BTreeMap::new();
+        for (i, (_, doc)) in self.files.iter().enumerate() {
+            let mut own = Vec::new();
+            for id in doc.tasks.iter().filter_map(|t| t.id) {
+                match first.get(&id) {
+                    Some(&a) => pairs.entry((a, i)).or_default().push(id),
+                    None => own.push(id),
+                }
+            }
+            for id in own {
+                first.entry(id).or_insert(i);
+            }
+        }
+        pairs
+            .into_iter()
+            .map(|((a, b), ids)| {
+                let min = ids.iter().copied().min().unwrap_or(0);
+                (
+                    self.files[a].0.clone(),
+                    self.files[b].0.clone(),
+                    ids.len(),
+                    min,
+                )
+            })
+            .collect()
+    }
+
+    /// Says on stderr which files share ids, a line per pair of files.
+    pub fn warn_duplicates(&self, cmd: &str) {
+        for (a, b, n, id) in self.duplicates() {
+            eprintln!(
+                "tf {cmd}: {n} task id(s) of {} are also in {} (the first: {id}): an id is unique across the registered .tf, see `tf sync`",
+                b.display(),
+                a.display()
+            );
+        }
+    }
+}
+
+impl Others {
+    /// `doc` and the tasks of the other files in one document: what the graph is built over.
+    pub fn with(&self, doc: &Document) -> Document {
+        let mut all = doc.clone();
+        all.tasks.extend(self.tasks.iter().cloned());
+        all
+    }
+
+    /// The home folder of the `.tf` that holds the task `id`, when it is a task of another file.
+    pub fn root(&self, id: u64) -> Option<&Path> {
+        self.file.get(&id)?.parent()?.parent()
+    }
 }
 
 fn read_disk(cmd: &str, path: &Path) -> Result<String, String> {
@@ -194,6 +318,40 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join(".tf")).unwrap();
         d
+    }
+
+    #[test]
+    fn the_others_are_the_tasks_of_the_other_files_and_the_first_file_wins_an_id() {
+        let file = |p: &str, text: &str| (PathBuf::from(p), Document::parse(text));
+        let w = World {
+            files: vec![
+                file("/a/.tf/tf.md", "## ⬜ a1\n`1`\n\n## ⬜ a2\n`2`\n"),
+                file("/b/.tf/tf.md", "## ⬜ b2\n`2`\n\n## ⬜ b3\n`3`\\\n`<1`\n"),
+                file(
+                    "/c/.tf/tf.md",
+                    "## ⬜ c3\n`3`\n\n## ⬜ c4\n`4`\n\n## ⬜ no id\n",
+                ),
+            ],
+        };
+        let titles =
+            |o: &Others| -> Vec<String> { o.tasks.iter().map(|t| t.title.clone()).collect() };
+        // from `b`: its own 2 and 3 hide those of `a` and `c`
+        let o = w.others(Path::new("/b/.tf/tf.md"), &w.files[1].1);
+        assert_eq!(titles(&o), ["a1", "c4"]);
+        assert_eq!(o.root(1), Some(Path::new("/a")));
+        assert_eq!(o.root(2), None, "its own task is not of another file");
+        let g = graph::Graph::new(&o.with(&w.files[1].1));
+        assert_eq!(g.next(3, graph::Dir::BlockedBy), [1]);
+        // from `c`: the 2 of `a` wins over the 2 of `b`, and the 3 of `b` is hidden by its own
+        let o = w.others(Path::new("/c/.tf/tf.md"), &w.files[2].1);
+        assert_eq!(titles(&o), ["a1", "a2"]);
+        assert_eq!(
+            w.duplicates(),
+            [
+                ("/a/.tf/tf.md".into(), "/b/.tf/tf.md".into(), 1, 2),
+                ("/b/.tf/tf.md".into(), "/c/.tf/tf.md".into(), 1, 3)
+            ]
+        );
     }
 
     #[test]

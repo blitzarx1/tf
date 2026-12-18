@@ -1,5 +1,8 @@
-//! `tf init`: creates the `.tf` folder of the current project.
+//! `tf init`: creates the `.tf` folder of the current project and registers it in the index of
+//! `$HOME/.tf` (`index`), which is how the other commands find it.
 
+use crate::index;
+use crate::tfmd::World;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -77,14 +80,31 @@ pub fn project_root(dir: &Path) -> PathBuf {
 
 /// Creates `<root>/.tf/tf.md`, where `root` is the project root of `dir`. Writes nothing when the
 /// `.tf` exists already.
+#[cfg(test)]
 pub fn init_in(dir: &Path) -> std::io::Result<Outcome> {
+    init_with(dir, unix_now())
+}
+
+/// `init_in`, with `id` as the id of the first task of the new `tf.md`.
+pub fn init_with(dir: &Path, id: u64) -> std::io::Result<Outcome> {
     let tf = project_root(dir).join(".tf");
     if tf.exists() {
         return Ok(Outcome::Exists(tf));
     }
     fs::create_dir(&tf)?;
-    fs::write(tf.join("tf.md"), template(unix_now()))?;
+    fs::write(tf.join("tf.md"), template(id))?;
     Ok(Outcome::Created(tf))
+}
+
+/// The first id from `now` on that no task of `world` has: an id is unique across the registered
+/// `.tf`, also the one of the task a new `tf.md` starts with.
+fn free_id(world: &World, now: u64) -> u64 {
+    let taken: std::collections::HashSet<u64> = world
+        .files
+        .iter()
+        .flat_map(|(_, doc)| doc.tasks.iter().filter_map(|t| t.id))
+        .collect();
+    (now..).find(|id| !taken.contains(id)).unwrap_or(now)
 }
 
 pub fn run() -> ExitCode {
@@ -95,20 +115,54 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match init_in(&cwd) {
-        Ok(Outcome::Created(p)) => {
-            println!("created {}", p.display());
+    let outcome = match init_with(&cwd, free_id(&World::load("init"), unix_now())) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("tf init: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (tf, created) = match &outcome {
+        Outcome::Created(p) => (p, true),
+        Outcome::Exists(p) => (p, false),
+    };
+    if created {
+        println!("created {}", tf.display());
+    }
+    let Some(home) = index::home() else {
+        eprintln!("tf init: $HOME is not set, the `.tf` is not registered");
+        return ExitCode::FAILURE;
+    };
+    match register(tf, &home) {
+        Ok(true) => {
+            println!(
+                "registered {} in {}",
+                tf.display(),
+                index::file(&home).display()
+            );
             ExitCode::SUCCESS
         }
-        Ok(Outcome::Exists(p)) => {
-            eprintln!("tf init: {} exists already; nothing written", p.display());
+        Ok(false) if created => ExitCode::SUCCESS,
+        Ok(false) => {
+            eprintln!("tf init: {} exists already; nothing written", tf.display());
             ExitCode::FAILURE
         }
         Err(e) => {
-            eprintln!("tf init: {e}");
+            eprintln!("tf init: {}: {e}", index::file(&home).display());
             ExitCode::FAILURE
         }
     }
+}
+
+/// Registers the home folder of the `.tf` folder `tf` in the index of `home`; true when it was not
+/// there. A `.tf` without a `tf.md` is not registered, and `$HOME/.tf` never needs to be.
+pub fn register(tf: &Path, home: &Path) -> std::io::Result<bool> {
+    if !tf.join("tf.md").is_file() {
+        return Ok(false);
+    }
+    let root = tf.parent().unwrap_or(Path::new("."));
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    Ok(!index::add(home, &[root])?.is_empty())
 }
 
 #[cfg(test)]
@@ -184,6 +238,45 @@ mod tests {
             .unwrap();
         assert!(id.abs_diff(unix_now()) < 60);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn init_registers_the_home_folder_once() {
+        let home = tmp("register-home");
+        let dir = tmp("register");
+        let Outcome::Created(tf) = init_in(&dir).unwrap() else {
+            panic!("not created");
+        };
+        assert!(register(&tf, &home).unwrap());
+        assert_eq!(index::read(&home), [dir.clone()]);
+        assert!(!register(&tf, &home).unwrap(), "already there");
+        // the `.tf` of home is implicit, and a `.tf` with no tf.md is not a root
+        fs::create_dir_all(home.join(".tf")).unwrap();
+        assert!(!register(&home.join(".tf"), &home).unwrap());
+        fs::write(home.join(".tf/tf.md"), "").unwrap();
+        assert!(!register(&home.join(".tf"), &home).unwrap());
+        assert_eq!(index::read(&home), [dir.clone()]);
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_first_task_gets_an_id_no_registered_file_has() {
+        let doc = |text: &str| {
+            (
+                PathBuf::from("x"),
+                crate::tfmd::parser::Document::parse(text),
+            )
+        };
+        let world = World {
+            files: vec![
+                doc("## ⬜ a\n`100`\n\n## ⬜ b\n`102`\n"),
+                doc("## ⬜ c\n`101`\n"),
+            ],
+        };
+        assert_eq!(free_id(&world, 100), 103);
+        assert_eq!(free_id(&world, 99), 99);
+        assert_eq!(free_id(&World::default(), 100), 100);
     }
 
     #[test]

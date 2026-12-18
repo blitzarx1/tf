@@ -73,7 +73,13 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
   the same link, and the graph is the union of both. The owner may write either side or both; the
   agent writes only `<123` on the blocked task 345 and leaves task 123 alone.
 * A task lists only its direct links; the deeper ones are reached through them.
-* Links join tasks of the same `tf.md` only.
+* A link may join tasks of different `tf.md`: a chip names a task of any registered `.tf`
+  (`## projects`) by its id, with no other syntax. So an id is unique across all of them: the cli
+  gives a new task an id that none has, and `tf sync` reports the ids two files share (of such
+  tasks a command sees the one of its own file, else the one of the first file of `tf roots`). The
+  chip is written in the file of the blocked task only; the cli builds one graph over all the
+  files, and `tf deps` prints a task of another `.tf` with the home folder of its `.tf` after an
+  `@` (`123[todo]@dev/app`).
 * Nothing else ties tasks together: there are no epics, no splits and no priority.
 
 The graph of links orders the work:
@@ -271,9 +277,19 @@ Steps:
 A `.tf` is a folder `.tf` with a `tf.md` in it. Its `home folder` is the folder that contains
 it, and it serves the file tree of that folder: a project has its own `.tf` (`<project>/.tf`), and
 `$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds `tf.md` and, if the owner wants, `skill/` (`## custom skills`).
-The service files of tf (`skill/`, `bin/`) and the worktrees live in `$HOME/.tf`
-only. The `.tf` of a session is the nearest one walking up from the current directory (rule 1 of
-`tf`). A project is tied to a git repository: its path is the root of that repository. A task's
+The service files of tf (`skill/`, `bin/`), the index and the worktrees live in `$HOME/.tf`
+only.
+
+`$HOME/.tf` knows every other `.tf`: the index `$HOME/.tf/projects` lists their home folders, one
+absolute path per line, sorted (`$HOME` itself is implicit and comes first). `tf init` registers the
+`.tf` it creates (or one that exists already), `tf sync` walks the file tree of `$HOME` and
+registers the ones it finds, and `tf roots` prints the index. A `.tf` that is not in the index does
+not exist for tf: a command run under it fails and says to register it. The `.tf` of a session is
+the nearest one: the registered `.tf` whose home folder holds the current directory with the longest
+path, else `$HOME/.tf` (rule 1 of `tf`); the disk is never walked to find it, so the same index and
+the same folder always give the same file.
+
+ A project is tied to a git repository: its path is the root of that repository. A task's
 projects name those roots, relative to the home folder of its `.tf` (`/hmr`, `/exness/hmr`):
 
 * a task about the home folder itself has no project chip, whether the home folder is a git
@@ -330,11 +346,11 @@ does not exist stays in `$HOME/.tf`.
 
 The owner flavors tf with skills of their own, in any `.tf`: `<.tf>/skill/<name>/SKILL.md`, the
 layout and the frontmatter (`name`, `description`) of the shipped skills. No link or install step: the
-agent finds them by walking up (rule 11 of `tf`).
+agent finds them through the index (rule 11 of `tf`).
 
-* `tf skills` lists them: it walks up from the current folder through every `.tf` up to (not
-  including) `$HOME`, so the same tree always gives the same answer; the agent runs it before plan
-  mode, in every command (rule 11 of `tf`);
+* `tf skills` lists them: it takes from the index every registered `.tf` whose home folder holds the
+  current folder, up to (not including) `$HOME`, so the same index always gives the same answer; the
+  agent runs it before plan mode, in every command (rule 11 of `tf`);
 * a `.tf` serves its file tree, so its custom skills apply to every `.tf` below it, as the shipped
   skills of `$HOME/.tf` apply to all;
 * the priority: the nearest `.tf`, then the farther ones up to `$HOME/.tf`, then the shipped skills;

@@ -3,7 +3,7 @@
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{Document, Pic, Task};
 use crate::tfmd::wrap::{markdown, wrap_words};
-use crate::tfmd::{self};
+use crate::tfmd::{self, Others};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -66,15 +66,17 @@ impl Default for NewTask {
     }
 }
 
-/// The links must name tasks of the file and must not make a cycle: the new task is blocked by
-/// `after` and blocks `before`, so a cycle is an `after` task that `before` already blocks.
-fn check_links(doc: &Document, n: &NewTask) -> Result<(), String> {
+/// The links must name tasks of the file or of another registered one (`others`) and must not
+/// make a cycle: the new task is blocked by `after` and blocks `before`, so a cycle is an `after`
+/// task that `before` already blocks.
+fn check_links(doc: &Document, n: &NewTask, others: &Others) -> Result<(), String> {
+    let all = others.with(doc);
     for id in n.after.iter().chain(&n.before) {
-        if doc.find(*id).is_none() {
+        if all.find(*id).is_none() {
             return Err(format!("no task with id {id}"));
         }
     }
-    let g = Graph::new(doc);
+    let g = Graph::new(&all);
     for b in &n.before {
         let (cone, _) = g.cone(*b, Dir::Blocking, |_| true);
         if let Some(a) = n.after.iter().find(|a| cone.contains(a)) {
@@ -84,8 +86,15 @@ fn check_links(doc: &Document, n: &NewTask) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds a new task to the group of its pic, before the first task of the group; returns its id.
-pub fn new_task(doc: &mut Document, title: &str, n: &NewTask, now: u64) -> Result<u64, String> {
+/// Adds a new task to the group of its pic, before the first task of the group; returns its id,
+/// which no task of the file or of another registered one (`others`) has.
+pub fn new_task(
+    doc: &mut Document,
+    title: &str,
+    n: &NewTask,
+    now: u64,
+    others: &Others,
+) -> Result<u64, String> {
     let title = title.trim();
     if title.is_empty() || title.contains('\n') {
         return Err("the title is one non-empty line".into());
@@ -94,9 +103,9 @@ pub fn new_task(doc: &mut Document, title: &str, n: &NewTask, now: u64) -> Resul
         return Err("a new task is a draft, open, a question or in the backlog".into());
     }
     n.tags.iter().try_for_each(|t| check_tag(t))?;
-    check_links(doc, n)?;
+    check_links(doc, n, others)?;
     let mut id = now;
-    while doc.find(id).is_some() {
+    while doc.find(id).is_some() || others.file.contains_key(&id) {
         id += 1;
     }
     let mut chips = vec![format!("`{id}`")];
@@ -165,13 +174,24 @@ fn set_heading(task: &mut Task, pic: Pic) {
     task.lines[0] = format!("## {} {title}", pic.glyph());
 }
 
-/// Moves the tasks `ids` to `state`, in the order given. Changes `doc` only when all succeed.
-pub fn set_state(doc: &mut Document, ids: &[u64], state: State) -> Result<(), String> {
+/// Moves the tasks `ids` to `state`, in the order given. Changes `doc` only when all succeed. A
+/// task of another registered file (`others`) is not moved from here, but it blocks a `done` like
+/// a task of this file.
+pub fn set_state(
+    doc: &mut Document,
+    ids: &[u64],
+    state: State,
+    others: &Others,
+) -> Result<(), String> {
     let mut work = doc.clone();
     for &id in ids {
-        let i = work
-            .find(id)
-            .ok_or_else(|| format!("no task with id {id}"))?;
+        let i = work.find(id).ok_or_else(|| match others.file.get(&id) {
+            Some(file) => format!(
+                "task {id} is a task of {}: run the command from that project",
+                file.display()
+            ),
+            None => format!("no task with id {id}"),
+        })?;
         let cur = work.tasks[i]
             .pic
             .ok_or_else(|| format!("task {id} has no valid pic"))?;
@@ -185,13 +205,19 @@ pub fn set_state(doc: &mut Document, ids: &[u64], state: State) -> Result<(), St
                     "task {id} is a draft: prepare it first (`tf todo {id}`)"
                 ));
             }
-            let g = Graph::new(&work);
+            let g = Graph::new(&others.with(&work));
             if let Some(b) = g
                 .next(id, Dir::BlockedBy)
                 .iter()
                 .find(|&&b| g.pic(b).is_some_and(Pic::is_open))
             {
-                return Err(format!("task {id} is blocked by the open task {b}"));
+                return Err(match others.file.get(b) {
+                    Some(file) => format!(
+                        "task {id} is blocked by the open task {b} of {}",
+                        file.display()
+                    ),
+                    None => format!("task {id} is blocked by the open task {b}"),
+                });
             }
         }
         // `todo` keeps a question a question.
@@ -218,9 +244,13 @@ fn fail(msg: &str) -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// Loads `tf.md`, runs `edit`, and saves it. A file with parse problems is never written.
-fn edit_file(cmd: &str, edit: impl FnOnce(&mut Document) -> Result<String, String>) -> ExitCode {
-    let (path, mut doc) = match tfmd::load(cmd) {
+/// Loads `tf.md` and the tasks of the other registered files, runs `edit`, and saves `tf.md`. A
+/// file with parse problems is never written.
+fn edit_file(
+    cmd: &str,
+    edit: impl FnOnce(&mut Document, &Others) -> Result<String, String>,
+) -> ExitCode {
+    let (path, mut doc, others) = match tfmd::load_all(cmd, None) {
         Ok(x) => x,
         Err(e) => return fail(&e),
     };
@@ -233,7 +263,7 @@ fn edit_file(cmd: &str, edit: impl FnOnce(&mut Document) -> Result<String, Strin
             path.display()
         ));
     }
-    match edit(&mut doc) {
+    match edit(&mut doc, &others) {
         Ok(msg) => match tfmd::save(&path, &doc) {
             Ok(()) => {
                 println!("{msg}\nupdated {}", path.display());
@@ -254,6 +284,8 @@ pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] 
   -d        the description (markdown); `-d -` reads it from stdin
   --after   the new task is blocked by these tasks (`<id` chips)
   --before  the new task blocks these tasks (`>id` chips)
+            a link may name a task of another registered .tf (`tf list --all`); the chip is
+            written on the new task only
   -b, -q    create it in the backlog (💤), or as a question (❔)";
 
 /// Whether a word is an option, known or not: `--word` or `-` and a letter, with no space in it.
@@ -353,11 +385,11 @@ pub fn run_new(args: &[String]) -> ExitCode {
         Ok(x) => x,
         Err(e) => return fail(&format!("tf new: {e}\n{NEW_USAGE}")),
     };
-    edit_file("new", |doc| {
+    edit_file("new", |doc, others| {
         // the last one is made first, so that the first title ends up first of the open tasks
         let mut ids = vec![];
         for title in titles.iter().rev() {
-            ids.push(new_task(doc, title, &n, unix_now())?);
+            ids.push(new_task(doc, title, &n, unix_now(), others)?);
         }
         ids.reverse();
         let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
@@ -371,8 +403,8 @@ pub fn run_state(cmd: &str, state: State, args: &[String]) -> ExitCode {
         Ok(v) if !v.is_empty() => v,
         _ => return fail(&format!("usage: tf {cmd} <task_id>...")),
     };
-    edit_file(cmd, |doc| {
-        set_state(doc, &ids, state)?;
+    edit_file(cmd, |doc, others| {
+        set_state(doc, &ids, state, others)?;
         Ok(format!("{cmd}: {}", args.join(" ")))
     })
 }
@@ -424,7 +456,7 @@ mod tests {
             desc: "some words".into(),
             ..NewTask::default()
         };
-        let id = new_task(&mut d, "fresh one", &n, 100).unwrap();
+        let id = new_task(&mut d, "fresh one", &n, 100, &Others::default()).unwrap();
         assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
         assert_eq!(
             d.tasks[0].lines,
@@ -434,9 +466,9 @@ mod tests {
             tags: vec!["123".into()],
             ..NewTask::default()
         };
-        assert!(new_task(&mut d, "x", &bad, 100).is_err());
+        assert!(new_task(&mut d, "x", &bad, 100, &Others::default()).is_err());
         assert_eq!(
-            new_task(&mut d, "y", &NewTask::default(), 100).unwrap(),
+            new_task(&mut d, "y", &NewTask::default(), 100, &Others::default()).unwrap(),
             101
         );
     }
@@ -447,7 +479,7 @@ mod tests {
         let n = NewTask::default();
         let mut ids = vec![];
         for t in ["x", "y", "z"].iter().rev() {
-            ids.push(new_task(&mut d, t, &n, 100).unwrap());
+            ids.push(new_task(&mut d, t, &n, 100, &Others::default()).unwrap());
         }
         ids.reverse();
         assert_eq!(ids, [102, 101, 100]);
@@ -458,12 +490,12 @@ mod tests {
     #[test]
     fn done_goes_to_the_top_of_closed_and_rip_strikes() {
         let mut d = Document::parse(DOC);
-        set_state(&mut d, &[1], State::Done).unwrap();
+        set_state(&mut d, &[1], State::Done, &Others::default()).unwrap();
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
-        set_state(&mut d, &[3], State::Rip).unwrap();
+        set_state(&mut d, &[3], State::Rip, &Others::default()).unwrap();
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
         assert_eq!(d.tasks[1].lines[0], "## 🪦 ~~b~~");
-        set_state(&mut d, &[3], State::Backlog).unwrap();
+        set_state(&mut d, &[3], State::Backlog, &Others::default()).unwrap();
         assert_eq!(d.tasks[0].lines[0], "## ❔ q");
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
         assert_eq!(d.tasks[1].lines[0], "## 💤 b");
@@ -473,19 +505,19 @@ mod tests {
     fn done_refuses_while_blocked_and_is_atomic() {
         let mut d = Document::parse("## ⬜ a\n`1`\\\n`<2`\n\n## ⬜ b\n`2`\n");
         let before = d.render();
-        assert!(set_state(&mut d, &[1], State::Done)
+        assert!(set_state(&mut d, &[1], State::Done, &Others::default())
             .unwrap_err()
             .contains("blocked by the open task 2"));
-        assert!(set_state(&mut d, &[2, 9], State::Done).is_err());
+        assert!(set_state(&mut d, &[2, 9], State::Done, &Others::default()).is_err());
         assert_eq!(d.render(), before);
-        set_state(&mut d, &[2, 1], State::Done).unwrap();
+        set_state(&mut d, &[2, 1], State::Done, &Others::default()).unwrap();
         assert_eq!(order(&d), [1, 2]);
     }
 
     #[test]
     fn jobs_never_change() {
         let mut d = Document::parse(DOC);
-        assert!(set_state(&mut d, &[5], State::Done).is_err());
+        assert!(set_state(&mut d, &[5], State::Done, &Others::default()).is_err());
     }
 
     fn args(s: &str) -> Vec<String> {
@@ -501,7 +533,7 @@ mod tests {
             before: vec![3],
             ..NewTask::default()
         };
-        new_task(&mut d, "linked", &n, 100).unwrap();
+        new_task(&mut d, "linked", &n, 100, &Others::default()).unwrap();
         assert_eq!(
             d.tasks[0].lines,
             [
@@ -529,8 +561,8 @@ mod tests {
             ..NewTask::default()
         };
         let (bid, qid) = (
-            new_task(&mut d, "b", &b, 100).unwrap(),
-            new_task(&mut d, "q", &q, 100).unwrap(),
+            new_task(&mut d, "b", &b, 100, &Others::default()).unwrap(),
+            new_task(&mut d, "q", &q, 100, &Others::default()).unwrap(),
         );
         assert_eq!(order(&d), [qid, 1, 2, bid, 3, 4, 5]);
         assert_eq!(d.tasks[0].lines[0], "## ❔ q");
@@ -544,7 +576,7 @@ mod tests {
             after: vec![9],
             ..NewTask::default()
         };
-        assert!(new_task(&mut d, "x", &unknown, 100)
+        assert!(new_task(&mut d, "x", &unknown, 100, &Others::default())
             .unwrap_err()
             .contains("no task with id 9"));
         // 1 blocks 2: a task blocked by 2 cannot block 1
@@ -553,7 +585,7 @@ mod tests {
             before: vec![1],
             ..NewTask::default()
         };
-        assert!(new_task(&mut d, "x", &cycle, 100)
+        assert!(new_task(&mut d, "x", &cycle, 100, &Others::default())
             .unwrap_err()
             .contains("cycle"));
         assert_eq!(d.tasks.len(), 2);
@@ -579,13 +611,14 @@ mod tests {
             "mine",
             &parse_new(&args("mine"), none).unwrap().1,
             100,
+            &Others::default(),
         )
         .unwrap();
         assert_eq!(d.tasks[0].lines[0], "## 🌱 mine");
-        assert!(set_state(&mut d, &[id], State::Done)
+        assert!(set_state(&mut d, &[id], State::Done, &Others::default())
             .unwrap_err()
             .contains("draft"));
-        set_state(&mut d, &[id], State::Todo).unwrap();
+        set_state(&mut d, &[id], State::Todo, &Others::default()).unwrap();
         assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## ⬜ mine");
     }
 

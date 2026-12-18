@@ -1,10 +1,13 @@
+mod agent;
 mod deps;
+mod index;
 mod init;
 mod list;
 mod live;
 mod live_assets;
 mod session;
 mod skills;
+mod sync;
 mod task;
 mod tfmd;
 mod update;
@@ -15,14 +18,17 @@ use std::process::ExitCode;
 const USAGE: &str = r#"usage: tf <command>
 
 commands:
-  init    create the .tf folder of the current project
+  init    create the .tf folder of the current project and register it in the index of ~/.tf
+  sync    find every .tf below ~ and register it in the index: tf sync
+  roots   print the home folder of every registered .tf, from the index: tf roots
   new     create a task: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
   todo|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open)
   list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
-  live    serve the live graph of tf.md on 127.0.0.1: tf live [--port <n>] [--ref <ref>] [--no-open]
+  live    open the one live graph of every registered .tf: tf live [--port <n>] [--ref <ref>] [--no-open]
   session hand the tasks of a plan to the running tf live: tf session start|update|end ...
+  agent   print or set the agent the live starts for a play no agent takes: tf agent [set <name>]
   skills  list the custom skills of the nearest .tf and of the ones above it: tf skills
   update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it
           is the latest: tf update [--force]
@@ -32,15 +38,17 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 13] = [
-    "init", "new", "todo", "backlog", "done", "rip", "list", "deps", "live", "session", "skills",
-    "update", "version",
+const COMMANDS: [&str; 16] = [
+    "init", "sync", "roots", "new", "todo", "backlog", "done", "rip", "list", "deps", "live",
+    "session", "agent", "skills", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
 fn help(cmd: &str) -> Option<String> {
     let text = match cmd {
-        "init" => "usage: tf init\n  creates the .tf folder (and its tf.md) of the current project".to_string(),
+        "init" => "usage: tf init\n  creates the .tf folder (and its tf.md) of the current project and registers its home folder in\n  the index, $HOME/.tf/projects; a .tf that exists already is only registered. The other commands\n  find a .tf by that index (`tf roots` prints it)".to_string(),
+        "sync" => sync::USAGE.to_string(),
+        "roots" => index::ROOTS_USAGE.to_string(),
         "new" => task::NEW_USAGE.to_string(),
         "todo" | "backlog" | "done" | "rip" => format!(
             "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file; a rip title is struck\n  through; `done` refuses while a task it is blocked by is open"
@@ -49,6 +57,7 @@ fn help(cmd: &str) -> Option<String> {
         "deps" => deps::USAGE.to_string(),
         "live" => live::USAGE.to_string(),
         "session" => session::USAGE.to_string(),
+        "agent" => agent::USAGE.to_string(),
         "skills" => skills::USAGE.to_string(),
         "update" => "usage: tf update [--force]\n  updates tf in ~/.tf to the latest version and lists the files touched; does nothing when it\n  is the latest\n  --force, -f  update anyway".to_string(),
         "version" => "usage: tf version\n  prints the version of this tf: tag and commit".to_string(),
@@ -110,11 +119,14 @@ fn main() -> ExitCode {
             eprintln!("tf version takes no arguments\n\n{USAGE}");
             ExitCode::from(2)
         }
+        Some("sync") => sync::run(&args[1..]),
+        Some("roots") => index::run_roots(&args[1..]),
         Some("new") => task::run_new(&args[1..]),
         Some("list") => list::run(&args[1..]),
         Some("deps") => deps::run(&args[1..]),
         Some("live") => live::run(&args[1..]),
         Some("session") => session::run(&args[1..]),
+        Some("agent") => agent::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
         Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
             let state = match c {

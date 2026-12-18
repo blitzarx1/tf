@@ -143,7 +143,8 @@ impl Settings {
     }
 }
 
-/// What the page draws: the dependency tree, or the tasks pulled together by their tags.
+/// What the page draws: the dependency tree, or the tasks pulled together by their tags and
+/// their projects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
     Tree,
@@ -157,8 +158,28 @@ struct Replay {
     shown: usize,
     /// The time of the page at which the next task is revealed.
     next_at: f64,
-    /// The search the replay started on: the query, the tags, the match chip and the state chips.
-    set: (String, BTreeSet<String>, bool, model::Chips),
+    /// The search the replay started on.
+    set: SearchSet,
+}
+
+/// What decides the drawn set: the query, the tags, the projects, the match chip and the state
+/// chips.
+type SearchSet = (
+    String,
+    BTreeSet<String>,
+    BTreeSet<String>,
+    bool,
+    model::Chips,
+);
+
+/// A box of the search by a group (the tags, the projects).
+#[derive(Default)]
+struct Pick {
+    /// The chosen names.
+    sel: BTreeSet<String>,
+    query: String,
+    /// The list of names under the box is open.
+    open: bool,
 }
 
 pub struct App {
@@ -176,11 +197,10 @@ pub struct App {
     areas: areas::Params,
     /// Draw the areas with edges that fade out, so that they fuse into each other.
     gradient: bool,
-    /// The tags a task must carry to match the search.
-    tag_sel: BTreeSet<String>,
-    tag_query: String,
-    /// The list of tags under the tag box is open.
-    tag_open: bool,
+    /// The tags a task must carry to match the search: all of them.
+    tags: Pick,
+    /// The projects a task must be of to match the search: any of them.
+    projects: Pick,
     /// Counts the switches of the view: the collapsed settings start closed again.
     epoch: u32,
     /// The force layout of the areas view; None until the view needs it.
@@ -193,6 +213,8 @@ pub struct App {
     multi: BTreeSet<u64>,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
+    /// The resume line copied last and the time of the page it was copied at: its button says so.
+    copied: std::cell::RefCell<Option<(String, f64)>>,
     query: String,
     /// The chip `match`: hide the tasks the search does not find.
     matching: bool,
@@ -235,9 +257,8 @@ impl App {
             view: View::Tree,
             areas: areas::Params::default(),
             gradient: true,
-            tag_sel: BTreeSet::new(),
-            tag_query: String::new(),
-            tag_open: false,
+            tags: Pick::default(),
+            projects: Pick::default(),
             epoch: 0,
             sim: None,
             settings: Settings::default(),
@@ -247,6 +268,7 @@ impl App {
             selected: None,
             multi: BTreeSet::new(),
             published: BTreeSet::new(),
+            copied: std::cell::RefCell::new(None),
             query: String::new(),
             matching: false,
             chips: model::Chips::default(),
@@ -366,7 +388,7 @@ impl App {
             }
             if areas {
                 if let Some(sim) = self.sim.as_mut() {
-                    sim.add(t.id, t.tags.clone(), (at.x, at.y));
+                    sim.add(t.id, t.tags.clone(), t.projects.clone(), (at.x, at.y));
                 }
             }
             self.built_for.push(t.id);
@@ -594,25 +616,14 @@ impl App {
                     order,
                     shown: 0,
                     next_at: now,
-                    set: (
-                        self.query.clone(),
-                        self.tag_sel.clone(),
-                        self.matching,
-                        self.chips,
-                    ),
+                    set: self.search_set(),
                 });
             }
         }
+        let set = self.search_set();
         let Some(r) = &mut self.replay else { return };
         // the set it ran on changed: the replay ends
-        if r.set
-            != (
-                self.query.clone(),
-                self.tag_sel.clone(),
-                self.matching,
-                self.chips,
-            )
-        {
+        if r.set != set {
             self.replay = None;
             return;
         }
@@ -695,14 +706,24 @@ impl App {
         }
     }
 
-    /// Is there a search, by text or by tags?
+    /// Is there a search, by text, by tags or by projects?
     fn searching(&self) -> bool {
-        !self.query.trim().is_empty() || !self.tag_sel.is_empty()
+        !self.query.trim().is_empty() || !self.tags.sel.is_empty() || !self.projects.sel.is_empty()
     }
 
-    /// The tasks the search finds: the text and the tags together.
+    /// The tasks the search finds: the text, the tags and the projects together.
     fn found(&self) -> HashSet<u64> {
-        model::find(&self.input, &self.query, &self.tag_sel)
+        model::find(&self.input, &self.query, &self.tags.sel, &self.projects.sel)
+    }
+
+    fn search_set(&self) -> SearchSet {
+        (
+            self.query.clone(),
+            self.tags.sel.clone(),
+            self.projects.sel.clone(),
+            self.matching,
+            self.chips,
+        )
     }
 
     fn highlight(&self) -> HashSet<u64> {
@@ -870,21 +891,32 @@ impl App {
             .show(ui, |ui| {
                 self.fit_ui(ui);
                 let p = &mut self.areas;
-                ui.checkbox(&mut p.areas, "areas");
-                // a switched off area or link has no force: its controls are inactive
+                ui.checkbox(&mut p.tag_halos, "tag halos");
+                ui.checkbox(&mut p.project_halos, "project halos");
+                // a switched off halo or link has no force: its controls are inactive
                 ui.add_enabled(
-                    p.areas,
-                    egui::Checkbox::new(&mut self.gradient, "areas fade out at the edges"),
+                    p.tag_halos || p.project_halos,
+                    egui::Checkbox::new(&mut self.gradient, "halos fade out at the edges"),
                 );
                 ui.checkbox(&mut p.links, "dependency links");
                 ui.add_enabled(
-                    p.areas,
+                    p.tag_halos,
                     egui::Slider::new(&mut p.tag_pull, 0.0..=3.0).text("pull by a shared tag"),
                 );
                 ui.add_enabled(
-                    p.areas,
-                    egui::Slider::new(&mut p.alien_push, 0.0..=3.0)
-                        .text("push aliens out of an area"),
+                    p.tag_halos,
+                    egui::Slider::new(&mut p.tag_alien_push, 0.0..=3.0)
+                        .text("push aliens out of a tag"),
+                );
+                ui.add_enabled(
+                    p.project_halos,
+                    egui::Slider::new(&mut p.project_pull, 0.0..=3.0)
+                        .text("pull by a shared project"),
+                );
+                ui.add_enabled(
+                    p.project_halos,
+                    egui::Slider::new(&mut p.project_alien_push, 0.0..=3.0)
+                        .text("push aliens out of a project"),
                 );
                 ui.add_enabled(
                     p.links,
@@ -910,73 +942,21 @@ impl App {
         }
     }
 
-    /// The tag box of the search: the chosen tags as chips, a box, and the five tags that fit the
-    /// text, as chips of their colour. A task must carry all the chosen tags.
-    fn tag_search_ui(&mut self, ui: &mut egui::Ui) {
-        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    /// The tag box and the project box of the search. A task must carry all the chosen tags and be
+    /// of any of the chosen projects.
+    fn group_search_ui(&mut self, ui: &mut egui::Ui) {
+        let mut tags: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut projects: BTreeMap<&str, usize> = BTreeMap::new();
         for t in &self.input.nodes {
             for g in &t.tags {
-                *count.entry(g).or_default() += 1;
+                *tags.entry(g).or_default() += 1;
+            }
+            for g in &t.projects {
+                *projects.entry(g).or_default() += 1;
             }
         }
-        let mut remove = None;
-        ui.horizontal_wrapped(|ui| {
-            for tag in &self.tag_sel {
-                if ui.add(chip(&format!("{tag} ×"), tag_color(tag))).clicked() {
-                    remove = Some(tag.clone());
-                }
-            }
-        });
-        if let Some(tag) = remove {
-            self.tag_sel.remove(&tag);
-        }
-        let resp = flat_input(
-            ui,
-            &mut self.tag_query,
-            "search tag",
-            egui::Id::new("tag_search"),
-        );
-        if resp.has_focus() {
-            self.tag_open = true;
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.tag_open = false;
-        }
-        let mut list_rect = resp.rect;
-        if self.tag_open {
-            let q = self.tag_query.trim().to_lowercase();
-            let mut fit: Vec<(&str, usize)> = count
-                .iter()
-                .filter(|(g, _)| !self.tag_sel.contains(**g) && g.to_lowercase().contains(&q))
-                .map(|(g, n)| (*g, *n))
-                .collect();
-            fit.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-            let mut pick = None;
-            ui.horizontal_wrapped(|ui| {
-                for (tag, n) in fit.iter().take(5) {
-                    let r = ui.add(chip(&format!("{tag} {n}"), tag_color(tag)));
-                    list_rect = list_rect.union(r.rect);
-                    if r.clicked() {
-                        pick = Some(tag.to_string());
-                    }
-                }
-                if fit.is_empty() {
-                    ui.weak("no such tag");
-                }
-            });
-            if let Some(tag) = pick {
-                self.tag_sel.insert(tag);
-                self.tag_query.clear();
-                self.tag_open = false;
-            }
-        }
-        // a click anywhere else closes the list
-        if self.tag_open && ui.input(|i| i.pointer.any_click()) {
-            let at = ui.input(|i| i.pointer.interact_pos());
-            if at.is_some_and(|p| !list_rect.contains(p)) {
-                self.tag_open = false;
-            }
-        }
+        pick_ui(ui, &mut self.tags, &tags, "tag", tag_color);
+        pick_ui(ui, &mut self.projects, &projects, "project", project_color);
     }
 
     /// One frame of the force layout: the cards are read from the graph (a dragged one stays in the
@@ -1034,11 +1014,10 @@ impl App {
         }
     }
 
-    /// Draws the area of every tag under the cards: a soft box round the cards that carry it.
+    /// Draws the areas under the cards: a soft box round the cards of a project, and over those a
+    /// soft box round the cards that carry a tag. The name of a tag is at the top of its box, the
+    /// name of a project at the bottom.
     fn draw_areas(&self, ui: &egui::Ui, area: egui::Rect) {
-        if !self.areas.areas {
-            return;
-        }
         let meta = MetadataFrame::new(None).load(ui);
         let (w, h) = card::size();
         let at: std::collections::HashMap<u64, egui::Pos2> = self
@@ -1046,56 +1025,74 @@ impl App {
             .nodes_iter()
             .map(|(_, n)| (n.payload().0, n.location()))
             .collect();
-        let mut by_tag: BTreeMap<&str, Vec<egui::Pos2>> = BTreeMap::new();
-        for t in &self.input.nodes {
-            let Some(p) = at.get(&t.id) else { continue };
-            for tag in t.tags.iter() {
-                by_tag.entry(tag).or_default().push(*p);
-            }
-        }
         let painter = ui.painter_at(area);
         let offset = area.left_top().to_vec2();
         let z = meta.canvas_to_screen_size(1.0);
-        for (tag, points) in by_tag.iter().filter(|(_, p)| p.len() >= 2) {
-            let pad = areas::AREA_PAD;
-            let (mut lo, mut hi) = (points[0], points[0]);
-            for p in points {
-                lo = lo.min(*p);
-                hi = hi.max(*p);
+        for kind in [areas::Kind::Project, areas::Kind::Tag] {
+            if !self.areas.halo(kind).on {
+                continue;
             }
-            let rect = egui::Rect::from_min_max(
-                meta.canvas_to_screen_pos(lo - egui::vec2(w / 2.0 + pad, h / 2.0 + pad)) + offset,
-                meta.canvas_to_screen_pos(hi + egui::vec2(w / 2.0 + pad, h / 2.0 + pad)) + offset,
-            );
-            let color = tag_color(tag);
-            if self.gradient {
-                // no border: layers of one colour, each a little smaller than the one under it, so
-                // the area is faint at its edge and full inside, and two areas fuse where they meet
-                const LAYERS: u32 = 10;
-                let spread = 45.0 * z;
-                let inner = rect.shrink(spread * 0.5);
-                for k in 0..LAYERS {
-                    let grow = spread * (LAYERS - k) as f32 / LAYERS as f32;
+            let mut by_group: BTreeMap<&str, Vec<egui::Pos2>> = BTreeMap::new();
+            for t in &self.input.nodes {
+                let Some(p) = at.get(&t.id) else { continue };
+                let groups = match kind {
+                    areas::Kind::Tag => &t.tags,
+                    areas::Kind::Project => &t.projects,
+                };
+                for group in groups {
+                    by_group.entry(group).or_default().push(*p);
+                }
+            }
+            for (group, points) in by_group.iter().filter(|(_, p)| p.len() >= 2) {
+                let pad = areas::AREA_PAD;
+                let (mut lo, mut hi) = (points[0], points[0]);
+                for p in points {
+                    lo = lo.min(*p);
+                    hi = hi.max(*p);
+                }
+                let grow = egui::vec2(w / 2.0 + pad, h / 2.0 + pad);
+                let rect = egui::Rect::from_min_max(
+                    meta.canvas_to_screen_pos(lo - grow) + offset,
+                    meta.canvas_to_screen_pos(hi + grow) + offset,
+                );
+                let color = match kind {
+                    areas::Kind::Tag => tag_color(group),
+                    areas::Kind::Project => project_color(group),
+                };
+                if self.gradient {
+                    // no border: layers of one colour, each a little smaller than the one under
+                    // it, so the area is faint at its edge and full inside, and two areas fuse
+                    // where they meet
+                    const LAYERS: u32 = 10;
+                    let spread = 45.0 * z;
+                    let inner = rect.shrink(spread * 0.5);
+                    for k in 0..LAYERS {
+                        let grow = spread * (LAYERS - k) as f32 / LAYERS as f32;
+                        painter.rect_filled(
+                            inner.expand(grow),
+                            egui::CornerRadius::same((24.0 * z + grow).clamp(2.0, 90.0) as u8),
+                            color.gamma_multiply(0.016),
+                        );
+                    }
+                } else {
                     painter.rect_filled(
-                        inner.expand(grow),
-                        egui::CornerRadius::same((24.0 * z + grow).clamp(2.0, 90.0) as u8),
-                        color.gamma_multiply(0.016),
+                        rect,
+                        egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8),
+                        color.gamma_multiply(0.15),
                     );
                 }
-            } else {
-                painter.rect_filled(
-                    rect,
-                    egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8),
-                    color.gamma_multiply(0.15),
+                let (corner, align, shift) = match kind {
+                    areas::Kind::Tag => (rect.left_top(), egui::Align2::LEFT_TOP, 6.0),
+                    areas::Kind::Project => (rect.left_bottom(), egui::Align2::LEFT_BOTTOM, -6.0),
+                };
+                painter.text(
+                    corner + egui::vec2(12.0, shift) * z,
+                    align,
+                    *group,
+                    egui::FontId::proportional(16.0 * z),
+                    color,
                 );
             }
-            painter.text(
-                rect.left_top() + egui::vec2(12.0, 6.0) * z,
-                egui::Align2::LEFT_TOP,
-                *tag,
-                egui::FontId::proportional(16.0 * z),
-                color,
-            );
         }
     }
 
@@ -1202,7 +1199,16 @@ impl App {
             .find(|t| t.id == s.id)
             .map_or(String::new(), |t| t.title.clone());
         ui.add_space(4.0);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        // a plan that waits for the owner is seen at a glance: its block has the frame of its state
+        let ready = running
+            && s.agent
+                .as_ref()
+                .is_some_and(|a| a.state == model::AgentState::Ready);
+        let mut frame = egui::Frame::group(ui.style());
+        if ready {
+            frame = frame.stroke(egui::Stroke::new(1.5, model::AgentState::Ready.color()));
+        }
+        frame.show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 if running {
@@ -1224,6 +1230,12 @@ impl App {
                         .color(muted),
                 );
             });
+            if !s.root.is_empty() {
+                ui.label(RichText::new(&s.root).small().monospace().color(muted));
+            }
+            if let Some(started) = &s.agent {
+                self.started_ui(ui, started);
+            }
             ui.add(
                 egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap(),
             );
@@ -1249,6 +1261,51 @@ impl App {
                 }
             }
         });
+    }
+
+    /// An agent the live started in the background: its name and how far it is, and the line that
+    /// resumes its session in a terminal, with a `copy` button (a click on the line copies too).
+    fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started) {
+        let muted = Color32::from_rgb(150, 158, 170);
+        let state = RichText::new(format!("{} · {}", a.name, a.state.name()))
+            .color(a.state.color())
+            .strong();
+        ui.label(state);
+        if !a.note.is_empty() {
+            ui.add(egui::Label::new(RichText::new(&a.note).small().color(muted)).wrap());
+        }
+        if a.state == model::AgentState::Failed && !a.log.is_empty() {
+            ui.label(RichText::new(&a.log).small().monospace().color(muted));
+        }
+        if a.resume.is_empty() {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let copied = self
+            .copied
+            .borrow()
+            .as_ref()
+            .is_some_and(|(line, at)| *line == a.resume && now - at < 1.5);
+        let mut copy = false;
+        let line = egui::Label::new(RichText::new(&a.resume).small().monospace())
+            .wrap()
+            .sense(egui::Sense::click());
+        copy |= ui
+            .add(line)
+            .on_hover_text("paste it in a terminal: the session of the agent, with its plan")
+            .on_hover_cursor(egui::CursorIcon::Copy)
+            .clicked();
+        copy |= ui
+            .small_button(if copied { "copied" } else { "copy" })
+            .clicked();
+        if copy {
+            ui.ctx().copy_text(a.resume.clone());
+            *self.copied.borrow_mut() = Some((a.resume.clone(), now));
+        }
+        if copied {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(300));
+        }
     }
 
     /// Two small buttons in the top corners of the graph hide and show the bars; they stay when a
@@ -1292,11 +1349,13 @@ impl App {
     fn panel(&mut self, ui: &mut egui::Ui) {
         let shown = self.shown();
         let tags: BTreeSet<&String> = shown.nodes.iter().flat_map(|t| &t.tags).collect();
+        let projects: BTreeSet<&String> = shown.nodes.iter().flat_map(|t| &t.projects).collect();
         let mut count = format!(
-            "{} tasks · {} trees · {} tags",
+            "{} tasks · {} trees · {} tags · {} projects",
             shown.nodes.len(),
             model::trees(&shown),
-            tags.len()
+            tags.len(),
+            projects.len()
         );
         // a search that only highlights: say how many it finds
         if self.searching() && !self.matching {
@@ -1332,7 +1391,7 @@ impl App {
             "search id, title, text",
             egui::Id::new(SEARCH_ID),
         );
-        self.tag_search_ui(ui);
+        self.group_search_ui(ui);
         // the groups: one line each; a task passes every group, and inside a group any chip
         ui.horizontal_wrapped(|ui| {
             filter_chip(
@@ -1415,6 +1474,7 @@ impl App {
             return;
         };
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
+        let projects = task.projects.clone();
         let (task_merge, task_color) = (task.merge, task.color());
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let mut jump = None;
@@ -1422,6 +1482,16 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.play_button(ui, &[id]);
+                // the agent the live started for a session of this task: the line to resume it
+                let started = self
+                    .input
+                    .sessions
+                    .iter()
+                    .filter(|s| s.tasks.iter().any(|t| t.id == id))
+                    .find_map(|s| s.agent.clone());
+                if let Some(started) = started {
+                    self.started_ui(ui, &started);
+                }
                 let (merge, color) = (task_merge, task_color);
                 let word = merge.mark().map_or(String::new(), |m| format!("  {m}"));
                 ui.label(
@@ -1432,6 +1502,13 @@ impl App {
                 if !tags.is_empty() {
                     ui.label(
                         RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)),
+                    );
+                }
+                if !projects.is_empty() {
+                    ui.label(
+                        RichText::new(projects.join("  "))
+                            .color(Color32::from_rgb(150, 158, 170))
+                            .monospace(),
                     );
                 }
                 for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
@@ -1488,24 +1565,22 @@ impl App {
 }
 
 impl App {
-    /// The play button: asks the agent to pick the tasks and plan them. It is off while no agent
-    /// waits and no session runs.
+    /// The play button: asks the agent of the project of the tasks to pick them and plan them (a
+    /// click over several projects goes to the agent of each). It is off while a project of the
+    /// tasks has no agent that waits and no session that runs.
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
-        let running = self.input.listening;
+        let (running, does) = model::play_does(&self.input, ids);
         let text = if ids.len() > 1 {
             format!("▶ play {} tasks", ids.len())
         } else {
             "▶ play".to_string()
         };
-        let hint = if running {
-            "ask the waiting agent to plan it"
-        } else {
-            "no agent is waiting"
-        };
+        // the hint says what the click does: who plans it, in each project
+        let hint = does.join("\n");
         if ui
             .add_enabled(running, egui::Button::new(text))
-            .on_hover_text(hint)
-            .on_disabled_hover_text(hint)
+            .on_hover_text(&hint)
+            .on_disabled_hover_text(&hint)
             .clicked()
         {
             PLAY.with(|p| *p.borrow_mut() = Some(ids.to_vec()));
@@ -1742,7 +1817,82 @@ fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) ->
 
 /// The colour of a tag, from its name; the same in the chips and in the areas.
 pub(crate) fn tag_color(tag: &str) -> Color32 {
-    egui::ecolor::Hsva::new(areas::tag_hue(tag), 0.55, 0.85, 1.0).into()
+    egui::ecolor::Hsva::new(areas::hue(tag), 0.55, 0.85, 1.0).into()
+}
+
+/// The colour of a project, from its name: the hues of the tags, paler, so that the two kinds of
+/// area are told apart.
+fn project_color(project: &str) -> Color32 {
+    egui::ecolor::Hsva::new(areas::hue(project), 0.35, 0.9, 1.0).into()
+}
+
+/// One box of the search by a group: the chosen names as chips, a box, and the five names that fit
+/// the text, as chips of their colour with the number of their tasks. `what` names the group.
+fn pick_ui(
+    ui: &mut egui::Ui,
+    pick: &mut Pick,
+    count: &BTreeMap<&str, usize>,
+    what: &str,
+    color: fn(&str) -> Color32,
+) {
+    let mut remove = None;
+    ui.horizontal_wrapped(|ui| {
+        for name in &pick.sel {
+            if ui.add(chip(&format!("{name} ×"), color(name))).clicked() {
+                remove = Some(name.clone());
+            }
+        }
+    });
+    if let Some(name) = remove {
+        pick.sel.remove(&name);
+    }
+    let resp = flat_input(
+        ui,
+        &mut pick.query,
+        &format!("search {what}"),
+        egui::Id::new((what, "search")),
+    );
+    if resp.has_focus() {
+        pick.open = true;
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        pick.open = false;
+    }
+    let mut list_rect = resp.rect;
+    if pick.open {
+        let q = pick.query.trim().to_lowercase();
+        let mut fit: Vec<(&str, usize)> = count
+            .iter()
+            .filter(|(g, _)| !pick.sel.contains(**g) && g.to_lowercase().contains(&q))
+            .map(|(g, n)| (*g, *n))
+            .collect();
+        fit.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            for (name, n) in fit.iter().take(5) {
+                let r = ui.add(chip(&format!("{name} {n}"), color(name)));
+                list_rect = list_rect.union(r.rect);
+                if r.clicked() {
+                    chosen = Some(name.to_string());
+                }
+            }
+            if fit.is_empty() {
+                ui.weak(format!("no such {what}"));
+            }
+        });
+        if let Some(name) = chosen {
+            pick.sel.insert(name);
+            pick.query.clear();
+            pick.open = false;
+        }
+    }
+    // a click anywhere else closes the list
+    if pick.open && ui.input(|i| i.pointer.any_click()) {
+        let at = ui.input(|i| i.pointer.interact_pos());
+        if at.is_some_and(|p| !list_rect.contains(p)) {
+            pick.open = false;
+        }
+    }
 }
 
 /// A switch in the panel: filled when on, an outline when off; a click flips it.

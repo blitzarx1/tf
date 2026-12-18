@@ -54,8 +54,14 @@ fn run(data: &str, args: &str, status: i32) -> String {
     fs::create_dir_all(dir.join("nested")).unwrap();
     let file = dir.join(".tf/tf.md");
     fs::write(&file, data).unwrap();
+    // the cli finds a `.tf` by the index of `$HOME/.tf`, never by the disk: a home of its own
+    let home = dir.join("home");
+    fs::create_dir_all(home.join(".tf")).unwrap();
+    let root = fs::canonicalize(&dir).unwrap();
+    fs::write(home.join(".tf/projects"), format!("{}\n", root.display())).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_tf"))
         .current_dir(dir.join("nested"))
+        .env("HOME", &home)
         .args(args.split_whitespace())
         .output()
         .unwrap();
@@ -134,4 +140,107 @@ fn errors() {
         run(DATA, &format!("list {args}"), 2);
     }
     run("## ⬜ missing id\n", "list", 1);
+}
+
+/// A fake `$HOME` with a `tf.md` of its own and two registered projects, `a` and `b`.
+struct Homes(std::path::PathBuf);
+
+impl Homes {
+    fn new(name: &str) -> Homes {
+        let dir = std::env::temp_dir().join(format!("tf-list-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let home = fs::canonicalize(&dir).unwrap();
+        let mut index = String::new();
+        for (root, data) in [
+            ("", "## ⬜ home\n`100`\n"),
+            ("b", "## ⬜ b one\n`20` `x`\n\n## ✅ b done\n`21`\n"),
+            ("a", "## ⬜ a one\n`10` `x`\n\n## ⬜ a two\n`11`\n"),
+        ] {
+            fs::create_dir_all(home.join(root).join(".tf")).unwrap();
+            fs::write(home.join(root).join(".tf/tf.md"), data).unwrap();
+            if !root.is_empty() {
+                index.push_str(&format!("{}\n", home.join(root).display()));
+            }
+        }
+        // an unsorted index is read sorted
+        fs::write(home.join(".tf/projects"), index).unwrap();
+        fs::create_dir_all(home.join("a/src")).unwrap();
+        Homes(home)
+    }
+    fn run(&self, cwd: &str, args: &str, status: i32) -> (String, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_tf"))
+            .current_dir(self.0.join(cwd))
+            .env("HOME", &self.0)
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(status), "{args}: {out:?}");
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    }
+}
+
+impl Drop for Homes {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn all_and_root_read_the_other_projects() {
+    let h = Homes::new("roots");
+    let (a, b) = (h.0.join("a"), h.0.join("b"));
+    // the nearest file only, as before
+    assert_eq!(h.run("a/src", "list -i", 0).0, "10\n11\n");
+    assert_eq!(
+        h.run("a/src", "roots", 0).0,
+        format!("{}\n{}\n{}\n", h.0.display(), a.display(), b.display())
+    );
+    // every registered file in the order of the index, from any folder
+    for cwd in ["a/src", "b", ""] {
+        assert_eq!(h.run(cwd, "list --all -i", 0).0, "100\n10\n11\n20\n");
+    }
+    assert_eq!(h.run("a", "list --all -i --tag x", 0).0, "10\n20\n");
+    assert_eq!(h.run("a", "list --all -t --id 21", 0).0, "b done\n");
+    assert_eq!(h.run("a", "list --all -i --limit 2", 0).0, "100\n10\n");
+    // a root, given as `tf roots` prints it or relative; a row names its file
+    let row = format!("{}/.tf/tf.md:1: ⬜ 20 [x] b one\n", b.display());
+    assert_eq!(
+        h.run("a", &format!("list --root {}", b.display()), 0).0,
+        row
+    );
+    assert_eq!(h.run("a", "list --root ../b", 0).0, row);
+    let two = format!("list -i --root {} --root {}", b.display(), h.0.display());
+    assert_eq!(h.run("a", &two, 0).0, "20\n100\n");
+    assert_eq!(h.run("b", "list --next -i --root ../a", 0).0, "10\n");
+}
+
+#[test]
+fn all_and_root_errors() {
+    let h = Homes::new("root-errors");
+    for args in ["list --all --next", "list --all --root a", "list --root"] {
+        h.run("a", args, 2);
+    }
+    let (out, err) = h.run("a", "list --root src", 1);
+    assert!(
+        out.is_empty() && err.contains("is not the home folder of a registered .tf"),
+        "{err}"
+    );
+    // a broken file of another project is reported and does not hide the rest
+    fs::write(h.0.join("b/.tf/tf.md"), "## ⬜ no id\n").unwrap();
+    let (out, err) = h.run("a", "list --all -i", 1);
+    assert_eq!(out, "100\n10\n11\n");
+    assert!(
+        err.starts_with("tf list: ") && err.contains("b/.tf/tf.md:1"),
+        "{err}"
+    );
+    assert!(!err.contains("tf list: tf list"), "{err}");
+    let (_, err) = h.run("b", "list", 1);
+    assert!(
+        err.starts_with("tf list: ") && !err.contains("tf list: tf list"),
+        "{err}"
+    );
 }
