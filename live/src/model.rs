@@ -111,7 +111,55 @@ pub struct Session {
     /// The unix time the session ended or was dropped; None while it runs.
     #[serde(default)]
     pub ended: Option<u64>,
+    /// The agent the live started for it in the background, when it did.
+    #[serde(default)]
+    pub agent: Option<Started>,
     pub tasks: Vec<SessionTask>,
+}
+
+/// How far an agent the live started is: it plans while its process runs; then its plan is ready
+/// for the owner, or it failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum AgentState {
+    #[serde(rename = "planning")]
+    Planning,
+    #[serde(rename = "plan ready")]
+    Ready,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+impl AgentState {
+    pub fn name(self) -> &'static str {
+        match self {
+            AgentState::Planning => "planning",
+            AgentState::Ready => "plan ready",
+            AgentState::Failed => "failed",
+        }
+    }
+
+    pub fn color(self) -> Color32 {
+        match self {
+            AgentState::Planning => Color32::from_rgb(96, 165, 250),
+            AgentState::Ready => Color32::from_rgb(94, 190, 120),
+            AgentState::Failed => Color32::from_rgb(251, 146, 60),
+        }
+    }
+}
+
+/// An agent the live started in the background for a play: its name, how far it is, the line the
+/// owner pastes in a terminal to resume its session (empty until the session is known), the file
+/// its output went to and, for a failed one, what went wrong.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Started {
+    pub name: String,
+    pub state: AgentState,
+    #[serde(default)]
+    pub resume: String,
+    #[serde(default)]
+    pub log: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// The colour of a closed task that waits for its merge.
@@ -179,9 +227,16 @@ pub struct Input {
     #[serde(default)]
     pub history: Vec<Session>,
     /// The projects (`Task::root`) where an agent waits for a play (`tf session wait`) or a session
-    /// runs: the play button works for the tasks that live there.
+    /// runs: a play of a task that lives there is taken.
     #[serde(default)]
     pub listening: Vec<String>,
+    /// Those of them where an agent waits right now: it gets the play itself.
+    #[serde(default)]
+    pub waiting: Vec<String>,
+    /// The agent the live starts for a play of a project where none listens; empty when it starts
+    /// none.
+    #[serde(default)]
+    pub agent: String,
 }
 
 /// The payload of a node: the id of its task.
@@ -278,6 +333,37 @@ pub fn lower(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     out.retain(|t| known.contains(t));
     out
+}
+
+/// What a play of the tasks `ids` does, a line for each project they live in, and whether it can be
+/// played at all. By the rule of the server: an agent that waits in the project gets it; else it is
+/// queued for the session that runs there; else the live starts its agent.
+pub fn play_does(input: &Input, ids: &[u64]) -> (bool, Vec<String>) {
+    let roots: BTreeSet<&str> = input
+        .nodes
+        .iter()
+        .filter(|t| ids.contains(&t.id))
+        .map(|t| t.root.as_str())
+        .collect();
+    let has = |list: &[String], root: &str| list.iter().any(|l| l == root);
+    let mut can = !roots.is_empty();
+    let lines = roots
+        .iter()
+        .map(|root| {
+            let does = if has(&input.waiting, root) {
+                "goes to the waiting agent".to_string()
+            } else if has(&input.listening, root) {
+                "queued for the running session".to_string()
+            } else if !input.agent.is_empty() {
+                format!("starts {}", input.agent)
+            } else {
+                can = false;
+                "no agent is waiting, and the live starts none".to_string()
+            };
+            format!("{root}: {does}")
+        })
+        .collect();
+    (can, lines)
 }
 
 /// The tasks that match the search: the text is in the id, title or description (ignoring case)
@@ -420,6 +506,8 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         sessions: input.sessions.clone(),
         history: input.history.clone(),
         listening: input.listening.clone(),
+        waiting: input.waiting.clone(),
+        agent: input.agent.clone(),
     }
 }
 
@@ -673,6 +761,56 @@ mod tests {
         );
         assert!(find(&i, "first", &t(&[]), &t(&["dev/b"])).is_empty());
         assert!(find(&i, "", &t(&[]), &t(&["dev"])).is_empty());
+    }
+
+    #[test]
+    fn a_play_says_what_it_does_in_each_project() {
+        let mut i = input();
+        i.nodes[0].root = "dev/a".into();
+        i.nodes[1].root = "dev/b".into();
+        i.nodes[2].root = "dev/c".into();
+        let (a, b, c) = (i.nodes[0].id, i.nodes[1].id, i.nodes[2].id);
+        // nobody anywhere and no agent to start: no play
+        let (can, lines) = play_does(&i, &[a]);
+        assert!(!can);
+        assert_eq!(
+            lines,
+            ["dev/a: no agent is waiting, and the live starts none"]
+        );
+        i.agent = "claude".into();
+        i.listening = vec!["dev/a".into(), "dev/b".into()];
+        i.waiting = vec!["dev/a".into()];
+        let (can, lines) = play_does(&i, &[c, a, b]);
+        assert!(can);
+        assert_eq!(
+            lines,
+            [
+                "dev/a: goes to the waiting agent",
+                "dev/b: queued for the running session",
+                "dev/c: starts claude"
+            ]
+        );
+        assert!(!play_does(&i, &[]).0);
+    }
+
+    #[test]
+    fn a_session_carries_the_agent_the_live_started() {
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[],"sessions":[
+                {"id":1,"root":"dev/a","tasks":[],"agent":{"name":"claude","state":"plan ready",
+                 "resume":"cd '/h/dev/a' && claude --resume u-1","log":"~/.tf/.agents/5.log","note":""}},
+                {"id":2,"tasks":[]}],
+              "agent":"claude","waiting":["dev/a"]}"#,
+        )
+        .unwrap();
+        let started = i.sessions[0].agent.as_ref().unwrap();
+        assert_eq!(
+            (started.name.as_str(), started.state),
+            ("claude", AgentState::Ready)
+        );
+        assert_eq!(started.resume, "cd '/h/dev/a' && claude --resume u-1");
+        assert_eq!(i.sessions[1].agent, None);
+        assert_eq!((i.agent.as_str(), i.waiting.len()), ("claude", 1));
     }
 
     #[test]

@@ -1,40 +1,6 @@
 ## 🌱 if task is planned by session it is locked and can not be `played`
 `1797603750`
 
-## ⬜ the live orchestrator starts a background agent in plan mode for a play no agent listens for, and gives the command to resume it
-`1797603623` `live` `cli` `skill`\
-`<1797603642` `<1797502008`
-
-The owner's words: "when tf live is started it should be started not by detached process, but by an
-orchestrator agent, which only task is to direct the `played` task to the needed agent. if the
-project agent is not ran for the selected task to play the orchestrator starts the agent.
-orchestrator itself can be ran as a detached process and `host` and handle requests from live
-instance". "Can we start a background codex/claude session in plan mode and give user a link with
-`resume` command template which user can copypaste to agent prompt and resume the corresponding
-background agent session". "make it easy in ui to copy the resume session for claude or codex. we do
-not need to create for all supported agents, there should be just one". "default agent should be set
-by tf cli command for example, tf agent set, when tf live starts by the agent it calls it command in
-advance to set the agent for the whole live instance".
-
-Decided in the plan:
-
-* the orchestrator is the detached `tf live` server, a process of the cli that works by rule, not an
-  LLM (core value 1, deterministic);
-* the rule for a play of the tasks of one root: an agent that waits there gets it; else it is queued
-  for the running session or for the agent already started for that root; else the orchestrator
-  starts an agent with those ids;
-* one agent for the whole live instance: `tf agent set claude|codex` writes `~/.tf/agent`, `tf
-  agent` prints it, the server reads it once when it starts; rule 12 of the skill sets it before `tf
-  live`; with no file it is `claude`;
-* the start is a background process in the root folder, in plan mode (read-only for Codex); the
-  profiles of `claude` and `codex` are built in, `start=` and `resume=` lines of the file win over
-  them;
-* the page shows the agent of a session, its state (`planning`, `plan ready`, `failed`) and the
-  resume command with a copy button, on the session card and in the task details;
-* the server answers a `POST` only from its own origin;
-* the work starts with a spike on the real `claude` and `codex`: a profile is built in only as the
-  spike proves it.
-
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
@@ -178,6 +144,89 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ the live orchestrator starts a background agent in plan mode for a play no agent listens for, and gives the command to resume it
+`1797603623` `live` `cli` `skill`\
+`<1797603642` `<1797502008`
+
+The owner's words: "when tf live is started it should be started not by detached process, but by an
+orchestrator agent, which only task is to direct the `played` task to the needed agent. if the
+project agent is not ran for the selected task to play the orchestrator starts the agent.
+orchestrator itself can be ran as a detached process and `host` and handle requests from live
+instance". "Can we start a background codex/claude session in plan mode and give user a link with
+`resume` command template which user can copypaste to agent prompt and resume the corresponding
+background agent session". "make it easy in ui to copy the resume session for claude or codex. we do
+not need to create for all supported agents, there should be just one". "default agent should be set
+by tf cli command for example, tf agent set, when tf live starts by the agent it calls it command in
+advance to set the agent for the whole live instance".
+
+Decided in the plan:
+
+* the orchestrator is the detached `tf live` server, a process of the cli that works by rule, not an
+  LLM (core value 1, deterministic);
+* the rule for a play of the tasks of one root: an agent that waits there gets it; else it is queued
+  for the running session or for the agent already started for that root; else the orchestrator
+  starts an agent with those ids;
+* one agent for the whole live instance: `tf agent set claude|codex` writes `~/.tf/agent`, `tf
+  agent` prints it, the server reads it once when it starts; rule 12 of the skill sets it before `tf
+  live`; with no file it is `claude`;
+* the start is a background process in the root folder, in plan mode (read-only for Codex); the
+  profiles of `claude` and `codex` are built in, `start=` and `resume=` lines of the file win over
+  them;
+* the page shows the agent of a session, its state (`planning`, `plan ready`, `failed`) and the
+  resume command with a copy button, on the session card and in the task details;
+* the server answers a `POST` only from its own origin;
+* the work starts with a spike on the real `claude` and `codex`: a profile is built in only as the
+  spike proves it.
+
+<details><summary>A</summary>
+
+A: The server of `tf live` now places every play by rule and starts an agent when none listens;
+   the owner chose "close and commit" for all six tasks of the plan.
+
+   * The rule, for the tasks of one project: an agent waits there (`tf session wait`) and gets
+     the play; else it is queued for the session that runs there; else the server starts its
+     agent on those tasks, in the folder of the project, with the output in
+     `~/.tf/.agents/<n>.log`. The play button is always on and its hint says which of the three.
+   * `tf agent` prints the agent, `tf agent set claude|codex` writes `~/.tf/agent`. The server
+     reads it once, when it starts (`claude` with no file), and `tf agent set` says when a
+     running live keeps another. `<name>.start=` and `<name>.resume=` lines in the file give
+     another agent, or replace a built-in line.
+   * The page: the session block of a started agent shows `<agent> · planning`, then
+     `plan ready` (a green frame) or `failed` with the log, and the line that resumes the
+     session with a `copy` button; a click on the line copies too. The details of a task of that
+     session show the same.
+   * Safety: the server answers only a request that names it as its host (`127.0.0.1:<port>` or
+     `localhost:<port>`), and a change only without an `Origin` (the cli) or with its own.
+
+   The spike with the real agents, and what it changed against the plan:
+
+   * `claude -p "/tf -t <ids>" --permission-mode plan --session-id <uuid>` holds: every `tf`
+     command ran with no terminal, nothing was changed, the plan is the output, and
+     `claude --resume <uuid>` has it. But its background `tf session wait` kept the process alive
+     and woke it again and again, so `tf session wait` returns at once when `TF_AGENT` is set.
+   * `codex exec --json -s read-only '$tf -t <ids>'` makes the plan and names its session in its
+     first event, and `codex resume <id>` has it. But its sandbox lets no `tf` command reach the
+     server (no loopback, no writes): `tf live` and `tf session start` do nothing there.
+   * So the server registers the session itself when it starts an agent, the same for both; the
+     session an agent then starts on its own (`TF_AGENT_RUN`) takes its place.
+
+   Also fixed: a `tf session wait` that was stopped kept its project "listening" until its
+   timeout and would have swallowed a play; the server now sees that the agent went away.
+
+   Checked: `cargo test` in `cli/` (97 unit, 17 integration) and `live/` (42). On a scratch
+   `$HOME`: a play started a script agent and then the real `claude`, which showed `plan ready`
+   after 54 s with nothing changed in the project; in the browser the block, the frame and the
+   `copy` button (the clipboard held the whole line); a `POST` with a foreign `Origin` got 403.
+
+   Note: Codex was run by the orchestrator's rule only by hand, not through a play on the page.
+   An interactive Codex decides by its own sandbox whether its `tf session` commands reach the
+   server.
+
+   Deploy: stop the old per-project lives with the old binary (`tf live stop --all`), then
+   `tf update`, `tf sync` and `tf live`.
+
+</details>
 
 ## ✅ live: a project search and project halos in the area plot
 `1797603641` `live` `graph`\

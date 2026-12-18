@@ -31,7 +31,9 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
             their ids on one line: the tasks to pick and plan together (`tf deps` order is yours
             to apply). When two agents wait in one project, the first to wait gets the play. Exit
             3 after `--timeout` seconds (default 600, at most 600) with none; with no live view it
-            prints nothing and succeeds. A background command: the agent is told when it exits
+            prints nothing and succeeds. A background command: the agent is told when it exits.
+            An agent the live started in the background (`TF_AGENT` is set) takes no play: for
+            it the command returns at once
   update    a status of a task of the session, or a task added to it
   end       the session is over
   With no live view running the command says so and succeeds.";
@@ -128,9 +130,15 @@ fn send(port: u16, r: &Request, root: &Path) -> Result<Option<(u16, String)>, St
         return Ok(None);
     };
     let _ = s.set_read_timeout(Some(Duration::from_secs(5 + r.wait)));
+    // an agent the server started says which one it is: its session takes the place of the one
+    // the server registered for it
+    let run = std::env::var("TF_AGENT_RUN")
+        .ok()
+        .and_then(|n| n.parse::<u64>().ok())
+        .map_or(String::new(), |n| format!("Tf-Run: {n}\r\n"));
     write!(
         s,
-        "{} {} HTTP/1.1\r\nHost: 127.0.0.1\r\nTf-Root: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTf-Root: {}\r\n{run}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
         r.method,
         r.path,
         root.display(),
@@ -168,6 +176,14 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ExitCode::SUCCESS
     };
+    // An agent the live started in the background plans and ends its turn: it takes no play. A
+    // wait would hold its process (and wake it again) long after the plan is ready.
+    if req.path.starts_with("/play") && std::env::var_os("TF_AGENT").is_some() {
+        eprintln!(
+            "tf session wait: an agent the live started takes no play: end the turn with the plan, the owner resumes this session"
+        );
+        return ExitCode::SUCCESS;
+    }
     let root = match root() {
         Ok(r) => r,
         Err(e) => {

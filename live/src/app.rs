@@ -213,6 +213,8 @@ pub struct App {
     multi: BTreeSet<u64>,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
+    /// The resume line copied last and the time of the page it was copied at: its button says so.
+    copied: std::cell::RefCell<Option<(String, f64)>>,
     query: String,
     /// The chip `match`: hide the tasks the search does not find.
     matching: bool,
@@ -266,6 +268,7 @@ impl App {
             selected: None,
             multi: BTreeSet::new(),
             published: BTreeSet::new(),
+            copied: std::cell::RefCell::new(None),
             query: String::new(),
             matching: false,
             chips: model::Chips::default(),
@@ -1196,7 +1199,16 @@ impl App {
             .find(|t| t.id == s.id)
             .map_or(String::new(), |t| t.title.clone());
         ui.add_space(4.0);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        // a plan that waits for the owner is seen at a glance: its block has the frame of its state
+        let ready = running
+            && s.agent
+                .as_ref()
+                .is_some_and(|a| a.state == model::AgentState::Ready);
+        let mut frame = egui::Frame::group(ui.style());
+        if ready {
+            frame = frame.stroke(egui::Stroke::new(1.5, model::AgentState::Ready.color()));
+        }
+        frame.show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                 if running {
@@ -1220,6 +1232,9 @@ impl App {
             });
             if !s.root.is_empty() {
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
+            }
+            if let Some(started) = &s.agent {
+                self.started_ui(ui, started);
             }
             ui.add(
                 egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap(),
@@ -1246,6 +1261,51 @@ impl App {
                 }
             }
         });
+    }
+
+    /// An agent the live started in the background: its name and how far it is, and the line that
+    /// resumes its session in a terminal, with a `copy` button (a click on the line copies too).
+    fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started) {
+        let muted = Color32::from_rgb(150, 158, 170);
+        let state = RichText::new(format!("{} · {}", a.name, a.state.name()))
+            .color(a.state.color())
+            .strong();
+        ui.label(state);
+        if !a.note.is_empty() {
+            ui.add(egui::Label::new(RichText::new(&a.note).small().color(muted)).wrap());
+        }
+        if a.state == model::AgentState::Failed && !a.log.is_empty() {
+            ui.label(RichText::new(&a.log).small().monospace().color(muted));
+        }
+        if a.resume.is_empty() {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let copied = self
+            .copied
+            .borrow()
+            .as_ref()
+            .is_some_and(|(line, at)| *line == a.resume && now - at < 1.5);
+        let mut copy = false;
+        let line = egui::Label::new(RichText::new(&a.resume).small().monospace())
+            .wrap()
+            .sense(egui::Sense::click());
+        copy |= ui
+            .add(line)
+            .on_hover_text("paste it in a terminal: the session of the agent, with its plan")
+            .on_hover_cursor(egui::CursorIcon::Copy)
+            .clicked();
+        copy |= ui
+            .small_button(if copied { "copied" } else { "copy" })
+            .clicked();
+        if copy {
+            ui.ctx().copy_text(a.resume.clone());
+            *self.copied.borrow_mut() = Some((a.resume.clone(), now));
+        }
+        if copied {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(300));
+        }
     }
 
     /// Two small buttons in the top corners of the graph hide and show the bars; they stay when a
@@ -1422,6 +1482,16 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.play_button(ui, &[id]);
+                // the agent the live started for a session of this task: the line to resume it
+                let started = self
+                    .input
+                    .sessions
+                    .iter()
+                    .filter(|s| s.tasks.iter().any(|t| t.id == id))
+                    .find_map(|s| s.agent.clone());
+                if let Some(started) = started {
+                    self.started_ui(ui, &started);
+                }
                 let (merge, color) = (task_merge, task_color);
                 let word = merge.mark().map_or(String::new(), |m| format!("  {m}"));
                 ui.label(
@@ -1499,30 +1569,14 @@ impl App {
     /// click over several projects goes to the agent of each). It is off while a project of the
     /// tasks has no agent that waits and no session that runs.
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
-        let roots: BTreeSet<&str> = self
-            .input
-            .nodes
-            .iter()
-            .filter(|t| ids.contains(&t.id))
-            .map(|t| t.root.as_str())
-            .collect();
-        let deaf: Vec<&str> = roots
-            .iter()
-            .copied()
-            .filter(|r| !self.input.listening.iter().any(|l| l == r))
-            .collect();
-        let running = !roots.is_empty() && deaf.is_empty();
+        let (running, does) = model::play_does(&self.input, ids);
         let text = if ids.len() > 1 {
             format!("▶ play {} tasks", ids.len())
         } else {
             "▶ play".to_string()
         };
-        let hint = if running {
-            let to: Vec<&str> = roots.iter().copied().collect();
-            format!("ask the agent of {} to plan it", to.join(", "))
-        } else {
-            format!("no agent is waiting in {}", deaf.join(", "))
-        };
+        // the hint says what the click does: who plans it, in each project
+        let hint = does.join("\n");
         if ui
             .add_enabled(running, egui::Button::new(text))
             .on_hover_text(&hint)

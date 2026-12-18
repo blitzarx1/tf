@@ -4,6 +4,11 @@
 //! server-sent events (`/events`), and it is where the agents meet the page: the sessions, the
 //! picks and the plays. It never writes a `tf.md`.
 //!
+//! The server is the orchestrator of the plays, by rule and with no reasoning: a play of the page
+//! goes to the agent that waits in the project of its tasks; with none waiting it is queued for
+//! the session that runs there; with no session the server starts the one agent of the machine
+//! (`tf agent`) in the background, up to its plan, and the page gives the line that resumes it.
+//!
 //! `tf live` is a client: it asks the server recorded in `$HOME/.tf/.live` (port and pid) and,
 //! when none answers, starts one as a detached process (`tf live --serve`, output in
 //! `$HOME/.tf/.live.log`) under a lock, so that two callers never start two. The server outlives
@@ -15,6 +20,7 @@
 //! `merged` when it is closed on the ref too, else `unmerged`, and an open task is `new` or
 //! `changed` against it. A `.tf` outside git, or one that the ref does not have, has no markers.
 
+use crate::agent::{self, Agent};
 use crate::index;
 use crate::live_assets;
 use crate::tfmd::graph::{Dir, Graph};
@@ -32,7 +38,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const USAGE: &str = "usage: tf live [--port <n>] [--ref <ref>] [--no-open]
        tf live stop
@@ -40,6 +46,9 @@ pub const USAGE: &str = "usage: tf live [--port <n>] [--ref <ref>] [--no-open]
   recorded in ~/.tf/.live; when none answers it starts one, detached (its output is in
   ~/.tf/.live.log), prints the url and returns. The browser is opened only when no page is
   connected to the server.
+  The server also places the plays of the page: to the agent that waits in the project of the
+  task, else to the session that runs there, else it starts the agent set when it started
+  (`tf agent`) in the background, up to its plan, and the page gives the line that resumes it.
   stop      stop the server
   --port    the port on 127.0.0.1 of a server that is started (default 7878, else a free one)
   --ref     the git ref the merge is judged against, in the repositories that have it (default:
@@ -147,18 +156,40 @@ fn projects(t: &Task, root: &Path, home: Option<&Path>) -> Vec<String> {
 /// Each node has `root` (the home folder of its `.tf`, relative to `home`), `projects`
 /// (`projects`), `merge` (`merged`, `unmerged`, `new`, `changed` or `open`, see `merge_of`,
 /// against the base of its own source) and `blocked`: it has an open or an unmerged blocker.
+/// A path for the owner's eye: `~/...` inside `home`, absolute elsewhere.
+fn tilde(path: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|h| path.strip_prefix(h).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// What the server holds beside the files: the sessions, the agents it started, where a play is
+/// taken and the agent it starts.
+#[derive(Clone, Copy, Default)]
+struct Desk<'a> {
+    sessions: &'a [Session],
+    runs: &'a [Run],
+    listening: &'a [PathBuf],
+    waiting: &'a [PathBuf],
+    agent: &'a str,
+}
+
 /// Without a base every closed task is `merged` and every open one `open`. An unmerged blocker
 /// does not block a task that a session works (a task of `sessions`): the agent plans it after the
 /// blocker. The sessions go out as they are, with their tasks that the files have: the running ones
-/// in `sessions`, the ended ones (`ended` is set) in `history`, the newest first. `listening` is
-/// the home folders where an agent takes a play.
-fn graph_json(
-    sources: &[Source],
-    home: Option<&Path>,
-    sessions: &[Session],
-    listening: &BTreeSet<PathBuf>,
-    all: bool,
-) -> String {
+/// in `sessions`, the ended ones (`ended` is set) in `history`, the newest first; a session of an
+/// agent the server started carries that agent (`agent`: its name, its state, the line that
+/// resumes it, its log). `listening` is the home folders where a play is taken (`waiting`: by an
+/// agent that waits for it right now), `agent` the agent the server starts elsewhere.
+fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -> String {
+    let Desk {
+        sessions,
+        runs,
+        listening,
+        waiting,
+        agent,
+    } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
     let mut index: HashMap<u64, usize> = HashMap::new();
@@ -278,8 +309,19 @@ fn graph_json(
             .map(|(t, st)| format!("{{\"id\":{t},\"status\":\"{}\"}}", st.name()))
             .collect();
         let ended = s.ended.map_or(String::new(), |e| format!(",\"ended\":{e}"));
+        let run = s.run.and_then(|n| runs.iter().find(|r| r.n == n));
+        let agent = run.map_or(String::new(), |r| {
+            format!(
+                ",\"agent\":{{\"name\":\"{}\",\"state\":\"{}\",\"resume\":\"{}\",\"log\":\"{}\",\"note\":\"{}\"}}",
+                escape(&r.agent),
+                r.state.name(),
+                escape(r.resume.as_deref().unwrap_or("")),
+                escape(&tilde(&r.log, home)),
+                escape(&r.note)
+            )
+        });
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{agent},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -294,15 +336,19 @@ fn graph_json(
     let mut ended: Vec<&Session> = sessions.iter().filter(|s| s.ended.is_some()).collect();
     ended.sort_by_key(|s| std::cmp::Reverse(s.ended));
     let history: Vec<String> = ended.into_iter().map(render).collect();
-    let listening: BTreeSet<String> = listening.iter().map(|r| index::label(r, home)).collect();
-    let listening: Vec<String> = listening.into_iter().collect();
+    let labels = |roots: &[PathBuf]| {
+        let set: BTreeSet<String> = roots.iter().map(|r| index::label(r, home)).collect();
+        quoted(&set.into_iter().collect::<Vec<_>>())
+    };
     format!(
-        "{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"listening\":[{}]}}",
+        "{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"agent\":\"{}\",\"waiting\":[{}],\"listening\":[{}]}}",
         nodes.join(","),
         edges.join(","),
         running.join(","),
         history.join(","),
-        quoted(&listening)
+        escape(agent),
+        labels(waiting),
+        labels(listening)
     )
 }
 
@@ -391,7 +437,7 @@ impl Status {
 /// The first of them, the goal, names it; `root` is the home folder of the `.tf` the agent works
 /// in, which is where the plays of the page for that project go. Several sessions run side by
 /// side. `ended` is the time it ended: it is then in the history, not running. It lives in memory
-/// only.
+/// only. `run` is the agent the server started for it, when it did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Session {
     id: u64,
@@ -399,7 +445,44 @@ struct Session {
     tasks: Vec<(u64, Status)>,
     at: u64,
     ended: Option<u64>,
+    run: Option<u64>,
 }
+
+/// How far an agent the server started is: it plans while its process runs; its plan is ready
+/// when the process ends well; else it failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunState {
+    Planning,
+    Ready,
+    Failed,
+}
+
+impl RunState {
+    fn name(self) -> &'static str {
+        match self {
+            RunState::Planning => "planning",
+            RunState::Ready => "plan ready",
+            RunState::Failed => "failed",
+        }
+    }
+}
+
+/// An agent the server started in the background for a play: which agent, how far it is, the
+/// line that resumes its session in a terminal (None until the session is known), the file its
+/// output goes to and, for a failed one, what went wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Run {
+    n: u64,
+    agent: String,
+    state: RunState,
+    resume: Option<String>,
+    log: PathBuf,
+    note: String,
+}
+
+/// The agent the server starts and the folder of the logs of its runs; the error says why it can
+/// start none.
+type Starter = Result<(Agent, PathBuf), String>;
 
 /// The ended sessions the server keeps; the oldest go out first.
 const HISTORY: usize = 50;
@@ -429,12 +512,16 @@ struct State {
     /// The `tf session wait` requests that are pending, by home folder: an agent listens for a
     /// play there, with or without a session.
     waiting: HashMap<PathBuf, usize>,
+    /// The agent the server starts for a play nobody takes; read once, when the server starts.
+    starter: Starter,
+    /// The agents it started, oldest first.
+    runs: Vec<Run>,
     open: String,
     all: String,
 }
 
 impl State {
-    fn new(sources: Vec<Source>, home: Option<PathBuf>) -> State {
+    fn new(sources: Vec<Source>, home: Option<PathBuf>, starter: Starter) -> State {
         let mut st = State {
             version: 1,
             sources,
@@ -443,6 +530,8 @@ impl State {
             picked: Vec::new(),
             plays: HashMap::new(),
             waiting: HashMap::new(),
+            starter,
+            runs: Vec::new(),
             open: String::new(),
             all: String::new(),
         };
@@ -450,23 +539,36 @@ impl State {
         st
     }
 
+    /// The home folders where an agent waits for a play right now.
+    fn waiters(&self) -> BTreeSet<PathBuf> {
+        let waiting = self.waiting.iter().filter(|(_, n)| **n > 0);
+        waiting.map(|(r, _)| r.clone()).collect()
+    }
+
     /// The home folders where a play is taken: an agent waits there, or a session runs there.
     fn listeners(&self) -> BTreeSet<PathBuf> {
-        let waiting = self.waiting.iter().filter(|(_, n)| **n > 0).map(|(r, _)| r);
         let running = self.sessions.iter().filter(|s| s.ended.is_none());
-        waiting
-            .cloned()
-            .chain(running.map(|s| s.root.clone()))
-            .collect()
+        let mut all = self.waiters();
+        all.extend(running.map(|s| s.root.clone()));
+        all
     }
 
     /// Makes the graphs again; true when the picture changed.
     fn render(&mut self) -> bool {
-        let (home, listening) = (self.home.as_deref(), self.listeners());
-        let all = graph_json(&self.sources, home, &self.sessions, &listening, true);
+        let home = self.home.as_deref();
+        let waiting: Vec<PathBuf> = self.waiters().into_iter().collect();
+        let listening: Vec<PathBuf> = self.listeners().into_iter().collect();
+        let desk = Desk {
+            sessions: &self.sessions,
+            runs: &self.runs,
+            listening: &listening,
+            waiting: &waiting,
+            agent: self.starter.as_ref().map_or("", |(a, _)| &a.name),
+        };
+        let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
         if changed {
-            self.open = graph_json(&self.sources, home, &self.sessions, &listening, false);
+            self.open = graph_json(&self.sources, home, &desk, false);
             self.all = all;
         }
         changed
@@ -500,8 +602,15 @@ impl State {
     }
 
     /// Registers a session over `ids` (unknown ids are skipped); the first known one is its goal.
-    /// `root` is the home folder the agent works in; without it, the one of the goal.
-    fn start(&mut self, ids: &[u64], root: Option<&Path>) -> Result<u64, &'static str> {
+    /// `root` is the home folder the agent works in; without it, the one of the goal. `run` is the
+    /// agent the server started, when it is that agent that speaks: its session replaces the one
+    /// the server registered for it at the start, whatever its goal.
+    fn start(
+        &mut self,
+        ids: &[u64],
+        root: Option<&Path>,
+        run: Option<u64>,
+    ) -> Result<u64, &'static str> {
         let mut tasks: Vec<(u64, Status)> = Vec::new();
         for &id in ids.iter().filter(|&&id| self.known(id)) {
             if !tasks.iter().any(|(t, _)| *t == id) {
@@ -513,15 +622,21 @@ impl State {
             Some(r) => r.to_path_buf(),
             None => self.owner(goal).unwrap_or(Path::new("")).to_path_buf(),
         };
+        // a goal that starts again keeps the agent the server started for it
+        let before = self.sessions.iter().find(|x| x.id == goal);
+        let kept = before.filter(|x| x.ended.is_none()).and_then(|x| x.run);
+        let run = run.filter(|n| self.runs.iter().any(|r| r.n == *n)).or(kept);
         let s = Session {
             id: goal,
             root: root.clone(),
             tasks,
             at: now(),
             ended: None,
+            run,
         };
         // a goal that starts again replaces its running session and its place in the history
-        self.sessions.retain(|x| x.id != goal);
+        self.sessions
+            .retain(|x| x.id != goal && !(run.is_some() && x.run == run && x.ended.is_none()));
         self.sessions.push(s);
         self.unpick(&root);
         Ok(goal)
@@ -596,11 +711,155 @@ impl State {
                 .min_by_key(|&i| self.sessions[i].ended);
             self.sessions.remove(oldest.unwrap());
         }
+        // an agent the server started is kept while a session shows it
+        let shown: HashSet<u64> = self.sessions.iter().filter_map(|s| s.run).collect();
+        self.runs.retain(|r| shown.contains(&r.n));
         Ok(())
+    }
+
+    /// Starts the agent of the server on the tasks `ids` of the home folder `root`, in the
+    /// background, and registers its session. A start that fails is a failed run: it is on the
+    /// page, in the history. Returns what was done, in a few words.
+    fn start_agent(&mut self, shared: &Arc<Shared>, root: &Path, ids: &[u64]) -> String {
+        let Ok((agent, logs)) = self.starter.clone() else {
+            return "no agent can be started".into();
+        };
+        // the number of a run is the time, pushed on when two start in one second
+        let n = now().max(self.runs.last().map_or(0, |r| r.n + 1));
+        let log = logs.join(format!("{n}.log"));
+        let session = agent.takes_a_session().then(agent::new_session);
+        let line = agent.start_line(root, ids, session.as_deref().unwrap_or(""));
+        let spawned = std::fs::create_dir_all(&logs)
+            .and_then(|_| std::fs::File::create(&log))
+            .and_then(|out| {
+                let mut cmd = Command::new("sh");
+                cmd.args(["-c", &line])
+                    .current_dir(root)
+                    .stdin(Stdio::null())
+                    .stdout(out.try_clone()?)
+                    .stderr(out)
+                    .env("TF_AGENT", &agent.name)
+                    .env("TF_AGENT_RUN", n.to_string());
+                // the agent starts the same whoever started the server: not as the child of the
+                // agent whose shell that was
+                for (key, _) in std::env::vars_os() {
+                    let name = key.to_string_lossy();
+                    if name.starts_with("CLAUDE") || name.starts_with("CODEX") {
+                        cmd.env_remove(&key);
+                    }
+                }
+                cmd.spawn()
+            });
+        let mut run = Run {
+            n,
+            agent: agent.name.clone(),
+            state: RunState::Planning,
+            resume: session.as_deref().map(|id| agent.resume_line(root, id)),
+            log: log.clone(),
+            note: String::new(),
+        };
+        let child = match spawned {
+            Ok(child) => Some(child),
+            Err(e) => {
+                run.state = RunState::Failed;
+                run.note = format!("cannot start `{line}` in {}: {e}", root.display());
+                None
+            }
+        };
+        self.runs.push(run);
+        let Ok(goal) = self.start(ids, Some(root), Some(n)) else {
+            self.runs.retain(|r| r.n != n);
+            return "no known task".into();
+        };
+        match child {
+            Some(child) => {
+                let (shared, root) = (Arc::clone(shared), root.to_path_buf());
+                let (named, said) = (session.is_some(), format!("started {}", agent.name));
+                thread::spawn(move || watch(&shared, child, n, &agent, &root, &log, named));
+                said
+            }
+            None => {
+                let _ = self.end(goal);
+                format!("could not start {}", agent.name)
+            }
+        }
     }
 }
 
+/// How often the server looks at an agent it started.
+const WATCH: Duration = Duration::from_millis(200);
+
+/// Follows an agent the server started until its process ends: the session it names in its
+/// output (when the server did not name it) gives the line that resumes it, and the end of the
+/// process says whether the plan is ready.
+fn watch(
+    shared: &Shared,
+    mut child: std::process::Child,
+    n: u64,
+    agent: &Agent,
+    root: &Path,
+    log: &Path,
+    mut named: bool,
+) {
+    let name_it = |named: &mut bool| {
+        let said = std::fs::read_to_string(log).unwrap_or_default();
+        if let Some(id) = agent::session_in(&said) {
+            *named = true;
+            let mut st = shared.state.lock().unwrap();
+            if let Some(r) = st.runs.iter_mut().find(|r| r.n == n) {
+                r.resume = Some(agent.resume_line(root, &id));
+            }
+            st.render_and_tell(shared);
+        }
+    };
+    let status = loop {
+        if !named {
+            name_it(&mut named);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => thread::sleep(WATCH),
+            Err(e) => break Err(e),
+        }
+    };
+    if !named {
+        name_it(&mut named);
+    }
+    let mut st = shared.state.lock().unwrap();
+    let hint = "set the other agent (`tf agent set`), then `tf live stop` and `tf live`";
+    let (state, note) = match status {
+        Ok(s) if s.success() && named => (RunState::Ready, String::new()),
+        Ok(s) if s.success() => (
+            RunState::Ready,
+            "the agent did not name its session: see the log".into(),
+        ),
+        Ok(s) if s.code() == Some(127) => (
+            RunState::Failed,
+            format!("`{}` is not on the PATH of the live: {hint}", agent.name),
+        ),
+        Ok(s) => (RunState::Failed, format!("the agent ended with {s}")),
+        Err(e) => (RunState::Failed, format!("the agent was lost: {e}")),
+    };
+    if let Some(r) = st.runs.iter_mut().find(|r| r.n == n) {
+        r.state = state;
+        r.note = note;
+    }
+    // a failed agent holds no play: its session ends, and stays in the history with its log
+    if state == RunState::Failed {
+        let goal = st
+            .sessions
+            .iter()
+            .find(|s| s.run == Some(n) && s.ended.is_none());
+        if let Some(goal) = goal.map(|s| s.id) {
+            let _ = st.end(goal);
+        }
+    }
+    st.render_and_tell(shared);
+}
+
 struct Shared {
+    /// The port the server listens on: the only host and origin it answers to.
+    port: u16,
     state: Mutex<State>,
     changed: Condvar,
     /// The pages that are connected: the open `/events` streams.
@@ -664,7 +923,8 @@ fn ids_of(body: &str) -> Option<Vec<u64>> {
 }
 
 /// `POST /session` (body: the ids of the plan, the first is the goal; the `Tf-Root` header is the
-/// home folder the agent works in), `POST /session/<goal>/update` (body: `<task> <status>` or
+/// home folder the agent works in, `Tf-Run` the number of the agent when the server started it),
+/// `POST /session/<goal>/update` (body: `<task> <status>` or
 /// `add <task>`) and `DELETE /session/<goal>`. The sessions go to the page inside the graph, so a
 /// change of them is a `graph` event like any other.
 fn session(
@@ -673,14 +933,14 @@ fn session(
     method: &str,
     path: &str,
     body: &str,
-    root: Option<&Path>,
+    (root, run): (Option<&Path>, Option<u64>),
 ) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let result = {
         let mut st = shared.state.lock().unwrap();
         let r = match (method, parts.as_slice()) {
             ("POST", ["session"]) => match ids_of(body) {
-                Some(ids) => st.start(&ids, root).map(|g| g.to_string()),
+                Some(ids) => st.start(&ids, root, run).map(|g| g.to_string()),
                 None => Err("body is the ids of the plan"),
             },
             ("POST", ["session", goal, "update"]) => goal
@@ -750,14 +1010,34 @@ fn pick(
 /// The longest `wait` a request may ask for, in seconds.
 const MAX_WAIT: u64 = 600;
 
+/// How often a waiting request looks whether its agent is still there.
+const SLICE: Duration = Duration::from_secs(1);
+
+/// Whether the other side of the connection is gone.
+fn hung_up(s: &TcpStream) -> bool {
+    if s.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let gone = match s.peek(&mut [0u8; 1]) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
+    };
+    s.set_nonblocking(false).is_err() || gone
+}
+
 /// `POST /play` (body: the ids of one click on the play button) and `GET /play[?wait=<secs>]`
 /// with a `Tf-Root` header. A play is for the agents of the project its tasks live in: the ids
-/// are split by home folder and queued there, and an agent takes the oldest play of its own home
-/// folder, the ids on one line, or `204` when there is none (after the wait). A click is refused
-/// as a whole when a project it touches has no agent listening. The ids no file has are skipped.
+/// are split by home folder, and for each folder, in this order: an agent waits there
+/// (`tf session wait`) and takes them; a session runs there (also the one of an agent the server
+/// started) and they are queued for it; else the server starts its agent on them. The answer says
+/// what was done, a line for each project. An agent takes the oldest play of its own home folder,
+/// the ids on one line, or `204` when there is none (after the wait). A click is refused as a
+/// whole when a project it touches has no agent and none can be started. The ids no file has are
+/// skipped.
 fn play(
     s: &mut TcpStream,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     method: &str,
     query: &str,
     body: &str,
@@ -788,21 +1068,38 @@ fn play(
             if groups.is_empty() {
                 return respond(s, "400 Bad Request", "text/plain", b"no known task");
             }
-            let listeners = st.listeners();
-            let deaf: Vec<String> = groups
-                .iter()
-                .filter(|(r, _)| !listeners.contains(r))
-                .map(|(r, _)| index::label(r, st.home.as_deref()))
-                .collect();
-            if !deaf.is_empty() {
-                let text = format!("no agent is listening in {}", deaf.join(", "));
-                return respond(s, "409 Conflict", "text/plain", text.as_bytes());
+            let (waiters, listeners) = (st.waiters(), st.listeners());
+            if let Err(why) = &st.starter {
+                let deaf: Vec<String> = groups
+                    .iter()
+                    .filter(|(r, _)| !listeners.contains(r))
+                    .map(|(r, _)| index::label(r, st.home.as_deref()))
+                    .collect();
+                if !deaf.is_empty() {
+                    let text = format!(
+                        "no agent is listening in {} and none can be started: {why}",
+                        deaf.join(", ")
+                    );
+                    return respond(s, "409 Conflict", "text/plain", text.as_bytes());
+                }
             }
+            let mut said = String::new();
             for (r, ids) in groups {
-                st.plays.entry(r).or_default().push_back(ids);
+                let label = index::label(&r, st.home.as_deref());
+                let did = if waiters.contains(&r) {
+                    st.plays.entry(r).or_default().push_back(ids);
+                    "goes to the waiting agent".to_string()
+                } else if listeners.contains(&r) {
+                    st.plays.entry(r).or_default().push_back(ids);
+                    "queued for the running session".to_string()
+                } else {
+                    st.start_agent(shared, &r, &ids)
+                };
+                said.push_str(&format!("{label}: {did}\n"));
             }
+            st.render_and_tell(shared);
             shared.changed.notify_all();
-            respond(s, "200 OK", "text/plain", b"ok")
+            respond(s, "200 OK", "text/plain", said.as_bytes())
         }
         "GET" => {
             let Some(root) = root else {
@@ -819,16 +1116,30 @@ fn play(
                 // an agent that waits is listening: the page learns it from the graph
                 *st.waiting.entry(root.to_path_buf()).or_default() += 1;
                 st.render_and_tell(shared);
-                st = shared
-                    .changed
-                    .wait_timeout_while(st, Duration::from_secs(wait), |st| none(st))
-                    .unwrap()
-                    .0;
+                let until = Instant::now() + Duration::from_secs(wait);
+                let mut gone = false;
+                // an agent that went away (its command was stopped) waits no more: a play that
+                // comes later is not handed to nobody
+                while none(&st) && !gone {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break;
+                    }
+                    st = shared
+                        .changed
+                        .wait_timeout_while(st, left.min(SLICE), |st| none(st))
+                        .unwrap()
+                        .0;
+                    gone = hung_up(s);
+                }
                 if let Some(n) = st.waiting.get_mut(root) {
                     *n = n.saturating_sub(1);
                 }
                 st.waiting.retain(|_, n| *n > 0);
                 st.render_and_tell(shared);
+                if gone {
+                    return Ok(());
+                }
             }
             match st.plays.get_mut(root).and_then(VecDeque::pop_front) {
                 Some(ids) => {
@@ -847,44 +1158,77 @@ fn play(
     }
 }
 
-/// `GET /ping`: says that this is a tf live, its version, its pid, how many pages are connected
-/// and how long ago the browser was opened for it (`opened=` in seconds, nothing when never).
+/// `GET /ping`: says that this is a tf live, its version, its pid, how many pages are connected,
+/// how long ago the browser was opened for it (`opened=` in seconds, nothing when never) and the
+/// agent it starts (`agent=`, nothing when it can start none).
 fn ping_text(shared: &Shared) -> String {
     let opened = match shared.opened.load(Ordering::SeqCst) {
         0 => String::new(),
         at => now().saturating_sub(at).to_string(),
     };
+    let st = shared.state.lock().unwrap();
+    let agent = st.starter.as_ref().map_or("", |(a, _)| &a.name);
     format!(
-        "tf live\nversion={}\npid={}\npages={}\nopened={opened}\n",
+        "tf live\nversion={}\npid={}\npages={}\nopened={opened}\nagent={agent}\n",
         version::text(),
         std::process::id(),
         shared.pages.load(Ordering::SeqCst)
     )
 }
 
-fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
+/// Whether `host` (`name:port`) is this server: only `127.0.0.1` and `localhost` on its port.
+fn own_host(host: &str, port: u16) -> bool {
+    host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+}
+
+fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     let mut reader = BufReader::new(s.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
-    // of the headers only the length of the body and the home folder of the agent are of use
+    // of the headers: the length of the body, who asks (the host and the origin of a browser),
+    // the home folder of the agent and the number of an agent the server started
     let mut length = 0;
     let mut root: Option<PathBuf> = None;
+    let mut run: Option<u64> = None;
+    let (mut host, mut origin) = (String::new(), None);
     loop {
         let mut h = String::new();
         if reader.read_line(&mut h)? == 0 || h.trim().is_empty() {
             break;
         }
         if let Some((k, v)) = h.split_once(':') {
+            let v = v.trim();
             if k.eq_ignore_ascii_case("content-length") {
-                length = v.trim().parse().unwrap_or(0);
-            } else if k.eq_ignore_ascii_case("tf-root") && !v.trim().is_empty() {
-                root = Some(PathBuf::from(v.trim()));
+                length = v.parse().unwrap_or(0);
+            } else if k.eq_ignore_ascii_case("tf-root") && !v.is_empty() {
+                root = Some(PathBuf::from(v));
+            } else if k.eq_ignore_ascii_case("tf-run") {
+                run = v.parse().ok();
+            } else if k.eq_ignore_ascii_case("host") {
+                host = v.to_string();
+            } else if k.eq_ignore_ascii_case("origin") {
+                origin = Some(v.to_string());
             }
         }
     }
     let root = root.as_deref();
     let mut parts = line.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    // The server starts agents: no page of another site may talk to it. A request names this
+    // server as its host (a name that only resolves here does not), and a request that changes
+    // something and comes from a page comes from the page of this server.
+    let foreign = |o: &String| {
+        !o.strip_prefix("http://")
+            .is_some_and(|h| own_host(h, shared.port))
+    };
+    if !own_host(&host, shared.port) || (method != "GET" && origin.as_ref().is_some_and(foreign)) {
+        return respond(
+            &mut s,
+            "403 Forbidden",
+            "text/plain",
+            b"not for this server",
+        );
+    }
     let path = target.split('?').next().unwrap_or("");
     let query = target.split_once('?').map_or("", |(_, q)| q);
     let posts = ["/play", "/pick", "/session", "/opened"];
@@ -902,7 +1246,7 @@ fn handle(mut s: TcpStream, shared: &Shared) -> std::io::Result<()> {
                 shared.opened.store(now(), Ordering::SeqCst);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
             }
-            _ => session(&mut s, shared, method, path, &body, root),
+            _ => session(&mut s, shared, method, path, &body, (root, run)),
         };
     }
     if method != "GET" {
@@ -937,6 +1281,7 @@ fn serve<F>(
     mut source: F,
     poll: Duration,
     home: Option<PathBuf>,
+    starter: Starter,
 ) -> Result<(), String>
 where
     F: FnMut() -> Result<Vec<Source>, String> + Send + 'static,
@@ -944,8 +1289,10 @@ where
     let first = source()?;
     let mut said = shared_ids(&first);
     said.iter().for_each(|l| eprintln!("{l}"));
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let shared = Arc::new(Shared {
-        state: Mutex::new(State::new(first, home)),
+        port,
+        state: Mutex::new(State::new(first, home, starter)),
         changed: Condvar::new(),
         pages: AtomicUsize::new(0),
         opened: AtomicU64::new(0),
@@ -1176,6 +1523,8 @@ struct Ping {
     pages: usize,
     /// The seconds since the browser was opened for it.
     opened: Option<u64>,
+    /// The agent it starts; empty when it can start none.
+    agent: String,
 }
 
 /// One request to `127.0.0.1:port`: the status and the body; None when nothing answers.
@@ -1185,7 +1534,7 @@ fn request(port: u16, method: &str, path: &str) -> Option<(u16, String)> {
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
     write!(
         s,
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     )
     .ok()?;
     let mut out = String::new();
@@ -1206,6 +1555,7 @@ fn ping(port: u16) -> Option<Ping> {
         pid: field(&body, "pid")?.parse().ok()?,
         pages: field(&body, "pages")?.parse().ok()?,
         opened: field(&body, "opened").and_then(|s| s.parse().ok()),
+        agent: field(&body, "agent").unwrap_or("").to_string(),
     })
 }
 
@@ -1216,6 +1566,12 @@ fn running(home: &Path) -> Option<(u16, Ping)> {
     let port: u16 = field(&text, "port")?.parse().ok()?;
     let pid: u32 = field(&text, "pid")?.parse().ok()?;
     ping(port).filter(|p| p.pid == pid).map(|p| (port, p))
+}
+
+/// The agent the running server of `home` starts; None with no server, or one that starts none.
+pub fn running_agent(home: &Path) -> Option<String> {
+    let (_, p) = running(home)?;
+    (!p.agent.is_empty()).then_some(p.agent)
 }
 
 /// The browser is opened again only after this many seconds: a page takes a moment to connect.
@@ -1327,11 +1683,18 @@ fn run_server(opts: &Opts) -> Result<(), String> {
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let mut reader = Reader::new(home.clone(), opts.git_ref.clone());
+    // the agent of the server is the one set when it starts, until it stops
+    let starter = agent::read(&home).map(|a| (a, home.join(".tf").join(".agents")));
+    match &starter {
+        Ok((a, _)) => eprintln!("tf live: starts {} for a play no agent takes", a.name),
+        Err(e) => eprintln!("tf live: starts no agent: {e}"),
+    }
     serve(
         listener,
         move || Ok(reader.read()),
         POLL,
         Some(home.clone()),
+        starter,
     )?;
     let path = record(&home);
     let tmp = path.with_extension("tmp");
@@ -1399,7 +1762,11 @@ mod tests {
     /// The graph of some sources, with nobody listening.
     fn graph(sources: &[Source], sessions: &[Session], all: bool) -> String {
         let home = Some(Path::new(HOME));
-        graph_json(sources, home, sessions, &BTreeSet::new(), all)
+        let desk = Desk {
+            sessions,
+            ..Desk::default()
+        };
+        graph_json(sources, home, &desk, all)
     }
 
     /// The graph of one file, of the project `P`.
@@ -1422,7 +1789,7 @@ mod tests {
         let json = one(DOC, None, &[], true);
         assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"root\":\"dev/p\",\"projects\":[\"dev/p\"],\"size\":2,\"body\":\"\",\"notes\":[],\"merge\":\"merged\",\"blocked\":false}"), "{json}");
         assert!(json.ends_with(
-            "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"listening\":[]}"
+            "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"agent\":\"\",\"waiting\":[],\"listening\":[]}"
         ));
     }
 
@@ -1491,6 +1858,7 @@ mod tests {
             tasks: tasks.to_vec(),
             at: 5,
             ended: None,
+            run: None,
         }
     }
 
@@ -1505,7 +1873,7 @@ mod tests {
         assert!(!m[&2].1, "planned: the unmerged blocker does not block it");
         assert!(m[&3].1, "not planned: it stays blocked");
         // the unknown task 7 is left out of the sessions the page gets
-        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"root\":\"dev/p\",\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[],\"listening\":[]}"), "{json}");
+        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"root\":\"dev/p\",\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[],\"agent\":\"\",\"waiting\":[],\"listening\":[]}"), "{json}");
     }
 
     /// Two projects and the home: `a` has a task blocked by one of `b`, and both have a task 7.
@@ -1567,13 +1935,15 @@ mod tests {
 
     fn call_as(port: u16, method: &str, path: &str, body: &str, root: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        // a root, or whole header lines
         let header = match root {
             "" => String::new(),
+            r if r.contains(':') => r.to_string(),
             r => format!("Tf-Root: {r}\r\n"),
         };
         write!(
             s,
-            "{method} {path} HTTP/1.1\r\nHost: x\r\n{header}Content-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{header}Content-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -1586,15 +1956,20 @@ mod tests {
         call_as(port, method, path, body, "")
     }
 
-    /// A server over `sources`; returns its port.
+    /// A server over `sources` that starts no agent; returns its port.
     fn server(sources: Vec<Source>) -> u16 {
+        server_of(sources, Path::new(HOME), Err("none is set up".into()))
+    }
+
+    fn server_of(sources: Vec<Source>, home: &Path, starter: Starter) -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         serve(
             listener,
             move || Ok(sources.clone()),
             Duration::from_millis(20),
-            Some(PathBuf::from(HOME)),
+            Some(home.to_path_buf()),
+            starter,
         )
         .unwrap();
         port
@@ -1602,7 +1977,7 @@ mod tests {
 
     fn get(port: u16, path: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(s, "GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
         let mut out = Vec::new();
         s.read_to_end(&mut out).unwrap();
         String::from_utf8_lossy(&out).into_owned()
@@ -1661,7 +2036,7 @@ mod tests {
         );
         // the same goal starts again: it runs, and its old entry leaves the history
         assert!(call(port, "POST", "/session", "2").ends_with("\r\n\r\n2"));
-        assert!(sessions(port).ends_with("\"history\":[],\"listening\":[\"dev/p\"]}"));
+        assert!(sessions(port).ends_with("\"waiting\":[],\"listening\":[\"dev/p\"]}"));
     }
 
     #[test]
@@ -1699,14 +2074,17 @@ mod tests {
         let port = server(world());
         // nobody listens: a play is refused, and so is a wait that names no project
         let r = call(port, "POST", "/play", "10");
-        assert!(r.starts_with("HTTP/1.1 409") && r.ends_with("no agent is listening in dev/a"));
+        assert!(r.starts_with("HTTP/1.1 409"));
+        assert!(
+            r.ends_with("no agent is listening in dev/a and none can be started: none is set up")
+        );
         assert!(call(port, "GET", "/play", "").starts_with("HTTP/1.1 400"));
         assert!(call_as(port, "POST", "/session", "10", a).ends_with("\r\n\r\n10"));
         assert!(call(port, "POST", "/play", "x").starts_with("HTTP/1.1 400"));
         assert!(call(port, "POST", "/play", "99").starts_with("HTTP/1.1 400"));
         // `b` has no agent: a click that touches it is refused as a whole
         let r = call(port, "POST", "/play", "10 20");
-        assert!(r.starts_with("HTTP/1.1 409") && r.ends_with("no agent is listening in dev/b"));
+        assert!(r.starts_with("HTTP/1.1 409") && r.contains("no agent is listening in dev/b and"));
         assert!(call_as(port, "GET", "/play", "", a).starts_with("HTTP/1.1 204"));
         // one click is one entry for each project, the clicks go in order
         assert!(call_as(port, "POST", "/session", "20", b).ends_with("\r\n\r\n20"));
@@ -1750,6 +2128,243 @@ mod tests {
         assert!(listening("\"listening\":[]}"));
     }
 
+    /// A home with the projects `dev/a` (task 10, blocked by 20, and task 7) and `dev/b` (task 20)
+    /// on the disk, and a server over them that starts the agent of `lines` (the text of
+    /// `~/.tf/agent`). Returns the home and the port.
+    fn desk(name: &str, lines: &str) -> (PathBuf, u16) {
+        let home = std::env::temp_dir().join(format!("tf-live-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let home = {
+            std::fs::create_dir_all(home.join(".tf")).unwrap();
+            std::fs::create_dir_all(home.join("dev/a")).unwrap();
+            std::fs::create_dir_all(home.join("dev/b")).unwrap();
+            home.canonicalize().unwrap()
+        };
+        let at = |p: &str| home.join(p).to_string_lossy().into_owned();
+        let sources = vec![
+            src(
+                &at("dev/a"),
+                "## ⬜ a one\n`10`\\\n`<20`\n\n## ⬜ a seven\n`7`\n",
+                None,
+            ),
+            src(&at("dev/b"), "## ⬜ b one\n`20`\n", None),
+        ];
+        let starter = agent::parse(lines).map(|a| (a, home.join(".tf").join(".agents")));
+        let port = server_of(sources, &home, starter);
+        (home, port)
+    }
+
+    /// Waits until the graph holds `text`; the graph, or a panic after five seconds.
+    fn until(port: u16, text: &str) -> String {
+        for _ in 0..250 {
+            let json = get(port, "/graph?all=1");
+            if json.contains(text) {
+                return json;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the graph never held {text}: {}", get(port, "/graph?all=1"));
+    }
+
+    const FAKE: &str = "agent=fake\nfake.start=echo '{\"thread_id\":\"t-1\"}'; echo ids {ids} as $TF_AGENT run $TF_AGENT_RUN in $(basename \"$PWD\"); sleep 0.4\nfake.resume=cd {root} && fake resume {session}\n";
+
+    #[test]
+    fn a_play_nobody_takes_starts_the_agent_and_gives_the_line_that_resumes_it() {
+        let (home, port) = desk("start", FAKE);
+        assert!(get(port, "/graph").contains("\"agent\":\"fake\",\"waiting\":[],\"listening\":[]}"));
+        // nobody waits and no session runs in `a`: the agent is started there, on the tasks
+        let r = call(port, "POST", "/play", "10 7 99");
+        assert!(
+            r.starts_with("HTTP/1.1 200") && r.ends_with("dev/a: started fake\n"),
+            "{r}"
+        );
+        // it has a session at once, and plans; it names its own session in its output
+        let json = until(port, "\"state\":\"planning\",\"resume\":\"cd ");
+        assert!(
+            json.contains("\"sessions\":[{\"id\":10,\"root\":\"dev/a\""),
+            "{json}"
+        );
+        assert!(json.contains("\"listening\":[\"dev/a\"]}"));
+        let resume = format!("cd '{}' && fake resume t-1", home.join("dev/a").display());
+        assert!(json.contains(&format!("\"resume\":\"{resume}\"")), "{json}");
+        // a play that comes while it plans is queued for its session; another project starts its own
+        let r = call(port, "POST", "/play", "7 20");
+        assert!(
+            r.ends_with("dev/a: queued for the running session\ndev/b: started fake\n"),
+            "{r}"
+        );
+        // the process ended well: the plan is ready, the session goes on for the owner to resume
+        let json = until(port, "\"name\":\"fake\",\"state\":\"plan ready\"");
+        assert!(json.contains("\"log\":\"~/.tf/.agents/"), "{json}");
+        let logs = home.join(".tf").join(".agents");
+        let mut said: Vec<String> = std::fs::read_dir(&logs)
+            .unwrap()
+            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .collect();
+        said.sort();
+        assert_eq!(said.len(), 2);
+        assert!(said[0].contains("ids 10 7 as fake run ") && said[0].ends_with(" in a\n"));
+        assert!(said[1].contains("ids 20 as fake run ") && said[1].ends_with(" in b\n"));
+        // the queued play is there for the agent once the owner resumed it and it waits
+        let a = home.join("dev/a").to_string_lossy().into_owned();
+        assert!(call_as(port, "GET", "/play", "", &a).ends_with("\r\n\r\n7\n"));
+        // an agent that waits gets the play itself
+        let root = a.clone();
+        let waiter = std::thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", &root));
+        until(port, "\"waiting\":[\"dev/a\"]");
+        let r = call(port, "POST", "/play", "7");
+        assert!(r.ends_with("dev/a: goes to the waiting agent\n"), "{r}");
+        assert!(waiter.join().unwrap().ends_with("\r\n\r\n7\n"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_agent_that_fails_is_in_the_history_with_its_log_and_holds_no_play() {
+        let lines = "agent=fake\nfake.start=echo no; exit 3\nfake.resume=fake {session}\n";
+        let (home, port) = desk("fail", lines);
+        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started fake\n"));
+        let json = until(port, "\"state\":\"failed\"");
+        assert!(
+            json.contains("\"sessions\":[],\"history\":[{\"id\":10,"),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"note\":\"the agent ended with exit status: 3\""),
+            "{json}"
+        );
+        assert!(json.contains("\"listening\":[]}"));
+        // nothing holds the project: the next play starts an agent again
+        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started fake\n"));
+        std::fs::remove_dir_all(home).unwrap();
+        // an agent that is not installed says how to take the other
+        let lines =
+            "agent=fake\nfake.start=no-such-agent-of-tf {ids}\nfake.resume=fake {session}\n";
+        let (home, port) = desk("missing", lines);
+        call(port, "POST", "/play", "20");
+        let json = until(port, "\"state\":\"failed\"");
+        assert!(json.contains("`fake` is not on the PATH of the live: set the other agent"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_session_of_a_started_agent_replaces_the_one_the_server_made_for_it() {
+        let none = Err("none".to_string());
+        let mut st = State::new(world(), Some(PathBuf::from(HOME)), none);
+        let a = Path::new("/h/dev/a");
+        st.runs.push(Run {
+            n: 5,
+            agent: "fake".into(),
+            state: RunState::Planning,
+            resume: None,
+            log: PathBuf::from("/h/.tf/.agents/5.log"),
+            note: String::new(),
+        });
+        assert_eq!(st.start(&[10], Some(a), Some(5)), Ok(10));
+        // the agent hands over its plan, the blocker first: one session, still of that agent
+        assert_eq!(st.start(&[7, 10], Some(a), Some(5)), Ok(7));
+        let running = |st: &State| -> Vec<(u64, Option<u64>)> {
+            let on = st.sessions.iter().filter(|s| s.ended.is_none());
+            on.map(|s| (s.id, s.run)).collect()
+        };
+        assert_eq!(running(&st), [(7, Some(5))]);
+        // resumed in a terminal it does not say its number: the goal keeps its agent
+        assert_eq!(st.start(&[7], Some(a), None), Ok(7));
+        assert_eq!(running(&st), [(7, Some(5))]);
+        // a number the server never gave is no agent
+        assert_eq!(
+            st.start(&[20], Some(Path::new("/h/dev/b")), Some(99)),
+            Ok(20)
+        );
+        assert_eq!(running(&st), [(7, Some(5)), (20, None)]);
+        // the agent goes when the last session that shows it leaves the history
+        st.end(7).unwrap();
+        assert_eq!(st.runs.len(), 1);
+        st.sessions.retain(|s| s.id != 7);
+        st.end(20).unwrap();
+        assert!(st.runs.is_empty());
+    }
+
+    #[test]
+    fn only_this_server_and_its_own_page_are_answered() {
+        let port = server(world());
+        let a = "/h/dev/a";
+        let own = format!("Tf-Root: {a}\r\nOrigin: http://127.0.0.1:{port}\r\n");
+        assert!(call_as(port, "POST", "/session", "10", &own).starts_with("HTTP/1.1 200"));
+        let local = format!("Tf-Root: {a}\r\nOrigin: http://localhost:{port}\r\n");
+        assert!(call_as(port, "POST", "/pick", "10", &local).starts_with("HTTP/1.1 200"));
+        // a page of another site: it may not change a thing, whatever it sends
+        for origin in [
+            "http://evil.example",
+            "null",
+            &format!("http://127.0.0.1:{}", port + 1),
+        ] {
+            let foreign = format!("Tf-Root: {a}\r\nOrigin: {origin}\r\n");
+            for (method, path) in [
+                ("POST", "/play"),
+                ("POST", "/session"),
+                ("DELETE", "/session/10"),
+            ] {
+                let r = call_as(port, method, path, "10", &foreign);
+                assert!(
+                    r.starts_with("HTTP/1.1 403"),
+                    "{origin} {method} {path}: {r}"
+                );
+            }
+        }
+        assert!(get(port, "/graph").contains("\"sessions\":[{\"id\":10,"));
+        // a name that resolves to this machine is not this server
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            s,
+            "GET /graph HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n"
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        assert!(out.starts_with("HTTP/1.1 403"), "{out}");
+        assert!(own_host("localhost:7", 7) && !own_host("127.0.0.1", 7) && !own_host("", 7));
+    }
+
+    #[test]
+    fn an_agent_that_went_away_waits_no_more() {
+        let port = server(world());
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            s,
+            "GET /play?wait=60 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTf-Root: /h/dev/b\r\n\r\n"
+        )
+        .unwrap();
+        until(port, "\"waiting\":[\"dev/b\"],\"listening\":[\"dev/b\"]}");
+        drop(s);
+        until(port, "\"waiting\":[],\"listening\":[]}");
+    }
+
+    #[test]
+    fn a_server_keeps_the_agent_it_started_with() {
+        let (home, port) = desk("keeps", FAKE);
+        std::fs::write(
+            record(&home),
+            format!("port={port}\npid={}\n", std::process::id()),
+        )
+        .unwrap();
+        assert_eq!(running_agent(&home).as_deref(), Some("fake"));
+        // the file changes for the next server; this one answers as before
+        std::fs::write(agent::file(&home), "agent=codex\n").unwrap();
+        assert_eq!(agent::read(&home).unwrap().name, "codex");
+        assert_eq!(running_agent(&home).as_deref(), Some("fake"));
+        assert!(call(port, "POST", "/play", "20").ends_with("dev/b: started fake\n"));
+        // a server that starts none names none
+        let none = server(world());
+        std::fs::write(
+            record(&home),
+            format!("port={none}\npid={}\n", std::process::id()),
+        )
+        .unwrap();
+        assert_eq!(running_agent(&home), None);
+        until(port, "\"state\":\"plan ready\"");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn a_ping_says_it_is_a_tf_live_and_counts_the_pages() {
         let port = server(vec![src(P, DOC, None)]);
@@ -1759,7 +2374,7 @@ mod tests {
             (version::text().as_str(), std::process::id(), 0, None)
         );
         let mut ev = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(ev, "GET /events HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        write!(ev, "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
         let mut line = String::new();
         let mut r = BufReader::new(ev.try_clone().unwrap());
         while !line.starts_with(": tf live") {
@@ -1799,7 +2414,8 @@ mod tests {
 
     #[test]
     fn the_history_is_newest_first_and_capped() {
-        let mut st = State::new(vec![src(P, DOC, None)], Some(PathBuf::from(HOME)));
+        let none = Err("none".to_string());
+        let mut st = State::new(vec![src(P, DOC, None)], Some(PathBuf::from(HOME)), none);
         for i in 0..(HISTORY as u64 + 3) {
             let mut s = session(100 + i, P, &[(2, Status::Done)]);
             s.ended = Some(10 + i);
@@ -1847,6 +2463,7 @@ mod tests {
             move || Ok(vec![src(P, &t.lock().unwrap(), None)]),
             Duration::from_millis(20),
             Some(PathBuf::from(HOME)),
+            Err("none".into()),
         )
         .unwrap();
 
@@ -1860,7 +2477,7 @@ mod tests {
 
         let mut ev = TcpStream::connect(("127.0.0.1", port)).unwrap();
         ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        write!(ev, "GET /events HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        write!(ev, "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
         let mut r = BufReader::new(ev);
         let mut line = String::new();
         while !line.starts_with(": tf live") {
@@ -1917,7 +2534,7 @@ mod tests {
             "in the order of the index"
         );
         assert!(sources[0].base.is_none(), "outside git there is no base");
-        let json = graph_json(&sources, Some(&home), &[], &BTreeSet::new(), true);
+        let json = graph_json(&sources, Some(&home), &Desk::default(), true);
         assert_eq!(merges(&json)[&1].0, "unmerged");
         assert_eq!(merges(&json)[&2].0, "open");
         assert!(node(&json, 1).ends_with("\"root\":\"repo\",\"projects\":[\"repo\"],"));

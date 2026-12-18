@@ -120,6 +120,20 @@ lands in another file in silence. The agent uses them so that every agent does t
   ref and no markers. It never writes a `tf.md`; the port and the pid are in `~/.tf/.live`, the
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server, with the sessions of
   every agent in it.
+* `tf agent` and `tf agent set <name>`: the one agent the live starts by itself. The server of `tf
+  live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of the
+  page goes to the agent that waits in the project of the task; with none waiting it is queued for
+  the session that runs there; with no session the server starts the agent, in the background and up
+  to its plan (Claude Code in plan mode, Codex in a read-only sandbox: it changes nothing). The page
+  shows it on a session block: the agent, `planning`, then `plan ready` (or `failed`, with the file
+  of its output in `~/.tf/.agents`), and the line that resumes that session, with a `copy` button.
+  Paste it in a terminal, read the plan and answer there. The agent is the one set when the server
+  started (`claude` when none was): `tf agent set claude|codex` writes it to `~/.tf/agent`, and an
+  agent that is about to run `tf live` sets itself first. For another agent add `<name>.start=` and
+  `<name>.resume=` lines to that file: the shell lines that start it on `{ids}` and resume
+  `{session}` in `{root}`. The server answers only requests that name it as their host and, for a
+  change, come from its own page or from the cli: a page of another site cannot make it start an
+  agent.
 * `tf skills` lists the custom skills (`## Customization`): it takes from the index every registered
   `.tf` whose home folder holds the current folder, up to (not including) `~`, and prints one line
   per skill, nearest `.tf` first: its name, the path of its `SKILL.md` and its description
@@ -137,13 +151,14 @@ lands in another file in silence. The agent uses them so that every agent does t
   `tf`): `tf session wait [--timeout <secs>]` blocks until a play comes and prints its ids on one
   line (exit 3 on a timeout), and the agent runs it in the background. A play goes to an agent of
   the project of the task, the first that waits there; a multiselect over several projects is split,
-  each agent gets the tasks of its project; the button is off while a picked task has no agent in
-  its project. The page shows a block per session in the left bar, with its project: the running
-  ones, then the history of the ended ones (kept in the memory of the server, gone when it stops); a
-  click on a title of either shows only its tasks. Both bars hide, with the buttons in the corners
-  of the graph or the keys `[` and `]`. The page applies the updates in place (the filters and the
-  layout stay), and a blocked task that a session plans is not held by an unmerged blocker. With no
-  live view running the commands say so and succeed.
+  each agent gets the tasks of its project; with no agent in a project the live starts one (`tf
+  agent`), and the hint of the button says which of the three a click does. The page shows a block
+  per session in the left bar, with its project: the running ones, then the history of the ended
+  ones (kept in the memory of the server, gone when it stops); a click on a title of either shows
+  only its tasks. Both bars hide, with the buttons in the corners of the graph or the keys `[` and
+  `]`. The page applies the updates in place (the filters and the layout stay), and a blocked task
+  that a session plans is not held by an unmerged blocker. With no live view running the commands
+  say so and succeed.
 * every command takes `-h` or `--help`; `tf help [<command>]` prints the same.
 
 A file that does not parse cleanly is never written.
