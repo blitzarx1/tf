@@ -196,6 +196,9 @@ tasks that block it, siblings in the order of the chips, and the asked task is l
 `id[state]` (`todo`, `question`, `draft`, `backlog`, `done`, `rip`, `job`), the asked task is marked with
 `*`. Without `-f` only the open tasks (⬜ ❔ 🌱 💤) are shown. The agent plans exactly this set, in
 this order, and a branching cone has more than one valid order: the one printed is the one tf uses.
+The cone follows a link into another registered `.tf`: such a task has the home folder of its `.tf`
+after an `@`, relative to `~` (`20[todo]@dev/app`). `tf done` waits for an open blocker there too,
+and a state command moves only the tasks of the nearest `tf.md`.
 
 ```
 $ tf deps 4
@@ -320,8 +323,9 @@ blocked by.
 * a line of links reads in the order of the work: in `123 > 345 > 857` the task 123 is done first
   and 857 last; 857 is blocked by 345, and 345 is blocked by 123;
 * a link is written on one task, or on both, on the links line of the header, the `<` chips before
-  the `>` chips: `>345` on 123 and `<123` on 345 are the same link. The agent writes only the `<`
-  on the blocked task. Links join tasks of the same `tf.md`;
+  the `>` chips: `>345` on 123 and `<123` on 345 are the same link. The agent writes only the `<` on
+  the blocked task. A link may name a task of another registered `.tf` by its id: the cli builds one
+  graph over all of them, and `tf deps` marks such a task with `@<home folder>`;
 * a task lists only the tasks directly behind it; the deeper ones are reached through them;
 * `tf` takes the first ⬜ and follows its `<` chips back: the plan covers every open task behind
   it, the deepest first, in the order of the chips, and the task itself is closed last;

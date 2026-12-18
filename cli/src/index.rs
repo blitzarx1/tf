@@ -115,6 +115,16 @@ pub fn nearest(dir: &Path, home: Option<&Path>, entries: &[PathBuf]) -> Result<P
         .ok_or_else(|| "no .tf/tf.md found".to_string())
 }
 
+/// The name of a home folder for a reader: its path relative to `home` (`dev/app`), `~` for `home`
+/// itself, the absolute path for a folder outside of it.
+pub fn label(root: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|h| root.strip_prefix(h).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => rest.display().to_string(),
+        None => root.display().to_string(),
+    }
+}
+
 /// `tf roots`: the home folders of the index, one per line.
 pub fn run_roots(args: &[String]) -> std::process::ExitCode {
     use std::process::ExitCode;
@@ -180,6 +190,15 @@ pub mod tests {
         assert_eq!(add(&home, &[c.clone()]).unwrap(), [c.clone()]);
         assert_eq!(read(&home), [a, c, b]);
         fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_label_is_relative_to_home() {
+        let home = Path::new("/h/me");
+        assert_eq!(label(Path::new("/h/me/dev/app"), Some(home)), "dev/app");
+        assert_eq!(label(home, Some(home)), "~");
+        assert_eq!(label(Path::new("/opt/x"), Some(home)), "/opt/x");
+        assert_eq!(label(Path::new("/opt/x"), None), "/opt/x");
     }
 
     #[test]

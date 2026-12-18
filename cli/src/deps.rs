@@ -3,8 +3,11 @@
 //! `-r` is the lower cone, the tasks it blocks, with the task first. `-v` puts a task on each line
 //! (`v` between), `-t` draws a tree (a column per level; with `-v` a task per line), `-f` includes
 //! the closed tasks. `-H` is the human layout: titles, spaces around the arrow, spacer lines.
-//! `--ref <ref>` reads `tf.md` from that git ref instead of the checkout.
+//! `--ref <ref>` reads `tf.md` from that git ref instead of the checkout. A link may name a task of
+//! another registered `.tf`: the cone follows it, and such a task is printed with the home folder of
+//! its `.tf` after an `@` (`1[done]@dev/app`).
 
+use crate::index;
 use crate::tfmd::graph::{Dir, Graph, Node};
 use crate::tfmd::{self, parser::Document};
 use std::process::ExitCode;
@@ -22,13 +25,15 @@ struct Opts {
 
 pub const USAGE: &str = "usage: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   prints the tasks that block a task, directly or through others, in the order of the work, the
-  task last (`1[done]->*2[todo]*`)
+  task last (`1[done]->*2[todo]*`); a task of another registered .tf has the home folder of its
+  .tf after an `@` (`1[done]@dev/app`, relative to $HOME)
   -f        include the closed tasks
   -r        the lower cone instead: the tasks the task blocks, the task first
   -v        one task per line
   -t        draw a tree, a column per level (with -v a task per line)
   -H        the human layout: titles, spaces around the arrow, spacer lines
-  --ref     read tf.md from that git ref instead of the checkout";
+  --ref     read tf.md from that git ref instead of the checkout (the tasks of the other .tf are
+            read from the disk)";
 
 /// `-f -r -v -t -H`, `--human`, or the short ones in one block (`-vrf`); the rest is the id.
 fn parse_args(args: &[String]) -> Result<(u64, Opts), ()> {
@@ -64,7 +69,19 @@ fn parse_args(args: &[String]) -> Result<(u64, Opts), ()> {
 }
 
 /// The cone of `id` as text, and whether a cycle was met.
+#[cfg(test)]
 fn deps_text(doc: &Document, id: u64, o: &Opts) -> Result<(String, bool), String> {
+    deps_text_at(doc, id, o, &|_| None)
+}
+
+/// `deps_text` over a document that holds the tasks of other files too: `at` gives the home
+/// folder of such a task, for its `@` mark.
+fn deps_text_at(
+    doc: &Document,
+    id: u64,
+    o: &Opts,
+    at: &dyn Fn(u64) -> Option<String>,
+) -> Result<(String, bool), String> {
     if doc.find(id).is_none() {
         return Err(format!("no task with id {id}"));
     }
@@ -77,10 +94,11 @@ fn deps_text(doc: &Document, id: u64, o: &Opts) -> Result<(String, bool), String
     };
     let item = |t: u64| {
         let state = g.pic(t).map_or("?", |p| p.name());
+        let at = at(t).map_or(String::new(), |root| format!("@{root}"));
         if t == id {
-            format!("*{t}[{state}]*")
+            format!("*{t}[{state}]{at}*")
         } else {
-            format!("{t}[{state}]")
+            format!("{t}[{state}]{at}")
         }
     };
     let title = |t: u64| {
@@ -292,14 +310,16 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let (_, doc) = match tfmd::load_ref("deps", opts.git_ref.as_deref()) {
+    let (_, doc, others) = match tfmd::load_all("deps", opts.git_ref.as_deref()) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::FAILURE;
         }
     };
-    match deps_text(&doc, id, &opts) {
+    let home = index::home();
+    let at = |t: u64| others.root(t).map(|r| index::label(r, home.as_deref()));
+    match deps_text_at(&others.with(&doc), id, &opts, &at) {
         Ok((text, cyclic)) => {
             println!("{text}");
             if cyclic {

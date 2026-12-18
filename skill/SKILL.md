@@ -99,8 +99,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    Branches), without asking the owner about it. When the nature is unclear, ask in one line. Every task created or worked in the session is
    handed to the live session (rule 12) and closed as `tf-followup` says.
 
-9. Links: the `<` and `>` chips of a task (`base.md`, `## links`) tie it to tasks of the same
-   `tf.md`. Before planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
+9. Links: the `<` and `>` chips of a task (`base.md`, `## links`) tie it to other tasks, of the
+   same `tf.md` or of another registered `.tf` (the id is enough; find such a task with `tf list
+   --all`, and link it when the work really depends on it, as for a task of the same file). Before
+   planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
    its chips name (by id; an id that is not found is skipped) to expand the context. While
    analysing and planning, search `tf.md` for the connected tasks (by words, tags and the files
    the work touches) and link every obvious one: the plan names each link in a line of its own,
@@ -198,6 +200,12 @@ chips by hand; it is the way to know what comes before the task and what the tas
   to look at in them. Run it before closing too, to name in the options what the close unblocks;
 * `tf deps --ref <ref> <id>` reads `tf.md` from a git ref (`main`) instead of the checkout, for the
   state of the default branch while another branch is checked out;
+* a task printed as `<id>[<state>]@<folder>` is a task of another registered `.tf`, whose home
+  folder is `<folder>` (relative to `$HOME`): read it with `tf list --all --full --id <id>`. It is
+  a dep like any other: an open one is planned in the same plan, worked in
+  its own project (`base.md`, `## projects`: several repositories mean a worktree) and closed with
+  the cli run from that project, because a state command moves only the tasks of the nearest
+  `tf.md`;
 * `tf deps -t <id>` (a tree, `-tv` downwards) when the shape matters: which tasks are independent,
   where the branches rejoin (a task drawn again is planned once; `...` after it means its blockers
   are drawn elsewhere), where to stop. The line is one valid order of a graph that may have

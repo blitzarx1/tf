@@ -5,8 +5,7 @@
 //! `$HOME/Library`.
 
 use crate::index;
-use crate::tfmd::parser::Document;
-use std::collections::{BTreeMap, HashMap};
+use crate::tfmd::World;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -74,40 +73,6 @@ pub fn sync(home: &Path) -> std::io::Result<Synced> {
     })
 }
 
-/// The ids that two files share: for each pair (the file that keeps the tasks first, in the order
-/// of `roots`), how many ids and the smallest of them.
-pub fn duplicates(roots: &[PathBuf]) -> Vec<(PathBuf, PathBuf, usize, u64)> {
-    let mut first: HashMap<u64, usize> = HashMap::new();
-    let mut pairs: BTreeMap<(usize, usize), Vec<u64>> = BTreeMap::new();
-    for (i, root) in roots.iter().enumerate() {
-        let Ok(text) = fs::read_to_string(index::tf_md(root)) else {
-            continue;
-        };
-        let mut seen = Vec::new();
-        for id in Document::parse(&text).tasks.iter().filter_map(|t| t.id) {
-            match first.get(&id) {
-                Some(&a) if a != i => pairs.entry((a, i)).or_default().push(id),
-                Some(_) => {}
-                None => seen.push(id),
-            }
-        }
-        for id in seen {
-            first.entry(id).or_insert(i);
-        }
-    }
-    pairs
-        .into_iter()
-        .map(|((a, b), ids)| {
-            (
-                index::tf_md(&roots[a]),
-                index::tf_md(&roots[b]),
-                ids.len(),
-                ids.iter().copied().min().unwrap_or(0),
-            )
-        })
-        .collect()
-}
-
 pub fn run(args: &[String]) -> ExitCode {
     if !args.is_empty() {
         eprintln!("tf sync takes no arguments\n\n{USAGE}");
@@ -130,7 +95,8 @@ pub fn run(args: &[String]) -> ExitCode {
     for r in &s.removed {
         println!("removed {}", r.display());
     }
-    for (a, b, n, id) in duplicates(&index::roots(&home, &s.roots)) {
+    let world = World::of("sync", &index::roots(&home, &s.roots));
+    for (a, b, n, id) in world.duplicates() {
         println!(
             "duplicate {n} id(s) of {} are also in {} (the first: {id}); the tasks of {} are used",
             b.display(),
@@ -192,29 +158,6 @@ mod tests {
         assert_eq!(s.added, [a.clone()]);
         assert_eq!(s.removed, [gone]);
         assert_eq!(s.roots, [hidden, a]);
-        fs::remove_dir_all(home).unwrap();
-    }
-
-    #[test]
-    fn duplicates_are_counted_per_pair_of_files() {
-        let home = tmp("sync-dup");
-        let a = project(&home, "a");
-        let b = project(&home, "b");
-        let c = project(&home, "c");
-        fs::write(index::tf_md(&a), "## ⬜ x\n`5`\n\n## ⬜ y\n`7`\n").unwrap();
-        fs::write(
-            index::tf_md(&b),
-            "## ⬜ x\n`7`\n\n## ⬜ y\n`5`\n\n## ⬜ z\n`9`\n",
-        )
-        .unwrap();
-        fs::write(index::tf_md(&c), "## ⬜ x\n`9`\n\n## ⬜ y\n`3`\n").unwrap();
-        assert_eq!(
-            duplicates(&[a.clone(), b.clone(), c.clone()]),
-            [
-                (index::tf_md(&a), index::tf_md(&b), 2, 5),
-                (index::tf_md(&b), index::tf_md(&c), 1, 9)
-            ]
-        );
         fs::remove_dir_all(home).unwrap();
     }
 }

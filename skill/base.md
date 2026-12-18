@@ -73,7 +73,13 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
   the same link, and the graph is the union of both. The owner may write either side or both; the
   agent writes only `<123` on the blocked task 345 and leaves task 123 alone.
 * A task lists only its direct links; the deeper ones are reached through them.
-* Links join tasks of the same `tf.md` only.
+* A link may join tasks of different `tf.md`: a chip names a task of any registered `.tf`
+  (`## projects`) by its id, with no other syntax. So an id is unique across all of them: the cli
+  gives a new task an id that none has, and `tf sync` reports the ids two files share (of such
+  tasks a command sees the one of its own file, else the one of the first file of `tf roots`). The
+  chip is written in the file of the blocked task only; the cli builds one graph over all the
+  files, and `tf deps` prints a task of another `.tf` with the home folder of its `.tf` after an
+  `@` (`123[todo]@dev/app`).
 * Nothing else ties tasks together: there are no epics, no splits and no priority.
 
 The graph of links orders the work:

@@ -1,24 +1,6 @@
 ## 🌱 if task is planned by session it is locked and can not be `played`
 `1797603750`
 
-## ⬜ links join tasks of different projects: `tf deps`, `tf list`, `tf done` and `tf new` read every registered `.tf`
-`1797603643` `cli` `format` `skill`\
-`<1797603644`
-
-The owner's words: "this approach unblock linking tasks from other projects".
-
-Decided in the plan:
-
-* no new syntax: `<id` and `>id` name a global id, unique across the registered `.tf`; on a
-  duplicate the first `.tf` in index order wins, with a warning;
-* the cli builds one graph over the nearest file and every registered one; `tf deps` prints a task
-  of another `.tf` as `<id>[<state>]@<home relative to ~>`; `tf list --link/--ready/--blocked` and
-  `--sort graph`, the guard of `tf done` and the cycle check of `tf new` use that graph;
-* writes stay in the nearest file; a state command for a task of another `.tf` fails and names its
-  root; `tf new` takes an id that no registered `.tf` uses;
-* an open blocker of another project is planned in the same plan, as any other (the owner's choice);
-  work in several repositories follows the worktree rule of `base.md`.
-
 ## ⬜ one detached `tf live` for every project and session, with a `project` property of the tasks
 `1797603642` `live` `cli` `skill`\
 `<1797603643` `<1797510750` `<1797436173` `<1797436167`
@@ -241,6 +223,47 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ links join tasks of different projects: `tf deps`, `tf list`, `tf done` and `tf new` read every registered `.tf`
+`1797603643` `cli` `format` `skill`\
+`<1797603644`
+
+The owner's words: "this approach unblock linking tasks from other projects".
+
+Decided in the plan:
+
+* no new syntax: `<id` and `>id` name a global id, unique across the registered `.tf`; on a
+  duplicate the first `.tf` in index order wins, with a warning;
+* the cli builds one graph over the nearest file and every registered one; `tf deps` prints a task
+  of another `.tf` as `<id>[<state>]@<home relative to ~>`; `tf list --link/--ready/--blocked` and
+  `--sort graph`, the guard of `tf done` and the cycle check of `tf new` use that graph;
+* writes stay in the nearest file; a state command for a task of another `.tf` fails and names its
+  root; `tf new` takes an id that no registered `.tf` uses;
+* an open blocker of another project is planned in the same plan, as any other (the owner's choice);
+  work in several repositories follows the worktree rule of `base.md`.
+
+<details><summary>A</summary>
+
+A: a `<id` or `>id` chip may name a task of any registered `.tf`; the cli builds one graph of all.
+
+   * `tfmd::World` reads every registered `tf.md`; a command works its own file plus the tasks of
+     the others (`Others`); of tasks that share an id it sees its own, else the one of the first
+     file of `tf roots`, and names the pair of files on stderr;
+   * `tf deps` follows a link into another file and prints such a task as
+     `<id>[<state>]@<home folder relative to ~>`; `--ref` reads the nearest file from the ref, the
+     others from the disk;
+   * `tf list --link`, `--ready`, `--blocked` and `--sort graph` count a blocker of another file;
+     `--next` may return one, with the path of its file;
+   * `tf done` refuses while a blocker of another file is open; a state command for a task of
+     another file fails and names that file;
+   * `tf new --after/--before` accepts ids of other files and checks the cycle over all of them;
+     the chip is written on the new task only, and the new id is one that no registered file has;
+   * `## links` of `skill/base.md`, rule 9 and `## deps` of `skill/SKILL.md` and the README say so;
+   * `cargo fmt` and `cargo test` pass, with `cli/tests/links.rs` for two projects in a fake
+     `$HOME`;
+   * branch `tf-index-and-one-live`, closed and committed, not pushed (the owner's choice).
+
+</details>
 
 ## ✅ `tf list --all` and `--root` read the tasks of other projects
 `1797603644` `cli` `skill`\

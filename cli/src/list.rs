@@ -1,10 +1,12 @@
 //! Read-only queries over the nearest task file, or over the files of other registered `.tf`
-//! (`--all`, `--root`): the index of `$HOME/.tf` names them (`index`).
+//! (`--all`, `--root`): the index of `$HOME/.tf` names them (`index`). The links are followed into
+//! the other registered files, whichever file is listed: a blocker there counts.
 use crate::index;
 use crate::tfmd::{
     self,
     graph::{Dir, Graph},
     parser::{Document, Pic, Task},
+    Others, World,
 };
 use regex::Regex;
 use std::{
@@ -25,6 +27,8 @@ pub const USAGE: &str =
   --project PATH   exact project chip, / for the home folder
   --tag TAG        require this tag
   --link ID        direct neighbor, '<ID' for a prerequisite, '>ID' for a dependent
+                   (a link may name a task of another registered .tf: its state counts for
+                   --ready, --blocked and --sort graph, and --next may return it, with its file)
   Repeat states, IDs, projects or roots for alternatives, tags or links to require each.
   With --all or --root the rows of a file follow those of the file before it, each row starts
   with the absolute path of its tf.md, the other filters and --sort work inside each file, and
@@ -267,8 +271,16 @@ fn relative(cwd: &Path, path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-/// The rows of one file, `limit` at most.
-fn render(doc: &Document, path: &Path, q: &Query, limit: usize) -> Result<Vec<String>, String> {
+/// The rows of one file, `limit` at most. The graph is the one of the file and of `others`, the
+/// tasks of the other registered files: a row is a task of the file, except the one of `--next`,
+/// which may be a prerequisite in another file and then names that file.
+fn render(
+    doc: &Document,
+    path: &Path,
+    q: &Query,
+    limit: usize,
+    others: &Others,
+) -> Result<Vec<String>, String> {
     if !doc.diagnostics.is_empty() {
         return Err(doc
             .diagnostics
@@ -277,8 +289,9 @@ fn render(doc: &Document, path: &Path, q: &Query, limit: usize) -> Result<Vec<St
             .collect::<Vec<_>>()
             .join("\n"));
     }
-    let g = Graph::new(doc);
-    let tasks: HashMap<_, _> = doc.tasks.iter().map(|t| (t.id.unwrap(), t)).collect();
+    let all = others.with(doc);
+    let g = Graph::new(&all);
+    let tasks: HashMap<_, _> = all.tasks.iter().map(|t| (t.id.unwrap(), t)).collect();
     let mut ids: Vec<_> = doc
         .tasks
         .iter()
@@ -326,7 +339,11 @@ fn render(doc: &Document, path: &Path, q: &Query, limit: usize) -> Result<Vec<St
                 };
                 format!(
                     "{}:{}: {} {id}{meta} {}",
-                    path.display(),
+                    others
+                        .file
+                        .get(&id)
+                        .map_or(path, PathBuf::as_path)
+                        .display(),
                     t.line,
                     pic.glyph(),
                     t.title
@@ -377,10 +394,14 @@ fn files(q: &Query) -> Result<Vec<(PathBuf, PathBuf)>, String> {
 /// broken file of another project does not hide the rows of the rest.
 fn rows(q: &Query) -> Result<(Vec<String>, Vec<String>), String> {
     let files = files(q)?;
+    let world = World::load("list");
+    world.warn_duplicates("list");
     let (mut rows, mut errors) = (Vec::new(), Vec::new());
     for (path, shown) in &files {
         let left = q.limit.map_or(usize::MAX, |l| l.saturating_sub(rows.len()));
-        match tfmd::load_path("list", path, None).and_then(|doc| render(&doc, shown, q, left)) {
+        let listed = tfmd::load_path("list", path, None)
+            .and_then(|doc| render(&doc, shown, q, left, &world.others(path, &doc)));
+        match listed {
             Ok(r) => rows.extend(r),
             Err(e) if files.len() == 1 => return Err(e),
             Err(e) => errors.push(e),
