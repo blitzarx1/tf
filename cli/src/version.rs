@@ -14,11 +14,13 @@ fn show(tag: &str, commit: &str) -> String {
     }
 }
 
+/// The version of this binary, as `tf version` prints it.
+pub fn text() -> String {
+    show(env!("TF_VERSION_TAG"), env!("TF_VERSION_COMMIT"))
+}
+
 pub fn run() -> ExitCode {
-    println!(
-        "{}",
-        show(env!("TF_VERSION_TAG"), env!("TF_VERSION_COMMIT"))
-    );
+    println!("{}", text());
     ExitCode::SUCCESS
 }
 

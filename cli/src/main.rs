@@ -25,7 +25,7 @@ commands:
           move tasks to a state (done refuses while a blocking task is open)
   list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
-  live    serve the live graph of tf.md on 127.0.0.1: tf live [--port <n>] [--ref <ref>] [--no-open]
+  live    open the one live graph of every registered .tf: tf live [--port <n>] [--ref <ref>] [--no-open]
   session hand the tasks of a plan to the running tf live: tf session start|update|end ...
   skills  list the custom skills of the nearest .tf and of the ones above it: tf skills
   update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it

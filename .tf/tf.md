@@ -1,32 +1,6 @@
 ## 🌱 if task is planned by session it is locked and can not be `played`
 `1797603750`
 
-## ⬜ one detached `tf live` for every project and session, with a `project` property of the tasks
-`1797603642` `live` `cli` `skill`\
-`<1797603643` `<1797510750` `<1797436173` `<1797436167`
-
-The owner's words: "single `tf live` instance for all sessions and projects. When agent or human
-call `tf live`, the `tf` cli checks if there is already running `tf live` exists and connects to it,
-if not - creates new. Metadata for `tf live` goes to `~/.tf` and not in project `.tf` as it does
-now. When agent starts session in live it can now be not the only running session. So sessions now
-can run in parallel. All tasks from all `.tf` in the system are now shown in single `tf live`
-instance. To do it we need to add new task property in live: `project`. It should correspond with
-task property `path` but should always be relative to `~`."
-
-Decided in the plan:
-
-* `tf live` asks the server of `~/.tf/.live` (`GET /ping`); when none answers it takes a lock and
-  starts itself detached (`tf live --serve`, the log in `~/.tf/.live.log`), prints the url and
-  exits; the browser opens only when no page is connected; `tf live stop` stops it, `--all` goes;
-* the sources are `~/.tf/tf.md` (when it exists) and the index, read again each poll, each with the
-  merge base of its own repository;
-* a node gets `root` (the home of its `.tf`) and `projects`: its chips joined to the home and made
-  relative to `~`, or the home itself for a task with no chip;
-* sessions run in parallel and by project: `tf session start|wait|picked` send the root of the
-  nearest `.tf`; a play is queued per root and goes to an agent that waits there; `listening` is the
-  list of the roots with a waiter or a session;
-* the tab is `tf live`; a session card and the task details show the project.
-
 ## ⬜ live: a project search and project halos in the area plot
 `1797603641` `live` `graph`\
 `<1797603642` `<1797427479` `<1797438833`
@@ -223,6 +197,60 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ one detached `tf live` for every project and session, with a `project` property of the tasks
+`1797603642` `live` `cli` `skill`\
+`<1797603643` `<1797510750` `<1797436173` `<1797436167`
+
+The owner's words: "single `tf live` instance for all sessions and projects. When agent or human
+call `tf live`, the `tf` cli checks if there is already running `tf live` exists and connects to it,
+if not - creates new. Metadata for `tf live` goes to `~/.tf` and not in project `.tf` as it does
+now. When agent starts session in live it can now be not the only running session. So sessions now
+can run in parallel. All tasks from all `.tf` in the system are now shown in single `tf live`
+instance. To do it we need to add new task property in live: `project`. It should correspond with
+task property `path` but should always be relative to `~`."
+
+Decided in the plan:
+
+* `tf live` asks the server of `~/.tf/.live` (`GET /ping`); when none answers it takes a lock and
+  starts itself detached (`tf live --serve`, the log in `~/.tf/.live.log`), prints the url and
+  exits; the browser opens only when no page is connected; `tf live stop` stops it, `--all` goes;
+* the sources are `~/.tf/tf.md` (when it exists) and the index, read again each poll, each with the
+  merge base of its own repository;
+* a node gets `root` (the home of its `.tf`) and `projects`: its chips joined to the home and made
+  relative to `~`, or the home itself for a task with no chip;
+* sessions run in parallel and by project: `tf session start|wait|picked` send the root of the
+  nearest `.tf`; a play is queued per root and goes to an agent that waits there; `listening` is the
+  list of the roots with a waiter or a session;
+* the tab is `tf live`; a session card and the task details show the project.
+
+<details><summary>A</summary>
+
+A: One `tf live` now serves every registered `.tf` and every agent; the owner chose "close and
+   commit" for all six tasks of the plan.
+
+   * `tf live` asks the server recorded in `~/.tf/.live` (`GET /ping`); when none answers it starts
+     one, detached (own process group, output in `~/.tf/.live.log`), under the lock
+     `~/.tf/.live.lock`, prints the url and returns. The browser opens only when no page is
+     connected. `tf live stop` stops it; `--all`, `.tf/.live` and `~/.tf/.live.d` are gone.
+   * The server reads the index each poll, keeps a merge base per repository and draws one graph
+     over all the files. A task carries `root` and `projects` (relative to `~`); the details and the
+     session cards show them.
+   * Sessions run in parallel, one or more per project: `tf session` sends the home of the nearest
+     `.tf`, a play and the picks are routed by project, a multiselect over several projects is
+     split. The play button is on only when every picked task has an agent in its project.
+   * Found on the way: two `tf init` in one second gave the template task the same id; `tf init`
+     now takes an id no registered file uses.
+
+   Checked: `cargo test` in `cli/` (86 unit, 17 integration) and `live/` (35); a scratch `$HOME`
+   with copies of the 11 real `tf.md`: two `tf live` at once start one server, a third connects,
+   plays reach only the agent of their project; the page in the browser shows both projects, the
+   project line and the session card.
+
+   Deploy: stop the old per-project lives with the old binary (`tf live stop --all`), then
+   `tf update` and `tf sync`.
+
+</details>
 
 ## ✅ links join tasks of different projects: `tf deps`, `tf list`, `tf done` and `tf new` read every registered `.tf`
 `1797603643` `cli` `format` `skill`\

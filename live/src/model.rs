@@ -103,6 +103,9 @@ pub struct SessionTask {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub id: u64,
+    /// The project the agent works in: the home folder of its `.tf`, relative to `~`.
+    #[serde(default)]
+    pub root: String,
     #[serde(default)]
     pub at: u64,
     /// The unix time the session ended or was dropped; None while it runs.
@@ -121,6 +124,14 @@ pub struct Task {
     pub state: State,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The home folder of the `.tf` that holds the task, relative to `~` (`~` for the home itself):
+    /// a play of the task goes to an agent that listens there.
+    #[serde(default)]
+    pub root: String,
+    /// The projects of the task: its project chips as paths relative to `~`, or its `root` when it
+    /// has none.
+    #[serde(default)]
+    pub projects: Vec<String>,
     /// The number of tasks of its tree.
     #[serde(default)]
     pub size: usize,
@@ -167,9 +178,10 @@ pub struct Input {
     /// The ended sessions the server keeps in memory, the newest first.
     #[serde(default)]
     pub history: Vec<Session>,
-    /// An agent waits for a play (`tf session wait`) or a session runs: the play button works.
+    /// The projects (`Task::root`) where an agent waits for a play (`tf session wait`) or a session
+    /// runs: the play button works for the tasks that live there.
     #[serde(default)]
-    pub listening: bool,
+    pub listening: Vec<String>,
 }
 
 /// The payload of a node: the id of its task.
@@ -400,7 +412,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
             .collect(),
         sessions: input.sessions.clone(),
         history: input.history.clone(),
-        listening: input.listening,
+        listening: input.listening.clone(),
     }
 }
 
@@ -523,13 +535,26 @@ mod tests {
 
     #[test]
     fn listening_comes_with_the_graph() {
-        let on: Input = serde_json::from_str(r#"{"nodes":[],"listening":true}"#).unwrap();
-        assert!(on.listening);
-        assert!(
-            !serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
-                .unwrap()
-                .listening
-        );
+        let on: Input = serde_json::from_str(r#"{"nodes":[],"listening":["dev/a","~"]}"#).unwrap();
+        assert_eq!(on.listening, ["dev/a", "~"]);
+        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
+            .unwrap()
+            .listening
+            .is_empty());
+    }
+
+    #[test]
+    fn the_project_comes_with_a_task_and_a_session() {
+        let input: Input = serde_json::from_str(
+            r#"{"nodes":[{"id":1,"title":"a","state":"todo","root":"dev/a","projects":["dev/a/sub"]},
+                {"id":2,"title":"b","state":"todo"}],
+                "sessions":[{"id":1,"root":"dev/a","tasks":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(input.nodes[0].root, "dev/a");
+        assert_eq!(input.nodes[0].projects, ["dev/a/sub"]);
+        assert!(input.nodes[1].root.is_empty() && input.nodes[1].projects.is_empty());
+        assert_eq!(input.sessions[0].root, "dev/a");
     }
 
     #[test]

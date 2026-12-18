@@ -1224,6 +1224,9 @@ impl App {
                         .color(muted),
                 );
             });
+            if !s.root.is_empty() {
+                ui.label(RichText::new(&s.root).small().monospace().color(muted));
+            }
             ui.add(
                 egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap(),
             );
@@ -1415,6 +1418,7 @@ impl App {
             return;
         };
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
+        let projects = task.projects.clone();
         let (task_merge, task_color) = (task.merge, task.color());
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let mut jump = None;
@@ -1432,6 +1436,13 @@ impl App {
                 if !tags.is_empty() {
                     ui.label(
                         RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)),
+                    );
+                }
+                if !projects.is_empty() {
+                    ui.label(
+                        RichText::new(projects.join("  "))
+                            .color(Color32::from_rgb(150, 158, 170))
+                            .monospace(),
                     );
                 }
                 for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
@@ -1488,24 +1499,38 @@ impl App {
 }
 
 impl App {
-    /// The play button: asks the agent to pick the tasks and plan them. It is off while no agent
-    /// waits and no session runs.
+    /// The play button: asks the agent of the project of the tasks to pick them and plan them (a
+    /// click over several projects goes to the agent of each). It is off while a project of the
+    /// tasks has no agent that waits and no session that runs.
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
-        let running = self.input.listening;
+        let roots: BTreeSet<&str> = self
+            .input
+            .nodes
+            .iter()
+            .filter(|t| ids.contains(&t.id))
+            .map(|t| t.root.as_str())
+            .collect();
+        let deaf: Vec<&str> = roots
+            .iter()
+            .copied()
+            .filter(|r| !self.input.listening.iter().any(|l| l == r))
+            .collect();
+        let running = !roots.is_empty() && deaf.is_empty();
         let text = if ids.len() > 1 {
             format!("▶ play {} tasks", ids.len())
         } else {
             "▶ play".to_string()
         };
         let hint = if running {
-            "ask the waiting agent to plan it"
+            let to: Vec<&str> = roots.iter().copied().collect();
+            format!("ask the agent of {} to plan it", to.join(", "))
         } else {
-            "no agent is waiting"
+            format!("no agent is waiting in {}", deaf.join(", "))
         };
         if ui
             .add_enabled(running, egui::Button::new(text))
-            .on_hover_text(hint)
-            .on_disabled_hover_text(hint)
+            .on_hover_text(&hint)
+            .on_disabled_hover_text(&hint)
             .clicked()
         {
             PLAY.with(|p| *p.borrow_mut() = Some(ids.to_vec()));

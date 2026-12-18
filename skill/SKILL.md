@@ -158,31 +158,35 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     the format of `base.md`.
 
 12. Live session: required, not optional. When `tf` is on the `PATH`, the first action of every
-    command of `tf` (but `update`) is `tf live` as a background command (Codex has none: run it
-    detached, `tf live --no-open >/dev/null 2>&1 &`): it opens the tab `tf <project path>` in the
-    browser, and does nothing when the view of this project already runs. A bare `tf` stops there
-    (`### tf`). The next action of `tf <n>`, `-t`, `-j` and `<description>` is the discovery of the
-    custom skills, `tf skills` (rule 11); then, for `tf <n>`, `-t` and `-j`, to hand the tasks it picked to the
-    running `tf live`, before plan mode (rule 3)
-    and before anything else: `tf session start <id>...` with the picked tasks and the open tasks
-    behind them in the order of `tf deps` (the task the plan is for last, or all the tasks of
-    `tf <n>` in file order); the first id names the session. It changes nothing in `tf.md`, so
-    plan mode does not stop it. For `tf <description>` the task does not exist yet: the session
-    starts right after the owner approves the plan, with the id of the task, before it is written.
-    The owner may pick more tasks on the live page (multiselect): before the plan is final run
-    `tf session picked` (one id per line, nothing when none or with no live view); the picked
-    tasks are tasks of the plan, one line each, and are added after the approval. The owner may
-    also press play on the page for one task or a multiselect: right after the start run `tf
-    session wait` as a background command (Codex has none: run it between the steps of the work);
-    it exits when a play comes, printing the ids on one line (exit 3 after its timeout: run it
-    again while the session runs). Those tasks are worked as `tf -t <id>`, or as `tf <n>` for
-    several, in the same session: plan mode (rule 3), the plan in `tf deps` order, `--add` for
-    each after the approval. While you work
-    send `tf session update <goal> <id> working|blocked|done` when a task starts, is blocked, and
-    is closed, and `tf session update <goal> --add <id>` for a task the plan grows by. The close of
-    the last task ends it: `tf session end <goal>`. With no live view running the commands say so
-    and succeed: carry on. A session is the agent's word to the owner's screen; it changes nothing
-    in `tf.md`.
+    command of `tf` (but `update`) is `tf live` (`tf live --no-open` for an agent with no browser at
+    hand). It returns at once, so it is a plain command, not a background one: there is one live
+    view for the whole machine, with the tasks of every registered `.tf` and the sessions of every
+    agent; the command starts its server when none runs, opens the tab `tf live` when no page is
+    open yet, and prints the url. Never stop it (`tf live stop`) unless the owner asks: the sessions
+    of other agents are in it. A bare `tf` stops there (`### tf`). The next action of `tf <n>`,
+    `-t`, `-j` and `<description>` is the discovery of the custom skills, `tf skills` (rule 11);
+    then, for `tf <n>`, `-t` and `-j`, to hand the tasks it picked to the running `tf live`, before
+    plan mode (rule 3) and before anything else: `tf session start <id>...` with the picked tasks
+    and the open tasks behind them in the order of `tf deps` (the task the plan is for last, or all
+    the tasks of `tf <n>` in file order); the first id names the session. It changes nothing in
+    `tf.md`, so plan mode does not stop it. For `tf <description>` the task does not exist yet: the
+    session starts right after the owner approves the plan, with the id of the task, before it is
+    written. A session belongs to the project of the folder the command is run from (the nearest
+    `.tf`), and other sessions, of other agents and projects, may run beside it: run the `tf
+    session` commands from the folder of the project, and touch only your own session. The owner may
+    pick more tasks on the live page (multiselect): before the plan is final run `tf session picked`
+    (the picked tasks of your project, one id per line, nothing when none or with no live view); the
+    picked tasks are tasks of the plan, one line each, and are added after the approval. The owner
+    may also press play on the page for one task or a multiselect: right after the start run `tf
+    session wait` as a background command (Codex has none: run it between the steps of the work); it
+    exits when a play of a task of your project comes, printing the ids on one line (exit 3 after
+    its timeout: run it again while the session runs). Those tasks are worked as `tf -t <id>`, or as
+    `tf <n>` for several, in the same session: plan mode (rule 3), the plan in `tf deps` order,
+    `--add` for each after the approval. While you work send `tf session update <goal> <id>
+    working|blocked|done` when a task starts, is blocked, and is closed, and `tf session update
+    <goal> --add <id>` for a task the plan grows by. The close of the last task ends it: `tf session
+    end <goal>`. With no live view running the commands say so and succeed: carry on. A session is
+    the agent's word to the owner's screen; it changes nothing in `tf.md`.
 
 ## deps
 
@@ -231,11 +235,11 @@ For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 Open the live view and wait for the owner. It is the entry of the tf session mode (rule 7): no
 task is picked, nothing is planned.
 
-1. Rule 12: run `tf live` as a background command (the tab is named `tf <project path>`), then
-   `tf session wait` as a background command (Codex: between the steps, with `--timeout`). Tell
-   the owner which `tf.md` and which view, and that you wait for a message here or for a play
-   on the live page (a task, or a multiselect). Without `tf` on the `PATH` say so and wait for the
-   message only.
+1. Rule 12: run `tf live` (one view for every project, the tab is named `tf live`), then `tf session
+   wait` as a background command (Codex: between the steps, with `--timeout`). Tell the owner which
+   `tf.md` and the url of the view, and that you wait for a message here or for a play on the live
+   page (a task of this project, or a multiselect). Without `tf` on the `PATH` say so and wait for
+   the message only.
 2. A message of the owner is judged as rule 7 says. A play (the ids `tf session wait` printed) is
    worked as `tf -t <id>`, or as `tf <n>` for several, in the same session (rule 12). After a
    play, a message or a timeout (exit 3) run `tf session wait` again while the session mode lasts.

@@ -2,6 +2,7 @@
 //! `$HOME/.tf` (`index`), which is how the other commands find it.
 
 use crate::index;
+use crate::tfmd::World;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -79,14 +80,31 @@ pub fn project_root(dir: &Path) -> PathBuf {
 
 /// Creates `<root>/.tf/tf.md`, where `root` is the project root of `dir`. Writes nothing when the
 /// `.tf` exists already.
+#[cfg(test)]
 pub fn init_in(dir: &Path) -> std::io::Result<Outcome> {
+    init_with(dir, unix_now())
+}
+
+/// `init_in`, with `id` as the id of the first task of the new `tf.md`.
+pub fn init_with(dir: &Path, id: u64) -> std::io::Result<Outcome> {
     let tf = project_root(dir).join(".tf");
     if tf.exists() {
         return Ok(Outcome::Exists(tf));
     }
     fs::create_dir(&tf)?;
-    fs::write(tf.join("tf.md"), template(unix_now()))?;
+    fs::write(tf.join("tf.md"), template(id))?;
     Ok(Outcome::Created(tf))
+}
+
+/// The first id from `now` on that no task of `world` has: an id is unique across the registered
+/// `.tf`, also the one of the task a new `tf.md` starts with.
+fn free_id(world: &World, now: u64) -> u64 {
+    let taken: std::collections::HashSet<u64> = world
+        .files
+        .iter()
+        .flat_map(|(_, doc)| doc.tasks.iter().filter_map(|t| t.id))
+        .collect();
+    (now..).find(|id| !taken.contains(id)).unwrap_or(now)
 }
 
 pub fn run() -> ExitCode {
@@ -97,7 +115,7 @@ pub fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let outcome = match init_in(&cwd) {
+    let outcome = match init_with(&cwd, free_id(&World::load("init"), unix_now())) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("tf init: {e}");
@@ -240,6 +258,25 @@ mod tests {
         assert_eq!(index::read(&home), [dir.clone()]);
         fs::remove_dir_all(&dir).unwrap();
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_first_task_gets_an_id_no_registered_file_has() {
+        let doc = |text: &str| {
+            (
+                PathBuf::from("x"),
+                crate::tfmd::parser::Document::parse(text),
+            )
+        };
+        let world = World {
+            files: vec![
+                doc("## ⬜ a\n`100`\n\n## ⬜ b\n`102`\n"),
+                doc("## ⬜ c\n`101`\n"),
+            ],
+        };
+        assert_eq!(free_id(&world, 100), 103);
+        assert_eq!(free_id(&world, 99), 99);
+        assert_eq!(free_id(&World::default(), 100), 100);
     }
 
     #[test]
