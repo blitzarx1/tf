@@ -1,25 +1,6 @@
 ## 🌱 if task is planned by session it is locked and can not be `played`
 `1797603750`
 
-## ⬜ live: a project search and project halos in the area plot
-`1797603641` `live` `graph`\
-`<1797603642` `<1797427479` `<1797438833`
-
-The owner's words: "We should also add new search field in filters block near the tags search - we
-should add project search, which filters tasks by project. It should also have its own halo in the
-area plot. So tagged area plot becomes just area plot. We can enable or disable halos for tags or
-projects. halos for tags and project can live together. projects halo should have the same
-configurable forces as tags halo."
-
-Decided in the plan:
-
-* a project box under the tag box, the same widget; a task passes when it is in any chosen project,
-  the tags still require all;
-* the forces are written once over a group kind (tag, project): `tag_halos`, `project_halos`,
-  `tag_pull`, `tag_alien_push`, `project_pull`, `project_alien_push`; the two kinds act together;
-* project halos are drawn under the tag halos, in a colour family of their own, labelled with the
-  project; "tagged areas" becomes "areas".
-
 ## ⬜ the live orchestrator starts a background agent in plan mode for a play no agent listens for, and gives the command to resume it
 `1797603623` `live` `cli` `skill`\
 `<1797603642` `<1797502008`
@@ -197,6 +178,54 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ live: a project search and project halos in the area plot
+`1797603641` `live` `graph`\
+`<1797603642` `<1797427479` `<1797438833`
+
+The owner's words: "We should also add new search field in filters block near the tags search - we
+should add project search, which filters tasks by project. It should also have its own halo in the
+area plot. So tagged area plot becomes just area plot. We can enable or disable halos for tags or
+projects. halos for tags and project can live together. projects halo should have the same
+configurable forces as tags halo."
+
+Decided in the plan:
+
+* a project box under the tag box, the same widget; a task passes when it is in any chosen project,
+  the tags still require all;
+* the forces are written once over a group kind (tag, project): `tag_halos`, `project_halos`,
+  `tag_pull`, `tag_alien_push`, `project_pull`, `project_alien_push`; the two kinds act together;
+* project halos are drawn under the tag halos, in a colour family of their own, labelled with the
+  project; "tagged areas" becomes "areas".
+
+<details><summary>A</summary>
+
+A: The filters have a project box under the tag box, and the areas view draws a halo per project
+   beside the halos of the tags; the owner chose "close and commit" for all six tasks of the plan.
+
+   * Search: `search project` suggests the five projects that fit the text, with the number of
+     their tasks. A task passes when it is of any chosen project; the tags still require all. The
+     counter line gains `n projects`.
+   * Halos: a project halo is drawn under the tag halos, paler, with its name at the bottom left
+     (a tag has its name at the top left). The two kinds act together on a card.
+   * Settings (`visual`): `tag halos` and `project halos` switch each kind; `pull by a shared
+     project` and `push aliens out of a project` beside the two sliders of the tags.
+   * In the code the pull and the alien push are written once over a kind of group
+     (`areas::Kind`); `Params` has `tag_halos`, `tag_pull`, `tag_alien_push` and the same three
+     for the projects.
+
+   Note: the pull of a project is not quite the pull of a tag. With the rule of the tags (the
+   whole pull for every pair of cards) a project of 82 tasks piled its cards on each other: 665
+   pairs of cards lying deep on each other in the `all` view, against 66 with the tags alone. A
+   project of more than 8 cards now shares its pull, so that it pulls a card as hard as a project
+   of 8 does (128 such pairs). The tags keep their rule: sharing their pull too let the push of
+   the aliens drive the cards to the edges of one big box.
+
+   Checked: `cargo test` in `live/` (40) and `cli/`; in the browser on a scratch live with copies
+   of the 11 real `tf.md` (258 tasks, 16 projects): the box filters, each kind of halo on and
+   off, the clusters move, no console errors but the missing favicon.
+
+</details>
 
 ## ✅ one detached `tf live` for every project and session, with a `project` property of the tasks
 `1797603642` `live` `cli` `skill`\

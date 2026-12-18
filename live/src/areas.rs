@@ -1,20 +1,47 @@
-//! The force layout of the areas view: the cards repel each other, the cards that share a tag are
-//! pulled together, and the links may pull too. Plain numbers, no egui types, so it is tested without
-//! a window. The same tasks give the same start and the same steps: nothing is random.
+//! The force layout of the areas view: the cards repel each other, the cards that share a tag or a
+//! project are pulled together, and the links may pull too. Plain numbers, no egui types, so it is
+//! tested without a window. The same tasks give the same start and the same steps: nothing is random.
 
 use crate::model::Input;
 use std::collections::{HashMap, HashSet};
 
+/// What makes an area: the cards that carry one tag, or the cards of one project. Each kind has its
+/// halos and its forces, and the two act together on a card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Tag,
+    Project,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 2] = [Kind::Tag, Kind::Project];
+}
+
+/// The forces of one kind of area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Halo {
+    /// Whether the areas of the kind are drawn and pull at all.
+    pub on: bool,
+    /// The pull between two cards for each group of the kind they share.
+    pub pull: f32,
+    /// The push of a card out of an area it is not of (an alien).
+    pub alien_push: f32,
+}
+
 /// The knobs of the forces, changed live by the owner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Params {
-    /// Whether the areas are drawn and the shared tags pull at all.
-    pub areas: bool,
+    /// Whether the areas of the tags are drawn and the shared tags pull at all.
+    pub tag_halos: bool,
     /// The pull between two cards for each tag they share.
     pub tag_pull: f32,
     /// The push of a card out of the area of a tag it does not carry (an alien); it works only
-    /// while the areas are on.
-    pub alien_push: f32,
+    /// while the areas of the tags are on.
+    pub tag_alien_push: f32,
+    /// The same three for the projects.
+    pub project_halos: bool,
+    pub project_pull: f32,
+    pub project_alien_push: f32,
     /// The pull along a dependency link.
     pub link_pull: f32,
     /// Whether the dependency links are drawn and pull at all.
@@ -32,15 +59,37 @@ pub struct Params {
 impl Default for Params {
     fn default() -> Self {
         Self {
-            areas: true,
+            tag_halos: true,
             tag_pull: 0.5,
-            alien_push: 0.5,
+            tag_alien_push: 0.5,
+            project_halos: true,
+            project_pull: 0.5,
+            project_alien_push: 0.5,
             link_pull: 0.15,
             links: true,
             repulsion: 1.0,
             gravity: 0.05,
             damping: 0.6,
             cooling: 0.01,
+        }
+    }
+}
+
+impl Params {
+    /// The forces of the areas of `kind`.
+    pub fn halo(&self, kind: Kind) -> Halo {
+        let (on, pull, alien_push) = match kind {
+            Kind::Tag => (self.tag_halos, self.tag_pull, self.tag_alien_push),
+            Kind::Project => (
+                self.project_halos,
+                self.project_pull,
+                self.project_alien_push,
+            ),
+        };
+        Halo {
+            on,
+            pull,
+            alien_push,
         }
     }
 }
@@ -57,6 +106,17 @@ pub struct Body {
     pub pos: (f32, f32),
     vel: (f32, f32),
     tags: Vec<String>,
+    projects: Vec<String>,
+}
+
+impl Body {
+    /// The groups of `kind` the card is of.
+    fn groups(&self, kind: Kind) -> &[String] {
+        match kind {
+            Kind::Tag => &self.tags,
+            Kind::Project => &self.projects,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -84,6 +144,7 @@ impl Sim {
                     pos: (r * a.cos(), r * a.sin()),
                     vel: (0.0, 0.0),
                     tags: t.tags.clone(),
+                    projects: t.projects.clone(),
                 }
             })
             .collect();
@@ -91,12 +152,13 @@ impl Sim {
     }
 
     /// Adds the body of a task at `pos`; the others stay where they are.
-    pub fn add(&mut self, id: u64, tags: Vec<String>, pos: (f32, f32)) {
+    pub fn add(&mut self, id: u64, tags: Vec<String>, projects: Vec<String>, pos: (f32, f32)) {
         self.bodies.push(Body {
             id,
             pos,
             vel: (0.0, 0.0),
             tags,
+            projects,
         });
         self.reheat();
     }
@@ -127,6 +189,25 @@ impl Sim {
         let n = self.bodies.len();
         let (w, h) = size;
         let rest = w * 1.4;
+        let halos = Kind::ALL.map(|k| (k, p.halo(k)));
+        // the part of the pull each group of each card gets, by the number of its cards
+        let weights = Kind::ALL.map(|k| {
+            let mut size: HashMap<&str, usize> = HashMap::new();
+            for b in &self.bodies {
+                for g in b.groups(k) {
+                    *size.entry(g).or_default() += 1;
+                }
+            }
+            self.bodies
+                .iter()
+                .map(|b| {
+                    b.groups(k)
+                        .iter()
+                        .map(|g| share(k, size[g.as_str()]))
+                        .collect()
+                })
+                .collect::<Vec<Vec<f32>>>()
+        });
         let mut force = vec![(0.0f32, 0.0f32); n];
         let index: HashMap<u64, usize> = self
             .bodies
@@ -156,31 +237,45 @@ impl Sim {
                 force[i].1 -= uy * push;
                 force[j].0 += ux * push;
                 force[j].1 += uy * push;
-                let shared = a.tags.iter().filter(|t| b.tags.contains(t)).count();
-                if p.areas && shared > 0 && dist > rest {
-                    let pull = p.tag_pull * shared as f32 * (dist - rest) * 0.05;
-                    force[i].0 += ux * pull;
-                    force[i].1 += uy * pull;
-                    force[j].0 -= ux * pull;
-                    force[j].1 -= uy * pull;
+                for ((kind, halo), weights) in halos.iter().zip(&weights) {
+                    if !halo.on || dist <= rest {
+                        continue;
+                    }
+                    let (ga, gb) = (a.groups(*kind), b.groups(*kind));
+                    let shared: f32 = ga
+                        .iter()
+                        .zip(&weights[i])
+                        .filter(|(g, _)| gb.contains(g))
+                        .map(|(_, w)| w)
+                        .sum();
+                    if shared > 0.0 {
+                        let pull = halo.pull * shared * (dist - rest) * 0.05;
+                        force[i].0 += ux * pull;
+                        force[i].1 += uy * pull;
+                        force[j].0 -= ux * pull;
+                        force[j].1 -= uy * pull;
+                    }
                 }
             }
         }
-        if p.areas && p.alien_push > 0.0 {
+        for (kind, halo) in halos {
+            if !halo.on || halo.alien_push <= 0.0 {
+                continue;
+            }
             // the box of an area is the one the view draws: its cards, grown by half a card and a pad
             let (gx, gy) = (w / 2.0 + AREA_PAD, h / 2.0 + AREA_PAD);
-            let mut tags: Vec<&str> = self
+            let mut groups: Vec<&str> = self
                 .bodies
                 .iter()
-                .flat_map(|b| b.tags.iter().map(String::as_str))
+                .flat_map(|b| b.groups(kind).iter().map(String::as_str))
                 .collect();
-            tags.sort_unstable();
-            tags.dedup();
-            for tag in tags {
+            groups.sort_unstable();
+            groups.dedup();
+            for group in groups {
                 let members: Vec<_> = self
                     .bodies
                     .iter()
-                    .filter(|b| b.tags.iter().any(|t| t == tag))
+                    .filter(|b| b.groups(kind).iter().any(|g| g == group))
                     .collect();
                 if members.len() < 2 {
                     continue;
@@ -197,7 +292,7 @@ impl Sim {
                     fold(f32::max, |b| b.pos.1, f32::MIN) + gy,
                 );
                 for (i, b) in self.bodies.iter().enumerate() {
-                    if b.tags.iter().any(|t| t == tag) {
+                    if b.groups(kind).iter().any(|g| g == group) {
                         continue;
                     }
                     let (x, y) = b.pos;
@@ -216,7 +311,7 @@ impl Sim {
                         .copied()
                         .reduce(|a, c| if c.0 < a.0 { c } else { a })
                         .unwrap();
-                    let push = p.alien_push * depth * 0.5;
+                    let push = halo.alien_push * depth * 0.5;
                     force[i].0 += ux * push;
                     force[i].1 += uy * push;
                 }
@@ -259,9 +354,26 @@ impl Sim {
     }
 }
 
-/// The hue, 0..1, of a tag: from its name, so the same on every run.
-pub fn tag_hue(tag: &str) -> f32 {
-    let hash = tag
+/// The cards a project may have and still pull with the whole pull for every pair.
+const FULL_PULL: usize = 8;
+
+/// The part of the pull of a group that one pair of its cards gets. A tag: the whole of it, always.
+/// A project: the whole of it up to `FULL_PULL` cards, less in a bigger one. The pulls on a card
+/// add up over the cards of its group and the push that keeps the cards apart does not, so with
+/// the whole pull for every pair a project with all its tasks piles its cards up. This way a big
+/// project pulls each of its cards as hard as one of `FULL_PULL` cards does: enough to keep its
+/// area small, which the push of the aliens needs. The tags are small areas inside it and keep
+/// the plain rule.
+fn share(kind: Kind, members: usize) -> f32 {
+    match kind {
+        Kind::Tag => 1.0,
+        Kind::Project => (FULL_PULL as f32 / members as f32).min(1.0),
+    }
+}
+
+/// The hue, 0..1, of a tag or a project: from its name, so the same on every run.
+pub fn hue(name: &str) -> f32 {
+    let hash = name
         .bytes()
         .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
     (hash % 360) as f32 / 360.0
@@ -288,16 +400,27 @@ pub fn area_tags(input: &Input) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// Tasks 1, 2, ... with these tags and no project.
     fn input(tags: &[&[&str]]) -> Input {
-        let nodes: Vec<String> = tags
+        let tasks: Vec<_> = tags.iter().map(|t| (*t, &[][..])).collect();
+        input_of(&tasks)
+    }
+
+    /// Tasks 1, 2, ... with these tags and projects.
+    fn input_of(tasks: &[(&[&str], &[&str])]) -> Input {
+        let list = |v: &[&str]| {
+            let v: Vec<String> = v.iter().map(|g| format!("{g:?}")).collect();
+            v.join(",")
+        };
+        let nodes: Vec<String> = tasks
             .iter()
             .enumerate()
-            .map(|(i, t)| {
-                let t: Vec<String> = t.iter().map(|g| format!("{g:?}")).collect();
+            .map(|(i, (tags, projects))| {
                 format!(
-                    r#"{{"id":{},"title":"t","state":"todo","tags":[{}]}}"#,
+                    r#"{{"id":{},"title":"t","state":"todo","tags":[{}],"projects":[{}]}}"#,
                     i + 1,
-                    t.join(",")
+                    list(tags),
+                    list(projects)
                 )
             })
             .collect();
@@ -348,11 +471,69 @@ mod tests {
         let mut off = on.clone();
         run(&mut on, &strong, &[], &HashSet::new());
         let no_areas = Params {
-            areas: false,
+            tag_halos: false,
             ..strong
         };
         run(&mut off, &no_areas, &[], &HashSet::new());
         assert!(dist(&on, 1, 2) < dist(&off, 1, 2));
+    }
+
+    #[test]
+    fn tasks_of_one_project_end_closer_and_only_when_the_project_halos_are_on() {
+        let i = input_of(&[
+            (&[], &["dev/a"]),
+            (&[], &["dev/a"]),
+            (&[], &["dev/b"]),
+            (&[], &["dev/c"]),
+        ]);
+        let mut sim = Sim::new(&i, 400.0);
+        run(&mut sim, &Params::default(), &[], &HashSet::new());
+        assert!(dist(&sim, 1, 2) < dist(&sim, 3, 4), "{sim:?}");
+        assert!(dist(&sim, 1, 2) < dist(&sim, 1, 3));
+        let i = input_of(&[(&[], &["dev/a"]), (&[], &["dev/a"])]);
+        let strong = Params {
+            project_pull: 3.0,
+            gravity: 0.0,
+            ..Params::default()
+        };
+        let mut on = Sim::new(&i, 900.0);
+        let mut off = on.clone();
+        run(&mut on, &strong, &[], &HashSet::new());
+        let no_projects = Params {
+            project_halos: false,
+            ..strong
+        };
+        run(&mut off, &no_projects, &[], &HashSet::new());
+        assert!(dist(&on, 1, 2) < dist(&off, 1, 2));
+    }
+
+    #[test]
+    fn the_tags_and_the_projects_pull_together() {
+        // 1 and 2 share a tag, 1 and 3 a project, 4 shares nothing
+        let i = input_of(&[
+            (&["a"], &["dev/a"]),
+            (&["a"], &["dev/b"]),
+            (&["b"], &["dev/a"]),
+            (&["c"], &["dev/c"]),
+        ]);
+        let p = Params {
+            tag_alien_push: 0.0,
+            project_alien_push: 0.0,
+            ..Params::default()
+        };
+        let mut both = Sim::new(&i, 400.0);
+        let mut tags_only = both.clone();
+        run(&mut both, &p, &[], &HashSet::new());
+        assert!(dist(&both, 1, 2) < dist(&both, 1, 4), "{both:?}");
+        assert!(dist(&both, 1, 3) < dist(&both, 1, 4), "{both:?}");
+        let no_projects = Params {
+            project_halos: false,
+            ..p
+        };
+        run(&mut tags_only, &no_projects, &[], &HashSet::new());
+        assert!(dist(&both, 1, 3) < dist(&tags_only, 1, 3));
+        // the settings of one kind do not move the cards the other kind holds
+        assert_eq!(p.halo(Kind::Tag), no_projects.halo(Kind::Tag));
     }
 
     #[test]
@@ -413,7 +594,7 @@ mod tests {
         run(&mut on, &strong, &[], &HashSet::new());
         assert!(!inside(&on), "{on:?}");
         let calm = Params {
-            alien_push: 0.0,
+            tag_alien_push: 0.0,
             ..strong.clone()
         };
         run(&mut off, &calm, &[], &HashSet::new());
@@ -422,11 +603,78 @@ mod tests {
         let mut none = Sim::new(&i, 400.0);
         start(&mut none);
         let no_areas = Params {
-            areas: false,
+            tag_halos: false,
             ..strong
         };
         run(&mut none, &no_areas, &[], &HashSet::new());
         assert!(inside(&none), "{none:?}");
+    }
+
+    #[test]
+    fn an_alien_is_pushed_out_of_the_area_of_a_project() {
+        // cards 1 and 2 are of `dev/a`, card 3 of `dev/b`; all carry the same tag
+        let i = input_of(&[
+            (&["t"], &["dev/a"]),
+            (&["t"], &["dev/a"]),
+            (&["t"], &["dev/b"]),
+        ]);
+        let strong = Params {
+            gravity: 0.0,
+            tag_pull: 0.0,
+            project_pull: 0.0,
+            repulsion: 0.1,
+            ..Params::default()
+        };
+        let start = |sim: &mut Sim| {
+            let at = [(-300.0, 0.0), (300.0, 0.0), (0.0, 10.0)];
+            for (b, p) in sim.bodies.iter_mut().zip(at) {
+                b.pos = p;
+            }
+        };
+        let inside = |sim: &Sim| {
+            sim.bodies[2].pos.0.abs() < 300.0 + 120.0 + AREA_PAD
+                && sim.bodies[2].pos.1.abs() < 40.0 + AREA_PAD
+        };
+        let mut on = Sim::new(&i, 400.0);
+        start(&mut on);
+        let mut off = on.clone();
+        run(&mut on, &strong, &[], &HashSet::new());
+        assert!(!inside(&on), "{on:?}");
+        // the push of the tags alone leaves it in: it carries the tag
+        let calm = Params {
+            project_alien_push: 0.0,
+            ..strong
+        };
+        run(&mut off, &calm, &[], &HashSet::new());
+        assert!(inside(&off), "{off:?}");
+    }
+
+    #[test]
+    fn a_big_group_does_not_pile_its_cards_up() {
+        // sixty cards of one project: they stay together and no card lies deep on another
+        let tasks: Vec<(&[&str], &[&str])> = (0..60).map(|_| (&[][..], &["dev/a"][..])).collect();
+        let i = input_of(&tasks);
+        let (w, h) = (240.0, 80.0);
+        let mut sim = Sim::new(&i, w);
+        let mut loose = sim.clone();
+        run(&mut sim, &Params::default(), &[], &HashSet::new());
+        for (n, a) in sim.bodies.iter().enumerate() {
+            for b in &sim.bodies[n + 1..] {
+                let (dx, dy) = ((a.pos.0 - b.pos.0).abs(), (a.pos.1 - b.pos.1).abs());
+                assert!(dx >= w * 0.7 || dy >= h * 0.7, "{a:?} lies on {b:?}");
+            }
+        }
+        let no_projects = Params {
+            project_halos: false,
+            ..Params::default()
+        };
+        run(&mut loose, &no_projects, &[], &HashSet::new());
+        let extent = |s: &Sim| s.bodies.iter().fold(0f32, |m, b| m.max(b.pos.0.abs()));
+        assert!(extent(&sim) < extent(&loose));
+        assert_eq!(share(Kind::Project, 2), 1.0);
+        assert_eq!(share(Kind::Project, FULL_PULL), 1.0);
+        assert!(share(Kind::Project, 60) < share(Kind::Project, FULL_PULL + 1));
+        assert_eq!(share(Kind::Tag, 60), 1.0);
     }
 
     #[test]

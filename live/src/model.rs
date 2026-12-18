@@ -281,11 +281,17 @@ pub fn lower(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
 }
 
 /// The tasks that match the search: the text is in the id, title or description (ignoring case)
-/// and the task has every tag of `tags`. An empty text and no tags is no search: none match. The
-/// notes (`C:`, `A:`) are not searched.
-pub fn find(input: &Input, query: &str, tags: &BTreeSet<String>) -> HashSet<u64> {
+/// and the task has every tag of `tags` and is of one of `projects` (of any, when none is chosen).
+/// An empty text, no tags and no projects is no search: none match. The notes (`C:`, `A:`) are not
+/// searched.
+pub fn find(
+    input: &Input,
+    query: &str,
+    tags: &BTreeSet<String>,
+    projects: &BTreeSet<String>,
+) -> HashSet<u64> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() && tags.is_empty() {
+    if q.is_empty() && tags.is_empty() && projects.is_empty() {
         return HashSet::new();
     }
     input
@@ -297,6 +303,7 @@ pub fn find(input: &Input, query: &str, tags: &BTreeSet<String>) -> HashSet<u64>
                 || t.body.to_lowercase().contains(&q)
                 || t.id.to_string().contains(&q))
                 && tags.iter().all(|g| t.tags.contains(g))
+                && (projects.is_empty() || t.projects.iter().any(|p| projects.contains(p)))
         })
         .map(|t| t.id)
         .collect()
@@ -304,7 +311,7 @@ pub fn find(input: &Input, query: &str, tags: &BTreeSet<String>) -> HashSet<u64>
 
 /// The tasks whose id, title or description holds `query`; none for an empty query.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
-    find(input, query, &BTreeSet::new())
+    find(input, query, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// The seconds of the replay per second of project time (ids are unix seconds): one per day.
@@ -638,11 +645,34 @@ mod tests {
     fn the_tags_and_the_text_narrow_each_other() {
         let i = input();
         let t = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-        assert_eq!(find(&i, "", &t(&["t"])), HashSet::from([1]));
-        assert!(find(&i, "second", &t(&["t"])).is_empty());
-        assert_eq!(find(&i, "first", &t(&["t"])), HashSet::from([1]));
-        assert!(find(&i, "", &t(&["t", "other"])).is_empty());
-        assert!(find(&i, " ", &t(&[])).is_empty());
+        let none = BTreeSet::new();
+        assert_eq!(find(&i, "", &t(&["t"]), &none), HashSet::from([1]));
+        assert!(find(&i, "second", &t(&["t"]), &none).is_empty());
+        assert_eq!(find(&i, "first", &t(&["t"]), &none), HashSet::from([1]));
+        assert!(find(&i, "", &t(&["t", "other"]), &none).is_empty());
+        assert!(find(&i, " ", &t(&[]), &none).is_empty());
+    }
+
+    #[test]
+    fn a_task_of_any_chosen_project_is_found_and_the_tags_still_narrow() {
+        let mut i = input();
+        i.nodes[0].projects = vec!["dev/a".into()];
+        i.nodes[1].projects = vec!["dev/b".into(), "dev/b/web".into()];
+        i.nodes[2].projects = vec!["dev/c".into()];
+        let t = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        let (a, b) = (i.nodes[0].id, i.nodes[1].id);
+        assert_eq!(find(&i, "", &t(&[]), &t(&["dev/a"])), HashSet::from([a]));
+        // any of the chosen projects, not all of them
+        assert_eq!(
+            find(&i, "", &t(&[]), &t(&["dev/a", "dev/b/web"])),
+            HashSet::from([a, b])
+        );
+        assert_eq!(
+            find(&i, "", &t(&["t"]), &t(&["dev/a", "dev/b"])),
+            HashSet::from([a])
+        );
+        assert!(find(&i, "first", &t(&[]), &t(&["dev/b"])).is_empty());
+        assert!(find(&i, "", &t(&[]), &t(&["dev"])).is_empty());
     }
 
     #[test]
