@@ -47,6 +47,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
      for words and files, and `tf list --state all --tag <tag>` for related areas.
      Use `tf list --state all` for the tag vocabulary. Recheck affected entries before edits.
      Report query errors instead of treating them as empty results.
+   * For the tasks of other projects never open their `tf.md` by hand: add `--all` (every
+     registered `.tf`, in the order of `tf roots`) or `--root <path>` (one of them, a line of
+     `tf roots`) to any of the queries above; each row then starts with the path of its `tf.md`.
 
    The next step is always rule 11 (the custom skills), before plan mode and before any
    investigation. Reading the `tf.md` and the skills is not the plan: do both first.

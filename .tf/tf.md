@@ -1,21 +1,6 @@
 ## 🌱 if task is planned by session it is locked and can not be `played`
 `1797603750`
 
-## ⬜ `tf list --all` and `--root` read the tasks of other projects
-`1797603644` `cli` `skill`\
-`<1797603645`
-
-The owner's words: "and listing and filtering tasks with tf cli by project as well or from all
-projects". "agents can use tf list with corresponding parameters to check tasks in different
-projects".
-
-Decided in the plan:
-
-* `--all` reads every registered `.tf` in index order; `--root PATH` (repeatable) the one with that
-  home, as `tf roots` prints it; with neither, the nearest as now;
-* `--project` keeps its meaning (the chip) inside each file read; every row names its file;
-  `--limit` counts the whole output, `--next` with several files is refused.
-
 ## ⬜ links join tasks of different projects: `tf deps`, `tf list`, `tf done` and `tf new` read every registered `.tf`
 `1797603643` `cli` `format` `skill`\
 `<1797603644`
@@ -256,6 +241,37 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ `tf list --all` and `--root` read the tasks of other projects
+`1797603644` `cli` `skill`\
+`<1797603645`
+
+The owner's words: "and listing and filtering tasks with tf cli by project as well or from all
+projects". "agents can use tf list with corresponding parameters to check tasks in different
+projects".
+
+Decided in the plan:
+
+* `--all` reads every registered `.tf` in index order; `--root PATH` (repeatable) the one with that
+  home, as `tf roots` prints it; with neither, the nearest as now;
+* `--project` keeps its meaning (the chip) inside each file read; every row names its file;
+  `--limit` counts the whole output, `--next` with several files is refused.
+
+<details><summary>A</summary>
+
+A: `tf list --all` and `tf list --root <path>` read the tasks of other registered `.tf`.
+
+   * `--all` reads every registered `.tf` in the order of `tf roots`, from any folder; `--root`
+     (repeatable, a line of `tf roots` or a path to that folder) reads the ones it names; a folder
+     that is not registered is an error;
+   * the other filters and `--sort` work inside each file; a row starts with the absolute path of
+     its `tf.md`; `--limit` counts the whole output; `--next` reads one file;
+   * a file that cannot be listed is reported and the others are still listed, with exit 1;
+   * the doubled `tf list: tf list:` of an error is gone;
+   * the README and rule 1 of `skill/SKILL.md` say so; `cargo fmt` and `cargo test` pass;
+   * branch `tf-index-and-one-live`, closed and committed, not pushed (the owner's choice).
+
+</details>
 
 ## ✅ `~/.tf` keeps an index of every `.tf`: `tf init` registers, `tf sync` finds the others, `tf roots` lists them, the cli picks the `.tf` from the index
 `1797603645` `cli` `skill`

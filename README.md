@@ -142,6 +142,8 @@ A file that does not parse cleanly is never written.
 
 `tf list` reads the nearest task file on disk. Each result starts with the relative path and
 one-based heading line for editor navigation. The default shows open goals (⬜ ❔ 🌱) in file order.
+`--all` reads the file of every registered `.tf`, in the order of `tf roots`, and `--root <path>`
+the one with that home folder; a row then starts with the absolute path of its `tf.md`.
 
 ```sh
 tf list -b -r auth
@@ -151,6 +153,8 @@ tf list --state all --scope all -r 'parser.rs'
 tf list --sort graph
 tf list --next -i
 tf list --full --id 123 --id 345
+tf list --all --tag cli
+tf list --root ~/dev/backend --state all -r auth
 ```
 
 * `--state` accepts `todo`, `question`, `draft`, `backlog`, `done`, `rip`, `job` or `all`.
@@ -169,6 +173,11 @@ tf list --full --id 123 --id 345
   direct open blockers, even hidden ones. Filter these with `--ready` or `--blocked`.
 * `--limit N` takes the first N results. `--next` accepts only output options and returns
   the first work item from `tf deps` of the first goal, even a backlog prerequisite.
+* `--all` and `--root` choose the files, the other options work inside each of them: the rows of
+  a file follow those of the file before it and `--limit` counts the whole output. `--root` is a
+  line of `tf roots` (or a path to that folder) and repeats for several; a folder that is not
+  registered is an error. `--next` reads one file: no `--all`, one `--root` at most. A file that
+  cannot be listed is reported on stderr and the others are still listed, with exit 1.
 * `-i` / `--id-only` and `-t` / `--title-only` give one value per line. `--full` prints
   complete Markdown entries. Short flags combine (`-bi`). Empty results succeed silently.
   Invalid options or patterns exit 2. File, parse and traversal errors exit 1.

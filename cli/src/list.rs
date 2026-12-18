@@ -1,4 +1,6 @@
-//! Read-only queries over the nearest task file.
+//! Read-only queries over the nearest task file, or over the files of other registered `.tf`
+//! (`--all`, `--root`): the index of `$HOME/.tf` names them (`index`).
+use crate::index;
 use crate::tfmd::{
     self,
     graph::{Dir, Graph},
@@ -14,14 +16,19 @@ use std::{
 pub const USAGE: &str =
     "usage: tf list [filters] [--sort file|id|weight|graph] [--limit N] [-i|-t|--full]
        tf list --next [-i|-t|--full]
-  Default: open goals in file order with relative path and heading line.
+  Default: open goals of the nearest .tf in file order, with relative path and heading line.
+  --all            the tasks of every registered .tf, in the order of `tf roots`
+  --root PATH      the tasks of the registered .tf with that home folder (a line of `tf roots`)
   --state STATE    todo, question, draft, backlog, done, rip, job or all
   -b, --backlog    add backlog to the selected states
   --id ID          exact ID (defaults to all states)
   --project PATH   exact project chip, / for the home folder
   --tag TAG        require this tag
   --link ID        direct neighbor, '<ID' for a prerequisite, '>ID' for a dependent
-  Repeat states, IDs or projects for alternatives, tags or links to require each.
+  Repeat states, IDs, projects or roots for alternatives, tags or links to require each.
+  With --all or --root the rows of a file follow those of the file before it, each row starts
+  with the absolute path of its tf.md, the other filters and --sort work inside each file, and
+  --limit counts the whole output; --next takes one file (no --all, one --root at most).
   -r, --regex RE   match a Rust regular expression
   --scope SCOPE    header (default), text (title and description), all (including notes)
   --ready          open tasks without open blockers
@@ -47,6 +54,10 @@ struct Query<'a> {
     states: Vec<&'a str>,
     ids: Vec<u64>,
     projects: Vec<&'a str>,
+    /// `--all`: every registered `.tf`.
+    all: bool,
+    /// `--root`: the home folders of the `.tf` to read.
+    roots: Vec<&'a str>,
     tags: Vec<&'a str>,
     links: Vec<(Option<Dir>, u64)>,
     pattern: Option<Regex>,
@@ -115,6 +126,15 @@ fn parse(args: &[String]) -> Result<Query<'_>, String> {
                     q.states.push(v)
                 }
                 "--backlog" => q.backlog = true,
+                // which files are read is no selection of tasks: `--next` takes one of them
+                "--all" => {
+                    q.all = true;
+                    continue;
+                }
+                "--root" => {
+                    q.roots.push(value()?);
+                    continue;
+                }
                 "--id" => q.ids.push(number(value()?)?),
                 "--tag" => q.tags.push(value()?),
                 "--project" => q.projects.push(value()?),
@@ -155,6 +175,12 @@ fn parse(args: &[String]) -> Result<Query<'_>, String> {
     }
     if q.next && selection {
         return Err("--next accepts only output modifiers".into());
+    }
+    if q.all && !q.roots.is_empty() {
+        return Err("choose either --all or --root".into());
+    }
+    if q.next && (q.all || q.roots.len() > 1) {
+        return Err("--next reads one file: no --all, one --root at most".into());
     }
     if !q.scope.is_empty() && q.pattern.is_none() {
         return Err("--scope requires --regex".into());
@@ -241,7 +267,8 @@ fn relative(cwd: &Path, path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-fn render(doc: &Document, path: &Path, q: &Query) -> Result<String, String> {
+/// The rows of one file, `limit` at most.
+fn render(doc: &Document, path: &Path, q: &Query, limit: usize) -> Result<Vec<String>, String> {
     if !doc.diagnostics.is_empty() {
         return Err(doc
             .diagnostics
@@ -274,7 +301,7 @@ fn render(doc: &Document, path: &Path, q: &Query) -> Result<String, String> {
         ids.sort_by_key(|id| tasks[id].blocked_by.len())
     }
     let mut rows = vec![];
-    for id in ids.into_iter().take(q.limit.unwrap_or(usize::MAX)) {
+    for id in ids.into_iter().take(limit) {
         let t = tasks[&id];
         rows.push(match q.output {
             Output::Id => id.to_string(),
@@ -307,11 +334,59 @@ fn render(doc: &Document, path: &Path, q: &Query) -> Result<String, String> {
             }
         });
     }
-    Ok(rows.join(if q.output == Output::Full {
-        "\n\n"
+    Ok(rows)
+}
+
+/// The files the query reads, each with the path its rows show: the nearest `tf.md`, relative to
+/// the current folder, or the ones `--all` and `--root` name, absolute.
+fn files(q: &Query) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let cwd = std::env::current_dir().map_err(|e| format!("tf list: {e}"))?;
+    if !q.all && q.roots.is_empty() {
+        let path = tfmd::find_tf_md(&cwd).map_err(|e| format!("tf list: {e}"))?;
+        let shown = relative(&cwd, &path);
+        return Ok(vec![(path, shown)]);
+    }
+    let home = index::home().ok_or("tf list: $HOME is not set")?;
+    let registered = index::roots(&home, &index::read(&home));
+    let roots = if q.all {
+        registered
     } else {
-        "\n"
-    }))
+        let mut roots = Vec::new();
+        for r in &q.roots {
+            let given = cwd.join(r);
+            let root = std::fs::canonicalize(&given).unwrap_or(given);
+            if !registered.contains(&root) {
+                return Err(format!(
+                    "tf list: {} is not the home folder of a registered .tf (see `tf roots`)",
+                    root.display()
+                ));
+            }
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        roots
+    };
+    Ok(roots
+        .iter()
+        .map(|r| (index::tf_md(r), index::tf_md(r)))
+        .collect())
+}
+
+/// The rows of every file of the query, and the errors of the files that could not be listed: a
+/// broken file of another project does not hide the rows of the rest.
+fn rows(q: &Query) -> Result<(Vec<String>, Vec<String>), String> {
+    let files = files(q)?;
+    let (mut rows, mut errors) = (Vec::new(), Vec::new());
+    for (path, shown) in &files {
+        let left = q.limit.map_or(usize::MAX, |l| l.saturating_sub(rows.len()));
+        match tfmd::load_path("list", path, None).and_then(|doc| render(&doc, shown, q, left)) {
+            Ok(r) => rows.extend(r),
+            Err(e) if files.len() == 1 => return Err(e),
+            Err(e) => errors.push(e),
+        }
+    }
+    Ok((rows, errors))
 }
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -322,19 +397,29 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = tfmd::load("list").and_then(|(path, doc)| {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        render(&doc, &relative(&cwd, &path), &q)
-    });
-    match result {
-        Ok(s) => {
-            if !s.is_empty() {
-                println!("{s}")
+    // an error of the lookup or of a read names the command already, one of a file does not
+    let say = |e: &str| match e.starts_with("tf list: ") {
+        true => eprintln!("{e}"),
+        false => eprintln!("tf list: {e}"),
+    };
+    match rows(&q) {
+        Ok((rows, errors)) => {
+            if !rows.is_empty() {
+                let gap = if q.output == Output::Full {
+                    "\n\n"
+                } else {
+                    "\n"
+                };
+                println!("{}", rows.join(gap))
             }
-            ExitCode::SUCCESS
+            errors.iter().for_each(|e| say(e));
+            match errors.is_empty() {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::FAILURE,
+            }
         }
         Err(e) => {
-            eprintln!("tf list: {e}");
+            say(&e);
             ExitCode::FAILURE
         }
     }
