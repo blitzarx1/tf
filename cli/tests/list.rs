@@ -54,8 +54,14 @@ fn run(data: &str, args: &str, status: i32) -> String {
     fs::create_dir_all(dir.join("nested")).unwrap();
     let file = dir.join(".tf/tf.md");
     fs::write(&file, data).unwrap();
+    // the cli finds a `.tf` by the index of `$HOME/.tf`, never by the disk: a home of its own
+    let home = dir.join("home");
+    fs::create_dir_all(home.join(".tf")).unwrap();
+    let root = fs::canonicalize(&dir).unwrap();
+    fs::write(home.join(".tf/projects"), format!("{}\n", root.display())).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_tf"))
         .current_dir(dir.join("nested"))
+        .env("HOME", &home)
         .args(args.split_whitespace())
         .output()
         .unwrap();

@@ -103,7 +103,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
 /// The port of the running server, from `.tf/.live`; None when there is no such file.
 fn port() -> Result<Option<u16>, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("tf session: {e}"))?;
-    let path = tfmd::find_tf_md(&cwd).ok_or("tf session: no .tf/tf.md found")?;
+    let path = tfmd::find_tf_md(&cwd).map_err(|e| format!("tf session: {e}"))?;
     let Ok(text) = std::fs::read_to_string(path.with_file_name(".live")) else {
         return Ok(None);
     };

@@ -5,24 +5,20 @@ pub mod lexer;
 pub mod parser;
 pub mod wrap;
 
+use crate::index;
 use parser::Document;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
 
-/// The `tf.md` of the nearest `.tf`: the first `.tf/tf.md` walking up from `dir`, else the one of
-/// `$HOME/.tf`.
-pub fn find_tf_md(dir: &Path) -> Option<PathBuf> {
-    for d in dir.ancestors() {
-        let p = d.join(".tf").join("tf.md");
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let p = PathBuf::from(env::var_os("HOME")?)
-        .join(".tf")
-        .join("tf.md");
-    p.is_file().then_some(p)
+/// The `tf.md` of the nearest `.tf` of `dir`, by the index of `$HOME/.tf` (`index::nearest`): the
+/// registered home folder with the longest path that holds `dir`, else `$HOME/.tf`. The disk is not
+/// searched for it; an unregistered `.tf` on the way is an error, and so is no `tf.md` at all.
+pub fn find_tf_md(dir: &Path) -> Result<PathBuf, String> {
+    let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let home = index::home();
+    let entries = home.as_deref().map(index::read).unwrap_or_default();
+    index::nearest(&dir, home.as_deref(), &entries).map(|root| index::tf_md(&root))
 }
 
 /// Finds, reads and parses the `tf.md` of the current folder.
@@ -36,21 +32,27 @@ pub fn load(cmd: &str) -> Result<(PathBuf, Document), String> {
 pub fn load_ref(cmd: &str, git_ref: Option<&str>) -> Result<(PathBuf, Document), String> {
     let cwd =
         env::current_dir().map_err(|e| format!("tf {cmd}: cannot read the current folder: {e}"))?;
-    let path = find_tf_md(&cwd).ok_or_else(|| format!("tf {cmd}: no .tf/tf.md found"))?;
+    let path = find_tf_md(&cwd).map_err(|e| format!("tf {cmd}: {e}"))?;
+    let doc = load_path(cmd, &path, git_ref)?;
+    Ok((path, doc))
+}
+
+/// Reads and parses the `tf.md` at `path`: from the disk, or from `git_ref` as `load_ref` says.
+pub fn load_path(cmd: &str, path: &Path, git_ref: Option<&str>) -> Result<Document, String> {
     let text = match git_ref {
-        None => read_disk(cmd, &path)?,
-        Some(r) => match read_at_ref(&path, r).map_err(|e| format!("tf {cmd}: {e}"))? {
+        None => read_disk(cmd, path)?,
+        Some(r) => match read_at_ref(path, r).map_err(|e| format!("tf {cmd}: {e}"))? {
             Some(text) => text,
             None => {
                 eprintln!(
                     "tf {cmd}: {} is not in a git repository, --ref {r} is ignored",
                     path.display()
                 );
-                read_disk(cmd, &path)?
+                read_disk(cmd, path)?
             }
         },
     };
-    Ok((path, Document::parse(&text)))
+    Ok(Document::parse(&text))
 }
 
 fn read_disk(cmd: &str, path: &Path) -> Result<String, String> {

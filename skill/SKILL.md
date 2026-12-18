@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (walking up from the current directory, else $HOME/.tf). Use when the owner types "tf" (in Codex `$tf` or `/prompts:tf`; open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the 🔁 job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (in Codex `$tf` or `/prompts:tf`; open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the 🔁 job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -19,14 +19,20 @@ Plans are made in plan mode (rule 3), also in auto mode.
 Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`. Custom skills
 (rule 11) may refine any step below, except as rule 11 says.
 
-1. The service files of tf (skills, `base.md`, `bin/tf`, `.worktrees`) are always in
-   `$HOME/.tf`; the custom skills of the owner are in the `.tf` folders (rule 11). The task file is the `tf.md` of the nearest `.tf`: the first `.tf/tf.md`
-   found walking up from the current directory (a project's own `.tf`, or `$HOME/.tf` for a
-   folder with none above it); outside `$HOME`, `$HOME/.tf/tf.md`. Never search below the
-   current directory. Tell the owner which `tf.md` you work. Read `base.md` and that
-   `tf.md` from disk, even if you read them earlier in the session: the owner edits them
-   between commands, so a remembered state is stale. Use fresh `tf list` queries for the nearest file.
-   Load only the relevant entries into context. List available jobs with `tf list --state job`.
+1. The service files of tf (skills, `base.md`, `bin/tf`, `.worktrees`) are always in `$HOME/.tf`;
+   the custom skills of the owner are in the `.tf` folders (rule 11). The task file is the `tf.md`
+   of the nearest `.tf`: of the `.tf` folders registered in the index (`$HOME/.tf/projects`,
+   `base.md`, `## projects`), the one whose home folder holds the current directory with the longest
+   path (a project's own `.tf`, or `$HOME/.tf` for a folder with none above it); outside `$HOME`,
+   `$HOME/.tf/tf.md`. The index decides, not the disk: never search for a `.tf` yourself, above or
+   below the current directory. `tf roots` prints the home folder of every registered `.tf` (its
+   file is `<root>/.tf/tf.md`), for when you need the tasks of another project. A command that fails
+   with `is not registered` met a `.tf` the index does not have: tell the owner, who runs `tf init`
+   there (or `tf sync` for all of them); never register it yourself. Tell the owner which `tf.md`
+   you work. Read `base.md` and that `tf.md` from disk, even if you read them earlier in the
+   session: the owner edits them between commands, so a remembered state is stale. Use fresh `tf
+   list` queries for the nearest file. Load only the relevant entries into context. List available
+   jobs with `tf list --state job`.
 
    * For `tf <n>` use `tf list --limit <n>` (`tf 1`: `--limit 1`). These are goals
      in file order. `tf list --next` gives the first work item, which may be a prerequisite.
@@ -127,12 +133,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     (`base.md`, `## custom skills`). Discovery is a required step of every command but `update`: it
     comes right after rule 1 and before plan mode (rule 3), in every command and in the first
     message of a session that works an item, even when the nearest `.tf` has no `skill` folder: the
-    skills are often in a `.tf` above it. Run `tf skills`: it walks up from the current folder
-    through every `.tf` up to `$HOME` (not including it), the same way every time, and prints
+    skills are often in a `.tf` above it. Run `tf skills`: it takes from the index every registered
+    `.tf` whose home folder holds the current folder, up to `$HOME` (not including it), the same
+    way every time, and prints
     `<name>`, the path of `SKILL.md` and the description, nearest `.tf` first (a line ending in
     `shadowed by <path>` is replaced by the nearer skill: do not load it). `$HOME/.tf/skill` is the
     shipped set, not custom. Without `tf` on the `PATH`, do by hand what the command does: every
-    `skill/*/SKILL.md` in the nearest `.tf` and in each `.tf` above it, one by one, up to `$HOME`.
+    `skill/*/SKILL.md` in the nearest `.tf` and in each registered `.tf` above it (the lines of
+    `$HOME/.tf/projects` that hold the current folder), one by one, up to `$HOME`.
     Read their frontmatter (`name`, `description`) from disk, tell the owner which ones you found
     and where (or that none was found, with the command that said so), and load the ones whose
     description fits the step you are on (the plan, writing a task, a branch, the merge request,

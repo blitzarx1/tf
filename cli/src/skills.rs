@@ -1,20 +1,24 @@
 //! `tf skills`: the custom skills of the owner (`<.tf>/skill/<name>/SKILL.md`), found the same way
-//! every time. The command walks up from the current folder, visits every `.tf` on the way up to
-//! (not including) `$HOME`, and prints the skills it finds, nearest `.tf` first. `$HOME/.tf/skill` is
-//! the shipped set and is never listed. It reads files and changes nothing.
+//! every time. The command takes from the index (`index`) every registered `.tf` whose home folder
+//! holds the current folder, `$HOME/.tf` not included, and prints the skills it finds, nearest
+//! `.tf` first. `$HOME/.tf/skill` is the shipped set and is never listed. It reads files and
+//! changes nothing.
 
+use crate::index;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{env, fs};
 
 pub const USAGE: &str = "usage: tf skills
-  lists the custom skills of the nearest `.tf` and of every `.tf` above it, up to (not including)
-  $HOME: one line per skill, nearest `.tf` first, by name inside a `.tf`:
+  lists the custom skills of the nearest `.tf` and of every registered `.tf` above it (the index
+  of `tf roots`), up to (not including) $HOME: one line per skill, nearest `.tf` first, by name
+  inside a `.tf`:
   <name><TAB><path of SKILL.md><TAB><description>[<TAB>shadowed by <path>]
   A skill that has the name of a skill of a nearer `.tf` is shadowed by it: it is listed, marked,
   and not to be loaded. A SKILL.md with no `name` or `description` in its frontmatter is reported
-  on stderr and skipped. With none found it prints nothing and succeeds.";
+  on stderr and skipped. With none found it prints nothing and succeeds. A `.tf` on the way that
+  is not registered is an error: `tf init` registers it.";
 
 /// A custom skill: the frontmatter of its `SKILL.md`.
 #[derive(Debug, PartialEq)]
@@ -76,21 +80,21 @@ fn read_tf(tf: &Path, warnings: &mut Vec<String>) -> Vec<Skill> {
     skills
 }
 
-/// The `.tf` folders from `dir` up, nearest first, stopping before `home`.
-fn tf_folders(dir: &Path, home: Option<&Path>) -> Vec<PathBuf> {
-    dir.ancestors()
-        .take_while(|d| Some(*d) != home)
-        .map(|d| d.join(".tf"))
-        .filter(|tf| tf.is_dir())
+/// The `.tf` folders of the registered homes that hold `dir`, nearest first, without `home`.
+fn tf_folders(dir: &Path, home: Option<&Path>, entries: &[PathBuf]) -> Vec<PathBuf> {
+    index::chain(dir, home, entries)
+        .into_iter()
+        .filter(|root| Some(root.as_path()) != home)
+        .map(|root| root.join(".tf"))
         .collect()
 }
 
 /// The lines to print: every skill of every `.tf` of `dir`, nearest first, and the warnings.
-fn lines(dir: &Path, home: Option<&Path>) -> (Vec<String>, Vec<String>) {
+fn lines(dir: &Path, home: Option<&Path>, entries: &[PathBuf]) -> (Vec<String>, Vec<String>) {
     let mut warnings = Vec::new();
     let mut seen: HashMap<String, PathBuf> = HashMap::new();
     let mut out = Vec::new();
-    for tf in tf_folders(dir, home) {
+    for tf in tf_folders(dir, home, entries) {
         for s in read_tf(&tf, &mut warnings) {
             let mut line = format!("{}\t{}\t{}", s.name, s.path.display(), s.description);
             match seen.get(&s.name) {
@@ -117,11 +121,17 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    // the current folder is a real path (no symlinks), so `$HOME` must be one to be found above it
-    let home = env::var_os("HOME")
-        .map(PathBuf::from)
-        .map(|h| fs::canonicalize(&h).unwrap_or(h));
-    let (out, warnings) = lines(&dir, home.as_deref());
+    let dir = fs::canonicalize(&dir).unwrap_or(dir);
+    let home = index::home();
+    let entries = home.as_deref().map(index::read).unwrap_or_default();
+    // a `.tf` on the way that is not registered would be skipped in silence: refuse instead
+    if let Err(e) = index::nearest(&dir, home.as_deref(), &entries) {
+        if e.contains("not registered") {
+            eprintln!("tf skills: {e}");
+            return ExitCode::from(1);
+        }
+    }
+    let (out, warnings) = lines(&dir, home.as_deref(), &entries);
     for w in warnings {
         eprintln!("{w}");
     }

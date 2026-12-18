@@ -1,3 +1,118 @@
+## 🌱 if task is planned by session it is locked and can not be `played`
+`1797603750`
+
+## ⬜ `tf list --all` and `--root` read the tasks of other projects
+`1797603644` `cli` `skill`\
+`<1797603645`
+
+The owner's words: "and listing and filtering tasks with tf cli by project as well or from all
+projects". "agents can use tf list with corresponding parameters to check tasks in different
+projects".
+
+Decided in the plan:
+
+* `--all` reads every registered `.tf` in index order; `--root PATH` (repeatable) the one with that
+  home, as `tf roots` prints it; with neither, the nearest as now;
+* `--project` keeps its meaning (the chip) inside each file read; every row names its file;
+  `--limit` counts the whole output, `--next` with several files is refused.
+
+## ⬜ links join tasks of different projects: `tf deps`, `tf list`, `tf done` and `tf new` read every registered `.tf`
+`1797603643` `cli` `format` `skill`\
+`<1797603644`
+
+The owner's words: "this approach unblock linking tasks from other projects".
+
+Decided in the plan:
+
+* no new syntax: `<id` and `>id` name a global id, unique across the registered `.tf`; on a
+  duplicate the first `.tf` in index order wins, with a warning;
+* the cli builds one graph over the nearest file and every registered one; `tf deps` prints a task
+  of another `.tf` as `<id>[<state>]@<home relative to ~>`; `tf list --link/--ready/--blocked` and
+  `--sort graph`, the guard of `tf done` and the cycle check of `tf new` use that graph;
+* writes stay in the nearest file; a state command for a task of another `.tf` fails and names its
+  root; `tf new` takes an id that no registered `.tf` uses;
+* an open blocker of another project is planned in the same plan, as any other (the owner's choice);
+  work in several repositories follows the worktree rule of `base.md`.
+
+## ⬜ one detached `tf live` for every project and session, with a `project` property of the tasks
+`1797603642` `live` `cli` `skill`\
+`<1797603643` `<1797510750` `<1797436173` `<1797436167`
+
+The owner's words: "single `tf live` instance for all sessions and projects. When agent or human
+call `tf live`, the `tf` cli checks if there is already running `tf live` exists and connects to it,
+if not - creates new. Metadata for `tf live` goes to `~/.tf` and not in project `.tf` as it does
+now. When agent starts session in live it can now be not the only running session. So sessions now
+can run in parallel. All tasks from all `.tf` in the system are now shown in single `tf live`
+instance. To do it we need to add new task property in live: `project`. It should correspond with
+task property `path` but should always be relative to `~`."
+
+Decided in the plan:
+
+* `tf live` asks the server of `~/.tf/.live` (`GET /ping`); when none answers it takes a lock and
+  starts itself detached (`tf live --serve`, the log in `~/.tf/.live.log`), prints the url and
+  exits; the browser opens only when no page is connected; `tf live stop` stops it, `--all` goes;
+* the sources are `~/.tf/tf.md` (when it exists) and the index, read again each poll, each with the
+  merge base of its own repository;
+* a node gets `root` (the home of its `.tf`) and `projects`: its chips joined to the home and made
+  relative to `~`, or the home itself for a task with no chip;
+* sessions run in parallel and by project: `tf session start|wait|picked` send the root of the
+  nearest `.tf`; a play is queued per root and goes to an agent that waits there; `listening` is the
+  list of the roots with a waiter or a session;
+* the tab is `tf live`; a session card and the task details show the project.
+
+## ⬜ live: a project search and project halos in the area plot
+`1797603641` `live` `graph`\
+`<1797603642` `<1797427479` `<1797438833`
+
+The owner's words: "We should also add new search field in filters block near the tags search - we
+should add project search, which filters tasks by project. It should also have its own halo in the
+area plot. So tagged area plot becomes just area plot. We can enable or disable halos for tags or
+projects. halos for tags and project can live together. projects halo should have the same
+configurable forces as tags halo."
+
+Decided in the plan:
+
+* a project box under the tag box, the same widget; a task passes when it is in any chosen project,
+  the tags still require all;
+* the forces are written once over a group kind (tag, project): `tag_halos`, `project_halos`,
+  `tag_pull`, `tag_alien_push`, `project_pull`, `project_alien_push`; the two kinds act together;
+* project halos are drawn under the tag halos, in a colour family of their own, labelled with the
+  project; "tagged areas" becomes "areas".
+
+## ⬜ the live orchestrator starts a background agent in plan mode for a play no agent listens for, and gives the command to resume it
+`1797603623` `live` `cli` `skill`\
+`<1797603642` `<1797502008`
+
+The owner's words: "when tf live is started it should be started not by detached process, but by an
+orchestrator agent, which only task is to direct the `played` task to the needed agent. if the
+project agent is not ran for the selected task to play the orchestrator starts the agent.
+orchestrator itself can be ran as a detached process and `host` and handle requests from live
+instance". "Can we start a background codex/claude session in plan mode and give user a link with
+`resume` command template which user can copypaste to agent prompt and resume the corresponding
+background agent session". "make it easy in ui to copy the resume session for claude or codex. we do
+not need to create for all supported agents, there should be just one". "default agent should be set
+by tf cli command for example, tf agent set, when tf live starts by the agent it calls it command in
+advance to set the agent for the whole live instance".
+
+Decided in the plan:
+
+* the orchestrator is the detached `tf live` server, a process of the cli that works by rule, not an
+  LLM (core value 1, deterministic);
+* the rule for a play of the tasks of one root: an agent that waits there gets it; else it is queued
+  for the running session or for the agent already started for that root; else the orchestrator
+  starts an agent with those ids;
+* one agent for the whole live instance: `tf agent set claude|codex` writes `~/.tf/agent`, `tf
+  agent` prints it, the server reads it once when it starts; rule 12 of the skill sets it before `tf
+  live`; with no file it is `claude`;
+* the start is a background process in the root folder, in plan mode (read-only for Codex); the
+  profiles of `claude` and `codex` are built in, `start=` and `resume=` lines of the file win over
+  them;
+* the page shows the agent of a session, its state (`planning`, `plan ready`, `failed`) and the
+  resume command with a copy button, on the session card and in the task details;
+* the server answers a `POST` only from its own origin;
+* the work starts with a spike on the real `claude` and `codex`: a profile is built in only as the
+  spike proves it.
+
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
@@ -141,6 +256,54 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ `~/.tf` keeps an index of every `.tf`: `tf init` registers, `tf sync` finds the others, `tf roots` lists them, the cli picks the `.tf` from the index
+`1797603645` `cli` `skill`
+
+The owner's words: "root `.tf` in other words `~/.tf` knows about other `.tf` in the file system. We
+need to modify `tf init` so it writes to `~/.tf` the new location. Also we need to add command `tf
+sync` which explored the file tree of `~` and adds all found `.tf` to the `~/.tf`." "we need to
+modify loader approach to do it more deterministic - pick .tf projects path from ~/.tf projects
+index. no need to walk the tree up anymore, it is all known from ~/.tf index". "we may add new
+command to cli for agents use `tf roots` - it is quick command and displays projects .tf path from
+the ~/.tf index. agent can use it when they need to check other projects tf.md."
+
+Decided in the plan:
+
+* the index is `~/.tf/projects`: one canonical absolute home folder per line, sorted; `~` itself is
+  implicit and comes first;
+* the nearest `.tf` is the registered home with the longest path that holds the current folder, else
+  `~/.tf`; an unregistered `.tf` between the two makes the command fail with the hint to run `tf
+  init` (the owner's choice);
+* `tf init` registers the home, also of a `.tf` that exists already;
+* `tf sync` walks `~` in sorted order, skipping hidden folders, `node_modules`, `target` and
+  `Library`; it adds what it finds, drops the entries whose `tf.md` is gone and reports the ids two
+  files share;
+* `tf roots` prints the homes from the index only; `tf skills` takes its chain from the index.
+
+<details><summary>A</summary>
+
+A: `~/.tf/projects` is the index of every `.tf`, and the cli finds a `.tf` only there.
+
+   * `cli/src/index.rs`: the index (one canonical home folder per line, sorted, `~` implicit) and
+     `nearest`: the registered home with the longest path that holds the current folder, else
+     `~/.tf`; a `.tf` on the way that is not registered fails with the hint to run `tf init`;
+   * `tf init` registers the home folder, also of a `.tf` that exists already;
+   * `tf sync` (`cli/src/sync.rs`) walks `~` in sorted order, with no symlinks and never into a
+     hidden folder, `node_modules`, `target` or `~/Library`; it adds what it finds, drops the
+     entries whose `tf.md` is gone and reports the ids two files share;
+   * `tf roots` prints the index; `tf skills` takes its chain from it;
+   * rules 1 and 11 of `skill/SKILL.md`, `## projects` and `## custom skills` of `skill/base.md`
+     and the README say so;
+   * `cargo fmt` and `cargo test` pass (the integration tests got an index in their fake `$HOME`);
+     tried by hand in a scratch `$HOME`;
+   * branch `tf-index-and-one-live`, closed and committed, not pushed: the owner's choice for the
+     six tasks of the session.
+
+   Deploy: `tf update`, then `tf sync` once: until a `.tf` is in the index the commands under it
+   fail and say to register it.
+
+</details>
 
 ## ✅ live: remove the session mode (a click on a session shows only its tasks)
 `1797512757` `live`\

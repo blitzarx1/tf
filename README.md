@@ -70,11 +70,23 @@ The installer adds `export PATH="$HOME/.tf/bin:$PATH"` to the startup file of yo
 
 `tf init` creates the `.tf` folder of the current project with a `tf.md` whose first task, already
 done, explains how to use tf: in the root of the git repository it is run in (from whichever folder
-of it), outside one in the current folder. It fails, and writes nothing, if the `.tf` exists
-already.
+of it), outside one in the current folder. It registers the home folder of that `.tf` in the index,
+`~/.tf/projects` (one absolute path per line, sorted). A `.tf` that exists already is only
+registered; it fails, and writes nothing, when that is done too.
 
-The other commands read and edit the `tf.md` of the nearest `.tf`; the agent uses them so that every
-agent does the same thing:
+`~/.tf` knows every other `.tf` through that index, and the cli finds a `.tf` only there, never by
+walking the disk: the same index and the same folder give the same file.
+
+* `tf sync` walks the file tree of `~` and registers every `.tf` it finds (run it once for the
+  projects you had before the index, or after you clone or move some); it drops the entries whose
+  `tf.md` is gone and reports the task ids that two files share. The walk is the same every time:
+  sorted, no symlinks, and never into a hidden folder, `node_modules`, `target` or `~/Library`.
+* `tf roots` prints the home folder of every registered `.tf`, `~` first when it has a `tf.md`.
+
+The other commands read and edit the `tf.md` of the nearest `.tf`: the registered one whose home
+folder holds the current folder with the longest path, else `~/.tf`. Under a `.tf` that is not
+registered (a fresh clone, a copy) they fail and say to run `tf init` there, so that a task never
+lands in another file in silence. The agent uses them so that every agent does the same thing:
 
 * `tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]`
   writes a task with a fresh id (⬜ with `--agent`, which the agent always passes; without it a 🌱
@@ -101,11 +113,12 @@ agent does the same thing:
   task keeps the tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no ref and no markers. It never
   writes `tf.md`; the port and the pid are in `.tf/.live`. `tf live stop` stops the live of the
   project; `tf live stop --all` stops every live of the user (each registers in `~/.tf/.live.d`).
-* `tf skills` lists the custom skills (`## Customization`): it walks up from the current folder
-  through every `.tf` up to (not including) `~`, and prints one line per skill, nearest `.tf` first:
-  its name, the path of its `SKILL.md` and its description (`shadowed by <path>` ends the line of a
-  skill that a nearer one replaces). The agent runs it before it plans, in every command, so a
-  skill of a `.tf` above the project is never missed. It reads files and changes nothing.
+* `tf skills` lists the custom skills (`## Customization`): it takes from the index every registered
+  `.tf` whose home folder holds the current folder, up to (not including) `~`, and prints one line
+  per skill, nearest `.tf` first: its name, the path of its `SKILL.md` and its description
+  (`shadowed by <path>` ends the line of a skill that a nearer one replaces). The agent runs it
+  before it plans, in every command, so a skill of a `.tf` above the project is never missed. It
+  reads files and changes nothing.
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works.

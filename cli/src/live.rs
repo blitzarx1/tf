@@ -1017,7 +1017,7 @@ fn stop(all: bool) -> Result<(), String> {
         }
     } else {
         let cwd = std::env::current_dir().map_err(|e| format!("tf live: {e}"))?;
-        let path = tfmd::find_tf_md(&cwd).ok_or("tf live: no .tf/tf.md found")?;
+        let path = tfmd::find_tf_md(&cwd).map_err(|e| format!("tf live: {e}"))?;
         let record = std::fs::read_to_string(path.with_file_name(".live")).ok();
         let port = record
             .as_deref()
@@ -1042,7 +1042,7 @@ fn stop(all: bool) -> Result<(), String> {
 /// Starts the server; Ok(false) when a live of this project already runs: nothing is started.
 fn start(opts: Opts) -> Result<bool, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("tf live: {e}"))?;
-    let path = tfmd::find_tf_md(&cwd).ok_or("tf live: no .tf/tf.md found")?;
+    let path = tfmd::find_tf_md(&cwd).map_err(|e| format!("tf live: {e}"))?;
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let title = tab_title(&path, home.as_deref());
     let live_file = path.with_file_name(".live");
