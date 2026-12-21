@@ -1,3 +1,6 @@
+## 🌱 done or rip tasks should not be playable
+`1797607924`
+
 ## 🌱 if task is planned by session it is locked and can not be `played`
 `1797603750`
 
@@ -144,6 +147,52 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ the live starts its agent with the `PATH` of the owner's login shell, whoever started the server
+`1797840340` `live` `cli`\
+`<1797603623`
+
+The owner's words: "playing the draft task in tf live, which was started from compile mode with just
+`tf live` fails with error. please check scrrenshot". The card of the failed session said: "`claude`
+is not on the PATH of the live: set the other agent (`tf agent set`), then `tf live stop` and `tf
+live`".
+
+The cause: the detached server keeps the environment of the process that started it. Emacs compile
+mode has no `~/.local/bin` on its `PATH` (`~/.zshrc` adds it), so `sh -c "claude ..."` ended with
+`command not found`.
+
+Decided in the plan: when the server starts it asks the login shell of the owner for its `PATH`
+(`$SHELL -l -i -c`, with a timeout) and starts every agent with that `PATH`; when the shell gives
+none, the agent gets the `PATH` of the server and `~/.tf/.live.log` says so. The note of a failed
+start names the `PATH` that was used.
+
+<details><summary>A</summary>
+
+A: The server of `tf live` now starts its agent with the `PATH` of the owner's login shell, so a
+   live started from Emacs compile mode finds `claude`; the owner chose "close, commit, merge into
+   `main` and push `main`".
+
+   * When the server starts it runs `$SHELL -l -i -c` once (5 s at most) and reads the `PATH`
+     between two marks; every agent is started with it, still under `sh -c`.
+   * With no `$SHELL`, or a shell that gives no `PATH`, the agent gets the `PATH` of the server
+     and `~/.tf/.live.log` says why.
+   * The card of an agent that is not found names whose `PATH` was searched: "`claude` is not on
+     the PATH of `/bin/zsh -l -i`: install it or set the other agent".
+
+   Committed in 759cee4 on the branch `live-agent-path-of-the-login-shell`, merged into `main`
+   with a merge commit; `main` is pushed, the branch itself is not.
+
+   Checked: `cargo test` in `cli/` (99 unit, 17 integration). On a scratch `$HOME` with
+   `PATH=/usr/bin:/bin` and a `.zshrc` that adds the folder of a script named `claude`: the build
+   of `main` gave `failed` (`sh: claude: command not found`), the new one `plan ready`.
+
+   Note: the session started right after the task was written, not before: the cli makes the id.
+   A play on the real page with the real `claude` was not run.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the sessions of every
+   agent in the live).
+
+</details>
 
 ## ✅ the live orchestrator starts a background agent in plan mode for a play no agent listens for, and gives the command to resume it
 `1797603623` `live` `cli` `skill`\
