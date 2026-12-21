@@ -129,7 +129,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   of its output in `~/.tf/.agents`), and the line that resumes that session, with a `copy` button.
   Paste it in a terminal, read the plan and answer there. The agent is the one set when the server
   started (`claude` when none was): `tf agent set claude|codex` writes it to `~/.tf/agent`, and an
-  agent that is about to run `tf live` sets itself first. For another agent add `<name>.start=` and
+  agent that is about to run `tf live` sets itself first. The server starts the agent with the
+  `PATH` of your login shell (`$SHELL -l -i`, asked once when the server starts), so the agent your
+  terminal finds is found wherever `tf live` was run from: a terminal, an agent, an editor that
+  never reads the startup files of the shell. For another agent add `<name>.start=` and
   `<name>.resume=` lines to that file: the shell lines that start it on `{ids}` and resume
   `{session}` in `{root}`. The server answers only requests that name it as their host and, for a
   change, come from its own page or from the cli: a page of another site cannot make it start an
