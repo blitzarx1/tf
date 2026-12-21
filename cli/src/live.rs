@@ -480,9 +480,63 @@ struct Run {
     note: String,
 }
 
-/// The agent the server starts and the folder of the logs of its runs; the error says why it can
-/// start none.
-type Starter = Result<(Agent, PathBuf), String>;
+/// What the server starts for a play nobody takes: the agent, the folder of the logs of its runs
+/// and the `PATH` it is started with (None: the one of the server), with the words that say whose
+/// `PATH` that is.
+#[derive(Debug, Clone)]
+struct Start {
+    agent: Agent,
+    logs: PathBuf,
+    path: Option<String>,
+    path_of: String,
+}
+
+impl Start {
+    /// The agent with the `PATH` of the server.
+    fn inherit(agent: Agent, logs: PathBuf) -> Start {
+        Start {
+            agent,
+            logs,
+            path: None,
+            path_of: "the process that started the live".into(),
+        }
+    }
+
+    /// The agent with the `PATH` of the login shell `shell` of the owner (`$SHELL`), which is
+    /// the one a terminal has, whoever started the server; with the one of the server when the
+    /// shell gives none. Says which.
+    fn of_shell(agent: Agent, logs: PathBuf, shell: Option<&Path>) -> Start {
+        let Some(shell) = shell else {
+            eprintln!("tf live: $SHELL is not set: agents get the PATH of this server");
+            return Start::inherit(agent, logs);
+        };
+        match agent::shell_path(shell, SHELL_WAIT) {
+            Ok(path) => {
+                let path_of = format!("`{} -l -i`", shell.display());
+                eprintln!("tf live: agents get the PATH of {path_of}");
+                Start {
+                    agent,
+                    logs,
+                    path: Some(path),
+                    path_of,
+                }
+            }
+            Err(e) => {
+                eprintln!(
+                    "tf live: `{} -l -i` gave no PATH ({e}): agents get the PATH of this server",
+                    shell.display()
+                );
+                Start::inherit(agent, logs)
+            }
+        }
+    }
+}
+
+/// How long the server waits for the login shell to say its `PATH`, when it starts.
+const SHELL_WAIT: Duration = Duration::from_secs(5);
+
+/// What the server starts; the error says why it can start no agent.
+type Starter = Result<Start, String>;
 
 /// The ended sessions the server keeps; the oldest go out first.
 const HISTORY: usize = 50;
@@ -563,7 +617,7 @@ impl State {
             runs: &self.runs,
             listening: &listening,
             waiting: &waiting,
-            agent: self.starter.as_ref().map_or("", |(a, _)| &a.name),
+            agent: self.starter.as_ref().map_or("", |s| &s.agent.name),
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -721,7 +775,13 @@ impl State {
     /// background, and registers its session. A start that fails is a failed run: it is on the
     /// page, in the history. Returns what was done, in a few words.
     fn start_agent(&mut self, shared: &Arc<Shared>, root: &Path, ids: &[u64]) -> String {
-        let Ok((agent, logs)) = self.starter.clone() else {
+        let Ok(Start {
+            agent,
+            logs,
+            path,
+            path_of,
+        }) = self.starter.clone()
+        else {
             return "no agent can be started".into();
         };
         // the number of a run is the time, pushed on when two start in one second
@@ -740,8 +800,11 @@ impl State {
                     .stderr(out)
                     .env("TF_AGENT", &agent.name)
                     .env("TF_AGENT_RUN", n.to_string());
-                // the agent starts the same whoever started the server: not as the child of the
-                // agent whose shell that was
+                // the agent starts the same whoever started the server: with the `PATH` of the
+                // owner's shell, and not as the child of the agent whose shell that was
+                if let Some(path) = &path {
+                    cmd.env("PATH", path);
+                }
                 for (key, _) in std::env::vars_os() {
                     let name = key.to_string_lossy();
                     if name.starts_with("CLAUDE") || name.starts_with("CODEX") {
@@ -775,7 +838,9 @@ impl State {
             Some(child) => {
                 let (shared, root) = (Arc::clone(shared), root.to_path_buf());
                 let (named, said) = (session.is_some(), format!("started {}", agent.name));
-                thread::spawn(move || watch(&shared, child, n, &agent, &root, &log, named));
+                thread::spawn(move || {
+                    watch(&shared, child, n, &agent, &path_of, &root, &log, named)
+                });
                 said
             }
             None => {
@@ -791,12 +856,14 @@ const WATCH: Duration = Duration::from_millis(200);
 
 /// Follows an agent the server started until its process ends: the session it names in its
 /// output (when the server did not name it) gives the line that resumes it, and the end of the
-/// process says whether the plan is ready.
+/// process says whether the plan is ready. `path_of` says whose `PATH` it was started with.
+#[allow(clippy::too_many_arguments)]
 fn watch(
     shared: &Shared,
     mut child: std::process::Child,
     n: u64,
     agent: &Agent,
+    path_of: &str,
     root: &Path,
     log: &Path,
     mut named: bool,
@@ -826,7 +893,8 @@ fn watch(
         name_it(&mut named);
     }
     let mut st = shared.state.lock().unwrap();
-    let hint = "set the other agent (`tf agent set`), then `tf live stop` and `tf live`";
+    let hint =
+        "install it or set the other agent (`tf agent set`), then `tf live stop` and `tf live`";
     let (state, note) = match status {
         Ok(s) if s.success() && named => (RunState::Ready, String::new()),
         Ok(s) if s.success() => (
@@ -835,7 +903,7 @@ fn watch(
         ),
         Ok(s) if s.code() == Some(127) => (
             RunState::Failed,
-            format!("`{}` is not on the PATH of the live: {hint}", agent.name),
+            format!("`{}` is not on the PATH of {path_of}: {hint}", agent.name),
         ),
         Ok(s) => (RunState::Failed, format!("the agent ended with {s}")),
         Err(e) => (RunState::Failed, format!("the agent was lost: {e}")),
@@ -1167,7 +1235,7 @@ fn ping_text(shared: &Shared) -> String {
         at => now().saturating_sub(at).to_string(),
     };
     let st = shared.state.lock().unwrap();
-    let agent = st.starter.as_ref().map_or("", |(a, _)| &a.name);
+    let agent = st.starter.as_ref().map_or("", |s| &s.agent.name);
     format!(
         "tf live\nversion={}\npid={}\npages={}\nopened={opened}\nagent={agent}\n",
         version::text(),
@@ -1653,7 +1721,7 @@ fn connect(opts: &Opts) -> Result<(), String> {
 /// Makes the command a process of its own session: it has no terminal and is not in the process
 /// group of its caller, so it lives on when the caller, its shell or its agent goes.
 #[cfg(unix)]
-fn detach(cmd: &mut Command) {
+pub fn detach(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     extern "C" {
         fn setsid() -> i32;
@@ -1668,7 +1736,7 @@ fn detach(cmd: &mut Command) {
 }
 
 #[cfg(not(unix))]
-fn detach(_cmd: &mut Command) {}
+pub fn detach(_cmd: &mut Command) {}
 
 /// `tf live --serve`: the server, in the foreground of the process `tf live` starts detached.
 fn run_server(opts: &Opts) -> Result<(), String> {
@@ -1683,11 +1751,15 @@ fn run_server(opts: &Opts) -> Result<(), String> {
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let mut reader = Reader::new(home.clone(), opts.git_ref.clone());
-    // the agent of the server is the one set when it starts, until it stops
-    let starter = agent::read(&home).map(|a| (a, home.join(".tf").join(".agents")));
-    match &starter {
-        Ok((a, _)) => eprintln!("tf live: starts {} for a play no agent takes", a.name),
-        Err(e) => eprintln!("tf live: starts no agent: {e}"),
+    // the agent of the server is the one set when it starts, until it stops; so is its `PATH`
+    let starter = agent::read(&home).map(|a| {
+        eprintln!("tf live: starts {} for a play no agent takes", a.name);
+        let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty());
+        let logs = home.join(".tf").join(".agents");
+        Start::of_shell(a, logs, shell.as_deref().map(Path::new))
+    });
+    if let Err(e) = &starter {
+        eprintln!("tf live: starts no agent: {e}");
     }
     serve(
         listener,
@@ -2149,7 +2221,8 @@ mod tests {
             ),
             src(&at("dev/b"), "## ⬜ b one\n`20`\n", None),
         ];
-        let starter = agent::parse(lines).map(|a| (a, home.join(".tf").join(".agents")));
+        let starter =
+            agent::parse(lines).map(|a| Start::inherit(a, home.join(".tf").join(".agents")));
         let port = server_of(sources, &home, starter);
         (home, port)
     }
@@ -2242,7 +2315,71 @@ mod tests {
         let (home, port) = desk("missing", lines);
         call(port, "POST", "/play", "20");
         let json = until(port, "\"state\":\"failed\"");
-        assert!(json.contains("`fake` is not on the PATH of the live: set the other agent"));
+        assert!(
+            json.contains(
+                "`fake` is not on the PATH of the process that started the live: install it or set the other agent"
+            ),
+            "{json}"
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_agent_is_started_with_the_path_of_the_shell_of_the_owner() {
+        // a "shell" whose startup files add a folder: the agent is there, and nowhere on the
+        // `PATH` of this process
+        let home = crate::index::tests::tmp("live-shell-path");
+        let bin = home.join("my bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(home.join("dev/a")).unwrap();
+        std::os::unix::fs::symlink("/bin/echo", bin.join("agent-of-tf")).unwrap();
+        let lines = "agent=fake\nfake.start=agent-of-tf '{\"thread_id\":\"t-7\"}' planned {ids}\nfake.resume=fake {session}\n";
+        let start = |path: Option<String>| {
+            let logs = home.join(".tf").join(".agents");
+            let a = agent::parse(lines).unwrap();
+            let sources = vec![src(
+                &home.join("dev/a").to_string_lossy(),
+                "## ⬜ a\n`10`\n",
+                None,
+            )];
+            let starter = Ok(match path {
+                Some(path) => Start {
+                    path: Some(path),
+                    path_of: "`/bin/zsh -l -i`".into(),
+                    ..Start::inherit(a, logs)
+                },
+                None => Start::inherit(a, logs),
+            });
+            server_of(sources, &home, starter)
+        };
+        // with the `PATH` of the server it is not found
+        let port = start(None);
+        call(port, "POST", "/play", "10");
+        until(
+            port,
+            "is not on the PATH of the process that started the live",
+        );
+        // with the one the shell gave it is, and the plan is ready
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let port = start(Some(path.clone()));
+        call(port, "POST", "/play", "10");
+        until(port, "\"state\":\"plan ready\"");
+        let logs: Vec<String> = std::fs::read_dir(home.join(".tf").join(".agents"))
+            .unwrap()
+            .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
+            .collect();
+        assert!(
+            logs.iter().any(|l| l.ends_with(" planned 10\n")),
+            "{logs:?}"
+        );
+        // an agent that is on neither names the shell that was asked
+        std::fs::remove_file(bin.join("agent-of-tf")).unwrap();
+        let port = start(Some(path));
+        call(port, "POST", "/play", "10");
+        until(
+            port,
+            "`fake` is not on the PATH of `/bin/zsh -l -i`: install it",
+        );
         std::fs::remove_dir_all(home).unwrap();
     }
 

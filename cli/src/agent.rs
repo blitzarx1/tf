@@ -15,11 +15,19 @@
 //! orchestrator reads it from the output (`session_in`).
 //!
 //! The server reads the file once, when it starts: a later `tf agent set` is for the next one.
+//!
+//! The start line is run by `sh`, with the `PATH` of the login shell of the owner (`shell_path`),
+//! not the one of the process that started the server: an agent is found the same from a terminal,
+//! from another agent and from an editor that never reads the startup files of the shell.
 
 use crate::index;
 use crate::live;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 pub const USAGE: &str = "usage: tf agent
        tf agent set <name>
@@ -30,7 +38,9 @@ pub const USAGE: &str = "usage: tf agent
   set <name>    write it to ~/.tf/agent; the name is claude, codex, or one with `<name>.start=`
                 and `<name>.resume=` lines in that file. A running live keeps the agent it
                 started with: `tf live stop` and `tf live` take the new one. For an agent the
-                live itself started (`TF_AGENT` is set) it writes nothing";
+                live itself started (`TF_AGENT` is set) it writes nothing
+  The live starts the agent with the PATH of your login shell (`$SHELL -l -i`, asked once when the
+  server starts), so it finds the agent your terminal finds, wherever `tf live` was run from.";
 
 /// The agent with no file.
 pub const DEFAULT: &str = "claude";
@@ -180,6 +190,60 @@ pub fn new_session() -> String {
     )
 }
 
+/// The marks around the `PATH` in what the shell says: its startup files may print too.
+const PATH_MARKS: (&str, &str) = ("tf-path-begin", "tf-path-end");
+
+/// The `PATH` of the login shell of the owner, as a terminal has it: `shell` is run as an
+/// interactive login shell, so that it reads all its startup files, and says its `PATH`. The
+/// words of the line read the same in zsh, bash and fish. An error says why there is none.
+pub fn shell_path(shell: &Path, timeout: Duration) -> Result<String, String> {
+    let line = format!(
+        "echo {}; printenv PATH; echo {}",
+        PATH_MARKS.0, PATH_MARKS.1
+    );
+    let mut cmd = Command::new(shell);
+    cmd.args(["-l", "-i", "-c", &line]);
+    path_said_by(cmd, timeout)
+}
+
+/// Runs `cmd` and returns the line it prints between the marks, as soon as it is there. A command
+/// that cannot be started, says no such line or is not done within `timeout` (it is killed then)
+/// is an error.
+fn path_said_by(mut cmd: Command, timeout: Duration) -> Result<String, String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    // no terminal for an interactive shell to take
+    live::detach(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("cannot start it: {e}"))?;
+    let out = child.stdout.take().expect("the output is piped");
+    let (tx, rx) = mpsc::channel();
+    // the answer is sent when its last mark is read: a process the startup files left behind may
+    // hold the output open long after the shell is done
+    thread::spawn(move || {
+        let mut path: Option<String> = None;
+        let mut marked = false;
+        for l in BufReader::new(out).lines() {
+            let Ok(l) = l else { break };
+            if marked && l == PATH_MARKS.1 {
+                let _ = tx.send(path.take());
+                return;
+            }
+            path = (marked && path.is_none()).then_some(l.clone()).or(path);
+            marked |= l == PATH_MARKS.0;
+        }
+        let _ = tx.send(None);
+    });
+    let said = rx.recv_timeout(timeout);
+    let _ = child.kill();
+    let _ = child.wait();
+    match said {
+        Ok(Some(path)) if !path.trim().is_empty() => Ok(path),
+        Ok(_) => Err("it printed no PATH".into()),
+        Err(_) => Err(format!("no answer in {} s", timeout.as_secs_f32())),
+    }
+}
+
 /// Writes `name` as the agent of `home`, keeping the other lines of the file. Returns the text
 /// written.
 fn set(home: &Path, name: &str) -> Result<String, String> {
@@ -325,6 +389,46 @@ mod tests {
         );
         assert_eq!(session_in("{\"thread_id\":\"a b; rm\"}"), None);
         assert_eq!(session_in("no id here"), None);
+    }
+
+    /// `sh -c <line>`, for a shell that says what the test wants.
+    fn sh(line: &str) -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", line]);
+        cmd
+    }
+
+    #[test]
+    fn the_path_of_the_shell_is_the_line_between_the_marks() {
+        let wait = Duration::from_secs(5);
+        // the startup files print before it, and a line after the answer changes nothing
+        let said = "echo welcome; echo /not/this; echo tf-path-begin; echo '/x/my bin:/usr/bin'; echo tf-path-end; echo bye";
+        assert_eq!(
+            path_said_by(sh(said), wait).as_deref(),
+            Ok("/x/my bin:/usr/bin")
+        );
+        // the answer does not wait for what holds the output open after it
+        let held = "echo tf-path-begin; echo /x; echo tf-path-end; sleep 2";
+        assert_eq!(
+            path_said_by(sh(held), Duration::from_secs(1)).as_deref(),
+            Ok("/x")
+        );
+        for none in [
+            "echo /usr/bin",
+            "echo tf-path-begin; echo; echo tf-path-end",
+            "echo tf-path-begin; echo /x",
+        ] {
+            assert_eq!(
+                path_said_by(sh(none), wait).unwrap_err(),
+                "it printed no PATH",
+                "{none}"
+            );
+        }
+        // a shell that hangs is not waited for, and one that is not there says so
+        let e = path_said_by(sh("sleep 2"), Duration::from_millis(100)).unwrap_err();
+        assert_eq!(e, "no answer in 0.1 s");
+        let e = shell_path(Path::new("/no/such/shell-of-tf"), wait).unwrap_err();
+        assert!(e.starts_with("cannot start it: "), "{e}");
     }
 
     #[test]
