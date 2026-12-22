@@ -1,7 +1,7 @@
 //! The node of the page: a card with the id and the title of a task, in the colour of its state.
 //! A dimmed card (the task is outside the highlight) comes with a colour of low alpha, see
 //! `model::paint`. The card of the pinned task has a ring round it and a `pin` tab on its top
-//! edge, which no highlight dims.
+//! edge, which no highlight dims; it has them in every tab of the panel.
 
 use crate::app::PIN;
 use crate::model::Payload;
