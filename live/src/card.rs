@@ -1,7 +1,10 @@
 //! The node of the page: a card with the id and the title of a task, in the colour of its state.
 //! A dimmed card (the task is outside the highlight) comes with a colour of low alpha, see
-//! `model::paint`.
+//! `model::paint`. The card of the pinned task has a ring round it and a `pin` tab on its top
+//! edge, which no highlight dims.
 
+use crate::app::PIN;
+use crate::model::Payload;
 use eframe::egui::{
     epaint::{text::LayoutJob, RectShape, TextShape},
     Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
@@ -16,6 +19,12 @@ pub const H: f32 = 96.0;
 
 thread_local! {
     static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
+    static PINNED: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Sets the pinned task: its card is drawn with the ring and the tab.
+pub fn set_pinned(id: Option<u64>) {
+    PINNED.with(|p| p.set(id));
 }
 
 /// Sets the size of the cards; the settings of the page change it live.
@@ -35,6 +44,7 @@ const MUTED: Color32 = Color32::from_rgb(150, 158, 170);
 
 #[derive(Clone, Debug)]
 pub struct Card {
+    id: u64,
     pos: Pos2,
     color: Option<Color32>,
     label: String,
@@ -42,9 +52,10 @@ pub struct Card {
     selected: bool,
 }
 
-impl<N: Clone> From<NodeProps<N>> for Card {
-    fn from(p: NodeProps<N>) -> Self {
+impl From<NodeProps<Payload>> for Card {
+    fn from(p: NodeProps<Payload>) -> Self {
         Card {
+            id: p.payload.0,
             pos: p.location(),
             color: p.color(),
             label: p.label.to_string(),
@@ -60,6 +71,47 @@ fn dimmed(c: Color32) -> bool {
 }
 
 impl Card {
+    /// The mark of the pinned task: a ring a little outside the card and a `pin` tab that stands on
+    /// it at the top right. It is not the white border of the selected card, so a card may show
+    /// both.
+    fn pin_mark(&self, ctx: &DrawContext, rect: Rect, shapes: &mut Vec<Shape>) {
+        let z = ctx.meta.canvas_to_screen_size(1.0);
+        let ring = rect.expand(4.0 * z);
+        shapes.push(
+            RectShape::new(
+                ring,
+                CornerRadius::same((10.0 * z).clamp(1.0, 50.0) as u8),
+                Color32::TRANSPARENT,
+                Stroke::new((2.5 * z).max(1.5), PIN),
+                StrokeKind::Outside,
+            )
+            .into(),
+        );
+        let dark = Color32::from_rgb(20, 22, 26);
+        let galley = ctx.ctx.fonts_mut(|f| {
+            f.layout_no_wrap(
+                "pin".to_string(),
+                FontId::new(10.0 * z, FontFamily::Proportional),
+                dark,
+            )
+        });
+        let size = Vec2::new(galley.size().x + 12.0 * z, 14.0 * z);
+        let tab = Rect::from_min_size(
+            Pos2::new(ring.right() - size.x - 10.0 * z, ring.top() - size.y),
+            size,
+        );
+        let top = (5.0 * z).clamp(1.0, 30.0) as u8;
+        let round = CornerRadius {
+            nw: top,
+            ne: top,
+            sw: 0,
+            se: 0,
+        };
+        shapes.push(RectShape::filled(tab, round, PIN).into());
+        let pos = tab.center() - galley.size() / 2.0;
+        shapes.push(TextShape::new(pos, galley, dark).into());
+    }
+
     /// The tags as a row of chips at the bottom of the card, in the colour of the tag; the ones
     /// that do not fit the width are one `+N` chip.
     fn tag_chips(
@@ -123,7 +175,7 @@ impl Card {
     }
 }
 
-impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> for Card {
+impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for Card {
     fn closest_boundary_point(&self, dir: Vec2) -> Pos2 {
         if dir.length() == 0.0 {
             return self.pos;
@@ -180,6 +232,9 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
         .into()];
         let bar = Rect::from_min_size(rect.min, Vec2::new(7.0 * z, rect.height()));
         shapes.push(RectShape::filled(bar, round, accent).into());
+        if PINNED.with(Cell::get) == Some(self.id) {
+            self.pin_mark(ctx, rect, &mut shapes);
+        }
 
         let mut lines = self.label.splitn(3, '\n');
         let (id, title) = match (lines.next(), lines.next()) {
@@ -224,7 +279,7 @@ impl<N: Clone, E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<N, E, Ty, Ix> 
         shapes
     }
 
-    fn update(&mut self, state: &NodeProps<N>) {
+    fn update(&mut self, state: &NodeProps<Payload>) {
         *self = Card::from(state.clone());
     }
 }

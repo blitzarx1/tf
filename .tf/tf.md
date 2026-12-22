@@ -1,3 +1,6 @@
+## 🌱 working in the agent session after copying it from the live ui, creates separate session in live ui and original one to stall
+`1797843336`
+
 ## 🌱 done or rip tasks should not be playable
 `1797607924`
 
@@ -147,6 +150,56 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ `pin` task functionality
+`1797850132` `live` `graph`\
+`<1797511887` `<1797368584` `<1797603641`
+
+Add a button to task preview on the sidebar with name `pin`. Pressing it `pins` the task: to already
+existing filtration new filtration constantly applies - the task are filtered by existing in the
+upper or lower cone of the pinned task. Search, and tags and project filters also respect the pinned
+task. Also add a kebinding - Middle mouse click on a task - pins it. Also make the pinned task
+visually selected. It should be different from `selected` visualisation.
+
+<details><summary>A</summary>
+
+A: The live page pins one task: on top of every filter only its two cones and the task itself stay
+   drawn; the owner chose "close, commit, merge into `main` and push `main`".
+
+   * A `pin` / `unpin` button beside `▶ play` in the preview, and a middle click on a card. `pin`
+     on another task moves the pin; a line `pin <id> ×` in the filter area removes it.
+   * The search, the `N found` count, the tag box and the project box hold only the tasks of the
+     cone.
+   * The pinned card has an amber ring and a `pin` tab; the selected one keeps its white border, so
+     a card that is both shows both.
+   * The pin is state of the page: a reload drops it, as it drops the search.
+
+   Added by the owner while it was planned:
+
+   * pinning switches on `blocked by`, `unblocks` and the six state chips, so both cones show at
+     once;
+   * unpinning puts the chips back as they were just before the pin.
+
+   Added to the plan while it was built: pin and unpin lay the graph out again and fit the view,
+   because cards that came back one by one gave a scrambled picture.
+
+   Committed in eaddcc2 on the branch `pin-task-functionality`, merged into `main` with a merge
+   commit; `main` is pushed, the branch itself is not.
+
+   Checked: `cargo test` in `live/` (44) and in `cli/` (99 unit, 17 integration). In a browser, on
+   a test server with a scratch `$HOME`: pin by the button and by a middle click, moving the pin,
+   unpin by `×` and by a second middle click, the chips going on and coming back, the tag box, the
+   two looks side by side.
+
+   Note: not tried in the browser: typing in the search box with a pin on, and a middle drag. In
+   the first scripted run the view zoomed out and a card jumped after a left click that followed a
+   middle click; three reruns did not show it again, so the cause is not known (the synthetic
+   pointer events are the guess).
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the sessions of every
+   agent in the live).
+
+</details>
 
 ## ✅ the live starts its agent with the `PATH` of the owner's login shell, whoever started the server
 `1797840340` `live` `cli`\
