@@ -9,10 +9,16 @@
 //! background, up to its plan, and resume that session in a terminal. `claude` and `codex` are
 //! built in; `<name>.start=` and `<name>.resume=` lines in the file give the profile of another
 //! agent, or replace a built-in one. The placeholders are `{ids}` (the tasks of the play, divided
-//! by spaces), `{root}` (the home folder of the project, quoted for the shell) and `{session}`
-//! (the id of the session of the agent). A start line with `{session}` gets an id the
+//! by spaces), `{root}` (the home folder of the project, quoted for the shell), `{session}`
+//! (the id of the session of the agent) and, in the resume line, `{run}` (the number the
+//! orchestrator gave the agent it started). A start line with `{session}` gets an id the
 //! orchestrator makes (a UUID); an agent that names its own session prints it, and the
 //! orchestrator reads it from the output (`session_in`).
+//!
+//! The resume line sets `TF_AGENT_RUN={run}` for the agent it opens: the `tf session` commands of
+//! the resumed session then say which agent of the orchestrator they are (the header `Tf-Run`),
+//! and the session they start takes the place of the one the orchestrator registered, whatever
+//! its goal. A session resumed without that variable is not known as that agent.
 //!
 //! The server reads the file once, when it starts: a later `tf agent set` is for the next one.
 //!
@@ -36,7 +42,8 @@ pub const USAGE: &str = "usage: tf agent
   `tf agent set claude` (Claude Code), `tf agent set codex` (Codex).
   tf agent      print the agent that is set (claude when none was)
   set <name>    write it to ~/.tf/agent; the name is claude, codex, or one with `<name>.start=`
-                and `<name>.resume=` lines in that file. A running live keeps the agent it
+                and `<name>.resume=` lines in that file (`{ids}`, `{root}`, `{session}`; in the
+                resume line `TF_AGENT_RUN={run}` makes the resumed session known to the live). A running live keeps the agent it
                 started with: `tf live stop` and `tf live` take the new one. For an agent the
                 live itself started (`TF_AGENT` is set) it writes nothing
   The live starts the agent with the PATH of your login shell (`$SHELL -l -i`, asked once when the
@@ -52,12 +59,12 @@ const PROFILES: [(&str, &str, &str); 2] = [
     (
         "claude",
         "claude -p \"/tf -t {ids}\" --permission-mode plan --session-id {session}",
-        "cd {root} && claude --resume {session}",
+        "cd {root} && TF_AGENT_RUN={run} claude --resume {session}",
     ),
     (
         "codex",
         "codex exec --json -s read-only '$tf -t {ids}'",
-        "cd {root} && codex resume {session}",
+        "cd {root} && TF_AGENT_RUN={run} codex resume {session}",
     ),
 ];
 
@@ -142,11 +149,13 @@ impl Agent {
             .replace("{session}", session)
     }
 
-    /// The shell line the owner pastes in a terminal to open the session of the agent.
-    pub fn resume_line(&self, root: &Path, session: &str) -> String {
+    /// The shell line the owner pastes in a terminal to open the session of the agent `run` of
+    /// the orchestrator.
+    pub fn resume_line(&self, root: &Path, session: &str, run: u64) -> String {
         self.resume
             .replace("{root}", &quote(&root.to_string_lossy()))
             .replace("{session}", session)
+            .replace("{run}", &run.to_string())
     }
 }
 
@@ -361,8 +370,8 @@ mod tests {
             "claude -p \"/tf -t 10 20\" --permission-mode plan --session-id u-1"
         );
         assert_eq!(
-            claude.resume_line(Path::new("/h/my dev/it's"), "u-1"),
-            "cd '/h/my dev/it'\\''s' && claude --resume u-1"
+            claude.resume_line(Path::new("/h/my dev/it's"), "u-1", 5),
+            "cd '/h/my dev/it'\\''s' && TF_AGENT_RUN=5 claude --resume u-1"
         );
         let codex = parse("agent=codex\n").unwrap();
         assert!(!codex.takes_a_session());
@@ -371,8 +380,8 @@ mod tests {
             "codex exec --json -s read-only '$tf -t 10'"
         );
         assert_eq!(
-            codex.resume_line(Path::new("/h/dev/a"), "t-9"),
-            "cd '/h/dev/a' && codex resume t-9"
+            codex.resume_line(Path::new("/h/dev/a"), "t-9", 6),
+            "cd '/h/dev/a' && TF_AGENT_RUN=6 codex resume t-9"
         );
     }
 

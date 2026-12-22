@@ -21,9 +21,10 @@ commands:
   init    create the .tf folder of the current project and register it in the index of ~/.tf
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
-  new     create a task: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
-  todo|backlog|done|rip <task_id>...
-          move tasks to a state (done refuses while a blocking task is open)
+  new     create a task: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
+  todo|bug|backlog|done|rip <task_id>...
+          move tasks to a state (done refuses while a blocking task is open; bug marks an open
+          task as a bug, todo makes it a plain task again)
   list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   live    open the one live graph of every registered .tf: tf live [--port <n>] [--ref <ref>] [--no-open]
@@ -38,9 +39,9 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 16] = [
-    "init", "sync", "roots", "new", "todo", "backlog", "done", "rip", "list", "deps", "live",
-    "session", "agent", "skills", "update", "version",
+const COMMANDS: [&str; 17] = [
+    "init", "sync", "roots", "new", "todo", "bug", "backlog", "done", "rip", "list", "deps",
+    "live", "session", "agent", "skills", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -50,8 +51,8 @@ fn help(cmd: &str) -> Option<String> {
         "sync" => sync::USAGE.to_string(),
         "roots" => index::ROOTS_USAGE.to_string(),
         "new" => task::NEW_USAGE.to_string(),
-        "todo" | "backlog" | "done" | "rip" => format!(
-            "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file; a rip title is struck\n  through; `done` refuses while a task it is blocked by is open"
+        "todo" | "bug" | "backlog" | "done" | "rip" => format!(
+            "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file (a task that is in that group\n  already keeps its place); a rip title is struck through; `done` refuses while a task it is\n  blocked by is open; `bug` marks an open task as a bug (🐞) and refuses a closed one, `todo`\n  makes a bug a plain task (⬜) again"
         ),
         "list" => list::USAGE.to_string(),
         "deps" => deps::USAGE.to_string(),
@@ -128,9 +129,10 @@ fn main() -> ExitCode {
         Some("session") => session::run(&args[1..]),
         Some("agent") => agent::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
-        Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
+        Some(c @ ("todo" | "bug" | "backlog" | "done" | "rip")) => {
             let state = match c {
                 "todo" => task::State::Todo,
+                "bug" => task::State::Bug,
                 "backlog" => task::State::Backlog,
                 "done" => task::State::Done,
                 _ => task::State::Rip,
@@ -159,7 +161,7 @@ mod tests {
             assert!(h.starts_with(&format!("usage: tf {c}")), "{c}: {h}");
             assert!(
                 USAGE.contains(&format!("\n  {c}"))
-                    || ["todo", "backlog", "done", "rip"].contains(&c),
+                    || ["todo", "bug", "backlog", "done", "rip"].contains(&c),
                 "{c} is not in the usage"
             );
         }

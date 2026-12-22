@@ -1,6 +1,6 @@
 ---
 name: tf-task
-description: Work a question (❔), a draft (🌱), task or bug (⬜) of tf.md of the nearest .tf picked by `tf <n>`, with the open tasks it is blocked by. Loaded by the tf skill.
+description: Work a question (❔), a draft (🌱), a task (⬜) or a bug (🐞) of tf.md of the nearest .tf picked by `tf <n>`, with the open tasks it is blocked by. Loaded by the tf skill.
 ---
 
 # tf-task
@@ -13,15 +13,16 @@ Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in
    ask (rule 2) to record the answer; on approval add an `A:` note with the short
    answer, turn the pic to ✅ and move the task to the top of the ✅ group.
 
-## Task or bug (⬜)
+## Task (⬜) or bug (🐞)
 
 Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to the branch. They
 are discovered first: if `tf skills` was not run in this session yet, run it now, before plan mode
 and before reading the code; the plan names the custom skills it applies, or says none was found.
 
-3. Task (⬜; find the root cause of a bug first): its description and its `C:` are the spec (`A:` holds
-   earlier agent notes). Project files are changed only as `## projects` says: on the session
-   branch in the project folder, or, only when the task spans several repositories, in the task's
+3. Task (⬜) or bug (🐞; find its root cause first, and name it in the plan before the fix): its
+   description and its `C:` are the spec (`A:` holds earlier agent notes). Project files are
+   changed only as `## projects` says: on the session branch in the project folder, or, only when
+   the task spans several repositories, in the task's
    worktree folder (which project or projects it needs, from its project chips or the spec, and
    which of the two ways applies, is part of the plan). With one project whose working tree has
    uncommitted changes and no session branch yet, ask the owner in the plan (`AskUserQuestion` in plan mode) what to do with
@@ -48,7 +49,11 @@ preparation, which the owner approves with the plan (rule 2):
 * the links (rule 9: every obvious one, with its reason) and the projects the agent spots;
 * when the plan is approved the agent writes them into the task and turns it to ⬜ with
   `tf todo <id>`, before the work. A draft that is a question is turned to ❔ by the owner's
-  wording: ask.
+  wording: ask. A draft whose words describe something that works wrong is a bug: the plan says
+  so, and it is turned to 🐞 with `tf bug <id>` instead.
+
+A bug with no tags (🐞, `tf new --bug` typed by the owner) is prepared the same way: the plan
+proposes its tags, links and projects, and it stays 🐞.
 
 ## After the push
 

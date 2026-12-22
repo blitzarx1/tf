@@ -8,6 +8,8 @@ pub enum Pic {
     /// A task of the owner that is not prepared yet: it has no tags, the agent proposes them.
     Draft,
     Todo,
+    /// An open bug: worked as a task, the root cause first.
+    Bug,
     Question,
     Done,
     Rip,
@@ -20,6 +22,7 @@ impl Pic {
         match self {
             Pic::Draft => "🌱",
             Pic::Todo => "⬜",
+            Pic::Bug => "🐞",
             Pic::Question => "❔",
             Pic::Done => "✅",
             Pic::Rip => "🪦",
@@ -33,6 +36,7 @@ impl Pic {
         match self {
             Pic::Draft => "draft",
             Pic::Todo => "todo",
+            Pic::Bug => "bug",
             Pic::Question => "question",
             Pic::Done => "done",
             Pic::Rip => "rip",
@@ -45,6 +49,7 @@ impl Pic {
         [
             Pic::Draft,
             Pic::Todo,
+            Pic::Bug,
             Pic::Question,
             Pic::Done,
             Pic::Rip,
@@ -58,7 +63,7 @@ impl Pic {
     /// The group of the file order: open, backlog, closed, jobs.
     pub fn group(self) -> u8 {
         match self {
-            Pic::Draft | Pic::Todo | Pic::Question => 0,
+            Pic::Draft | Pic::Todo | Pic::Bug | Pic::Question => 0,
             Pic::Backlog => 1,
             Pic::Done | Pic::Rip => 2,
             Pic::Job => 3,

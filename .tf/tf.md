@@ -1,12 +1,3 @@
-## 🌱 working in the agent session after copying it from the live ui, creates separate session in live ui and original one to stall
-`1797843336`
-
-## 🌱 done or rip tasks should not be playable
-`1797607924`
-
-## 🌱 if task is planned by session it is locked and can not be `played`
-`1797603750`
-
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
@@ -150,6 +141,153 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ if task is planned by session it is locked and can not be `played`
+`1797603750` `live` `cli` `skill`\
+`<1797607924` `<1797843336` `<1797502014`
+
+Decided in the plan:
+
+* a task of a running session, or of a play that waits to be taken, is locked: it has no play, and
+  its card says `· locked`;
+* a play an agent takes is added to its session at once, before plan mode, so that the lock holds
+  while the plan is made;
+* a `plan ready` session that nobody resumes gets an `end` button on the page, which frees its
+  tasks; the page ends no other session, so it still cannot touch an agent that works.
+
+<details><summary>A</summary>
+
+A: A task of a running session, or of a play that waits to be taken, is locked: it has no play, its
+   card says `· locked`, and the server refuses a second play of it.
+
+   * The lock ends with the session, or when the play is taken.
+   * Rule 12 of the skill `tf`: an agent adds a play it takes to its session at once, before plan
+     mode, so the lock holds while it plans.
+   * A session whose plan is ready and that nobody resumed has an `end` button on its block: it ends
+     the session and frees its tasks. The page ends no other session (`409`);
+     `tf session end <goal>` ends any.
+
+   Committed in d2fb4e4 on the branch `bug-task-type`; the owner chose "close, commit, merge into
+   `main` and push".
+
+   Note: a session of an agent that went away without `tf session end` keeps its tasks locked until
+   that command is run or the live restarts.
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
+## ✅ done or rip tasks should not be playable
+`1797607924` `live` `cli`\
+`<1797502008` `<1797502013`
+
+Decided in the plan:
+
+* only an open task is played, the set `tf -t` takes: ⬜, ❔, 🌱 and 🐞; ✅, 🪦, 💤 and 🔁 have no play;
+* one rule, on the server: the graph says for each task why it has no play, and `POST /play` skips
+  such ids by the same rule;
+* a multiselect plays its playable tasks: the button says `▶ play 3 of 5 tasks`, its hint names the
+  skipped ones and why, and it is off only when none can be played.
+
+<details><summary>A</summary>
+
+A: Only an open task is played: ⬜, 🐞, ❔ and 🌱, the set `tf -t` takes. ✅, 🪦, 💤 and 🔁 have no play.
+
+   * One rule, on the server: the graph gives every task its `noplay` reason, and `POST /play` skips
+     such ids, names them in its answer and answers `409` when none is left.
+   * The play button is off for such a task, and a small line under it says why.
+   * A multiselect plays the tasks it can: `▶ play 2 of 4 tasks`, with a line for each task it
+     leaves.
+
+   Committed in d2fb4e4 on the branch `bug-task-type`; the owner chose "close, commit, merge into
+   `main` and push".
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
+## ✅ working in the agent session after copying it from the live ui, creates separate session in live ui and original one to stall
+`1797843336` `live` `cli` `skill`\
+`<1797603623`
+
+Root cause: the server knows the session of the agent it started only by the header `Tf-Run`, which
+`tf session` sends from `TF_AGENT_RUN`. The background process has the variable, the session resumed
+in a terminal does not: its `tf session start` with another first id makes a second session, and
+nobody ends the one the server registered.
+
+Decided in the plan:
+
+* the line that resumes the session carries the run: `TF_AGENT_RUN={run}` in the resume line of an
+  agent, so the session names itself and the server does not guess;
+* a word of that run after its process has ended turns it from `plan ready` to `resumed`.
+
+<details><summary>A</summary>
+
+A: A session resumed with the line of the live page is now the session the live started: one block
+   on the page, shown as `resumed`, whatever goal it starts with.
+
+   * The line that resumes carries the number of the agent:
+     `cd <root> && TF_AGENT_RUN=<n> claude --resume <session>` (the same for `codex`; a custom
+     `<name>.resume=` line uses `{run}`).
+   * A word of that agent after its process ended turns it from `plan ready` to `resumed`; the
+     session it starts takes the place of the one the server registered.
+   * Rule 12 of the skill `tf` tells the resumed agent to start its session after the approval and
+     never to unset the variable.
+
+   Checked with a script agent on a scratch home: a `tf session start` with another goal left one
+   session, `resumed`. Not checked with the real `claude` or `codex`.
+
+   Committed in d2fb4e4 on the branch `bug-task-type`; the owner chose "close, commit, merge into
+   `main` and push".
+
+   Note: a session resumed another way (the picker of `claude --resume`) is not known as that agent;
+   the `end` button of 1797603750 clears the block it leaves.
+
+   Deploy: `tf update`, then restart `tf live`.
+
+</details>
+
+## ✅ bug task type
+`1797952707` `format` `cli` `skill` `live`\
+`<1797417985` `<1796901675`
+
+Decided in the plan: a bug is a pic of its own, 🐞, not a type property and not a tag.
+
+* 🐞 is open, in the first group with ⬜, ❔ and 🌱: `tf <n>`, `tf list`, `--next` and `tf deps` take
+  it as they take ⬜. It is worked as a task, the root cause first, and closes as ✅;
+* `tf new --bug` writes 🐞, with or without `--agent`; it does not combine with `-b` or `-q`;
+* `tf bug <id>...` turns an open task into 🐞, `tf todo` turns a 🐞 back into ⬜;
+* `tf list --state bug`;
+* a 🐞 with no tags was typed by the owner: its plan prepares it as a draft and it stays 🐞; a 🌱
+  whose words describe a bug is turned with `tf bug`;
+* the live page: its own colour, a `bug` filter chip and `· bug` on the id line of the card.
+
+<details><summary>A</summary>
+
+A: A bug is the pic 🐞: an open task, picked by `tf <n>`, `tf list`, `--next` and `tf deps` as ⬜ is,
+   worked root cause first and closed as ✅.
+
+   * `tf new --bug` writes one, with or without `--agent`; the flag stands before or after the
+     title.
+   * `tf bug <id>...` marks an open task (a closed one and a job are refused), `tf todo <id>` makes
+     it ⬜ again, `tf list --state bug` lists them.
+   * The live page: a red card with `· bug` on its id line and a `bug` filter chip.
+   * `base.md`, the skills `tf` and `tf-task` and the README describe it.
+
+   Also fixed: `tf todo` moved a draft to the end of the open tasks, which changed the priority of
+   the owner. A task that stays in its group now keeps its place.
+
+   Follow-up in the same session: every state has a filter chip of its own on the page (`question`
+   is new; the `todo` chip covered it before), and the question is white, not yellow: gold is kept
+   for the pin.
+
+   Committed in d2fb4e4 on the branch `bug-task-type`; the owner chose "close, commit, merge into
+   `main` and push".
+
+   Deploy: `tf update`, then restart `tf live`. Write 🐞 in a `tf.md` only after that: an older cli
+   does not know the pic and never writes a file it cannot read.
+
+</details>
 
 ## ✅ live: the pin is a mode of its own, a `pinned` tab beside `tree` and `areas`
 `1797948805` `live` `graph`\

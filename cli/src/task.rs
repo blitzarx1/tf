@@ -1,4 +1,4 @@
-//! `tf new` and the state commands `tf todo|backlog|done|rip`: the deterministic edits of `tf.md`.
+//! `tf new` and the state commands `tf todo|bug|backlog|done|rip`: the deterministic edits of `tf.md`.
 
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{Document, Pic, Task};
@@ -99,8 +99,11 @@ pub fn new_task(
     if title.is_empty() || title.contains('\n') {
         return Err("the title is one non-empty line".into());
     }
-    if !matches!(n.pic, Pic::Draft | Pic::Todo | Pic::Question | Pic::Backlog) {
-        return Err("a new task is a draft, open, a question or in the backlog".into());
+    if !matches!(
+        n.pic,
+        Pic::Draft | Pic::Todo | Pic::Bug | Pic::Question | Pic::Backlog
+    ) {
+        return Err("a new task is a draft, open, a bug, a question or in the backlog".into());
     }
     n.tags.iter().try_for_each(|t| check_tag(t))?;
     check_links(doc, n, others)?;
@@ -142,6 +145,8 @@ pub fn new_task(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Todo,
+    /// An open task that is a bug.
+    Bug,
     Backlog,
     Done,
     Rip,
@@ -151,6 +156,7 @@ impl State {
     fn pic(self) -> Pic {
         match self {
             State::Todo => Pic::Todo,
+            State::Bug => Pic::Bug,
             State::Backlog => Pic::Backlog,
             State::Done => Pic::Done,
             State::Rip => Pic::Rip,
@@ -175,6 +181,8 @@ fn set_heading(task: &mut Task, pic: Pic) {
 }
 
 /// Moves the tasks `ids` to `state`, in the order given. Changes `doc` only when all succeed. A
+/// task that is already in the group of that state keeps its place, which is the priority the
+/// owner gave it; a closed one goes to the top of the closed tasks, the newest first. A
 /// task of another registered file (`others`) is not moved from here, but it blocks a `done` like
 /// a task of this file.
 pub fn set_state(
@@ -199,6 +207,11 @@ pub fn set_state(
             return Err(format!("task {id} is a job: a job never changes its pic"));
         }
         let want = state.pic();
+        if state == State::Bug && matches!(cur, Pic::Done | Pic::Rip) {
+            return Err(format!(
+                "task {id} is closed: open it first (`tf todo {id}`)"
+            ));
+        }
         if state == State::Done {
             if cur == Pic::Draft {
                 return Err(format!(
@@ -226,13 +239,14 @@ pub fn set_state(
         } else {
             want
         };
+        let closing = matches!(state, State::Done | State::Rip);
+        if !closing && cur.group() == want.group() {
+            set_heading(&mut work.tasks[i], want);
+            continue;
+        }
         let mut task = work.tasks.remove(i);
         set_heading(&mut task, want);
-        let at = insert_at(
-            &work,
-            want.group(),
-            matches!(state, State::Done | State::Rip),
-        );
+        let at = insert_at(&work, want.group(), closing);
         work.tasks.insert(at, task);
     }
     *doc = work;
@@ -275,7 +289,7 @@ fn edit_file(
     }
 }
 
-pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]
+pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
   --batch   every word of the title part is a title of its own (quote the ones with spaces); the
             options apply to all of them; no description. The first title goes first
   --agent   the caller is an agent: the task is open (⬜); without it the task is a draft (🌱), the
@@ -286,7 +300,9 @@ pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] 
   --before  the new task blocks these tasks (`>id` chips)
             a link may name a task of another registered .tf (`tf list --all`); the chip is
             written on the new task only
-  -b, -q    create it in the backlog (💤), or as a question (❔)";
+  -b, -q    create it in the backlog (💤), or as a question (❔)
+  --bug     create it as a bug (🐞): an open task that is worked root cause first; with or
+            without --agent";
 
 /// Whether a word is an option, known or not: `--word` or `-` and a letter, with no space in it.
 /// An unknown one is an error: it must never end up in a title.
@@ -321,6 +337,13 @@ fn parse_new(
             "-d" => cur = In::Desc,
             "--after" => cur = In::After,
             "--before" => cur = In::Before,
+            // a word of its own, as `--agent`: the title may come before or after it
+            "--bug" => {
+                if n.pic != Pic::Todo {
+                    return Err("-b, -q and --bug do not combine".into());
+                }
+                n.pic = Pic::Bug;
+            }
             "-b" | "-q" => {
                 let pic = if a == "-b" {
                     Pic::Backlog
@@ -328,7 +351,7 @@ fn parse_new(
                     Pic::Question
                 };
                 if n.pic != Pic::Todo {
-                    return Err("-b and -q do not combine".into());
+                    return Err("-b, -q and --bug do not combine".into());
                 }
                 n.pic = pic;
                 cur = In::Nothing;
@@ -623,6 +646,60 @@ mod tests {
     }
 
     #[test]
+    fn a_bug_is_an_open_task_with_a_pic_of_its_own() {
+        let none = || Err("no stdin".to_string());
+        // with or without `--agent`: the flag says what it is
+        for line in ["t --bug", "t --agent --bug"] {
+            assert_eq!(parse_new(&args(line), none).unwrap().1.pic, Pic::Bug);
+        }
+        // the flag stands before the title or after it, as `--agent` does
+        let (t, n) = parse_new(&args("--agent --bug it breaks -t cli"), none).unwrap();
+        assert_eq!((t[0].as_str(), n.pic), ("it breaks", Pic::Bug));
+        assert_eq!(n.tags, ["cli"]);
+        let mut d = Document::parse(DOC);
+        let bug = NewTask {
+            pic: Pic::Bug,
+            ..NewTask::default()
+        };
+        let id = new_task(&mut d, "it breaks", &bug, 100, &Others::default()).unwrap();
+        assert_eq!(d.tasks[0].lines[0], "## 🐞 it breaks");
+        assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
+        // the file reads back as it was written
+        let again = Document::parse(&d.render());
+        assert_eq!(again.tasks[0].pic, Some(Pic::Bug));
+        assert!(again.diagnostics.is_empty());
+        // `bug` marks an open task where it stands, `todo` makes it a plain task again
+        set_state(&mut d, &[1, 2], State::Bug, &Others::default()).unwrap();
+        assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
+        assert_eq!(d.tasks[1].lines[0], "## 🐞 a");
+        assert_eq!(d.tasks[2].lines[0], "## 🐞 q");
+        set_state(&mut d, &[1], State::Todo, &Others::default()).unwrap();
+        assert_eq!(d.tasks[1].lines[0], "## ⬜ a");
+        // a task of the backlog comes to the open ones; a closed one and a job are refused
+        set_state(&mut d, &[3], State::Bug, &Others::default()).unwrap();
+        assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
+        assert_eq!(d.tasks[3].lines[0], "## 🐞 b");
+        assert!(set_state(&mut d, &[4], State::Bug, &Others::default())
+            .unwrap_err()
+            .contains("closed"));
+        assert!(set_state(&mut d, &[5], State::Bug, &Others::default()).is_err());
+        // it closes as any task
+        set_state(&mut d, &[id], State::Done, &Others::default()).unwrap();
+        assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## ✅ it breaks");
+    }
+
+    #[test]
+    fn a_task_that_stays_in_its_group_keeps_its_place() {
+        let mut d = Document::parse("## 🌱 mine\n`1`\n\n## ⬜ a\n`2`\n\n## ⬜ b\n`3`\n");
+        set_state(&mut d, &[1], State::Todo, &Others::default()).unwrap();
+        assert_eq!(order(&d), [1, 2, 3]);
+        assert_eq!(d.tasks[0].lines[0], "## ⬜ mine");
+        // to another group it goes: the backlog comes after the open tasks
+        set_state(&mut d, &[1], State::Backlog, &Others::default()).unwrap();
+        assert_eq!(order(&d), [2, 3, 1]);
+    }
+
+    #[test]
     fn arguments_of_new() {
         let none = || Err("no stdin".to_string());
         let (t, n) = parse_new(
@@ -641,6 +718,8 @@ mod tests {
         assert!(parse_new(&args("t -b stray"), none).is_err());
         assert!(parse_new(&args("t --after x"), none).is_err());
         assert!(parse_new(&args("t -b -q"), none).is_err());
+        assert!(parse_new(&args("t --bug -q"), none).is_err());
+        assert!(parse_new(&args("t -q --bug"), none).is_err());
         let (_, n) = parse_new(&args("t -d -"), || Ok("from\nstdin".into())).unwrap();
         assert_eq!(n.desc, "from\nstdin");
     }

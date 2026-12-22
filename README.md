@@ -12,8 +12,8 @@ your llm: while the agent works, you plan the next moves.
 
 - **Code-first.** One plain-text file in your repo. It reads well in any editor, diffs cleanly.
   The format is written down in `skill/base.md`, not hidden in a tool.
-- **You control the llm.** The agent takes only the first open task (⬜, ❔ or 🌱) and the tasks it is
-  blocked by, plans before it changes anything and asks about what the task leaves open. The
+- **You control the llm.** The agent takes only the first open task (⬜, 🐞, ❔ or 🌱) and the tasks
+  it is blocked by, plans before it changes anything and asks about what the task leaves open. The
   💤 backlog is never touched unless a plan promotes a task.
 - **Human-first.** You write tasks in your own words; the agent records what it did and why.
   Commit `tf.md` and its git log is your task history.
@@ -89,17 +89,20 @@ folder holds the current folder with the longest path, else `~/.tf`. Under a `.t
 registered (a fresh clone, a copy) they fail and say to run `tf init` there, so that a task never
 lands in another file in silence. The agent uses them so that every agent does the same thing:
 
-* `tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q]`
+* `tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]`
   writes a task with a fresh id (⬜ with `--agent`, which the agent always passes; without it a 🌱
   draft, a task of the owner that is not prepared: the agent proposes its tags in its plan; `-t`
   writes the tags it is given, the cli never chooses one), first of the open tasks, and prints the id. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
-  ids and cycles are refused), `-b` creates the task in the backlog and `-q` as a question;
+  ids and cycles are refused), `-b` creates the task in the backlog, `-q` as a question and `--bug`
+  as a bug (🐞);
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
   same options and no description, the first title first;
-* `tf todo|backlog|done|rip <id>...` moves tasks to a state and to its group; `rip` strikes the
-  title, `done` refuses while a `<` task is open, a 🔁 job never changes;
+* `tf todo|bug|backlog|done|rip <id>...` moves tasks to a state and to its group (a task that is in
+  that group already keeps its place); `rip` strikes the title, `done` refuses while a `<` task is
+  open, `bug` marks an open task as a bug (🐞) and `todo` makes it a plain task again, a 🔁 job never
+  changes;
 * `tf list` lists and filters tasks, see [list](#list) below.
 * `tf deps <id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]` shows the deps of a task, see `## deps`
   below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
@@ -120,23 +123,27 @@ lands in another file in silence. The agent uses them so that every agent does t
   ref and no markers. It never writes a `tf.md`; the port and the pid are in `~/.tf/.live`, the
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server, with the sessions of
   every agent in it.
-* `tf agent` and `tf agent set <name>`: the one agent the live starts by itself. The server of `tf
-  live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of the
-  page goes to the agent that waits in the project of the task; with none waiting it is queued for
-  the session that runs there; with no session the server starts the agent, in the background and up
-  to its plan (Claude Code in plan mode, Codex in a read-only sandbox: it changes nothing). The page
-  shows it on a session block: the agent, `planning`, then `plan ready` (or `failed`, with the file
-  of its output in `~/.tf/.agents`), and the line that resumes that session, with a `copy` button.
-  Paste it in a terminal, read the plan and answer there. The agent is the one set when the server
-  started (`claude` when none was): `tf agent set claude|codex` writes it to `~/.tf/agent`, and an
-  agent that is about to run `tf live` sets itself first. The server starts the agent with the
-  `PATH` of your login shell (`$SHELL -l -i`, asked once when the server starts), so the agent your
-  terminal finds is found wherever `tf live` was run from: a terminal, an agent, an editor that
-  never reads the startup files of the shell. For another agent add `<name>.start=` and
-  `<name>.resume=` lines to that file: the shell lines that start it on `{ids}` and resume
-  `{session}` in `{root}`. The server answers only requests that name it as their host and, for a
-  change, come from its own page or from the cli: a page of another site cannot make it start an
-  agent.
+* `tf agent` and `tf agent set <name>`: the one agent the live starts by itself. The server of
+  `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
+  the page goes to the agent that waits in the project of the task; with none waiting it is queued
+  for the session that runs there; with no session the server starts the agent, in the background
+  and up to its plan (Claude Code in plan mode, Codex in a read-only sandbox: it changes nothing).
+  The page shows it on a session block: the agent, `planning`, then `plan ready` (or `failed`, with
+  the file of its output in `~/.tf/.agents`), and the line that resumes that session, with a `copy`
+  button. Paste it in a terminal, read the plan and answer there. The line sets `TF_AGENT_RUN` for
+  the session it opens, so the live knows the resumed session as the one it started: the block turns
+  to `resumed`, and whatever goal that session starts with, it stays one session on the page. A
+  session resumed another way (the picker of `claude --resume`) is not known as that one. The agent
+  is the one set when the server started (`claude` when none was): `tf agent set claude|codex`
+  writes it to `~/.tf/agent`, and an agent that is about to run `tf live` sets itself first. The
+  server starts the agent with the `PATH` of your login shell (`$SHELL -l -i`, asked once when the
+  server starts), so the agent your terminal finds is found wherever `tf live` was run from: a
+  terminal, an agent, an editor that never reads the startup files of the shell. For another agent
+  add `<name>.start=` and `<name>.resume=` lines to that file: the shell lines that start it on
+  `{ids}` and resume `{session}` in `{root}` (put `TF_AGENT_RUN={run}` before the command of the
+  resume line, as the built-in ones do). The server answers only requests that name it as their host
+  and, for a change, come from its own page or from the cli: a page of another site cannot make it
+  start an agent.
 * `tf skills` lists the custom skills (`## Customization`): it takes from the index every registered
   `.tf` whose home folder holds the current folder, up to (not including) `~`, and prints one line
   per skill, nearest `.tf` first: its name, the path of its `SKILL.md` and its description
@@ -154,7 +161,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   `tf`): `tf session wait [--timeout <secs>]` blocks until a play comes and prints its ids on one
   line (exit 3 on a timeout), and the agent runs it in the background. A play goes to an agent of
   the project of the task, the first that waits there; a multiselect over several projects is split,
-  each agent gets the tasks of its project; with no agent in a project the live starts one (`tf
+  each agent gets the tasks of its project. A play takes only an open task (⬜, 🐞, ❔, 🌱), the set
+  `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
+  that waits to be taken, is locked (`· locked` on its card). The button says why it is off, and of
+  a multiselect it plays the tasks it can (`▶ play 3 of 5 tasks`); the server applies the same rule
+  to every `POST /play`. The lock ends with the session; a session whose plan is ready and that
+  nobody resumed has an `end` button on its block for that, the only session the page ends. With
+  no agent in a project the live starts one (`tf
   agent`), and the hint of the button says which of the three a click does. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
   ones (kept in the memory of the server, gone when it stops); a click on a title of either shows
@@ -178,7 +191,7 @@ A file that does not parse cleanly is never written.
 ### list
 
 `tf list` reads the nearest task file on disk. Each result starts with the relative path and
-one-based heading line for editor navigation. The default shows open goals (⬜ ❔ 🌱) in file order.
+one-based heading line for editor navigation. The default shows open goals (⬜ 🐞 ❔ 🌱) in file order.
 `--all` reads the file of every registered `.tf`, in the order of `tf roots`, and `--root <path>`
 the one with that home folder; a row then starts with the absolute path of its `tf.md`.
 
@@ -194,7 +207,7 @@ tf list --all --tag cli
 tf list --root ~/dev/backend --state all -r auth
 ```
 
-* `--state` accepts `todo`, `question`, `draft`, `backlog`, `done`, `rip`, `job` or `all`.
+* `--state` accepts `todo`, `bug`, `question`, `draft`, `backlog`, `done`, `rip`, `job` or `all`.
   `-b` / `--backlog` adds backlog. Exact `--id` queries default to all states.
 * `--project` matches an exact chip (`/` for no project), `--tag` an exact tag.
   `--link 123` matches direct neighbors on either side. Quote `'<123'` for tasks that
@@ -230,8 +243,8 @@ following the `<` links of either side (a link written on one side is enough). A
 not a line: it branches where a task has several blockers and rejoins where two tasks share one.
 `tf deps <id>` prints it as one line in the order of the work: every task stands after all the
 tasks that block it, siblings in the order of the chips, and the asked task is last. Each task is
-`id[state]` (`todo`, `question`, `draft`, `backlog`, `done`, `rip`, `job`), the asked task is marked with
-`*`. Without `-f` only the open tasks (⬜ ❔ 🌱 💤) are shown. The agent plans exactly this set, in
+`id[state]` (`todo`, `bug`, `question`, `draft`, `backlog`, `done`, `rip`, `job`), the asked task is marked with
+`*`. Without `-f` only the open tasks (⬜ 🐞 ❔ 🌱 💤) are shown. The agent plans exactly this set, in
 this order, and a branching cone has more than one valid order: the one printed is the one tf uses.
 The cone follows a link into another registered `.tf`: such a task has the home folder of its `.tf`
 after an `@`, relative to `~` (`20[todo]@dev/app`). `tf done` waits for an open blocker there too,
@@ -299,7 +312,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 | You type | The agent |
 |---|---|
 | `tf` | opens the live view (`tf live`, one for every project, the browser tab is named `tf live`) and waits: for a message in the agent, or for a play on the live page (a task or a multiselect). It picks nothing by itself: this is the entry of the tf session mode. |
-| `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (⬜, ❔ or 🌱) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the session branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to ✅ with a summary. A 🔁 job is never closed: its run counter goes up. |
+| `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (⬜, 🐞, ❔ or 🌱) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the session branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to ✅ with a summary. A 🔁 job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
@@ -312,7 +325,7 @@ the session shows in `tf live`.
 Edit `tf.md` yourself whenever you like. Add tasks, move them between the states by changing the
 pic, write the description under the header and add `C:` comments. The agent answers in `A:`
 notes and re-reads the file every time. The file is plain GFM markdown, so GitHub, GitLab or any previewer renders it as it
-is. The tasks stay grouped by state: ⬜, ❔ and 🌱 first, then 💤, then ✅ and 🪦, then 🔁.
+is. The tasks stay grouped by state: ⬜, 🐞, ❔ and 🌱 first, then 💤, then ✅ and 🪦, then 🔁.
 
 ## Example
 
@@ -342,7 +355,7 @@ A: Root cause: the auth callback ignored `next`. It now checks `next` against th
 </details>
 ```
 
-The states are pics in the heading: 🌱 draft (open, not prepared yet), ⬜ open, ❔ open question (answered, not implemented), ✅ done,
+The states are pics in the heading: 🌱 draft (open, not prepared yet), ⬜ open, 🐞 open bug (worked as a task, the root cause first), ❔ open question (answered, not implemented), ✅ done,
 🪦 rip (cancelled; the title is struck through), 💤 backlog and 🔁 job. The first header line is the
 id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the tags in backticks (areas of work, chosen by the agent);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
