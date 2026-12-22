@@ -151,6 +151,68 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ live: the pin is a mode of its own, a `pinned` tab beside `tree` and `areas`
+`1797948805` `live` `graph`\
+`<1797850132`
+
+task pin should have a separate mode like whe have `tree`, `area`, we should have `pinned`. it would
+resolve confusion in understanding diff between filters and pin. pin mode should have task defined,
+and it provides task's set for filtration and viewing only from the upper or lower cone of the
+pinned task. if there is not pinned task. the pin mode tab shows the placeholder - instruction how
+to pin the task and what it does in the right sidebar leaving the exploration area whether it is
+tree or area as it was, and giving chance for the user to pin a task. the pinned task cones
+representation depends on the mode which was selected before pin, if it was tree - pinned view is a
+tree, area - area
+
+Chosen by the owner in the plan:
+
+* the pinned mode has its own filters (search, tag and project boxes, `match`, chips); they start
+  with the six state chips on, and the filters of `tree` and `areas` are not touched by a pin;
+* a click on `tree` or `areas` keeps the pin: the `pinned` tab returns to its cone;
+* with no pinned task the `pinned` tab shows the placeholder in place of the filters, and the
+  details of a clicked task under it.
+
+<details><summary>A</summary>
+
+A: The panel of the live page has three tabs, `tree`, `areas` and `pinned`: the pin is a mode, not
+   a filter; the owner chose "close, commit, merge into `main` and push `main`".
+
+   * `pin` (the button of the details, or a middle click on a card, from any tab) opens `pinned`:
+     only the task, what blocks it and what it blocks are drawn, in the layout of the tab it was
+     opened from.
+   * The pinned view has its own search, boxes, `match` and chips, which start with the six state
+     chips on. A pin no longer switches on `blocked by` and `unblocks`, and it does not touch the
+     filters of `tree` and `areas`.
+   * `tree` and `areas` keep the pin: the card keeps its amber ring, the name of the tab `pinned`
+     is amber, and the tab finds its filters as they were left.
+   * `unpin` (in the line `pinned <id>` under the tabs, in the details, or a middle click on the
+     pinned card) goes back to the tab of the layout. The chip `pin <id> ×` is removed.
+   * `pinned` with no pinned task leaves the graph as it was and shows the placeholder: what a pin
+     does and how to make one.
+
+   Added to the plan while it was built:
+
+   * a new pin, and a pin moved to another task, start with fresh pinned filters;
+   * in the areas layout the fit after a pin follows the cards until the force layout rests. It
+     fitted the first frames only, so the cone ended up off the screen; that was so before this
+     task too.
+
+   Committed in cc2e6b4 on the branch `the-pin-is-a-mode-of-its-own`, merged into `main` with a
+   merge commit; `main` is pushed, the branch itself is not.
+
+   Checked: `cargo test` in `live/` (45) and in `cli/` (99 unit, 17 integration). In a browser, on
+   a test server with a scratch `$HOME`: the placeholder, pin from `tree` and from `areas`, the
+   pinned filters kept across a visit to `tree`, typing in the search box with a pin on, moving
+   the pin, unpin by the button and by a middle click.
+
+   Note: not tried: a pinned task that leaves the data while it is pinned, and a replay (`P`)
+   across a change of tab.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the sessions of every
+   agent in the live).
+
+</details>
+
 ## ✅ `pin` task functionality
 `1797850132` `live` `graph`\
 `<1797511887` `<1797368584` `<1797603641`
