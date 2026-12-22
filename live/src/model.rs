@@ -460,6 +460,35 @@ impl Chips {
             State::Job => self.job,
         }
     }
+
+    /// The chips a pin switches on: both cone chips and every state, so that the two cones of the
+    /// pinned task show at once.
+    pub fn pinned() -> Chips {
+        Chips {
+            all: false,
+            blocked_by: true,
+            unblocks: true,
+            draft: true,
+            todo: true,
+            backlog: true,
+            done: true,
+            rip: true,
+            job: true,
+        }
+    }
+}
+
+/// What a pin leaves of `shown`: its tasks that are in the cone of the task `pin` (what blocks it,
+/// what it blocks, taken in the whole `input`), and the pinned task itself, which is drawn whatever
+/// the other filters say. A pin `input` does not hold leaves nothing.
+pub fn pinned(input: &Input, shown: &HashSet<u64>, pin: u64) -> HashSet<u64> {
+    let cone = cone(input, pin);
+    if !cone.contains(&pin) {
+        return HashSet::new();
+    }
+    let mut out: HashSet<u64> = shown.intersection(&cone).copied().collect();
+    out.insert(pin);
+    out
 }
 
 /// `input` reduced to the tasks whose state the chips show.
@@ -974,6 +1003,49 @@ mod tests {
             ..none
         };
         assert_eq!(with_cones(&i, &base, both), HashSet::from([1, 2, 3]));
+    }
+
+    #[test]
+    fn a_pin_keeps_its_two_cones_of_what_is_shown_and_itself() {
+        let mut i = input();
+        // 1 > 2 > 3 with 4 > 3 beside it, 3 > 6, and 5 alone
+        i.edges = vec![(1, 2), (2, 3), (4, 3), (3, 6)];
+        i.nodes = (1..=6)
+            .map(|id| Task {
+                id,
+                ..i.nodes[0].clone()
+            })
+            .collect();
+        let all: HashSet<u64> = (1..=6).collect();
+        // the blockers and the blocked of 2; 4 blocks 3 but is in neither cone of 2
+        assert_eq!(pinned(&i, &all, 2), HashSet::from([1, 2, 3, 6]));
+        assert_eq!(pinned(&i, &all, 5), HashSet::from([5]));
+        // the other filters still narrow, the pinned task stays
+        assert_eq!(
+            pinned(&i, &HashSet::from([3, 4, 5]), 2),
+            HashSet::from([2, 3])
+        );
+        assert_eq!(pinned(&i, &HashSet::new(), 2), HashSet::from([2]));
+        // a task the data does not hold pins nothing, even when a link names it
+        i.edges.push((2, 99));
+        assert!(pinned(&i, &all, 99).is_empty());
+    }
+
+    #[test]
+    fn a_pin_switches_on_the_cone_chips_and_every_state() {
+        let c = Chips::pinned();
+        assert!(!c.all && c.blocked_by && c.unblocks);
+        for s in [
+            State::Draft,
+            State::Todo,
+            State::Question,
+            State::Backlog,
+            State::Done,
+            State::Rip,
+            State::Job,
+        ] {
+            assert!(c.shows(s));
+        }
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //!
 //! A click on a task selects it and highlights its cone, a click on the background clears it; a
 //! highlight sent by the cli (`set_highlight`) wins while it is not empty, then the selection,
-//! then the search box. The page only draws: the tasks to show and their order come from the cli.
+//! then the search box. A pinned task (the `pin` button of the panel, or a middle click on a card)
+//! narrows everything to its cone. The page only draws: the tasks to show and their order come from the cli.
 
 use crate::areas;
 use crate::card;
@@ -162,15 +163,19 @@ struct Replay {
     set: SearchSet,
 }
 
-/// What decides the drawn set: the query, the tags, the projects, the match chip and the state
-/// chips.
+/// What decides the drawn set: the query, the tags, the projects, the match chip, the state
+/// chips and the pinned task.
 type SearchSet = (
     String,
     BTreeSet<String>,
     BTreeSet<String>,
     bool,
     model::Chips,
+    Option<u64>,
 );
+
+/// The colour of the pin: its ring and tab on the card, its chip and its button in the panel.
+pub const PIN: Color32 = Color32::from_rgb(250, 204, 21);
 
 /// A box of the search by a group (the tags, the projects).
 #[derive(Default)]
@@ -220,6 +225,15 @@ pub struct App {
     matching: bool,
     /// The state chips: which kinds of task are shown.
     chips: model::Chips,
+    /// The pinned task: only the tasks of its cone are drawn, on top of the other filters.
+    pin: Option<u64>,
+    /// The chips as they were before the pin switched its own on; the unpin puts them back.
+    before_pin: model::Chips,
+    /// A pin or an unpin changed most of the picture: the layout is made again and the view is
+    /// fitted, in the next frame and, with `relay_on_data`, once more when the graph it asked the
+    /// server for (with the closed tasks, or without them) has come.
+    relay: bool,
+    relay_on_data: bool,
     /// The ids of the tasks the graph was built for.
     built_for: Vec<u64>,
     graph: TaskGraph,
@@ -272,6 +286,10 @@ impl App {
             query: String::new(),
             matching: false,
             chips: model::Chips::default(),
+            pin: None,
+            before_pin: model::Chips::default(),
+            relay: false,
+            relay_on_data: false,
             built_for: Vec::new(),
             relayout: true,
             fit_frames: FIT_FRAMES,
@@ -312,6 +330,16 @@ impl App {
                 .filter(|(a, b)| kept(a) && kept(b))
                 .all(|e| old_edges.contains(e));
         self.input = input;
+        // a pinned task that left the data pins nothing: the pin goes, the chips come back
+        if let Some(id) = self.pin {
+            if !new_nodes.contains(&id) {
+                self.toggle_pin(id);
+            }
+        }
+        // the graph a pin or an unpin asked for is here: its tasks get a layout of their own
+        if std::mem::take(&mut self.relay_on_data) && old_nodes != new_nodes {
+            self.relay = true;
+        }
         if first || !only_adds || self.replay.is_some() {
             if first || (old_nodes != new_nodes || old_edges != new_edges) {
                 self.auto_fit();
@@ -347,10 +375,52 @@ impl App {
         } else {
             set
         };
+        // the pin applies on top of all of them: its cone, and the pinned task itself
+        let set = match self.pin {
+            Some(pin) => {
+                let ids: HashSet<u64> = set.nodes.iter().map(|t| t.id).collect();
+                model::only(&self.input, &model::pinned(&self.input, &ids, pin))
+            }
+            None => set,
+        };
         match &self.replay {
             Some(r) => model::only(&set, &r.order[..r.shown].iter().copied().collect()),
             None => set,
         }
+    }
+
+    /// Pins the task `id`, moves the pin to it, or takes the pin off when it is the pinned one. A
+    /// pin switches on the cone chips and every state chip, so that both cones show at once; the
+    /// chips of before the pin come back when it is taken off.
+    ///
+    /// Either way most of the picture changes at once, so the cards are not patched in place as a
+    /// filter does it: the layout is made again and the view is fitted, as `r` does.
+    fn toggle_pin(&mut self, id: u64) {
+        if self.pin == Some(id) {
+            self.pin = None;
+            self.chips = self.before_pin;
+        } else {
+            if self.pin.is_none() {
+                self.before_pin = self.chips;
+            }
+            self.pin = Some(id);
+            self.chips = model::Chips::pinned();
+        }
+        self.relay = true;
+        // `wants_all` still says what the page asked for before this change
+        self.relay_on_data = self.asks_all() != wants_all();
+    }
+
+    /// Whether the closed tasks are asked for: the server gives them only then.
+    fn asks_all(&self) -> bool {
+        let c = &self.chips;
+        // the cone of a pinned task goes through the closed tasks too
+        c.all || c.done || c.rip || c.blocked_by || c.unblocks || self.pin.is_some()
+    }
+
+    /// The cone of the pinned task: what the search and its boxes are narrowed to.
+    fn pin_cone(&self) -> Option<HashSet<u64>> {
+        self.pin.map(|pin| model::cone(&self.input, pin))
     }
 
     /// The tasks a replay adds are put into the graph one by one, near what they link to, and only
@@ -711,9 +781,14 @@ impl App {
         !self.query.trim().is_empty() || !self.tags.sel.is_empty() || !self.projects.sel.is_empty()
     }
 
-    /// The tasks the search finds: the text, the tags and the projects together.
+    /// The tasks the search finds: the text, the tags and the projects together, inside the cone
+    /// of the pinned task when there is one.
     fn found(&self) -> HashSet<u64> {
-        model::find(&self.input, &self.query, &self.tags.sel, &self.projects.sel)
+        let found = model::find(&self.input, &self.query, &self.tags.sel, &self.projects.sel);
+        match self.pin_cone() {
+            Some(cone) => found.intersection(&cone).copied().collect(),
+            None => found,
+        }
     }
 
     fn search_set(&self) -> SearchSet {
@@ -723,6 +798,7 @@ impl App {
             self.projects.sel.clone(),
             self.matching,
             self.chips,
+            self.pin,
         )
     }
 
@@ -762,6 +838,7 @@ impl App {
     }
 
     fn paint(&mut self) {
+        card::set_pinned(self.pin);
         let hl = self.highlight();
         model::paint(&mut self.graph, &self.input, &hl);
         let ids: Vec<_> = self
@@ -943,11 +1020,14 @@ impl App {
     }
 
     /// The tag box and the project box of the search. A task must carry all the chosen tags and be
-    /// of any of the chosen projects.
+    /// of any of the chosen projects. With a pinned task the boxes offer the tags and the projects
+    /// of its cone only.
     fn group_search_ui(&mut self, ui: &mut egui::Ui) {
         let mut tags: BTreeMap<&str, usize> = BTreeMap::new();
         let mut projects: BTreeMap<&str, usize> = BTreeMap::new();
-        for t in &self.input.nodes {
+        let cone = self.pin_cone();
+        let in_cone = |id: &u64| cone.as_ref().is_none_or(|c| c.contains(id));
+        for t in self.input.nodes.iter().filter(|t| in_cone(&t.id)) {
             for g in &t.tags {
                 *tags.entry(g).or_default() += 1;
             }
@@ -1375,6 +1455,24 @@ impl App {
             self.auto_fit();
         }
         ui.add_space(4.0);
+        // the pin: its chip says which task is pinned and takes the pin off
+        if let Some(pin) = self.pin {
+            let title = self.input.nodes.iter().find(|t| t.id == pin);
+            let title = title.map_or(String::new(), |t| t.title.clone());
+            let mut off = false;
+            ui.horizontal(|ui| {
+                off = ui
+                    .add(chip(&format!("pin {pin} ×"), PIN))
+                    .on_hover_text(
+                        "pinned: only what blocks this task and what it blocks is drawn; click to unpin",
+                    )
+                    .clicked();
+                ui.add(egui::Label::new(RichText::new(title).weak()).truncate());
+            });
+            if off {
+                self.toggle_pin(pin);
+            }
+        }
         // `all` is no group: it switches every filter off; the chip pressed last wins
         let before = (self.chips, self.matching);
         ui.horizontal(|ui| {
@@ -1441,16 +1539,6 @@ impl App {
         } else if others(c, self.matching) != others(&before.0, before.1) {
             c.all = false;
         }
-        // the closed tasks come from the server only when it is asked for them
-        ALL.with(|a| {
-            a.set(
-                self.chips.all
-                    || self.chips.done
-                    || self.chips.rip
-                    || self.chips.blocked_by
-                    || self.chips.unblocks,
-            )
-        });
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
             View::Tree => self.settings_ui(ui),
@@ -1478,10 +1566,22 @@ impl App {
         let (task_merge, task_color) = (task.merge, task.color());
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let mut jump = None;
+        let pinned = self.pin == Some(id);
+        let mut pin = false;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                self.play_button(ui, &[id]);
+                ui.horizontal(|ui| {
+                    self.play_button(ui, &[id]);
+                    let text = if pinned { "unpin" } else { "pin" };
+                    pin = ui
+                        .add(egui::Button::new(text).selected(pinned))
+                        .on_hover_text(
+                            "draw only what blocks this task and what it blocks, with every \
+                             state shown; a middle click on a card does the same",
+                        )
+                        .clicked();
+                });
                 // the agent the live started for a session of this task: the line to resume it
                 let started = self
                     .input
@@ -1560,6 +1660,9 @@ impl App {
         if jump.is_some() {
             self.multi.clear();
             self.selected = jump;
+        }
+        if pin {
+            self.toggle_pin(id);
         }
     }
 }
@@ -1662,13 +1765,19 @@ impl eframe::App for App {
                 .default_size(320.0)
                 .show(ui, |ui| self.panel(ui));
         }
+        // the closed tasks come from the server only when it is asked for them; set here and not in
+        // the panel, which may be hidden while a middle click pins a task
+        ALL.with(|a| a.set(self.asks_all()));
         // typing rebuilds and refits only when the set of the drawn tasks changes; a replay only
         // adds the new cards, the others keep their places
         let want: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
         // a filter, a search and a replay already change the drawn set in place when the graph
         // holds cards: the cards that stay keep their places, no refit
         let in_place = !self.built_for.is_empty();
-        if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
+        if std::mem::take(&mut self.relay) {
+            self.rebuild();
+            self.fit_once = 3;
+        } else if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
             self.rebuild();
             self.auto_fit();
         }
@@ -1735,6 +1844,8 @@ impl eframe::App for App {
             }
             if self.fit_once > 0 {
                 self.fit_once -= 1;
+                // the frames of the fit come one after another, with no input to wake the page
+                ui.ctx().request_repaint();
                 self.fit_view(ui, out.response.rect);
             }
             self.bar_toggles(ui.ctx(), out.response.rect);
@@ -1753,6 +1864,13 @@ impl eframe::App for App {
             if !clicked && out.response.clicked() && self.graph.hovered_node().is_none() {
                 self.multi.clear();
                 self.selected = None;
+            }
+            // a middle click on a card pins its task, or unpins the pinned one; the selection stays
+            if out.response.clicked_by(egui::PointerButton::Middle) {
+                let over = self.graph.hovered_node();
+                if let Some(id) = over.and_then(|n| self.graph.node(n).map(|n| n.payload().0)) {
+                    self.toggle_pin(id);
+                }
             }
             self.publish_picks();
         });
