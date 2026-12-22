@@ -33,6 +33,13 @@ thread_local! {
     static PICK: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     /// The tasks of a click on the play button; the page sends them to the server.
     static PLAY: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
+    /// The goal of the session of a click on its `end` button; the page sends it to the server.
+    static END: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// The session the owner ended with its `end` button, if any since the last call.
+pub fn take_end() -> Option<u64> {
+    END.with(|e| e.take())
 }
 
 /// The tasks the owner sent to the running session with the play button, if any since the last
@@ -1369,6 +1376,18 @@ impl App {
             if let Some(started) = &s.agent {
                 self.started_ui(ui, started);
             }
+            // the live says which session the page may end: a plan that waits and nobody resumed
+            if s.ends
+                && ui
+                    .small_button("end")
+                    .on_hover_text(
+                        "end this session: its tasks are free to play again; the plan stays in \
+                         the session of the agent, the line above still resumes it",
+                    )
+                    .clicked()
+            {
+                END.with(|e| e.set(Some(s.id)));
+            }
             ui.add(
                 egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap(),
             );
@@ -1606,6 +1625,13 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             filter_chip(ui, &mut c.draft, "draft", model::State::Draft.color());
             filter_chip(ui, &mut c.todo, "todo", model::State::Todo.color());
+            filter_chip(ui, &mut c.bug, "bug", model::State::Bug.color());
+            filter_chip(
+                ui,
+                &mut c.question,
+                "question",
+                model::State::Question.color(),
+            );
             filter_chip(ui, &mut c.backlog, "backlog", model::State::Backlog.color());
             filter_chip(ui, &mut c.done, "done", model::State::Done.color());
             filter_chip(ui, &mut c.rip, "rip", model::State::Rip.color());
@@ -1618,6 +1644,8 @@ impl App {
                 c.unblocks,
                 c.draft,
                 c.todo,
+                c.bug,
+                c.question,
                 c.backlog,
                 c.done,
                 c.rip,
@@ -1629,6 +1657,8 @@ impl App {
             c.unblocks = false;
             c.draft = false;
             c.todo = false;
+            c.bug = false;
+            c.question = false;
             c.backlog = false;
             c.done = false;
             c.rip = false;
@@ -1683,8 +1713,9 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let mut skipped = Vec::new();
                 ui.horizontal(|ui| {
-                    self.play_button(ui, &[id]);
+                    skipped = self.play_button(ui, &[id]);
                     let text = if pinned { "unpin" } else { "pin" };
                     pin = ui
                         .add(egui::Button::new(text).selected(pinned))
@@ -1694,6 +1725,7 @@ impl App {
                         )
                         .clicked();
                 });
+                Self::no_play_ui(ui, &skipped);
                 // the agent the live started for a session of this task: the line to resume it
                 let started = self
                     .input
@@ -1781,24 +1813,36 @@ impl App {
 
 impl App {
     /// The play button: asks the agent of the project of the tasks to pick them and plan them (a
-    /// click over several projects goes to the agent of each). It is off while a project of the
-    /// tasks has no agent that waits and no session that runs.
-    fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
-        let (running, does) = model::play_does(&self.input, ids);
-        let text = if ids.len() > 1 {
-            format!("▶ play {} tasks", ids.len())
-        } else {
-            "▶ play".to_string()
+    /// click over several projects goes to the agent of each). It plays the tasks the live lets a
+    /// play take: the open ones that no agent has. Of a multiselect it plays those and says how
+    /// many; it is off when none is taken, or when a project of the taken ones has no agent and
+    /// the live starts none. Returns the lines of the tasks it does not take, each with the
+    /// reason: the caller writes them under the button (`no_play_ui`).
+    fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) -> Vec<String> {
+        let play = model::play_does(&self.input, ids);
+        let text = match (ids.len(), play.ids.len()) {
+            (1, _) => "▶ play".to_string(),
+            (all, taken) if taken == all => format!("▶ play {all} tasks"),
+            (all, taken) => format!("▶ play {taken} of {all} tasks"),
         };
-        // the hint says what the click does: who plans it, in each project
-        let hint = does.join("\n");
+        // the hint says what the click does: who plans it, in each project, and what it leaves
+        let hint = [play.lines, play.skipped.clone()].concat().join("\n");
         if ui
-            .add_enabled(running, egui::Button::new(text))
+            .add_enabled(play.can, egui::Button::new(text))
             .on_hover_text(&hint)
             .on_disabled_hover_text(&hint)
             .clicked()
         {
-            PLAY.with(|p| *p.borrow_mut() = Some(ids.to_vec()));
+            PLAY.with(|p| *p.borrow_mut() = Some(play.ids));
+        }
+        play.skipped
+    }
+
+    /// The tasks a play does not take, a small line for each, with the reason.
+    fn no_play_ui(ui: &mut egui::Ui, skipped: &[String]) {
+        for line in skipped {
+            let text = RichText::new(line).small();
+            ui.add(egui::Label::new(text.color(Color32::from_rgb(150, 158, 170))).wrap());
         }
     }
 
@@ -1806,7 +1850,8 @@ impl App {
     fn multi_ui(&mut self, ui: &mut egui::Ui) {
         let ids: Vec<u64> = self.multi.iter().copied().collect();
         ui.label(RichText::new(format!("{} tasks picked", ids.len())).strong());
-        self.play_button(ui, &ids);
+        let skipped = self.play_button(ui, &ids);
+        Self::no_play_ui(ui, &skipped);
         ui.add_space(8.0);
         let mut jump = None;
         egui::ScrollArea::vertical()

@@ -155,7 +155,9 @@ fn projects(t: &Task, root: &Path, home: Option<&Path>) -> Vec<String> {
 ///
 /// Each node has `root` (the home folder of its `.tf`, relative to `home`), `projects`
 /// (`projects`), `merge` (`merged`, `unmerged`, `new`, `changed` or `open`, see `merge_of`,
-/// against the base of its own source) and `blocked`: it has an open or an unmerged blocker.
+/// against the base of its own source), `blocked` (it has an open or an unmerged blocker),
+/// `noplay` (why a play does not take it, empty when it does: `NoPlay`) and `locked` (an agent has
+/// it: it is in a running session or in a play that waits).
 /// A path for the owner's eye: `~/...` inside `home`, absolute elsewhere.
 fn tilde(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|h| path.strip_prefix(h).ok()) {
@@ -164,12 +166,53 @@ fn tilde(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// What the server holds beside the files: the sessions, the agents it started, where a play is
-/// taken and the agent it starts.
+/// Why a play does not take a task. One rule for the page (the `noplay` of a node of the graph)
+/// and for `POST /play`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoPlay {
+    /// It is not open: a play is worked as `tf -t`, which takes ⬜, 🐞, ❔ and 🌱 only.
+    Pic(Pic),
+    /// It is a task of the running session of that goal: an agent plans or works it.
+    Session(u64),
+    /// It is in a play that waits for the agent of its project to take it.
+    Queued,
+}
+
+impl NoPlay {
+    /// The reason of the task `id` of pic `pic`, None when a play takes it. `sessions` are the
+    /// sessions of the server and `queued` the tasks of the plays nobody took yet.
+    fn of(pic: Pic, id: u64, sessions: &[Session], queued: &[u64]) -> Option<NoPlay> {
+        if pic.group() != 0 {
+            return Some(NoPlay::Pic(pic));
+        }
+        let holds = |s: &&Session| s.ended.is_none() && s.tasks.iter().any(|(t, _)| *t == id);
+        if let Some(s) = sessions.iter().find(holds) {
+            return Some(NoPlay::Session(s.id));
+        }
+        queued.contains(&id).then_some(NoPlay::Queued)
+    }
+
+    /// A task that an agent has: it is locked until the session ends or the play is taken.
+    fn locked(self) -> bool {
+        !matches!(self, NoPlay::Pic(_))
+    }
+
+    fn text(self) -> String {
+        match self {
+            NoPlay::Pic(p) => format!("{}: only an open task is played", p.name()),
+            NoPlay::Session(goal) => format!("locked: a task of the running session {goal}"),
+            NoPlay::Queued => "locked: played already, it waits for the agent".into(),
+        }
+    }
+}
+
+/// What the server holds beside the files: the sessions, the agents it started, the tasks of the
+/// plays nobody took yet, where a play is taken and the agent it starts.
 #[derive(Clone, Copy, Default)]
 struct Desk<'a> {
     sessions: &'a [Session],
     runs: &'a [Run],
+    queued: &'a [u64],
     listening: &'a [PathBuf],
     waiting: &'a [PathBuf],
     agent: &'a str,
@@ -180,12 +223,13 @@ struct Desk<'a> {
 /// blocker. The sessions go out as they are, with their tasks that the files have: the running ones
 /// in `sessions`, the ended ones (`ended` is set) in `history`, the newest first; a session of an
 /// agent the server started carries that agent (`agent`: its name, its state, the line that
-/// resumes it, its log). `listening` is the home folders where a play is taken (`waiting`: by an
+/// resumes it, its log), and `ends` when the page may end it (`State::ends_from_the_page`). `listening` is the home folders where a play is taken (`waiting`: by an
 /// agent that waits for it right now), `agent` the agent the server starts elsewhere.
 fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -> String {
     let Desk {
         sessions,
         runs,
+        queued,
         listening,
         waiting,
         agent,
@@ -282,8 +326,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 g.pic(*b).is_some_and(Pic::is_open)
                     || (merge.get(b) == Some(&"unmerged") && !planned)
             });
+            let noplay = NoPlay::of(*pic, *id, sessions, queued);
+            let locked = noplay.is_some_and(NoPlay::locked);
+            let noplay = noplay.map_or(String::new(), NoPlay::text);
             nodes.push(format!(
-                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"merge\":\"{}\",\"blocked\":{blocked}}}",
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"merge\":\"{}\",\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}}}",
                 escape(&t.title),
                 pic.name(),
                 quoted(&t.tags),
@@ -292,7 +339,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 tree.len(),
                 escape(&t.description()),
                 notes.join(","),
-                merge[id]
+                merge[id],
+                escape(&noplay)
             ));
         }
     }
@@ -310,6 +358,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             .collect();
         let ended = s.ended.map_or(String::new(), |e| format!(",\"ended\":{e}"));
         let run = s.run.and_then(|n| runs.iter().find(|r| r.n == n));
+        // the page may end it: see `State::ends_from_the_page`
+        let ends = match run {
+            Some(r) if s.ended.is_none() && r.state == RunState::Ready => ",\"ends\":true",
+            _ => "",
+        };
         let agent = run.map_or(String::new(), |r| {
             format!(
                 ",\"agent\":{{\"name\":\"{}\",\"state\":\"{}\",\"resume\":\"{}\",\"log\":\"{}\",\"note\":\"{}\"}}",
@@ -321,7 +374,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             )
         });
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{agent},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{agent},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -449,11 +502,13 @@ struct Session {
 }
 
 /// How far an agent the server started is: it plans while its process runs; its plan is ready
-/// when the process ends well; else it failed.
+/// when the process ends well, else it failed; it is resumed when its session speaks again after
+/// that, which is the owner who opened it in a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RunState {
     Planning,
     Ready,
+    Resumed,
     Failed,
 }
 
@@ -462,6 +517,7 @@ impl RunState {
         match self {
             RunState::Planning => "planning",
             RunState::Ready => "plan ready",
+            RunState::Resumed => "resumed",
             RunState::Failed => "failed",
         }
     }
@@ -607,14 +663,38 @@ impl State {
         all
     }
 
+    /// The tasks of the plays nobody took yet.
+    fn queued(&self) -> Vec<u64> {
+        self.plays.values().flatten().flatten().copied().collect()
+    }
+
+    /// Why a play does not take the task `id`; None when it does, and for an id no file has.
+    fn noplay(&self, id: u64) -> Option<NoPlay> {
+        let tasks = self.sources.iter().flat_map(|s| &s.doc.tasks);
+        let pic = tasks.filter(|t| t.id == Some(id)).find_map(|t| t.pic)?;
+        NoPlay::of(pic, id, &self.sessions, &self.queued())
+    }
+
+    /// Whether the page may end the session of the goal: only the one of an agent the server
+    /// started whose plan is ready and that nobody resumed. Its process has ended, so the page
+    /// touches no agent that works; it frees the tasks the session locks.
+    fn ends_from_the_page(&self, goal: u64) -> bool {
+        let running = |s: &&Session| s.id == goal && s.ended.is_none();
+        let run = self.sessions.iter().find(running).and_then(|s| s.run);
+        let run = run.and_then(|n| self.runs.iter().find(|r| r.n == n));
+        run.is_some_and(|r| r.state == RunState::Ready)
+    }
+
     /// Makes the graphs again; true when the picture changed.
     fn render(&mut self) -> bool {
         let home = self.home.as_deref();
         let waiting: Vec<PathBuf> = self.waiters().into_iter().collect();
         let listening: Vec<PathBuf> = self.listeners().into_iter().collect();
+        let queued = self.queued();
         let desk = Desk {
             sessions: &self.sessions,
             runs: &self.runs,
+            queued: &queued,
             listening: &listening,
             waiting: &waiting,
             agent: self.starter.as_ref().map_or("", |s| &s.agent.name),
@@ -694,6 +774,20 @@ impl State {
         self.sessions.push(s);
         self.unpick(&root);
         Ok(goal)
+    }
+
+    /// A request of the agent `run` of the server (the header `Tf-Run`). One that comes after its
+    /// process ended, with its plan ready, comes from the session the owner resumed in a terminal
+    /// (the line that resumes it carries the number): the agent is resumed. True when it changed.
+    fn heard(&mut self, run: u64) -> bool {
+        let ready = |r: &&mut Run| r.n == run && r.state == RunState::Ready;
+        match self.runs.iter_mut().find(ready) {
+            Some(r) => {
+                r.state = RunState::Resumed;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Forgets the picks of the tasks of the home folder `root`.
@@ -817,7 +911,7 @@ impl State {
             n,
             agent: agent.name.clone(),
             state: RunState::Planning,
-            resume: session.as_deref().map(|id| agent.resume_line(root, id)),
+            resume: session.as_deref().map(|id| agent.resume_line(root, id, n)),
             log: log.clone(),
             note: String::new(),
         };
@@ -874,7 +968,7 @@ fn watch(
             *named = true;
             let mut st = shared.state.lock().unwrap();
             if let Some(r) = st.runs.iter_mut().find(|r| r.n == n) {
-                r.resume = Some(agent.resume_line(root, &id));
+                r.resume = Some(agent.resume_line(root, &id, n));
             }
             st.render_and_tell(shared);
         }
@@ -979,6 +1073,9 @@ fn events(s: &mut TcpStream, shared: &Shared) -> std::io::Result<()> {
     }
 }
 
+/// What the page is told when it asks to end a session it may not end.
+const PAGE_ENDS: &str = "the page ends only the session of an agent the live started, with its plan ready and not resumed: `tf session end <goal>` ends another";
+
 /// The largest body a request may carry: a list of ids, never more.
 const MAX_BODY: usize = 64 * 1024;
 
@@ -994,14 +1091,16 @@ fn ids_of(body: &str) -> Option<Vec<u64>> {
 /// home folder the agent works in, `Tf-Run` the number of the agent when the server started it),
 /// `POST /session/<goal>/update` (body: `<task> <status>` or
 /// `add <task>`) and `DELETE /session/<goal>`. The sessions go to the page inside the graph, so a
-/// change of them is a `graph` event like any other.
+/// change of them is a `graph` event like any other. `page` says the request comes from the page
+/// (it has an `Origin`), not from the cli: the page ends only a session that
+/// `State::ends_from_the_page` allows.
 fn session(
     s: &mut TcpStream,
     shared: &Shared,
     method: &str,
     path: &str,
     body: &str,
-    (root, run): (Option<&Path>, Option<u64>),
+    (root, run, page): (Option<&Path>, Option<u64>, bool),
 ) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let result = {
@@ -1019,7 +1118,10 @@ fn session(
             ("DELETE", ["session", goal]) => goal
                 .parse()
                 .map_err(|_| "bad session id")
-                .and_then(|g| st.end(g))
+                .and_then(|g| match page && !st.ends_from_the_page(g) {
+                    true => Err(PAGE_ENDS),
+                    false => st.end(g),
+                })
                 .map(|_| "ok".to_string()),
             _ => Err("not found"),
         };
@@ -1033,6 +1135,7 @@ fn session(
         Err("not found" | "no such session") => {
             respond(s, "404 Not Found", "text/plain", b"not found")
         }
+        Err(PAGE_ENDS) => respond(s, "409 Conflict", "text/plain", PAGE_ENDS.as_bytes()),
         Err(e) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
     }
 }
@@ -1102,7 +1205,9 @@ fn hung_up(s: &TcpStream) -> bool {
 /// what was done, a line for each project. An agent takes the oldest play of its own home folder,
 /// the ids on one line, or `204` when there is none (after the wait). A click is refused as a
 /// whole when a project it touches has no agent and none can be started. The ids no file has are
-/// skipped.
+/// skipped, and so are the tasks no play takes (`NoPlay`: a task that is not open, a task of a
+/// running session, a task of a play that waits): the answer names each with its reason, and it is
+/// `409` when none is left.
 fn play(
     s: &mut TcpStream,
     shared: &Arc<Shared>,
@@ -1123,15 +1228,28 @@ fn play(
                 );
             };
             let mut groups: Vec<(PathBuf, Vec<u64>)> = Vec::new();
+            // the tasks no play takes, each with its reason: they are skipped, and named
+            let mut skipped: Vec<String> = Vec::new();
             for id in ids {
                 let Some(r) = st.owner(id).map(Path::to_path_buf) else {
                     continue;
                 };
+                if let Some(why) = st.noplay(id) {
+                    let line = format!("skipped {id}: {}\n", why.text());
+                    if !skipped.contains(&line) {
+                        skipped.push(line);
+                    }
+                    continue;
+                }
                 match groups.iter_mut().find(|(g, _)| *g == r) {
                     Some((_, v)) if !v.contains(&id) => v.push(id),
                     Some(_) => {}
                     None => groups.push((r, vec![id])),
                 }
+            }
+            if groups.is_empty() && !skipped.is_empty() {
+                let text = format!("no task to play\n{}", skipped.concat());
+                return respond(s, "409 Conflict", "text/plain", text.as_bytes());
             }
             if groups.is_empty() {
                 return respond(s, "400 Bad Request", "text/plain", b"no known task");
@@ -1165,6 +1283,7 @@ fn play(
                 };
                 said.push_str(&format!("{label}: {did}\n"));
             }
+            said.push_str(&skipped.concat());
             st.render_and_tell(shared);
             shared.changed.notify_all();
             respond(s, "200 OK", "text/plain", said.as_bytes())
@@ -1211,6 +1330,9 @@ fn play(
             }
             match st.plays.get_mut(root).and_then(VecDeque::pop_front) {
                 Some(ids) => {
+                    // a play that is taken waits no more: its tasks are locked by the session
+                    // the agent adds them to, which it does at once
+                    st.render_and_tell(shared);
                     let line: Vec<String> = ids.iter().map(u64::to_string).collect();
                     respond(
                         s,
@@ -1297,6 +1419,12 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             b"not for this server",
         );
     }
+    if let Some(n) = run {
+        let mut st = shared.state.lock().unwrap();
+        if st.heard(n) {
+            st.render_and_tell(shared);
+        }
+    }
     let path = target.split('?').next().unwrap_or("");
     let query = target.split_once('?').map_or("", |(_, q)| q);
     let posts = ["/play", "/pick", "/session", "/opened"];
@@ -1314,7 +1442,14 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 shared.opened.store(now(), Ordering::SeqCst);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
             }
-            _ => session(&mut s, shared, method, path, &body, (root, run)),
+            _ => session(
+                &mut s,
+                shared,
+                method,
+                path,
+                &body,
+                (root, run, origin.is_some()),
+            ),
         };
     }
     if method != "GET" {
@@ -1859,7 +1994,7 @@ mod tests {
     #[test]
     fn json_escapes_and_keeps_known_edges() {
         let json = one(DOC, None, &[], true);
-        assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"root\":\"dev/p\",\"projects\":[\"dev/p\"],\"size\":2,\"body\":\"\",\"notes\":[],\"merge\":\"merged\",\"blocked\":false}"), "{json}");
+        assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"root\":\"dev/p\",\"projects\":[\"dev/p\"],\"size\":2,\"body\":\"\",\"notes\":[],\"merge\":\"merged\",\"blocked\":false,\"noplay\":\"done: only an open task is played\",\"locked\":false}"), "{json}");
         assert!(json.ends_with(
             "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"agent\":\"\",\"waiting\":[],\"listening\":[]}"
         ));
@@ -1954,12 +2089,12 @@ mod tests {
             src(HOME, "## ⬜ home\n`100`\\\n`/dev/b`\n", None),
             src(
                 "/h/dev/a",
-                "## ⬜ a one\n`10`\\\n`<20`\n\n## ⬜ a seven\n`7`\n",
+                "## ⬜ a one\n`10`\\\n`<20`\n\n## ⬜ a seven\n`7`\n\n## ⬜ a goal\n`11`\n",
                 Some("## ⬜ a one\n`10`\\\n`<20`\n"),
             ),
             src(
                 "/h/dev/b",
-                "## ✅ b one\n`20`\\\n`/sub` `/`\n\n## ⬜ b seven\n`7`\n",
+                "## ✅ b one\n`20`\\\n`/sub` `/`\n\n## ⬜ b seven\n`7`\n\n## ⬜ b two\n`21`\n\n## ⬜ b goal\n`22`\n",
                 Some("## ⬜ b one\n`20`\n"),
             ),
             src("/srv/x", "## ⬜ far\n`30`\n", None),
@@ -1971,11 +2106,19 @@ mod tests {
         json[from..].split("\"size\"").next().unwrap().to_string()
     }
 
+    /// The whole node of the task `id`, up to its last field (`locked`).
+    fn whole(json: &str, id: u64) -> String {
+        let from = json.find(&format!("{{\"id\":{id},\"title\"")).unwrap();
+        let rest = &json[from..];
+        let last = rest.find("\"locked\":").unwrap();
+        rest[..last + rest[last..].find('}').unwrap() + 1].to_string()
+    }
+
     #[test]
     fn the_tasks_of_every_source_are_one_picture_with_links_across_them() {
         let json = graph(&world(), &[], true);
         // the tree of the link across the files comes first: it is the biggest
-        assert_eq!(ids(&json), [10, 20, 100, 7, 30]);
+        assert_eq!(ids(&json), [10, 20, 100, 7, 11, 21, 22, 30]);
         assert!(json.contains("\"edges\":[[20,10]]"), "{json}");
         let m = merges(&json);
         assert_eq!(
@@ -2151,21 +2294,25 @@ mod tests {
             r.ends_with("no agent is listening in dev/a and none can be started: none is set up")
         );
         assert!(call(port, "GET", "/play", "").starts_with("HTTP/1.1 400"));
-        assert!(call_as(port, "POST", "/session", "10", a).ends_with("\r\n\r\n10"));
+        // the sessions are over other tasks than the played ones: a task of a session is locked
+        assert!(call_as(port, "POST", "/session", "11", a).ends_with("\r\n\r\n11"));
         assert!(call(port, "POST", "/play", "x").starts_with("HTTP/1.1 400"));
         assert!(call(port, "POST", "/play", "99").starts_with("HTTP/1.1 400"));
         // `b` has no agent: a click that touches it is refused as a whole
-        let r = call(port, "POST", "/play", "10 20");
+        let r = call(port, "POST", "/play", "10 21");
         assert!(r.starts_with("HTTP/1.1 409") && r.contains("no agent is listening in dev/b and"));
         assert!(call_as(port, "GET", "/play", "", a).starts_with("HTTP/1.1 204"));
-        // one click is one entry for each project, the clicks go in order
-        assert!(call_as(port, "POST", "/session", "20", b).ends_with("\r\n\r\n20"));
-        assert!(call(port, "POST", "/play", "7 99 20 10 7").starts_with("HTTP/1.1 200"));
-        assert!(call(port, "POST", "/play", "10").starts_with("HTTP/1.1 200"));
-        assert!(call_as(port, "GET", "/play", "", b).ends_with("\r\n\r\n20\n"));
+        // one click is one entry for each project
+        assert!(call_as(port, "POST", "/session", "22", b).ends_with("\r\n\r\n22"));
+        assert!(call(port, "POST", "/play", "7 99 21 10 7").starts_with("HTTP/1.1 200"));
+        assert!(call_as(port, "GET", "/play", "", b).ends_with("\r\n\r\n21\n"));
         assert!(call_as(port, "GET", "/play", "", b).starts_with("HTTP/1.1 204"));
         assert!(call_as(port, "GET", "/play", "", a).ends_with("\r\n\r\n7 10\n"));
-        assert!(call_as(port, "GET", "/play?wait=1", "", a).ends_with("\r\n\r\n10\n"));
+        // the clicks go in order
+        assert!(call(port, "POST", "/play", "10").starts_with("HTTP/1.1 200"));
+        assert!(call(port, "POST", "/play", "7").starts_with("HTTP/1.1 200"));
+        assert!(call_as(port, "GET", "/play", "", a).ends_with("\r\n\r\n10\n"));
+        assert!(call_as(port, "GET", "/play?wait=1", "", a).ends_with("\r\n\r\n7\n"));
         assert!(call_as(port, "GET", "/play?wait=1", "", a).starts_with("HTTP/1.1 204"));
         // a play that arrives during the wait ends it, for the agent of that project only
         let other = std::thread::spawn(move || call_as(port, "GET", "/play?wait=2", "", b));
@@ -2176,8 +2323,137 @@ mod tests {
         assert!(other.join().unwrap().starts_with("HTTP/1.1 204"));
         // the plays of a project go with its last session
         call(port, "POST", "/play", "10");
-        call(port, "DELETE", "/session/10", "");
+        call(port, "DELETE", "/session/11", "");
         assert!(call_as(port, "GET", "/play", "", a).starts_with("HTTP/1.1 204"));
+    }
+
+    #[test]
+    fn a_play_takes_only_the_open_tasks() {
+        // of the pics only the open ones are played: the set `tf -t` takes
+        for pic in [Pic::Draft, Pic::Todo, Pic::Bug, Pic::Question] {
+            assert_eq!(NoPlay::of(pic, 1, &[], &[]), None, "{pic:?}");
+        }
+        for pic in [Pic::Backlog, Pic::Done, Pic::Rip, Pic::Job] {
+            let why = NoPlay::of(pic, 1, &[], &[]).unwrap();
+            assert_eq!((why, why.locked()), (NoPlay::Pic(pic), false));
+        }
+        assert_eq!(
+            NoPlay::Pic(Pic::Rip).text(),
+            "rip: only an open task is played"
+        );
+        let (a, b) = ("/h/dev/a", "/h/dev/b");
+        let port = server(world());
+        for (root, goal) in [(a, "11"), (b, "22")] {
+            call_as(port, "POST", "/session", goal, root);
+        }
+        // the graph says it for the page, with the reason; `20` is done, `21` is open
+        let json = get(port, "/graph?all=1");
+        let done = "\"noplay\":\"done: only an open task is played\",\"locked\":false}";
+        assert!(whole(&json, 20).ends_with(done), "{json}");
+        assert!(whole(&json, 21).ends_with("\"noplay\":\"\",\"locked\":false}"));
+        // a click on closed tasks only plays nothing, and says why
+        let r = call(port, "POST", "/play", "20");
+        assert!(r.starts_with("HTTP/1.1 409"), "{r}");
+        assert!(r.ends_with("no task to play\nskipped 20: done: only an open task is played\n"));
+        assert!(call_as(port, "GET", "/play", "", b).starts_with("HTTP/1.1 204"));
+        // of a multiselect the playable ones go, the others are named
+        let r = call(port, "POST", "/play", "20 21 10 20");
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+        assert!(
+            r.ends_with(
+                "dev/b: queued for the running session\ndev/a: queued for the running session\nskipped 20: done: only an open task is played\n"
+            ),
+            "{r}"
+        );
+        assert!(call_as(port, "GET", "/play", "", b).ends_with("\r\n\r\n21\n"));
+        assert!(call_as(port, "GET", "/play", "", a).ends_with("\r\n\r\n10\n"));
+    }
+
+    #[test]
+    fn a_task_an_agent_has_is_locked_until_the_session_ends_or_the_play_is_taken() {
+        let a = "/h/dev/a";
+        let port = server(world());
+        let locked = |id: u64, why: &str| {
+            let json = get(port, "/graph?all=1");
+            let end = match why {
+                "" => "\"noplay\":\"\",\"locked\":false}".to_string(),
+                why => format!("\"noplay\":\"locked: {why}\",\"locked\":true}}"),
+            };
+            assert!(whole(&json, id).ends_with(&end), "{id}: {json}");
+        };
+        call_as(port, "POST", "/session", "11 7", a);
+        // the tasks of a running session have no play
+        locked(11, "a task of the running session 11");
+        locked(7, "a task of the running session 11");
+        locked(10, "");
+        let r = call(port, "POST", "/play", "7 11");
+        assert!(r.starts_with("HTTP/1.1 409"), "{r}");
+        assert!(r.ends_with(
+            "no task to play\nskipped 7: locked: a task of the running session 11\nskipped 11: locked: a task of the running session 11\n"
+        ));
+        // a play that waits for the agent locks its tasks too: a second click queues nothing
+        assert!(call(port, "POST", "/play", "10").starts_with("HTTP/1.1 200"));
+        locked(10, "played already, it waits for the agent");
+        let r = call(port, "POST", "/play", "10");
+        assert!(r.starts_with("HTTP/1.1 409"), "{r}");
+        assert!(call_as(port, "GET", "/play", "", a).ends_with("\r\n\r\n10\n"));
+        assert!(call_as(port, "GET", "/play", "", a).starts_with("HTTP/1.1 204"));
+        // taken, it is free until the agent adds it to its session, which it does at once
+        locked(10, "");
+        call(port, "POST", "/session/11/update", "add 10");
+        locked(10, "a task of the running session 11");
+        // the end of the session frees them all
+        assert!(call(port, "DELETE", "/session/11", "").starts_with("HTTP/1.1 200"));
+        for id in [7, 10, 11] {
+            locked(id, "");
+        }
+    }
+
+    #[test]
+    fn the_page_ends_only_a_ready_plan_that_nobody_resumed() {
+        let (home, port) = desk("end", FAKE);
+        let page = |root: &str| format!("Tf-Root: {root}\r\nOrigin: http://127.0.0.1:{port}\r\n");
+        let (a, b) = (
+            home.join("dev/a").to_string_lossy().into_owned(),
+            home.join("dev/b").to_string_lossy().into_owned(),
+        );
+        // an agent the server started: while it plans the page cannot end its session
+        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started fake\n"));
+        let r = call_as(port, "DELETE", "/session/10", "", &page(&a));
+        assert!(
+            r.starts_with("HTTP/1.1 409") && r.contains("the page ends only"),
+            "{r}"
+        );
+        // the session of an agent in a terminal is never ended by the page; the cli ends it
+        assert!(call_as(port, "POST", "/session", "20", &b).ends_with("\r\n\r\n20"));
+        let r = call_as(port, "DELETE", "/session/20", "", &page(&b));
+        assert!(r.starts_with("HTTP/1.1 409"), "{r}");
+        assert!(call_as(port, "DELETE", "/session/20", "", &b).starts_with("HTTP/1.1 200"));
+        // the plan is ready and nobody resumed it: the graph says the page may end it, and it does
+        let json = until(port, "\"state\":\"plan ready\"");
+        assert!(json.contains("{\"id\":10,\"root\":\"dev/a\"") && json.contains(",\"ends\":true,"));
+        assert!(whole(&json, 10).ends_with("\"locked\":true}"), "{json}");
+        let r = call_as(port, "DELETE", "/session/10", "", &page(&a));
+        assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+        let json = get(port, "/graph?all=1");
+        assert!(
+            json.contains("\"sessions\":[],\"history\":[{\"id\":10,"),
+            "{json}"
+        );
+        assert!(!json.contains("\"ends\":true"), "{json}");
+        assert!(whole(&json, 10).ends_with("\"noplay\":\"\",\"locked\":false}"));
+        // a resumed one is the session of an agent that works: the page does not end it
+        assert!(call(port, "POST", "/play", "7").ends_with("dev/a: started fake\n"));
+        let json = until(port, "\"state\":\"plan ready\"");
+        let n = json.split("TF_AGENT_RUN=").last().unwrap();
+        let n: u64 = n[..n.find(' ').unwrap()].parse().unwrap();
+        let said = format!("Tf-Root: {a}\r\nTf-Run: {n}\r\n");
+        assert!(call_as(port, "POST", "/session", "3 7", &said).ends_with("\r\n\r\n3"));
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains("\"state\":\"resumed\"") && !json.contains("\"ends\":true"));
+        let r = call_as(port, "DELETE", "/session/3", "", &page(&a));
+        assert!(r.starts_with("HTTP/1.1 409"), "{r}");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
@@ -2185,7 +2461,7 @@ mod tests {
         let port = server(world());
         let listening = |v: &str| call(port, "GET", "/graph", "").contains(v);
         assert!(listening("\"listening\":[]}"));
-        assert!(call(port, "POST", "/play", "20").starts_with("HTTP/1.1 409"));
+        assert!(call(port, "POST", "/play", "21").starts_with("HTTP/1.1 409"));
         let waiter =
             std::thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", "/h/dev/b"));
         std::thread::sleep(Duration::from_millis(300));
@@ -2194,13 +2470,13 @@ mod tests {
             call(port, "POST", "/play", "10").starts_with("HTTP/1.1 409"),
             "it listens in `b`, not in `a`"
         );
-        assert!(call(port, "POST", "/play", "20").starts_with("HTTP/1.1 200"));
-        assert!(waiter.join().unwrap().ends_with("\r\n\r\n20\n"));
+        assert!(call(port, "POST", "/play", "21").starts_with("HTTP/1.1 200"));
+        assert!(waiter.join().unwrap().ends_with("\r\n\r\n21\n"));
         std::thread::sleep(Duration::from_millis(100));
         assert!(listening("\"listening\":[]}"));
     }
 
-    /// A home with the projects `dev/a` (task 10, blocked by 20, and task 7) and `dev/b` (task 20)
+    /// A home with the projects `dev/a` (task 10, blocked by 20, and tasks 7 and 3) and `dev/b` (task 20)
     /// on the disk, and a server over them that starts the agent of `lines` (the text of
     /// `~/.tf/agent`). Returns the home and the port.
     fn desk(name: &str, lines: &str) -> (PathBuf, u16) {
@@ -2216,7 +2492,7 @@ mod tests {
         let sources = vec![
             src(
                 &at("dev/a"),
-                "## ⬜ a one\n`10`\\\n`<20`\n\n## ⬜ a seven\n`7`\n",
+                "## ⬜ a one\n`10`\\\n`<20`\n\n## ⬜ a seven\n`7`\n\n## ⬜ a three\n`3`\n",
                 None,
             ),
             src(&at("dev/b"), "## ⬜ b one\n`20`\n", None),
@@ -2239,14 +2515,14 @@ mod tests {
         panic!("the graph never held {text}: {}", get(port, "/graph?all=1"));
     }
 
-    const FAKE: &str = "agent=fake\nfake.start=echo '{\"thread_id\":\"t-1\"}'; echo ids {ids} as $TF_AGENT run $TF_AGENT_RUN in $(basename \"$PWD\"); sleep 0.4\nfake.resume=cd {root} && fake resume {session}\n";
+    const FAKE: &str = "agent=fake\nfake.start=echo '{\"thread_id\":\"t-1\"}'; echo ids {ids} as $TF_AGENT run $TF_AGENT_RUN in $(basename \"$PWD\"); sleep 0.4\nfake.resume=cd {root} && TF_AGENT_RUN={run} fake resume {session}\n";
 
     #[test]
     fn a_play_nobody_takes_starts_the_agent_and_gives_the_line_that_resumes_it() {
         let (home, port) = desk("start", FAKE);
         assert!(get(port, "/graph").contains("\"agent\":\"fake\",\"waiting\":[],\"listening\":[]}"));
         // nobody waits and no session runs in `a`: the agent is started there, on the tasks
-        let r = call(port, "POST", "/play", "10 7 99");
+        let r = call(port, "POST", "/play", "10 99");
         assert!(
             r.starts_with("HTTP/1.1 200") && r.ends_with("dev/a: started fake\n"),
             "{r}"
@@ -2258,8 +2534,18 @@ mod tests {
             "{json}"
         );
         assert!(json.contains("\"listening\":[\"dev/a\"]}"));
-        let resume = format!("cd '{}' && fake resume t-1", home.join("dev/a").display());
-        assert!(json.contains(&format!("\"resume\":\"{resume}\"")), "{json}");
+        // the line that resumes it carries its number, which is the one the agent was started with
+        let (cd, rest) = (
+            format!(
+                "\"resume\":\"cd '{}' && TF_AGENT_RUN=",
+                home.join("dev/a").display()
+            ),
+            " fake resume t-1\"",
+        );
+        let n = json.split_once(&cd).unwrap_or_else(|| panic!("{json}")).1;
+        let (n, after) = n.split_at(n.find(' ').unwrap());
+        assert!(after.starts_with(rest), "{json}");
+        let n: u64 = n.parse().unwrap();
         // a play that comes while it plans is queued for its session; another project starts its own
         let r = call(port, "POST", "/play", "7 20");
         assert!(
@@ -2276,10 +2562,24 @@ mod tests {
             .collect();
         said.sort();
         assert_eq!(said.len(), 2);
-        assert!(said[0].contains("ids 10 7 as fake run ") && said[0].ends_with(" in a\n"));
+        assert!(said[0].contains(&format!("ids 10 as fake run {n} in a\n")));
         assert!(said[1].contains("ids 20 as fake run ") && said[1].ends_with(" in b\n"));
-        // the queued play is there for the agent once the owner resumed it and it waits
+        // the owner resumes it: the session says its number (`Tf-Run`) and starts with the blocker
+        // first, another goal than the one the server registered. It is that session, resumed
         let a = home.join("dev/a").to_string_lossy().into_owned();
+        let said = format!("Tf-Root: {a}\r\nTf-Run: {n}\r\n");
+        assert!(call_as(port, "POST", "/session", "3 10", &said).ends_with("\r\n\r\n3"));
+        let json = get(port, "/graph");
+        assert!(
+            json.contains("{\"id\":3,\"root\":\"dev/a\"")
+                && !json.contains("{\"id\":10,\"root\":\"dev/a\""),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"name\":\"fake\",\"state\":\"resumed\""),
+            "{json}"
+        );
+        // the queued play is there for the agent once it waits
         assert!(call_as(port, "GET", "/play", "", &a).ends_with("\r\n\r\n7\n"));
         // an agent that waits gets the play itself
         let root = a.clone();
@@ -2404,8 +2704,21 @@ mod tests {
             on.map(|s| (s.id, s.run)).collect()
         };
         assert_eq!(running(&st), [(7, Some(5))]);
-        // resumed in a terminal it does not say its number: the goal keeps its agent
+        // a session that does not say its number is known by its goal only: it keeps its agent
         assert_eq!(st.start(&[7], Some(a), None), Ok(7));
+        assert_eq!(running(&st), [(7, Some(5))]);
+        // while the process runs its words are the ones of the planning agent
+        assert!(!st.heard(5));
+        assert_eq!(st.runs[0].state, RunState::Planning);
+        // the plan is ready and the owner resumes it in a terminal: the line gave the number, so
+        // the first word of that session says the agent is resumed, and the session it starts
+        // takes the place of the one that was there, whatever its goal: one session, not two
+        st.runs[0].state = RunState::Ready;
+        assert!(st.heard(5) && !st.heard(5));
+        assert_eq!(st.runs[0].state, RunState::Resumed);
+        assert_eq!(st.start(&[10, 7], Some(a), Some(5)), Ok(10));
+        assert_eq!(running(&st), [(10, Some(5))]);
+        assert_eq!(st.start(&[7, 10], Some(a), Some(5)), Ok(7));
         assert_eq!(running(&st), [(7, Some(5))]);
         // a number the server never gave is no agent
         assert_eq!(

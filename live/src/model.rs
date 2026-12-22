@@ -19,6 +19,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub enum State {
     Draft,
     Todo,
+    /// An open bug.
+    Bug,
     Question,
     Done,
     Rip,
@@ -31,6 +33,7 @@ impl State {
         match self {
             State::Draft => "draft",
             State::Todo => "todo",
+            State::Bug => "bug",
             State::Question => "question",
             State::Done => "done",
             State::Rip => "rip",
@@ -43,7 +46,9 @@ impl State {
         match self {
             State::Draft => Color32::from_rgb(163, 230, 53),
             State::Todo => Color32::from_rgb(96, 165, 250),
-            State::Question => Color32::from_rgb(250, 204, 21),
+            State::Bug => Color32::from_rgb(248, 113, 113),
+            // white: gold is the colour of the pinned task and of nothing else
+            State::Question => Color32::from_rgb(232, 235, 240),
             State::Done => Color32::from_rgb(94, 190, 120),
             State::Rip => Color32::from_rgb(128, 128, 128),
             State::Backlog => Color32::from_rgb(167, 139, 250),
@@ -114,17 +119,23 @@ pub struct Session {
     /// The agent the live started for it in the background, when it did.
     #[serde(default)]
     pub agent: Option<Started>,
+    /// The page may end it: the live says so for a session of an agent it started whose plan is
+    /// ready and that nobody resumed.
+    #[serde(default)]
+    pub ends: bool,
     pub tasks: Vec<SessionTask>,
 }
 
 /// How far an agent the live started is: it plans while its process runs; then its plan is ready
-/// for the owner, or it failed.
+/// for the owner, or it failed; it is resumed once the owner opened its session in a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum AgentState {
     #[serde(rename = "planning")]
     Planning,
     #[serde(rename = "plan ready")]
     Ready,
+    #[serde(rename = "resumed")]
+    Resumed,
     #[serde(rename = "failed")]
     Failed,
 }
@@ -134,6 +145,7 @@ impl AgentState {
         match self {
             AgentState::Planning => "planning",
             AgentState::Ready => "plan ready",
+            AgentState::Resumed => "resumed",
             AgentState::Failed => "failed",
         }
     }
@@ -142,6 +154,7 @@ impl AgentState {
         match self {
             AgentState::Planning => Color32::from_rgb(96, 165, 250),
             AgentState::Ready => Color32::from_rgb(94, 190, 120),
+            AgentState::Resumed => Color32::from_rgb(150, 158, 170),
             AgentState::Failed => Color32::from_rgb(251, 146, 60),
         }
     }
@@ -194,6 +207,12 @@ pub struct Task {
     /// It has an open or an unmerged blocker.
     #[serde(default)]
     pub blocked: bool,
+    /// Why a play does not take it, as the live says it; empty when it does.
+    #[serde(default)]
+    pub noplay: String,
+    /// An agent has it: it is in a running session, or in a play that waits to be taken.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 impl Task {
@@ -254,16 +273,22 @@ pub fn label(t: &Task, title_chars: usize) -> String {
     if chars.next().is_some() {
         title.push('…');
     }
-    // the id line of the card says what a draft is: the card has no icon font
+    // the id line of the card says what a draft and a bug are: the card has no icon font
     let mut marks = String::new();
     if t.state == State::Draft {
         marks.push_str("  · draft");
+    }
+    if t.state == State::Bug {
+        marks.push_str("  · bug");
     }
     if let Some(m) = t.merge.mark() {
         marks.push_str(&format!("  · {m}"));
     }
     if t.blocked && t.state != State::Done && t.state != State::Rip {
         marks.push_str("  · blocked");
+    }
+    if t.locked {
+        marks.push_str("  · locked");
     }
     let mut out = format!("{}{marks}\n{title}", t.id);
     // the tags are the third line of the card: they hold no spaces and no newlines
@@ -335,19 +360,31 @@ pub fn lower(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
     out
 }
 
-/// What a play of the tasks `ids` does, a line for each project they live in, and whether it can be
-/// played at all. By the rule of the server: an agent that waits in the project gets it; else it is
-/// queued for the session that runs there; else the live starts its agent.
-pub fn play_does(input: &Input, ids: &[u64]) -> (bool, Vec<String>) {
-    let roots: BTreeSet<&str> = input
-        .nodes
-        .iter()
-        .filter(|t| ids.contains(&t.id))
-        .map(|t| t.root.as_str())
-        .collect();
+/// What a click on the play button of the tasks `ids` does.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Play {
+    /// The tasks the play takes, in the order of `ids`: the ones the live gives no `noplay`.
+    pub ids: Vec<u64>,
+    /// Whether the click plays anything: a task is taken and every project of the taken ones has
+    /// an agent, or the live starts one.
+    pub can: bool,
+    /// A line for each project of the taken tasks: who gets them.
+    pub lines: Vec<String>,
+    /// A line for each task that is not taken: its id and why, in the words of the live.
+    pub skipped: Vec<String>,
+}
+
+/// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`);
+/// who gets them is the rule of the server: an agent that waits in the project gets it; else it
+/// is queued for the session that runs there; else the live starts its agent.
+pub fn play_does(input: &Input, ids: &[u64]) -> Play {
+    let picked = |id: &u64| input.nodes.iter().find(|t| t.id == *id);
+    let picked: Vec<&Task> = ids.iter().filter_map(picked).collect();
+    let taken: Vec<&&Task> = picked.iter().filter(|t| t.noplay.is_empty()).collect();
+    let roots: BTreeSet<&str> = taken.iter().map(|t| t.root.as_str()).collect();
     let has = |list: &[String], root: &str| list.iter().any(|l| l == root);
     let mut can = !roots.is_empty();
-    let lines = roots
+    let lines: Vec<String> = roots
         .iter()
         .map(|root| {
             let does = if has(&input.waiting, root) {
@@ -363,7 +400,15 @@ pub fn play_does(input: &Input, ids: &[u64]) -> (bool, Vec<String>) {
             format!("{root}: {does}")
         })
         .collect();
-    (can, lines)
+    let skipped = picked.iter().filter(|t| !t.noplay.is_empty());
+    Play {
+        ids: taken.iter().map(|t| t.id).collect(),
+        can,
+        lines,
+        skipped: skipped
+            .map(|t| format!("no play: {}  {}", t.id, t.noplay))
+            .collect(),
+    }
 }
 
 /// The tasks that match the search: the text is in the id, title or description (ignoring case)
@@ -421,9 +466,12 @@ pub struct Chips {
     /// Group `blocked by`, `unblocks`: add the cones of the tasks the other chips show.
     pub blocked_by: bool,
     pub unblocks: bool,
-    /// Group of the state: `draft`, `todo`, `backlog`, `done`, `rip`, `job`.
+    /// Group of the state: `draft`, `todo`, `bug`, `question`, `backlog`, `done`, `rip`, `job`:
+    /// a chip for every state.
     pub draft: bool,
     pub todo: bool,
+    pub bug: bool,
+    pub question: bool,
     pub backlog: bool,
     pub done: bool,
     pub rip: bool,
@@ -438,6 +486,8 @@ impl Default for Chips {
             unblocks: false,
             draft: true,
             todo: true,
+            bug: true,
+            question: true,
             backlog: true,
             done: false,
             rip: false,
@@ -453,7 +503,9 @@ impl Chips {
         }
         match state {
             State::Draft => self.draft,
-            State::Todo | State::Question => self.todo,
+            State::Todo => self.todo,
+            State::Bug => self.bug,
+            State::Question => self.question,
             State::Backlog => self.backlog,
             State::Done => self.done,
             State::Rip => self.rip,
@@ -470,6 +522,8 @@ impl Chips {
             unblocks: false,
             draft: true,
             todo: true,
+            bug: true,
+            question: true,
             backlog: true,
             done: true,
             rip: true,
@@ -886,26 +940,72 @@ mod tests {
         i.nodes[2].root = "dev/c".into();
         let (a, b, c) = (i.nodes[0].id, i.nodes[1].id, i.nodes[2].id);
         // nobody anywhere and no agent to start: no play
-        let (can, lines) = play_does(&i, &[a]);
-        assert!(!can);
+        let play = play_does(&i, &[a]);
+        assert!(!play.can);
         assert_eq!(
-            lines,
+            play.lines,
             ["dev/a: no agent is waiting, and the live starts none"]
         );
         i.agent = "claude".into();
         i.listening = vec!["dev/a".into(), "dev/b".into()];
         i.waiting = vec!["dev/a".into()];
-        let (can, lines) = play_does(&i, &[c, a, b]);
-        assert!(can);
+        let play = play_does(&i, &[c, a, b]);
+        assert!(play.can);
+        assert_eq!(play.ids, [c, a, b]);
         assert_eq!(
-            lines,
+            play.lines,
             [
                 "dev/a: goes to the waiting agent",
                 "dev/b: queued for the running session",
                 "dev/c: starts claude"
             ]
         );
-        assert!(!play_does(&i, &[]).0);
+        assert!(!play_does(&i, &[]).can);
+    }
+
+    #[test]
+    fn a_play_takes_the_tasks_the_live_lets_it_take() {
+        let mut i = input();
+        i.agent = "claude".into();
+        for t in &mut i.nodes {
+            t.root = "dev/a".into();
+        }
+        let (a, b, c) = (i.nodes[0].id, i.nodes[1].id, i.nodes[2].id);
+        // the live says which task has no play and why: the page only repeats it
+        i.nodes[1].noplay = "done: only an open task is played".into();
+        i.nodes[2].noplay = "locked: a task of the running session 7".into();
+        i.nodes[2].locked = true;
+        let play = play_does(&i, &[a, b, c]);
+        assert!(play.can);
+        assert_eq!(play.ids, [a]);
+        assert_eq!(play.lines, ["dev/a: starts claude"]);
+        assert_eq!(
+            play.skipped,
+            [
+                format!("no play: {b}  done: only an open task is played"),
+                format!("no play: {c}  locked: a task of the running session 7"),
+            ]
+        );
+        // none is taken: no play, and the reasons are all it says
+        let play = play_does(&i, &[b, c]);
+        assert!(!play.can && play.ids.is_empty() && play.lines.is_empty());
+        assert_eq!(play.skipped.len(), 2);
+        // a locked card says so on its id line
+        assert!(label(&i.nodes[2], 64).contains("  · locked\n"));
+        assert!(!label(&i.nodes[0], 64).contains("locked"));
+        // both come with the graph, and so does the word that the page may end a session
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[{"id":1,"title":"a","state":"todo","noplay":"locked: x","locked":true},
+                         {"id":2,"title":"b","state":"todo"}],
+                "sessions":[{"id":1,"ends":true,"tasks":[]},{"id":2,"tasks":[]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (i.nodes[0].noplay.as_str(), i.nodes[0].locked),
+            ("locked: x", true)
+        );
+        assert_eq!((i.nodes[1].noplay.as_str(), i.nodes[1].locked), ("", false));
+        assert!(i.sessions[0].ends && !i.sessions[1].ends);
     }
 
     #[test]
@@ -946,6 +1046,8 @@ mod tests {
             unblocks: false,
             draft: true,
             todo: true,
+            bug: true,
+            question: true,
             backlog: true,
             done: true,
             rip: true,
@@ -958,6 +1060,8 @@ mod tests {
             unblocks: false,
             draft: false,
             todo: false,
+            bug: false,
+            question: false,
             backlog: false,
             done: false,
             rip: false,
@@ -977,6 +1081,8 @@ mod tests {
         let every = Chips {
             all: true,
             todo: false,
+            bug: false,
+            question: false,
             backlog: false,
             ..Chips::default()
         };
@@ -986,6 +1092,8 @@ mod tests {
             Chips {
                 all: false,
                 todo: false,
+                bug: false,
+                question: false,
                 backlog: false,
                 ..Chips::default()
             }
@@ -1039,6 +1147,73 @@ mod tests {
         // without the middle task the two ends are two trees
         assert_eq!(trees(&only(&input(), &HashSet::from([1, 3]))), 2);
         assert_eq!(trees(&Input::default()), 0);
+    }
+
+    #[test]
+    fn a_bug_has_its_own_chip_colour_and_mark() {
+        let mut i = input();
+        i.nodes[0].state = State::Bug;
+        i.nodes[1].state = State::Todo;
+        assert!(label(&i.nodes[0], 64).starts_with(&format!("{}  · bug\n", i.nodes[0].id)));
+        assert_ne!(State::Bug.color(), State::Todo.color());
+        // it is shown by default, and its chip alone hides it
+        assert!(by_state(&i, Chips::default())
+            .nodes
+            .iter()
+            .any(|t| t.state == State::Bug));
+        let off = Chips {
+            bug: false,
+            ..Chips::default()
+        };
+        let kept = by_state(&i, off);
+        assert!(kept.nodes.iter().all(|t| t.state != State::Bug));
+        assert!(kept.nodes.iter().any(|t| t.state == State::Todo));
+        let input: Input =
+            serde_json::from_str(r#"{"nodes":[{"id":1,"title":"a","state":"bug"}]}"#).unwrap();
+        assert_eq!(input.nodes[0].state, State::Bug);
+    }
+
+    #[test]
+    fn every_state_has_a_chip_of_its_own() {
+        // gold is kept for the pin: no state has it, and no two states share a colour
+        let states = [
+            State::Draft,
+            State::Todo,
+            State::Bug,
+            State::Question,
+            State::Backlog,
+            State::Done,
+            State::Rip,
+            State::Job,
+        ];
+        for (n, a) in states.iter().enumerate() {
+            assert_ne!(a.color(), crate::app::PIN, "{a:?}");
+            for b in &states[n + 1..] {
+                assert_ne!(a.color(), b.color(), "{a:?} {b:?}");
+            }
+        }
+        let mut i = input();
+        i.nodes[0].state = State::Question;
+        i.nodes[1].state = State::Todo;
+        // a question is shown by default; its chip hides it and leaves the todo, and the other way
+        assert!(by_state(&i, Chips::default())
+            .nodes
+            .iter()
+            .any(|t| t.state == State::Question));
+        let no_question = Chips {
+            question: false,
+            ..Chips::default()
+        };
+        let kept = by_state(&i, no_question);
+        assert!(kept.nodes.iter().all(|t| t.state != State::Question));
+        assert!(kept.nodes.iter().any(|t| t.state == State::Todo));
+        let no_todo = Chips {
+            todo: false,
+            ..Chips::default()
+        };
+        let kept = by_state(&i, no_todo);
+        assert!(kept.nodes.iter().any(|t| t.state == State::Question));
+        assert!(kept.nodes.iter().all(|t| t.state != State::Todo));
     }
 
     #[test]
@@ -1160,6 +1335,7 @@ mod tests {
         for s in [
             State::Draft,
             State::Todo,
+            State::Bug,
             State::Question,
             State::Backlog,
             State::Done,

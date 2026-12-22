@@ -21,7 +21,7 @@ pub const USAGE: &str =
   Default: open goals of the nearest .tf in file order, with relative path and heading line.
   --all            the tasks of every registered .tf, in the order of `tf roots`
   --root PATH      the tasks of the registered .tf with that home folder (a line of `tf roots`)
-  --state STATE    todo, question, draft, backlog, done, rip, job or all
+  --state STATE    todo, bug, question, draft, backlog, done, rip, job or all
   -b, --backlog    add backlog to the selected states
   --id ID          exact ID (defaults to all states)
   --project PATH   exact project chip, / for the home folder
@@ -123,7 +123,15 @@ fn parse(args: &[String]) -> Result<Query<'_>, String> {
                     let v = value()?;
                     if !matches!(
                         v,
-                        "all" | "todo" | "question" | "draft" | "backlog" | "done" | "rip" | "job"
+                        "all"
+                            | "todo"
+                            | "bug"
+                            | "question"
+                            | "draft"
+                            | "backlog"
+                            | "done"
+                            | "rip"
+                            | "job"
                     ) {
                         return Err(format!("unknown state {v}"));
                     }

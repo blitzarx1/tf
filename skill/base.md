@@ -11,7 +11,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * The file is wrapped strictly at 100 columns, with spaces only and no trailing whitespace. The
   heading line is exempt: a `##` heading cannot continue on the next line, so a title is one line,
   however long.
-* The tasks are grouped by state, in this order: ⬜, ❔ and 🌱 first, in the order of the owner's
+* The tasks are grouped by state, in this order: ⬜, 🐞, ❔ and 🌱 first, in the order of the owner's
   priority (what stands first is done first); then 💤; then ✅ and 🪦, newest first; then 🔁.
 * Angle brackets in titles and text go in backticks (a bare `<var>` is HTML and disappears when
   rendered); templates go in code fences.
@@ -23,6 +23,8 @@ The pic that starts the heading, then a space and the title:
 * 🌱 draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
   agent proposes its tags, links and project in the plan and turns it to ⬜ (`tf todo`);
 * ⬜ open;
+* 🐞 open bug: something that works wrong. It is picked and worked as ⬜, the root cause first, and
+  closes as ✅ (`tf new --bug`, or `tf bug <id>` on an open task; `tf todo <id>` makes it ⬜ again);
 * ❔ open question: it is answered, not implemented, and closes as ✅;
 * ✅ done;
 * 🪦 rip (was cancelled); its title is also struck through, with the `~~` around the title only:
@@ -84,10 +86,10 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 
 The graph of links orders the work:
 
-* `tf 1` takes the first ⬜, ❔ or 🌱, or the task named by `tf -t <ref>`, and checks its `<` chips. When
-  any of those tasks is open, the agent plans their work too, in the same plan: the deepest first,
-  in the order of the `<` chips, then the task itself. The plan tells the owner so explicitly and
-  names every task it covers.
+* `tf 1` takes the first ⬜, 🐞, ❔ or 🌱, or the task named by `tf -t <ref>`, and checks its `<` chips.
+  When any of those tasks is open, the agent plans their work too, in the same plan: the deepest
+  first, in the order of the `<` chips, then the task itself. The plan tells the owner so explicitly
+  and names every task it covers.
 * A task is done only when all its `<` tasks are done: it is never ✅ while one of them is open.
   Each task of the plan is closed on its own, with its own `A:` note.
 * The order of the file is the owner's priority among goals: what stands first is done first, with
@@ -153,6 +155,12 @@ C: Do it outside of the working hours.
 A: Planned for Sunday night.
 
 </details>
+
+## 🐞 the migration fails on an empty table
+`1790000006` `db`\
+`/backend`
+
+`make migrate` ends with an error when the table has no rows.
 
 ## ❔ does the migration lock the table
 `1790000005` `db`
@@ -227,8 +235,8 @@ too). To decide, the agent:
 2. picks the areas the task is about (all of them, usually one to three), from its title and
    description, and looks at similar tasks (by words, or by tag) for the habit of the file;
 3. adds a new tag only when no area fits, and says in the plan that it is new;
-4. for a task of the owner (🌱) proposes the tags in the plan; when a task is written by the agent
-   (`tf new --agent -t ...`), the tags are in the task from the start.
+4. for a task of the owner (🌱, or a 🐞 with no tags) proposes the tags in the plan; when a task is
+   written by the agent (`tf new --agent -t ...`), the tags are in the task from the start.
 
 ## jobs
 

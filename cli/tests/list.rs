@@ -98,6 +98,19 @@ fn filters() {
     assert_eq!(list("-i --scope all -r secret"), "10\n");
 }
 #[test]
+fn a_bug_is_an_open_task() {
+    let data = "## ⬜ ship\n`3`\\\n`<2`\n\n## 🐞 it breaks\n`2` `cli`\n\n## ✅ old\n`1`\n";
+    let list = |args: &str| run(data, &format!("list {args}"), 0);
+    // it is listed with the open tasks, by its own state, and it blocks as an open task does
+    assert_eq!(list("-i"), "3\n2\n");
+    assert_eq!(list("-i --state bug"), "2\n");
+    assert_eq!(list("-i --state todo"), "3\n");
+    assert_eq!(list("--next -i"), "2\n");
+    assert_eq!(run(data, "deps 3", 0), "2[bug]->*3[todo]*\n");
+    assert!(list("").contains("🐞 2 [cli] it breaks"));
+    run(data, "list --state bugs", 2);
+}
+#[test]
 fn graph() {
     assert_eq!(list("--next -i"), "1\n");
     assert!(run(DATA, "deps 10", 0).starts_with("1[backlog]->3[backlog]->2[draft]"));

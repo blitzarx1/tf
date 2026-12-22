@@ -29,7 +29,8 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
             id per line; nothing with no live view
   wait      wait until the owner presses play on the live page for tasks of this project and print
             their ids on one line: the tasks to pick and plan together (`tf deps` order is yours
-            to apply). When two agents wait in one project, the first to wait gets the play. Exit
+            to apply). Add them to your session at once (`update <goal> --add`, or `start`): a
+            task of a running session is locked on the page and is not played twice. When two agents wait in one project, the first to wait gets the play. Exit
             3 after `--timeout` seconds (default 600, at most 600) with none; with no live view it
             prints nothing and succeeds. A background command: the agent is told when it exits.
             An agent the live started in the background (`TF_AGENT` is set) takes no play: for

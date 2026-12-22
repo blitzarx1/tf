@@ -61,6 +61,12 @@ mod web {
         serde_json::to_string(&crate::app::take_play()).unwrap_or_else(|_| "null".into())
     }
 
+    /// The goal of the session of a click on its `end` button as JSON, else `null`.
+    #[wasm_bindgen]
+    pub fn take_end() -> String {
+        serde_json::to_string(&crate::app::take_end()).unwrap_or_else(|_| "null".into())
+    }
+
     #[wasm_bindgen]
     pub fn set_highlight(json: &str) -> Result<(), JsValue> {
         let ids: Vec<u64> =
