@@ -1,3 +1,35 @@
+## 🌱 filter match refactor and selected
+`1798023786`
+
+remove the match filter functionality as it works now.
+
+In the first row, by the `all` there should be `match` and `selected`:
+* match - hides tasks that are not matching current filters
+* selected - hides the task which are not selected or multiselected.
+
+match and selected could be triggered toggether.
+
+all behaves as now - switches off all filters including match and selected functionality.
+
+when there are some filters and match is not enabled we just fade what is not in the filtered set.
+(like we do now). when we select or focus task we also include in selection its cones (like we do
+now), others are faded if selected is not enabled.
+
+## 🌱 animated layout change for focusing the task from session card on click
+`1798023534`
+
+there should be 3 phases of the animation:
+1. Bird eye view This effectively means to do the fit-to-screen call, but with animation, not
+   instant like default behavior.
+2. Find task Do the multiselect of the task and its upper and lower cone and do the panning in
+   animated way centering the task.
+3. Do the limited fit-to-screen of the task with its cones. Do the animated version of the fit to
+   screen zooming in on the task and its cones up to the `N`th genernation. Let `N` be 10 by
+   deafault. This will allow user to see the context and not lost the trac of the task.
+
+As we are removing pin functionality you can use the golden selection for the focused task. Lets
+call this ffunctionality focus and for now the only way to trigger it is from the session card
+
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
@@ -141,6 +173,148 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ do not use fit and view reset on mode changes
+`1798020976` `live` `graph` `cli`\
+`<1798020751` `<1798020620` `<1797438620`
+
+keep the user configured layout; even between on and off states of live; if use closed the live with
+`tf live stop` or refreshed the page the layout should be stored. only user and still not defined
+automation can use fit and layout reset. every node move or zoom or pan should be saved as part of
+user layout. use some debounce mechanism for high frequency layout updates.
+
+<details><summary>A</summary>
+
+A: The layout of the live page is the owner's: for each tab the place of every card, the zoom and
+   the pan stay as they were left, and are kept in `~/.tf/.tf.db`.
+
+   * An update of the tasks, a filter, a change of tab and a bar that opens or closes do not fit the
+     view and do not lay the cards out again. A new card gets a place beside the cards it is linked
+     to.
+   * The picture is the same after a reload of the page and after `tf live stop` and `tf live`.
+   * The page sends a change once the layout has rested for 500 ms (`POST /layout`, lines of text)
+     and what is left when it closes; a change made while the server is away is sent when it is
+     back.
+   * The view is fitted only by space and the `fit` box; the cards are laid out again only by `r`,
+     `reset`, `restart` of the areas and the sliders of the geometry of the tree; and once for a tab
+     with no layout yet.
+
+   Found while checking, and fixed: a bar that opened or closed made the library fit the view (it
+   took the graph for a new one), and then moved the picture by twice the width of the bar. The
+   graph view has an id of its own now, and the pan is kept from the corner of the page.
+
+   Committed in 332df7e on the branch `tf-new-behaves-like-a-queue`; the owner chose "close, commit,
+   push to `tf-new-behaves-like-a-queue`, merge into `main` and push".
+
+   Merge request: https://github.com/blitzarx1/tf/compare/tf-new-behaves-like-a-queue?expand=1
+
+   Note: `r` in the areas tab restarts its force layout. The place of a deleted task stays in the db
+   until a reset of that tab. The open tab, the filters and the visual settings are not kept. Two
+   open pages do not follow each other's layout: the last change wins.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live`.
+
+</details>
+
+## ✅ sqlite intergration for persistance layer
+`1798020751` `cli` `live` `install`\
+`<1797437626` `<1797343881`
+
+1. the data should be store in the `~/.tf`;
+2. store sessions as the first persistent item;
+
+<details><summary>A</summary>
+
+A: The state of the live view is kept in `~/.tf/.tf.db` (SQLite, `rusqlite` with the bundled
+   library), written by the live server only; the sessions are the first thing in it.
+
+   * The running sessions and the history (the last 50) are there again after `tf live stop` and `tf
+     live`; the agent of a running session speaks to the new server.
+   * An agent the server had started and that still planned when it stopped comes back as `failed`,
+     with the line that resumes it; its session ends and frees its tasks.
+   * The file holds nothing about a task: deleting it loses the sessions and no task (`AGENTS.md`,
+     value 3). When it cannot be opened the server says so in its log and works in memory.
+   * Decided by the owner in the plan: only the state of the live view, not a cache of the tasks.
+
+   Committed in 958f6ae on the branch `tf-new-behaves-like-a-queue`; the owner chose "close, commit,
+   push to `tf-new-behaves-like-a-queue`, merge into `main` and push".
+
+   Merge request: https://github.com/blitzarx1/tf/compare/tf-new-behaves-like-a-queue?expand=1
+
+   Note: the install needs a C compiler now (`cc`; `install.sh` and `tf update` check it), and the
+   first build is longer. There is no migration code: a later change of the schema means deleting
+   the file by hand.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live`. This one stop still ends the running
+   sessions (the old server has no store); the later ones keep them.
+
+</details>
+
+## ✅ remove pin/unpin functionality
+`1798020620` `live` `graph`\
+`<1797948805`
+
+<details><summary>A</summary>
+
+A: The pin is removed from the live page.
+
+   * Gone: the `pin` / `unpin` button of the details, the middle click, the tab `pinned` with its
+     own set of filters, the ring and the `pin` mark on a card.
+   * Left: two tabs, `tree` and `areas`; the chips `blocked by` and `unblocks` still show the cones.
+
+   Committed in 7da7a1f on the branch `tf-new-behaves-like-a-queue`; the owner chose "close, commit,
+   push to `tf-new-behaves-like-a-queue`, merge into `main` and push".
+
+   Merge request: https://github.com/blitzarx1/tf/compare/tf-new-behaves-like-a-queue?expand=1
+
+   Deploy: `tf update`, then `tf live stop` and `tf live`.
+
+</details>
+
+## ✅ when tasks are removed from the explorer buffer, the arrows stays
+`1798020602` `live` `graph`\
+`<1797438620`
+
+<details><summary>A</summary>
+
+A: No arrow stays when the last card leaves the tree.
+
+   Root cause: the page marked "route the wires again" with an empty list of card places, which is
+   also the list of a graph with no card. When the last card left (every state chip off, a `match`
+   that finds nothing) the two were equal, nothing was routed and the old wires stayed painted. The
+   mark is a value of its own now, and a regression test drives the case.
+
+   Committed in aabc153 on the branch `tf-new-behaves-like-a-queue`; the owner chose "close, commit,
+   push to `tf-new-behaves-like-a-queue`, merge into `main` and push".
+
+   Merge request: https://github.com/blitzarx1/tf/compare/tf-new-behaves-like-a-queue?expand=1
+
+   Deploy: `tf update`, then `tf live stop` and `tf live`.
+
+</details>
+
+## ✅ `tf new` should behave like queue and not stack. it should put the new task at the end of the todo list. add optional param like --first to put the new task first
+`1798021182` `cli` `skill`\
+`<1797414389` `<1797500774`
+
+<details><summary>A</summary>
+
+A: `tf new` is a queue: a new task goes last of its group, and `--first` puts it first.
+
+   * In the open group it goes after the last open task, before the backlog; with `-b`, last of the
+     backlog.
+   * `--batch` keeps the order of its titles either way.
+   * The skill `tf`: an agent passes `--first` only for a task the session works at once (`tf
+     <description>`).
+
+   Committed in 93ad3a5 on the branch `tf-new-behaves-like-a-queue`; the owner chose "close, commit,
+   push to `tf-new-behaves-like-a-queue`, merge into `main` and push".
+
+   Merge request: https://github.com/blitzarx1/tf/compare/tf-new-behaves-like-a-queue?expand=1
+
+   Deploy: `tf update`.
+
+</details>
 
 ## ✅ if task is planned by session it is locked and can not be `played`
 `1797603750` `live` `cli` `skill`\
