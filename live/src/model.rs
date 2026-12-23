@@ -359,6 +359,35 @@ pub fn lower(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
     out
 }
 
+/// The task `id` and the tasks at most `n` links from it, up its blockers and down what it blocks
+/// (the tasks `input` holds only): its cone cut at the `n`th generation.
+pub fn near(input: &Input, id: u64, n: usize) -> HashSet<u64> {
+    let mut out = HashSet::from([id]);
+    for forward in [true, false] {
+        let mut seen = HashSet::from([id]);
+        let mut generation = vec![id];
+        for _ in 0..n {
+            let mut next = Vec::new();
+            for at in &generation {
+                for (a, b) in &input.edges {
+                    let (from, to) = if forward { (a, b) } else { (b, a) };
+                    if from == at && seen.insert(*to) {
+                        next.push(*to);
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            generation = next;
+        }
+        out.extend(seen);
+    }
+    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+    out.retain(|t| known.contains(t));
+    out
+}
+
 /// What a click on the play button of the tasks `ids` does.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Play {
@@ -457,12 +486,11 @@ pub fn replay_delay(gap: u64) -> f64 {
     (gap as f64 * SECS_PER_ID).clamp(MIN_DELAY, MAX_DELAY)
 }
 
-/// The state chips of the panel: which kinds of task are shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The chips of the panel but `match` and `selected`: the cones and the states. With every chip
+/// off (the default, and what the chip `all` does) they filter nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Chips {
-    /// Every task, whatever its state; the other chips are off while it is on.
-    pub all: bool,
-    /// Group `blocked by`, `unblocks`: add the cones of the tasks the other chips show.
+    /// Group `blocked by`, `unblocks`: add the cones of the tasks the other chips let through.
     pub blocked_by: bool,
     pub unblocks: bool,
     /// Group of the state: `draft`, `todo`, `bug`, `question`, `backlog`, `done`, `rip`, `job`:
@@ -477,27 +505,24 @@ pub struct Chips {
     pub job: bool,
 }
 
-impl Default for Chips {
-    fn default() -> Self {
-        Chips {
-            all: false,
-            blocked_by: false,
-            unblocks: false,
-            draft: true,
-            todo: true,
-            bug: true,
-            question: true,
-            backlog: true,
-            done: false,
-            rip: false,
-            job: false,
-        }
-    }
-}
-
 impl Chips {
+    /// No chip of the states is on: the row lets every state through.
+    pub fn any_state(&self) -> bool {
+        ![
+            self.draft,
+            self.todo,
+            self.bug,
+            self.question,
+            self.backlog,
+            self.done,
+            self.rip,
+            self.job,
+        ]
+        .contains(&true)
+    }
+
     pub fn shows(&self, state: State) -> bool {
-        if self.all {
+        if self.any_state() {
             return true;
         }
         match state {
@@ -510,6 +535,44 @@ impl Chips {
             State::Rip => self.rip,
             State::Job => self.job,
         }
+    }
+
+    /// Whether the chips can let a closed task through; the server gives those only when asked.
+    pub fn may_show_closed(&self) -> bool {
+        self.any_state() || self.done || self.rip || self.blocked_by || self.unblocks
+    }
+}
+
+/// The state of a card on the page, exactly one at a time. `Lit` is the normal one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// The task a session card flew the view to; it is selected too.
+    Focused,
+    /// A task the owner picked: the details, the picks of the session, the play.
+    Selected,
+    /// The normal state: neither of the two above, and not faded.
+    Lit,
+    /// Outside what is asked for now.
+    Faded,
+}
+
+/// The state of the card of the task `id`. `focus` is the focused task, `picks` the selection and
+/// `lit` the tasks that stay lit while the rest is faded: None fades nothing, an empty set fades
+/// every task that is not picked.
+pub fn look(
+    id: u64,
+    focus: Option<u64>,
+    picks: &BTreeSet<u64>,
+    lit: Option<&HashSet<u64>>,
+) -> Look {
+    if focus == Some(id) {
+        Look::Focused
+    } else if picks.contains(&id) {
+        Look::Selected
+    } else if lit.is_none_or(|l| l.contains(&id)) {
+        Look::Lit
+    } else {
+        Look::Faded
     }
 }
 
@@ -633,7 +696,7 @@ pub fn build(input: &Input, title_chars: usize) -> TaskGraph {
             g.add_edge_with_label(*a, *b, (), String::new());
         }
     }
-    paint(&mut g, input, &HashSet::new());
+    paint(&mut g, input, None, &BTreeSet::new(), None);
     g
 }
 
@@ -655,21 +718,29 @@ pub fn add_task(g: &mut TaskGraph, input: &Input, t: &Task, title_chars: usize) 
     n
 }
 
-/// Colours the nodes by state; with a non-empty `highlight` the other nodes are dimmed.
-pub fn paint(g: &mut TaskGraph, input: &Input, highlight: &HashSet<u64>) {
+/// Colours the nodes by state and marks them by their look (`look`): a faded one is dimmed, a
+/// selected or a focused one is marked as selected.
+pub fn paint(
+    g: &mut TaskGraph,
+    input: &Input,
+    focus: Option<u64>,
+    picks: &BTreeSet<u64>,
+    lit: Option<&HashSet<u64>>,
+) {
     let colors: HashMap<u64, Color32> = input.nodes.iter().map(|t| (t.id, t.color())).collect();
     let ids: Vec<_> = g.nodes_iter().map(|(i, n)| (i, n.payload().0)).collect();
     for (i, id) in ids {
         let Some(base) = colors.get(&id) else {
             continue;
         };
-        let color = if highlight.is_empty() || highlight.contains(&id) {
-            *base
-        } else {
-            base.gamma_multiply(0.25)
+        let look = look(id, focus, picks, lit);
+        let color = match look {
+            Look::Faded => base.gamma_multiply(0.25),
+            _ => *base,
         };
         if let Some(n) = g.node_mut(i) {
             n.set_color(color);
+            n.set_selected(matches!(look, Look::Focused | Look::Selected));
         }
     }
 }
@@ -941,80 +1012,91 @@ mod tests {
         assert_eq!(o.edges, [(1, 2)]);
     }
 
-    #[test]
-    fn by_state_keeps_the_tasks_of_the_chips_that_are_on() {
-        let mut i = input();
-        i.nodes[0].state = State::Done;
-        i.nodes[1].state = State::Rip;
-        let all = Chips {
-            all: false,
-            blocked_by: false,
-            unblocks: false,
+    /// The chips of the open states, as the owner sets them to see the work that is left.
+    fn open() -> Chips {
+        Chips {
             draft: true,
             todo: true,
             bug: true,
             question: true,
             backlog: true,
+            ..Chips::default()
+        }
+    }
+
+    #[test]
+    fn by_state_keeps_the_tasks_of_the_chips_that_are_on() {
+        let mut i = input();
+        i.nodes[0].state = State::Done;
+        i.nodes[1].state = State::Rip;
+        let every = Chips {
             done: true,
             rip: true,
             job: true,
+            ..open()
         };
-        assert_eq!(by_state(&i, all).nodes.len(), i.nodes.len());
-        let none = Chips {
-            all: false,
-            blocked_by: false,
-            unblocks: false,
-            draft: false,
-            todo: false,
-            bug: false,
-            question: false,
-            backlog: false,
-            done: false,
-            rip: false,
-            job: false,
+        assert_eq!(by_state(&i, every).nodes.len(), i.nodes.len());
+        let only_done = Chips {
+            done: true,
+            ..Chips::default()
         };
-        let only_done = Chips { done: true, ..none };
         let kept = by_state(&i, only_done);
         assert!(kept.nodes.iter().any(|t| t.state == State::Done));
         assert!(kept.nodes.iter().all(|t| t.state != State::Rip));
     }
 
     #[test]
-    fn the_all_chip_shows_every_state_and_off_with_the_rest_off_shows_none() {
+    fn with_no_chip_of_a_state_on_every_state_is_let_through() {
         let mut i = input();
         i.nodes[0].state = State::Done;
         i.nodes[1].state = State::Rip;
-        let every = Chips {
-            all: true,
-            todo: false,
-            bug: false,
-            question: false,
-            backlog: false,
-            ..Chips::default()
+        // the default, and what the chip `all` leaves: no chip is on
+        let none = Chips::default();
+        assert!(none.any_state());
+        assert_eq!(by_state(&i, none).nodes.len(), i.nodes.len());
+        // a cone chip is no chip of a state
+        let cones = Chips {
+            blocked_by: true,
+            unblocks: true,
+            ..none
         };
-        assert_eq!(by_state(&i, every).nodes.len(), i.nodes.len());
-        assert!(by_state(
-            &i,
-            Chips {
-                all: false,
-                todo: false,
-                bug: false,
-                question: false,
-                backlog: false,
-                ..Chips::default()
-            }
-        )
-        .nodes
-        .is_empty());
+        assert_eq!(by_state(&i, cones).nodes.len(), i.nodes.len());
+        assert!(!open().any_state());
     }
 
     #[test]
-    fn by_default_only_the_todo_and_backlog_chips_are_on() {
+    fn the_closed_tasks_are_asked_for_when_the_chips_can_let_one_through() {
+        assert!(Chips::default().may_show_closed());
+        assert!(!open().may_show_closed());
+        for on in [
+            Chips {
+                done: true,
+                ..open()
+            },
+            Chips {
+                rip: true,
+                ..open()
+            },
+            Chips {
+                blocked_by: true,
+                ..open()
+            },
+            Chips {
+                unblocks: true,
+                ..open()
+            },
+        ] {
+            assert!(on.may_show_closed(), "{on:?}");
+        }
+    }
+
+    #[test]
+    fn the_open_chips_show_the_open_states_only() {
         let mut i = input();
         i.nodes[0].state = State::Done;
         i.nodes[1].state = State::Backlog;
         i.nodes[2].state = State::Todo;
-        let shown = by_state(&i, Chips::default());
+        let shown = by_state(&i, open());
         assert!(shown
             .nodes
             .iter()
@@ -1029,20 +1111,12 @@ mod tests {
         let on = by_state(
             &i,
             Chips {
-                all: false,
                 job: true,
-                ..Chips::default()
+                ..open()
             },
         );
         assert!(on.nodes.iter().any(|t| t.state == State::Job));
-        let off = by_state(
-            &i,
-            Chips {
-                all: false,
-                job: false,
-                ..Chips::default()
-            },
-        );
+        let off = by_state(&i, open());
         assert!(off.nodes.iter().all(|t| t.state != State::Job));
     }
 
@@ -1062,14 +1136,14 @@ mod tests {
         i.nodes[1].state = State::Todo;
         assert!(label(&i.nodes[0], 64).starts_with(&format!("{}  · bug\n", i.nodes[0].id)));
         assert_ne!(State::Bug.color(), State::Todo.color());
-        // it is shown by default, and its chip alone hides it
-        assert!(by_state(&i, Chips::default())
+        // it is shown with the open chips, and its chip alone hides it
+        assert!(by_state(&i, open())
             .nodes
             .iter()
             .any(|t| t.state == State::Bug));
         let off = Chips {
             bug: false,
-            ..Chips::default()
+            ..open()
         };
         let kept = by_state(&i, off);
         assert!(kept.nodes.iter().all(|t| t.state != State::Bug));
@@ -1100,21 +1174,21 @@ mod tests {
         let mut i = input();
         i.nodes[0].state = State::Question;
         i.nodes[1].state = State::Todo;
-        // a question is shown by default; its chip hides it and leaves the todo, and the other way
-        assert!(by_state(&i, Chips::default())
+        // a question is shown with the open chips; its chip hides it and leaves the todo, and the other way
+        assert!(by_state(&i, open())
             .nodes
             .iter()
             .any(|t| t.state == State::Question));
         let no_question = Chips {
             question: false,
-            ..Chips::default()
+            ..open()
         };
         let kept = by_state(&i, no_question);
         assert!(kept.nodes.iter().all(|t| t.state != State::Question));
         assert!(kept.nodes.iter().any(|t| t.state == State::Todo));
         let no_todo = Chips {
             todo: false,
-            ..Chips::default()
+            ..open()
         };
         let kept = by_state(&i, no_todo);
         assert!(kept.nodes.iter().any(|t| t.state == State::Question));
@@ -1128,12 +1202,12 @@ mod tests {
         i.nodes[1].state = State::Todo;
         let off = Chips {
             draft: false,
-            ..Chips::default()
+            ..open()
         };
         let kept = by_state(&i, off);
         assert!(kept.nodes.iter().all(|t| t.state != State::Draft));
         assert!(kept.nodes.iter().any(|t| t.state == State::Todo));
-        assert!(by_state(&i, Chips::default())
+        assert!(by_state(&i, open())
             .nodes
             .iter()
             .any(|t| t.state == State::Draft));
@@ -1172,6 +1246,27 @@ mod tests {
     }
 
     #[test]
+    fn near_is_the_cone_cut_at_a_generation() {
+        let mut i = input();
+        // 1 -> 2 -> 3 -> 4 -> 5, and 6 -> 3; 7 is alone; 99 is not a task
+        i.edges = vec![(1, 2), (2, 3), (3, 4), (4, 5), (6, 3), (5, 99)];
+        i.nodes = (1..=7)
+            .map(|id| Task {
+                id,
+                ..i.nodes[0].clone()
+            })
+            .collect();
+        assert_eq!(near(&i, 3, 0), HashSet::from([3]));
+        assert_eq!(near(&i, 3, 1), HashSet::from([2, 3, 4, 6]));
+        assert_eq!(near(&i, 3, 2), HashSet::from([1, 2, 3, 4, 5, 6]));
+        // far enough it is the whole cone, and no more
+        assert_eq!(near(&i, 3, 10), cone(&i, 3));
+        // a generation goes one way: 6 blocks 3, it is not one link from 2
+        assert_eq!(near(&i, 2, 1), HashSet::from([1, 2, 3]));
+        assert_eq!(near(&i, 7, 10), HashSet::from([7]));
+    }
+
+    #[test]
     fn upper_is_the_set_and_what_blocks_it() {
         let mut i = input();
         i.edges = vec![(1, 2), (2, 3), (4, 3)];
@@ -1187,19 +1282,40 @@ mod tests {
     }
 
     #[test]
-    fn highlight_dims_the_others() {
+    fn a_card_is_in_one_of_four_states_and_the_first_that_fits_wins() {
+        let picks = BTreeSet::from([2]);
+        let lit = HashSet::from([2, 3]);
+        // the focused task is the selection too: focused wins
+        assert_eq!(look(2, Some(2), &picks, Some(&lit)), Look::Focused);
+        assert_eq!(look(2, None, &picks, Some(&lit)), Look::Selected);
+        assert_eq!(look(3, Some(2), &picks, Some(&lit)), Look::Lit);
+        assert_eq!(look(4, Some(2), &picks, Some(&lit)), Look::Faded);
+        // a picked task is never faded, whatever is lit
+        assert_eq!(look(2, None, &picks, Some(&HashSet::new())), Look::Selected);
+        // nothing asks for a fade: every task is lit; an empty lit set fades all
+        assert_eq!(look(4, None, &BTreeSet::new(), None), Look::Lit);
+        assert_eq!(
+            look(4, None, &BTreeSet::new(), Some(&HashSet::new())),
+            Look::Faded
+        );
+    }
+
+    #[test]
+    fn the_faded_cards_are_dimmed_and_the_picked_ones_are_marked() {
+        fn node(g: &TaskGraph, id: u64) -> (Color32, bool) {
+            let (_, n) = g.nodes_iter().find(|(_, n)| n.payload().0 == id).unwrap();
+            (n.color().unwrap(), n.selected())
+        }
         let i = input();
         let mut g = build(&i, TITLE_CHARS);
-        paint(&mut g, &i, &HashSet::from([2]));
-        let color = |id: u64| {
-            g.nodes_iter()
-                .find(|(_, n)| n.payload().0 == id)
-                .unwrap()
-                .1
-                .color()
-                .unwrap()
-        };
-        assert_eq!(color(2), State::Todo.color());
-        assert_ne!(color(1), State::Done.color());
+        let lit = HashSet::from([2]);
+        paint(&mut g, &i, None, &BTreeSet::from([3]), Some(&lit));
+        assert_eq!(node(&g, 2), (State::Todo.color(), false));
+        assert_ne!(node(&g, 1).0, State::Done.color());
+        // the picked task keeps its colour and has the mark
+        assert_eq!(node(&g, 3), (i.nodes[2].color(), true));
+        // with nothing to fade every card has its colour
+        paint(&mut g, &i, None, &BTreeSet::new(), None);
+        assert_eq!(node(&g, 1), (State::Done.color(), false));
     }
 }

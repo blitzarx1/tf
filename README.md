@@ -177,20 +177,29 @@ lands in another file in silence. The agent uses them so that every agent does t
   no agent in a project the live starts one (`tf
   agent`), and the hint of the button says which of the three a click does. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
-  ones (the last 50, kept in `~/.tf/.tf.db`); a click on a title of either shows
-  only its tasks. Both bars hide, with the buttons in the corners of the graph or the keys `[` and
-  `]`. The panel has two tabs, `tree` and `areas`: they draw the tasks as the dependency tree or
-  pulled together by tags and projects, and share one search and one set of chips; the chips
-  `blocked by` and `unblocks` add the cones of the tasks the others show. The page applies the
-  updates in place (the filters and the layout stay), and a blocked task that a session plans is
-  not held by an unmerged blocker.
+  ones (the last 50, kept in `~/.tf/.tf.db`); a click on a task of either focuses it: the task
+  is selected, its card has a golden border, and the view flies to it in three steps (a fit of
+  every card, a pan to the task with its cones up to 10 generations, a zoom in on them with no
+  more pan; the slider `focus generations` of `visual` changes the 10). Taking the view in the hand ends the
+  flight; another selection ends the focus. Both bars hide, with the buttons in the corners of
+  the graph or the keys `[` and `]`. The panel has two tabs, `tree` and `areas`: they draw the
+  tasks as the dependency tree or pulled together by tags and projects, and share one search and
+  one set of chips. The search, the tags, the projects and the chips make one filtered set: the
+  tasks of the states whose chips are on (of every state when none is), that the search finds,
+  plus the cones the chips `blocked by` and `unblocks` add. With the chip `match` the tasks
+  outside it are hidden, without it they are drawn faded; `selected` hides the tasks that are
+  neither selected nor in the cones of the selected ones, and both may be on. `all` switches
+  every chip off, and the page opens so: every task, none faded. A card is in one of four
+  states: focused, selected, lit (the normal one) or faded; a selection keeps the cones of its
+  tasks lit and fades the rest. The page applies the updates in place (the filters and the
+  layout stay), and a blocked task that a session plans is not held by an unmerged blocker.
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
   opens or closes do not move them, and they are the same after a reload of the page and after
   `tf live stop` and `tf live`: the page sends a change to the server once the layout has rested
   for half a second, and the server keeps it in `~/.tf/.tf.db`. A new card gets a place beside
   the cards it is linked to, the others stay. The view is fitted only when the owner asks (space,
-  the `fit` box) and the cards are laid out again only when the owner asks (`r`, `reset`,
+  the `fit` box, a focus) and the cards are laid out again only when the owner asks (`r`, `reset`,
   `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
   no layout yet. Two open pages do not follow each other's layout: the last change wins, and a
   reload shows it.

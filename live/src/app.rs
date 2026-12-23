@@ -1,18 +1,25 @@
 //! The egui app: the graph in the middle, the details of a task in a panel on the right.
 //!
-//! A click on a task selects it and highlights its cone, a click on the background clears it; a
-//! highlight sent by the cli (`set_highlight`) wins while it is not empty, then the selection,
-//! then the search box. The tabs `tree` and `areas` draw the tasks in their layout. The page only
-//! draws: the tasks to show and their order come from the cli.
+//! A card is in one of four states (`model::Look`): focused, selected, lit (the normal one) or
+//! faded. A click on a task selects it, a click on the background clears the selection; a click
+//! on a task of a session card focuses it: it is selected and the view flies to it (`focus`).
+//! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
+//! is not empty, else the cones of the selection, else, with the chip `match` off, the filtered
+//! set (what the search and the chips let through). `match` hides what is outside the filtered
+//! set and `selected` what is outside the cones of the selection. The tabs `tree` and `areas`
+//! draw the tasks in their layout. The page only draws: the tasks to show and their order come
+//! from the cli.
 //!
 //! The layout is the owner's (`layout`): the place of every card, the zoom and the pan of each
 //! tab are kept as the owner left them and stored by the server. The page lays the cards out by
 //! itself, and fits the view, only for the first picture of a tab and when the owner asks: space,
-//! the `fit` box, `r`, `reset`, `restart`, and the sliders that change the geometry of the tree.
+//! the `fit` box, `r`, `reset`, `restart`, the sliders that change the geometry of the tree, and
+//! a focus, which moves the view and no card.
 //! A change of tab, an update of the data, a filter and a replay move no card and no view.
 
 use crate::areas;
 use crate::card;
+use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::route;
@@ -35,7 +42,8 @@ pub enum Msg {
 
 thread_local! {
     static INBOX: RefCell<Vec<Msg>> = const { RefCell::new(Vec::new()) };
-    static ALL: Cell<bool> = const { Cell::new(false) };
+    /// The page opens with no filter on, so with the closed tasks.
+    static ALL: Cell<bool> = const { Cell::new(true) };
     /// The picked tasks (the selection) when they changed; the page sends them to the server.
     static PICK: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     /// The tasks of a click on the play button; the page sends them to the server.
@@ -189,14 +197,15 @@ struct Replay {
     set: SearchSet,
 }
 
-/// What decides the drawn set: the query, the tags, the projects, the match chip and the state
-/// chips.
+/// What decides the drawn set: the query, the tags, the projects, the chips `match` and
+/// `selected`, the other chips and, while `selected` is on, the picks.
 type SearchSet = (
     String,
     BTreeSet<String>,
     BTreeSet<String>,
     bool,
     model::Chips,
+    Option<BTreeSet<u64>>,
 );
 
 /// A box of the search by a group (the tags, the projects).
@@ -217,10 +226,27 @@ struct Filters {
     tags: Pick,
     /// The projects a task must be of to match the search: any of them.
     projects: Pick,
-    /// The chip `match`: hide the tasks the search does not find.
+    /// The chip `match`: hide the tasks outside the filtered set; off, they are faded.
     matching: bool,
-    /// The state chips: which kinds of task are shown.
+    /// The chip `selected`: hide the tasks outside the cones of the selection.
+    selected: bool,
+    /// The chips of the cones and of the states.
     chips: model::Chips,
+}
+
+impl Filters {
+    /// No chip is on: the state the chip `all` shows, the one the page opens in.
+    fn no_chip(&self) -> bool {
+        (self.chips, self.matching, self.selected) == (model::Chips::default(), false, false)
+    }
+
+    /// What a click on `all` does: every chip goes off, `match` and `selected` too. The search
+    /// stays.
+    fn all(&mut self) {
+        self.chips = model::Chips::default();
+        self.matching = false;
+        self.selected = false;
+    }
 }
 
 pub struct App {
@@ -252,6 +278,13 @@ pub struct App {
     selected: Option<u64>,
     /// The tasks of a multiselect (ctrl, cmd or shift click); empty while one task is selected.
     multi: BTreeSet<u64>,
+    /// The focused task: the one a click on a session card selected. It is focused while it is
+    /// the selection.
+    focus: Option<u64>,
+    /// The flight of the view to the focused task, while it runs.
+    flight: Option<Flight>,
+    /// How many links away from the focused task the flight zooms in on.
+    focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
     /// The resume line copied last and the time of the page it was copied at: its button says so.
@@ -321,6 +354,9 @@ impl App {
             cli_highlight: HashSet::new(),
             selected: None,
             multi: BTreeSet::new(),
+            focus: None,
+            flight: None,
+            focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
             copied: std::cell::RefCell::new(None),
             built_for: Vec::new(),
@@ -387,27 +423,39 @@ impl App {
         model::relabel(&mut self.graph, &shown, self.settings.title_chars);
     }
 
-    /// The tasks drawn: those the state chips show, and only those the search finds when `match`
-    /// is on, plus the cones the chips `blocked by` and `unblocks` ask for.
-    fn shown(&self) -> Input {
+    /// The filtered set: the tasks of the states whose chips are on (of any state when none is),
+    /// that the search finds when there is one, plus the cones the chips `blocked by` and
+    /// `unblocks` ask for.
+    fn filtered(&self) -> HashSet<u64> {
         let chips = self.filters.chips;
-        let set = model::by_state(&self.input, chips);
-        let set = if self.filters.matching && self.searching() {
-            model::only(&set, &self.found())
-        } else {
-            set
-        };
-        // the chips of the second group add the cones of what the others let through
-        let set = if chips.blocked_by || chips.unblocks {
-            let base: HashSet<u64> = set.nodes.iter().map(|t| t.id).collect();
-            model::only(&self.input, &model::with_cones(&self.input, &base, chips))
-        } else {
-            set
-        };
-        match &self.replay {
-            Some(r) => model::only(&set, &r.order[..r.shown].iter().copied().collect()),
-            None => set,
+        let by_state = model::by_state(&self.input, chips);
+        let mut set: HashSet<u64> = by_state.nodes.iter().map(|t| t.id).collect();
+        if self.searching() {
+            let found = self.found();
+            set.retain(|id| found.contains(id));
         }
+        // the chips of the second group add the cones of what the others let through
+        model::with_cones(&self.input, &set, chips)
+    }
+
+    /// The tasks drawn: every task, or only the filtered set when `match` is on; of those, with
+    /// `selected` on and a selection, only the cones of the selected tasks.
+    fn shown(&self) -> Input {
+        let mut keep: HashSet<u64> = if self.filters.matching {
+            self.filtered()
+        } else {
+            self.input.nodes.iter().map(|t| t.id).collect()
+        };
+        let picks = self.picks();
+        if self.filters.selected && !picks.is_empty() {
+            let cones = model::cones(&self.input, &picks);
+            keep.retain(|id| cones.contains(id));
+        }
+        if let Some(r) = &self.replay {
+            let revealed: HashSet<u64> = r.order[..r.shown].iter().copied().collect();
+            keep.retain(|id| revealed.contains(id));
+        }
+        model::only(&self.input, &keep)
     }
 
     /// Opens the tab of the layout `next`: the cards, the zoom and the pan are as the owner left
@@ -417,6 +465,7 @@ impl App {
             return;
         }
         self.view = next;
+        self.flight = None;
         // the collapsed settings of the new tab start closed
         self.epoch += 1;
         self.rebuild();
@@ -433,10 +482,10 @@ impl App {
         self.rebuild();
     }
 
-    /// Whether the closed tasks are asked for: the server gives them only then.
+    /// Whether the closed tasks are asked for: the server gives them only then. Without `match`
+    /// every task is drawn; with it, the chips say whether a closed one can pass.
     fn asks_all(&self) -> bool {
-        let c = &self.filters.chips;
-        c.all || c.done || c.rip || c.blocked_by || c.unblocks
+        !self.filters.matching || self.filters.chips.may_show_closed()
     }
 
     /// A change of the drawn set (a filter, a search, a replay, new tasks) is made in the graph in
@@ -656,14 +705,94 @@ impl App {
             bounds = Some(bounds.map_or(c, |b| b.union(c)));
         }
         let Some(b) = bounds else { return };
-        let room = rect.size() - egui::vec2(80.0, 80.0);
-        let zoom = (room.x / b.width())
-            .min(room.y / b.height())
-            .clamp(0.02, MAX_FIT_ZOOM);
+        let frame = focus::fit(b, rect.size(), MAX_FIT_ZOOM);
         let mut meta = MetadataFrame::new(None).load(ui);
-        meta.zoom = zoom;
-        meta.pan = rect.size() / 2.0 - b.center().to_vec2() * zoom;
+        (meta.zoom, meta.pan) = (frame.zoom, frame.pan);
         meta.save(ui);
+    }
+
+    /// Focuses the task `id`: it is the selection, its card is the focused one, and the view
+    /// starts its flight to it at the time `now` of the page.
+    fn focus_on(&mut self, id: u64, now: f64) {
+        self.multi.clear();
+        self.selected = Some(id);
+        self.focus = Some(id);
+        self.flight = Some(Flight::new(id, now));
+    }
+
+    /// A task is focused while it is the selection: when the selection changes, the focus and
+    /// its flight end.
+    fn hold_focus(&mut self) {
+        if self.focus.is_some() && self.picks() != self.focus.into_iter().collect() {
+            self.focus = None;
+        }
+        if self.focus.is_none() {
+            self.flight = None;
+        }
+    }
+
+    /// The owner takes the view in the hand: a press, the wheel or a pinch over the graph, or
+    /// space, `r` and Esc end the flight where it is.
+    fn cancel_flight(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        if self.flight.is_none() {
+            return;
+        }
+        let keys = !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| {
+                [egui::Key::Space, egui::Key::R, egui::Key::Escape]
+                    .iter()
+                    .any(|k| i.key_pressed(*k))
+            });
+        let hand = ui.input(|i| {
+            i.pointer.hover_pos().is_some_and(|p| rect.contains(p))
+                && (i.pointer.any_pressed()
+                    || i.smooth_scroll_delta != egui::Vec2::ZERO
+                    || i.zoom_delta() != 1.0)
+        });
+        if keys || hand {
+            self.flight = None;
+        }
+    }
+
+    /// One frame of the flight to the focused task: the three frames it goes to are counted from
+    /// the places the cards have now (every card; the task and its cones up to `focus_gens`
+    /// generations), and the view is put where the flight is at this time.
+    fn step_flight(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let Some(flight) = self.flight.as_mut() else {
+            return;
+        };
+        let (w, h) = card::size();
+        let near = model::near(&self.input, flight.id, self.focus_gens);
+        let (mut all, mut close, mut drawn) = (None::<egui::Rect>, None::<egui::Rect>, false);
+        for (_, n) in self.graph.nodes_iter() {
+            let id = n.payload().0;
+            let card = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
+            all = Some(all.map_or(card, |b| b.union(card)));
+            if near.contains(&id) {
+                close = Some(close.map_or(card, |b| b.union(card)));
+            }
+            drawn |= id == flight.id;
+        }
+        // the task is not drawn: there is nowhere to fly
+        let (Some(all), Some(close), true) = (all, close, drawn) else {
+            self.flight = None;
+            return;
+        };
+        let size = rect.size();
+        let targets = focus::targets(all, close, size, MAX_FIT_ZOOM);
+        let mut meta = MetadataFrame::new(None).load(ui);
+        let view = Frame {
+            zoom: meta.zoom,
+            pan: meta.pan,
+        };
+        let (frame, over) = flight.step(ui.input(|i| i.time), view, targets, size);
+        (meta.zoom, meta.pan) = (frame.zoom, frame.pan);
+        meta.save(ui);
+        if over {
+            self.flight = None;
+        }
+        // the frames of the flight come one after another, with no input to wake the page
+        ui.ctx().request_repaint();
     }
 
     /// The drag of a card, kept here and not in `egui_graphs`: the library sets the centre of a
@@ -852,6 +981,8 @@ impl App {
     /// A click on a task: with `add` it toggles the task in the multiselect, else it is the one
     /// selected.
     fn click(&mut self, id: u64, add: bool) {
+        // a click makes a plain selection, of the focused task too
+        self.focus = None;
         if !add {
             self.multi.clear();
             self.selected = Some(id);
@@ -902,20 +1033,28 @@ impl App {
             f.projects.sel.clone(),
             f.matching,
             f.chips,
+            f.selected.then(|| self.picks()),
         )
     }
 
-    fn highlight(&self) -> HashSet<u64> {
+    /// The tasks that stay lit while the rest is faded, None when nothing is faded: the highlight
+    /// of the cli, else the cones of the selection, else the filtered set while `match` is off
+    /// and the filters leave a task out.
+    fn lit(&self) -> Option<HashSet<u64>> {
         if !self.cli_highlight.is_empty() {
-            self.cli_highlight.clone()
-        } else if !self.picks().is_empty() {
-            model::cones(&self.input, &self.picks())
-        } else {
-            self.found()
+            return Some(self.cli_highlight.clone());
         }
+        let picks = self.picks();
+        if !picks.is_empty() {
+            return Some(model::cones(&self.input, &picks));
+        }
+        if self.filters.matching {
+            return None;
+        }
+        let set = self.filtered();
+        (set.len() < self.input.nodes.len()).then_some(set)
     }
 
-    /// Colours the cards and marks the selected one.
     /// The plain mouse wheel zooms the graph around the pointer; ctrl+wheel and the pinch are
     /// left to the graph view. The wheel is consumed so that nothing else scrolls with it.
     fn wheel_zoom(&self, ui: &mut egui::Ui) {
@@ -940,20 +1079,17 @@ impl App {
         meta.save(ui);
     }
 
+    /// Colours the cards and marks the selected ones, by the state each is in.
     fn paint(&mut self) {
-        let hl = self.highlight();
-        model::paint(&mut self.graph, &self.input, &hl);
-        let ids: Vec<_> = self
-            .graph
-            .nodes_iter()
-            .map(|(i, n)| (i, n.payload().0))
-            .collect();
-        let picks = self.picks();
-        for (i, id) in ids {
-            if let Some(n) = self.graph.node_mut(i) {
-                n.set_selected(picks.contains(&id));
-            }
-        }
+        let (lit, picks) = (self.lit(), self.picks());
+        model::paint(
+            &mut self.graph,
+            &self.input,
+            self.focus,
+            &picks,
+            lit.as_ref(),
+        );
+        card::set_focused(self.focus);
     }
 
     /// Routes the links round the cards again when a card has moved.
@@ -1009,10 +1145,10 @@ impl App {
             .collect()
     }
 
-    /// Draws the wires over the graph: the links of the highlight bright, the others dimmed.
+    /// Draws the wires over the graph: the links between lit tasks bright, the others dimmed.
     fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect) {
         let meta = MetadataFrame::new(None).load(ui);
-        let hl = self.highlight();
+        let faded = self.lit();
         if !self.settings.wires {
             return;
         }
@@ -1021,7 +1157,9 @@ impl App {
         // the pan is stored relative to the widget; the cards are drawn with its top-left added
         let offset = area.left_top().to_vec2();
         for w in &self.wires {
-            let lit = hl.is_empty() || (hl.contains(&w.from) && hl.contains(&w.to));
+            let lit = faded
+                .as_ref()
+                .is_none_or(|l| l.contains(&w.from) && l.contains(&w.to));
             let color = if lit {
                 Color32::from_rgb(176, 184, 196)
             } else {
@@ -1051,7 +1189,7 @@ impl App {
             painter.add(egui::Shape::line(
                 shaft,
                 egui::Stroke::new(
-                    (if lit && !hl.is_empty() { 2.0 } else { 1.2 }) * self.settings.stroke * z,
+                    (if lit && faded.is_some() { 2.0 } else { 1.2 }) * self.settings.stroke * z,
                     color,
                 ),
             ));
@@ -1306,6 +1444,11 @@ impl App {
                 .on_hover_text("lay the cards out again and fit the view (key `r`)")
                 .clicked();
         });
+        ui.add(egui::Slider::new(&mut self.focus_gens, 1..=30).text("focus generations"))
+            .on_hover_text(
+                "a click on a task of a session card flies the view to it: how many links away \
+                 from the task the view zooms in on",
+            );
         if reset {
             self.reset_layout(true);
         }
@@ -1383,9 +1526,9 @@ impl App {
                 self.session_block(ui, s, &mut select);
             }
         }
-        if select.is_some() {
-            self.multi.clear();
-            self.selected = select;
+        // a click on a task of a session focuses it
+        if let Some(id) = select {
+            self.focus_on(id, ui.input(|i| i.time));
         }
     }
 
@@ -1470,6 +1613,7 @@ impl App {
                 if st.status == model::Status::Done {
                     text = text.strikethrough();
                 }
+                // no hover text here: it would open over the next task and take its click
                 if ui.link(text).clicked() {
                     *select = Some(st.id);
                 }
@@ -1586,86 +1730,84 @@ impl App {
             tags.len(),
             projects.len()
         );
-        // a search that only highlights: say how many it finds
-        if self.searching() && !self.filters.matching {
-            count = format!("{} found · {count}", self.found().len());
+        // filters that only fade: say how many of the drawn tasks they let through
+        let filtered = self.filtered();
+        let pass = shown.nodes.iter().filter(|t| filtered.contains(&t.id));
+        let pass = pass.count();
+        if !self.filters.matching && pass < shown.nodes.len() {
+            count = format!("{pass} match · {count}");
         }
-        // `all` is no group: it switches every filter off; the chip pressed last wins
-        let before = (self.filters.chips, self.filters.matching);
+        // `all` is no filter of its own: it is on while no chip is, and a click switches them
+        // all off, `match` and `selected` too
+        let f = &mut self.filters;
+        let none = f.no_chip();
+        let mut all = none;
+        let grey = Color32::from_rgb(190, 190, 200);
         ui.horizontal(|ui| {
             filter_chip(
                 ui,
-                &mut self.filters.chips.all,
+                &mut all,
                 "all",
-                Color32::from_rgb(190, 190, 200),
+                grey,
+                "no chip is on: every task, none faded",
+            );
+            filter_chip(
+                ui,
+                &mut f.matching,
+                "match",
+                Color32::from_rgb(120, 170, 230),
+                "hide the tasks the filters leave out; off, they are faded",
+            );
+            filter_chip(
+                ui,
+                &mut f.selected,
+                "selected",
+                Color32::from_rgb(235, 238, 245),
+                "hide the tasks that are neither selected nor in the cones of the selected ones",
             );
         });
         flat_input(
             ui,
-            &mut self.filters.query,
+            &mut f.query,
             "search id, title, text",
             egui::Id::new(SEARCH_ID),
         );
         self.group_search_ui(ui);
         // the groups: one line each; a task passes every group, and inside a group any chip
-        ui.horizontal_wrapped(|ui| {
-            filter_chip(
-                ui,
-                &mut self.filters.matching,
-                "match",
-                Color32::from_rgb(120, 170, 230),
-            );
-        });
         let c = &mut self.filters.chips;
         ui.horizontal_wrapped(|ui| {
-            let grey = Color32::from_rgb(190, 190, 200);
-            filter_chip(ui, &mut c.blocked_by, "blocked by", grey);
-            filter_chip(ui, &mut c.unblocks, "unblocks", grey);
-        });
-        ui.horizontal_wrapped(|ui| {
-            filter_chip(ui, &mut c.draft, "draft", model::State::Draft.color());
-            filter_chip(ui, &mut c.todo, "todo", model::State::Todo.color());
-            filter_chip(ui, &mut c.bug, "bug", model::State::Bug.color());
             filter_chip(
                 ui,
-                &mut c.question,
-                "question",
-                model::State::Question.color(),
+                &mut c.blocked_by,
+                "blocked by",
+                grey,
+                "add the tasks that block the filtered ones",
             );
-            filter_chip(ui, &mut c.backlog, "backlog", model::State::Backlog.color());
-            filter_chip(ui, &mut c.done, "done", model::State::Done.color());
-            filter_chip(ui, &mut c.rip, "rip", model::State::Rip.color());
-            filter_chip(ui, &mut c.job, "job", model::State::Job.color());
+            filter_chip(
+                ui,
+                &mut c.unblocks,
+                "unblocks",
+                grey,
+                "add the tasks the filtered ones block",
+            );
         });
-        let others = |c: &model::Chips, m: bool| {
-            [
-                m,
-                c.blocked_by,
-                c.unblocks,
-                c.draft,
-                c.todo,
-                c.bug,
-                c.question,
-                c.backlog,
-                c.done,
-                c.rip,
-                c.job,
-            ]
-        };
-        if c.all && !before.0.all {
-            c.blocked_by = false;
-            c.unblocks = false;
-            c.draft = false;
-            c.todo = false;
-            c.bug = false;
-            c.question = false;
-            c.backlog = false;
-            c.done = false;
-            c.rip = false;
-            c.job = false;
-            self.filters.matching = false;
-        } else if others(c, self.filters.matching) != others(&before.0, before.1) {
-            c.all = false;
+        ui.horizontal_wrapped(|ui| {
+            let hint = "filter by this state; with no state on, every state passes";
+            for (on, state) in [
+                (&mut c.draft, model::State::Draft),
+                (&mut c.todo, model::State::Todo),
+                (&mut c.bug, model::State::Bug),
+                (&mut c.question, model::State::Question),
+                (&mut c.backlog, model::State::Backlog),
+                (&mut c.done, model::State::Done),
+                (&mut c.rip, model::State::Rip),
+                (&mut c.job, model::State::Job),
+            ] {
+                filter_chip(ui, on, state.name(), state.color(), hint);
+            }
+        });
+        if all && !none {
+            self.filters.all();
         }
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
@@ -1884,6 +2026,7 @@ impl eframe::App for App {
         if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
             self.rebuild();
         }
+        self.hold_focus();
         // space fits the view to the cards, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
             self.fit_once = 1;
@@ -1935,6 +2078,7 @@ impl eframe::App for App {
             if restore {
                 self.put_frame(ui, corner);
             }
+            self.cancel_flight(ui, ui.max_rect());
             self.wheel_zoom(ui);
             if self.view == View::Areas {
                 self.draw_areas(ui, ui.max_rect());
@@ -1967,7 +2111,8 @@ impl eframe::App for App {
                 self.put_frame(ui, corner);
                 ui.ctx().request_repaint();
             }
-            if self.fit {
+            // the flight has the view while it runs: the `fit` box waits for its end
+            if self.fit && self.flight.is_none() {
                 self.fit_moved(ui, out.response.rect);
             }
             if self.fit_once > 0 {
@@ -1976,6 +2121,7 @@ impl eframe::App for App {
                 ui.ctx().request_repaint();
                 self.fit_view(ui, out.response.rect);
             }
+            self.step_flight(ui, out.response.rect);
             self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
             self.route();
@@ -1993,6 +2139,7 @@ impl eframe::App for App {
             if !clicked && out.response.clicked() && self.graph.hovered_node().is_none() {
                 self.multi.clear();
                 self.selected = None;
+                self.focus = None;
             }
             self.publish_picks();
         });
@@ -2135,8 +2282,9 @@ fn pick_ui(
     }
 }
 
-/// A switch in the panel: filled when on, an outline when off; a click flips it.
-fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32) {
+/// A switch in the panel: filled when on, an outline when off; a click flips it. `hint` says what
+/// it does.
+fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hint: &str) {
     let b = if *on {
         chip(text, color)
     } else {
@@ -2146,15 +2294,7 @@ fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32) {
             .corner_radius(10)
             .small()
     };
-    if ui
-        .add(b)
-        .on_hover_text(if *on {
-            "on: click to hide"
-        } else {
-            "off: click to show"
-        })
-        .clicked()
-    {
+    if ui.add(b).on_hover_text(hint).clicked() {
         *on = !*on;
     }
 }
@@ -2177,6 +2317,145 @@ mod tests {
 
     const TWO: &str = r#"{"nodes":[{"id":1,"title":"a","state":"todo"},
         {"id":2,"title":"b","state":"bug"}],"edges":[[1,2]]}"#;
+
+    /// 1 (todo) blocks 2 (bug), which blocks 3 (done); 4 (todo) is alone.
+    const FOUR: &str = r#"{"nodes":[{"id":1,"title":"a","state":"todo"},
+        {"id":2,"title":"b","state":"bug"},{"id":3,"title":"c","state":"done"},
+        {"id":4,"title":"d","state":"todo"}],"edges":[[1,2],[2,3]]}"#;
+
+    /// The ids of the tasks the page draws.
+    fn drawn(app: &App) -> BTreeSet<u64> {
+        app.shown().nodes.iter().map(|t| t.id).collect()
+    }
+
+    /// The ids of the tasks that stay lit, None when nothing is faded.
+    fn lit(app: &App) -> Option<BTreeSet<u64>> {
+        app.lit().map(|l| l.into_iter().collect())
+    }
+
+    #[test]
+    fn the_page_opens_with_no_chip_on_every_task_drawn_and_none_faded() {
+        let app = app(FOUR);
+        assert!(app.filters.no_chip());
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
+        assert_eq!(lit(&app), None);
+        // the closed task is there: the page asks the server for them
+        assert!(app.asks_all());
+    }
+
+    #[test]
+    fn match_off_fades_what_the_filters_leave_out_and_match_on_hides_it() {
+        let mut app = app(FOUR);
+        // a chip of a state
+        app.filters.chips.todo = true;
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 4])));
+        assert!(app.asks_all());
+        app.filters.matching = true;
+        assert_eq!(drawn(&app), BTreeSet::from([1, 4]));
+        assert_eq!(lit(&app), None);
+        // no closed task can pass: the page stops asking for them
+        assert!(!app.asks_all());
+        // the search is a filter like the chips, and narrows them
+        app.filters.query = "d".into();
+        assert_eq!(drawn(&app), BTreeSet::from([4]));
+        app.filters.matching = false;
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([4])));
+        // a search that finds nothing fades every task
+        app.filters.query = "nothing has this".into();
+        assert_eq!(lit(&app), Some(BTreeSet::new()));
+        // the cone chips add the cones of what the others let through
+        app.filters.query.clear();
+        app.filters.chips.todo = false;
+        app.filters.chips.bug = true;
+        app.filters.chips.blocked_by = true;
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2])));
+        app.filters.chips.unblocks = true;
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+    }
+
+    #[test]
+    fn selected_hides_what_is_outside_the_cones_of_the_selection() {
+        let mut app = app(FOUR);
+        app.filters.selected = true;
+        // nothing is selected: it hides nothing
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
+        app.click(2, false);
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
+        // a multiselect: the cones of all the picked tasks
+        app.click(4, true);
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
+        // off, the rest is only faded: the cones of the selection are lit
+        app.click(2, false);
+        app.filters.selected = false;
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+    }
+
+    #[test]
+    fn match_and_selected_together_keep_the_tasks_that_pass_both() {
+        let mut app = app(FOUR);
+        app.filters.chips.todo = true;
+        app.filters.matching = true;
+        app.filters.selected = true;
+        app.click(1, false);
+        // the todo tasks are 1 and 4, the cones of 1 are 1, 2 and 3
+        assert_eq!(drawn(&app), BTreeSet::from([1]));
+        // a selection decides what is lit before the filters do
+        app.filters.matching = false;
+        app.filters.selected = false;
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+    }
+
+    #[test]
+    fn a_focus_selects_its_task_and_ends_when_the_selection_changes() {
+        let mut app = app(FOUR);
+        app.focus_on(2, 5.0);
+        app.hold_focus();
+        assert_eq!((app.focus, app.selected), (Some(2), Some(2)));
+        assert_eq!(app.flight, Some(Flight::new(2, 5.0)));
+        // only the task is selected; its cones are lit and the rest is faded
+        assert_eq!(app.picks(), BTreeSet::from([2]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+        // with `selected` on, the page draws the focused task with its cones
+        app.filters.selected = true;
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
+        // a click on its own card makes it a plain selection
+        app.click(2, false);
+        app.hold_focus();
+        assert_eq!((app.focus, app.flight, app.selected), (None, None, Some(2)));
+        // a focus replaces a multiselect, and another selection ends it
+        app.click(4, true);
+        app.focus_on(1, 6.0);
+        assert_eq!(app.picks(), BTreeSet::from([1]));
+        app.selected = Some(4);
+        app.hold_focus();
+        assert_eq!((app.focus, app.flight), (None, None));
+        // a task the filters hide loses the selection, and the focus with it
+        app.filters.all();
+        app.filters.matching = true;
+        app.filters.chips.todo = true;
+        app.focus_on(3, 7.0);
+        assert!(app.grow());
+        app.hold_focus();
+        assert_eq!((app.focus, app.flight, app.selected), (None, None, None));
+    }
+
+    #[test]
+    fn the_chip_all_switches_every_chip_off_and_keeps_the_search() {
+        let mut app = app(FOUR);
+        app.filters.chips.done = true;
+        app.filters.chips.blocked_by = true;
+        app.filters.matching = true;
+        app.filters.selected = true;
+        app.filters.query = "a".into();
+        assert!(!app.filters.no_chip());
+        app.filters.all();
+        assert!(app.filters.no_chip());
+        assert_eq!(app.filters.query, "a");
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
+    }
 
     /// An app that got the graph `json` and whose cards stand in a row, 400 apart, in id order.
     fn app(json: &str) -> App {
@@ -2222,9 +2501,9 @@ mod tests {
         let mut app = app(TWO);
         app.route();
         assert_eq!(app.wires.len(), 1);
-        // the chips of the states shown go off: the filter takes every card out in place
-        app.filters.chips.todo = false;
-        app.filters.chips.bug = false;
+        // `match` with the chip of a state no task has: the filter takes every card out in place
+        app.filters.matching = true;
+        app.filters.chips.done = true;
         assert!(app.grow());
         assert_eq!(app.graph.nodes_iter().count(), 0);
         app.route();
@@ -2264,7 +2543,8 @@ mod tests {
         let mut app = app(TWO);
         keep(&mut app);
         // a filter takes the bug out and brings it back: in place both times
-        app.filters.chips.bug = false;
+        app.filters.matching = true;
+        app.filters.chips.todo = true;
         assert!(app.grow());
         assert_eq!(places(&app), BTreeMap::from([(1, (400, 0))]));
         app.filters.chips.bug = true;
@@ -2348,8 +2628,10 @@ mod tests {
         let at: BTreeMap<u64, (f32, f32)> = sim.bodies.iter().map(|b| (b.id, b.pos)).collect();
         assert_eq!(at, BTreeMap::from([(1, (10.0, 20.0)), (2, (500.0, 20.0))]));
         // a card that comes back to its place heats nothing up; a new one does
-        app.filters.chips.bug = false;
+        app.filters.matching = true;
+        app.filters.chips.todo = true;
         assert!(app.grow());
+        assert_eq!(app.graph.nodes_iter().count(), 1);
         app.filters.chips.bug = true;
         assert!(app.grow());
         assert!(app.sim.as_ref().unwrap().at_rest());
