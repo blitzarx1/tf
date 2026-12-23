@@ -180,10 +180,16 @@ lands in another file in silence. The agent uses them so that every agent does t
   ones (the last 50, kept in `~/.tf/.tf.db`); a click on a title of either shows
   only its tasks. Both bars hide, with the buttons in the corners of the graph or the keys `[` and
   `]`. The panel has two tabs, `tree` and `areas`: they draw the tasks as the dependency tree or
-  pulled together by tags and projects, and share one search and one set of chips; the chips
-  `blocked by` and `unblocks` add the cones of the tasks the others show. The page applies the
-  updates in place (the filters and the layout stay), and a blocked task that a session plans is
-  not held by an unmerged blocker.
+  pulled together by tags and projects, and share one search and one set of chips. The search,
+  the tags, the projects and the chips make one filtered set: the tasks of the states whose chips
+  are on (of every state when none is), that the search finds, plus the cones the chips
+  `blocked by` and `unblocks` add. With the chip `match` the tasks outside it are hidden, without
+  it they are drawn faded; `selected` hides the tasks that are neither selected nor in the cones
+  of the selected ones, and both may be on. `all` switches every chip off, and the page opens
+  so: every task, none faded. A card is in one of four states: focused, selected, lit (the
+  normal one) or faded; a selection keeps the cones of its tasks lit and fades the rest. The
+  page applies the updates in place (the filters and the layout stay), and a blocked task that a
+  session plans is not held by an unmerged blocker.
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
   opens or closes do not move them, and they are the same after a reload of the page and after
