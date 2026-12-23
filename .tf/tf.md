@@ -1,35 +1,3 @@
-## 🌱 filter match refactor and selected
-`1798023786`
-
-remove the match filter functionality as it works now.
-
-In the first row, by the `all` there should be `match` and `selected`:
-* match - hides tasks that are not matching current filters
-* selected - hides the task which are not selected or multiselected.
-
-match and selected could be triggered toggether.
-
-all behaves as now - switches off all filters including match and selected functionality.
-
-when there are some filters and match is not enabled we just fade what is not in the filtered set.
-(like we do now). when we select or focus task we also include in selection its cones (like we do
-now), others are faded if selected is not enabled.
-
-## 🌱 animated layout change for focusing the task from session card on click
-`1798023534`
-
-there should be 3 phases of the animation:
-1. Bird eye view This effectively means to do the fit-to-screen call, but with animation, not
-   instant like default behavior.
-2. Find task Do the multiselect of the task and its upper and lower cone and do the panning in
-   animated way centering the task.
-3. Do the limited fit-to-screen of the task with its cones. Do the animated version of the fit to
-   screen zooming in on the task and its cones up to the `N`th genernation. Let `N` be 10 by
-   deafault. This will allow user to see the context and not lost the trac of the task.
-
-As we are removing pin functionality you can use the golden selection for the focused task. Lets
-call this ffunctionality focus and for now the only way to trigger it is from the session card
-
 ## ⬜ a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
@@ -173,6 +141,119 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## ✅ animated layout change for focusing the task from session card on click
+`1798023534` `live` `graph`\
+`<1798020976` `<1797437626` `<1798020620`
+
+there should be 3 phases of the animation:
+1. Bird eye view This effectively means to do the fit-to-screen call, but with animation, not
+   instant like default behavior.
+2. Find task Do the multiselect of the task and its upper and lower cone and do the panning in
+   animated way centering the task.
+3. Do the limited fit-to-screen of the task with its cones. Do the animated version of the fit to
+   screen zooming in on the task and its cones up to the `N`th genernation. Let `N` be 10 by
+   deafault. This will allow user to see the context and not lost the trac of the task.
+
+As we are removing pin functionality you can use the golden selection for the focused task. Lets
+call this ffunctionality focus and for now the only way to trigger it is from the session card
+
+<details><summary>A</summary>
+
+A: A click on a task of a session card focuses it: the task is selected, its card has a golden
+   border, and the view flies to it in three phases of half a second each.
+
+   1. Bird eye: a fit of every drawn card.
+   2. Find: at that zoom, a pan to the task with its cones up to `N` generations; all the panning
+      is here.
+   3. Close: a zoom in on them, with no more pan, never beyond the real size of a card.
+
+   `N` is 10; the slider `focus generations` of `visual` changes it. A phase with nothing to move
+   takes no time. A press, the wheel or a pinch on the graph, space, `r`, Esc and a change of tab
+   end the flight; another selection ends the focus. The view the flight ends on is kept as the
+   owner's layout.
+
+   Decided by the owner while it was planned and built:
+
+   * a focus selects only the task: its cones are not selected, they stay lit and the rest is
+     faded, as for any selection;
+   * focus is a state that triggers the flight of the view and the selection of the task;
+   * step 2 pans to the middle of what step 3 shows, not to the task, so that step 3 only zooms.
+
+   Committed in 20556e6 on the branch `filter-match-refactor-and-selected`; the owner chose
+   "close, commit, merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` (71) and in `cli/` (110 unit, 18 integration). In a browser,
+   on a test server with a scratch `$HOME`: the golden card, two flights frame by frame (the
+   middle stays still while step 3 zooms), a focus in the tab `areas`.
+
+   Note: not tried in the browser: the slider, and ending a flight by hand. A task that `match`
+   hides is not focused: the click selects nothing, as before. While it was tested, real clicks on
+   the session card once left another task focused than the one clicked last; scripted clicks did
+   not show it again. A hover hint added to those links was removed as a guess at the cause (a
+   hint can open over the next link); the cause is not confirmed.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
+
+## ✅ filter match refactor and selected
+`1798023786` `live`\
+`<1797511887` `<1797448354` `<1797500702`
+
+remove the match filter functionality as it works now.
+
+In the first row, by the `all` there should be `match` and `selected`:
+* match - hides tasks that are not matching current filters
+* selected - hides the task which are not selected or multiselected.
+
+match and selected could be triggered toggether.
+
+all behaves as now - switches off all filters including match and selected functionality.
+
+when there are some filters and match is not enabled we just fade what is not in the filtered set.
+(like we do now). when we select or focus task we also include in selection its cones (like we do
+now), others are faded if selected is not enabled.
+
+<details><summary>A</summary>
+
+A: The search, the tags, the projects and the chips of the live page make one filtered set; the
+   chip `match` hides what is outside it and the new chip `selected` hides by the selection.
+
+   * The first row is `all`, `match`, `selected`; the old `match` row is gone.
+   * `match` off: every task is drawn, the ones outside the filtered set are faded. `match` on:
+     they are hidden.
+   * `selected` on: only the selected tasks and their cones are drawn; with nothing selected it
+     hides nothing. With `match` too, a task must pass both.
+   * `all` switches every chip off, `match` and `selected` too; the search stays.
+   * The counter says `N match · ...` when `match` is off and something is faded.
+
+   Decided by the owner while it was planned:
+
+   * every filter fades when `match` is off, the state chips, `blocked by` and `unblocks` too;
+   * the page opens with `all` on: every task, the closed ones too, none faded;
+   * a card is in one of four states: focused, selected, lit (the normal state, the same as not
+     faded) or faded. A selection keeps the cones of its tasks lit and fades the rest.
+
+   Added with the plan: a state row with no chip on lets every state through (it showed nothing
+   before), so `all` is on exactly when no chip is, and is no stored flag.
+
+   Committed in 871a53a on the branch `filter-match-refactor-and-selected`; the owner chose
+   "close, commit, merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` (62 at this commit) and in `cli/`. In a browser, on a test
+   server with a scratch `$HOME`: the opening state, a state chip with `match` off and on, a
+   selection with `selected` off and on, `all`.
+
+   Note: not tried in the browser: typing in the search box and a multiselect with `selected` on
+   (unit tests cover both). The page now loads the closed tasks from the start, and whenever
+   `match` is off. A selected task that `match` hides loses the selection.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
 
 ## ✅ do not use fit and view reset on mode changes
 `1798020976` `live` `graph` `cli`\
