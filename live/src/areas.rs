@@ -151,8 +151,23 @@ impl Sim {
         Self { bodies, alpha: 1.0 }
     }
 
-    /// Adds the body of a task at `pos`; the others stay where they are.
-    pub fn add(&mut self, id: u64, tags: Vec<String>, projects: Vec<String>, pos: (f32, f32)) {
+    /// The bodies of the tasks of `input` at the places `at`, where the owner left them, and at
+    /// rest: nothing moves until something heats the picture up. A task with no place there is
+    /// on the spiral.
+    pub fn resting(input: &Input, spacing: f32, at: &HashMap<u64, (f32, f32)>) -> Self {
+        let mut sim = Self::new(input, spacing);
+        for b in &mut sim.bodies {
+            if let Some(pos) = at.get(&b.id) {
+                b.pos = *pos;
+            }
+        }
+        sim.alpha = 0.0;
+        sim
+    }
+
+    /// Puts the body of a task at `pos`; the others stay where they are and the heat is as it
+    /// was: the caller heats the picture up (`reheat`) when the card is new there.
+    pub fn put(&mut self, id: u64, tags: Vec<String>, projects: Vec<String>, pos: (f32, f32)) {
         self.bodies.push(Body {
             id,
             pos,
@@ -160,7 +175,6 @@ impl Sim {
             tags,
             projects,
         });
-        self.reheat();
     }
 
     /// Drops the body of a task that left; the others stay where they are.

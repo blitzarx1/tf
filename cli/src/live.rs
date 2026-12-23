@@ -2,7 +2,8 @@
 //! whole machine. A single server, bound to `127.0.0.1` only, serves the embedded ui
 //! (`live_assets`), the graph of every registered `.tf` as JSON (`/graph`) and the changes of it as
 //! server-sent events (`/events`), and it is where the agents meet the page: the sessions, the
-//! picks and the plays. It never writes a `tf.md`.
+//! picks and the plays. It keeps the layout the owner made on the page (`/layout`). It never
+//! writes a `tf.md`.
 //!
 //! The server is the orchestrator of the plays, by rule and with no reasoning: a play of the page
 //! goes to the agent that waits in the project of its tasks; with none waiting it is queued for
@@ -47,8 +48,8 @@ pub const USAGE: &str = "usage: tf live [--port <n>] [--ref <ref>] [--no-open]
   One live serves every registered .tf (`tf roots`) and every agent. `tf live` asks the server
   recorded in ~/.tf/.live; when none answers it starts one, detached (its output is in
   ~/.tf/.live.log), prints the url and returns. The browser is opened only when no page is
-  connected to the server. The sessions and their history are kept in ~/.tf/.tf.db: a server
-  that starts finds them as the last one left them.
+  connected to the server. The sessions, their history and the layout of the page are kept in
+  ~/.tf/.tf.db: a server that starts finds them as the last one left them.
   The server also places the plays of the page: to the agent that waits in the project of the
   task, else to the session that runs there, else it starts the agent set when it started
   (`tf agent`) in the background, up to its plan, and the page gives the line that resumes it.
@@ -1163,6 +1164,36 @@ const PAGE_ENDS: &str = "the page ends only the session of an agent the live sta
 /// The largest body a request may carry: a list of ids, never more.
 const MAX_BODY: usize = 64 * 1024;
 
+/// The largest layout a page may send at once: a line for every card of both tabs.
+const MAX_LAYOUT: usize = 4 * 1024 * 1024;
+
+/// `GET /layout` (the layout the owner made on the page, as the lines of `store`) and
+/// `POST /layout` (body: lines that change it). It is kept in the store only; a server with no
+/// store has none to give and says that it keeps none.
+fn layout(s: &mut TcpStream, shared: &Shared, method: &str, body: &str) -> std::io::Result<()> {
+    let mut st = shared.state.lock().unwrap();
+    let Some(store) = st.store.as_mut() else {
+        return match method {
+            "GET" => respond(s, "200 OK", "text/plain", b""),
+            _ => respond(s, "503 Service Unavailable", "text/plain", b"no store"),
+        };
+    };
+    let done = match method {
+        "GET" => store.layout(),
+        "POST" => store.apply_layout(body).map(|_| "ok".to_string()),
+        _ => return respond(s, "405 Method Not Allowed", "text/plain", b"GET or POST"),
+    };
+    drop(st);
+    match done {
+        Ok(text) => respond(s, "200 OK", "text/plain", text.as_bytes()),
+        Err(e) if e.starts_with("the store") => {
+            eprintln!("tf live: the layout: {e}");
+            respond(s, "500 Internal Server Error", "text/plain", e.as_bytes())
+        }
+        Err(e) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
+    }
+}
+
 /// The ids of a body: numbers divided by spaces or commas; None when a word is no number.
 fn ids_of(body: &str) -> Option<Vec<u64>> {
     body.split(|c: char| c.is_whitespace() || c == ',')
@@ -1511,9 +1542,14 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let path = target.split('?').next().unwrap_or("");
     let query = target.split_once('?').map_or("", |(_, q)| q);
-    let posts = ["/play", "/pick", "/session", "/opened"];
+    let posts = ["/play", "/pick", "/session", "/opened", "/layout"];
     if posts.contains(&path) || path.starts_with("/session/") {
-        if length > MAX_BODY {
+        let most = if path == "/layout" {
+            MAX_LAYOUT
+        } else {
+            MAX_BODY
+        };
+        if length > most {
             return respond(&mut s, "413 Payload Too Large", "text/plain", b"too large");
         }
         let mut body = vec![0; length];
@@ -1522,6 +1558,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         return match path {
             "/play" => play(&mut s, shared, method, query, &body, root),
             "/pick" => pick(&mut s, shared, method, &body, root),
+            "/layout" => layout(&mut s, shared, method, &body),
             "/opened" => {
                 shared.opened.store(now(), Ordering::SeqCst);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
@@ -2338,6 +2375,39 @@ mod tests {
         let ended: Vec<u64> = kept.iter().filter_map(|s| s.ended.map(|_| s.id)).collect();
         assert_eq!(ended, [2, 5]);
         assert_eq!(kept[0].tasks, [(2, Status::Pending), (4, Status::Done)]);
+    }
+
+    #[test]
+    fn the_layout_of_the_page_is_kept_by_the_server_and_outlives_it() {
+        let file = store::TempDb::new("page");
+        let server = |store: Option<Store>| {
+            let none = Err("none".to_string());
+            server_over(vec![src(P, DOC, None)], Path::new(HOME), none, store)
+        };
+        let body = |answer: String| answer.split_once("\r\n\r\n").unwrap().1.to_string();
+        let first = server(Some(Store::open(&file.0).unwrap()));
+        assert_eq!(body(get(first, "/layout")), "");
+        let sent = "view tree 0.5 10 20\ncard tree 2 100 200\n";
+        assert!(call(first, "POST", "/layout", sent).starts_with("HTTP/1.1 200"));
+        assert!(call(first, "POST", "/layout", "card tree two 1 2\n").starts_with("HTTP/1.1 400"));
+        assert!(call(first, "DELETE", "/layout", "").starts_with("HTTP/1.1 405"));
+        assert_eq!(body(get(first, "/layout")), sent);
+        // only the page of this server changes it
+        let alien = call_as(
+            first,
+            "POST",
+            "/layout",
+            "reset tree\n",
+            "Origin: http://evil.example\r\n",
+        );
+        assert!(alien.starts_with("HTTP/1.1 403"), "{alien}");
+        // a server that starts over the same file gives the same layout to a page that loads
+        let second = server(Some(Store::open(&file.0).unwrap()));
+        assert_eq!(body(get(second, "/layout")), sent);
+        // a server with no store has no layout and keeps none
+        let bare = server(None);
+        assert_eq!(body(get(bare, "/layout")), "");
+        assert!(call(bare, "POST", "/layout", sent).starts_with("HTTP/1.1 503"));
     }
 
     #[test]

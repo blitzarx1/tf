@@ -1,6 +1,11 @@
 //! The store of the live view: `$HOME/.tf/.tf.db`, a SQLite file. It holds the state of the live
-//! view only, which no `tf.md` has: the sessions and the agents the server started for them. It
-//! holds nothing about a task, so deleting it loses no task. The live server is its only writer.
+//! view only, which no `tf.md` has: the sessions and the agents the server started for them, and
+//! the layout the owner made on the page. It holds nothing about a task, so deleting it loses no
+//! task. The live server is its only writer.
+//!
+//! The layout goes in and out as lines of text, applied in order (the page has the same format in
+//! `live/src/layout.rs`): `view <view> <zoom> <pan x> <pan y>`, `card <view> <task> <x> <y>` and
+//! `reset <view>`, which forgets the zoom, the pan and every place of a view.
 //!
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
@@ -33,7 +38,59 @@ CREATE TABLE IF NOT EXISTS run (
     log    TEXT NOT NULL,       -- the file of its output
     note   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS view (
+    name  TEXT PRIMARY KEY,     -- the tab of the page: tree, areas
+    zoom  REAL NOT NULL,
+    pan_x REAL NOT NULL,
+    pan_y REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS card (
+    view TEXT NOT NULL,
+    task INTEGER NOT NULL,
+    x    REAL NOT NULL,         -- the centre of the card, in the units of the canvas
+    y    REAL NOT NULL,
+    PRIMARY KEY (view, task)
+);
 ";
+
+/// A change of the layout: a line of the format.
+#[derive(Debug, PartialEq)]
+enum Change<'a> {
+    View(&'a str, [f64; 3]),
+    Card(&'a str, u64, [f64; 2]),
+    Reset(&'a str),
+}
+
+/// The change the line says, or what is wrong with it.
+fn change(line: &str) -> Result<Change<'_>, String> {
+    let bad = || format!("not a line of a layout: `{line}`");
+    let w: Vec<&str> = line.split_whitespace().collect();
+    // the name of a view is a short lowercase word: the page names its tabs, the store keeps any
+    let view = |s: &'_ str| {
+        let ok = !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_lowercase());
+        ok.then_some(()).ok_or_else(bad)
+    };
+    let num = |s: &str| {
+        let n = s.parse::<f64>().ok().filter(|n| n.is_finite());
+        n.ok_or_else(bad)
+    };
+    match w.as_slice() {
+        ["view", v, zoom, x, y] => {
+            view(v)?;
+            Ok(Change::View(v, [num(zoom)?, num(x)?, num(y)?]))
+        }
+        ["card", v, id, x, y] => {
+            view(v)?;
+            let id = id.parse::<u64>().map_err(|_| bad())?;
+            Ok(Change::Card(v, id, [num(x)?, num(y)?]))
+        }
+        ["reset", v] => {
+            view(v)?;
+            Ok(Change::Reset(v))
+        }
+        _ => Err(bad()),
+    }
+}
 
 /// The file of the store of the home `home`.
 pub fn file(home: &Path) -> PathBuf {
@@ -156,6 +213,64 @@ impl Store {
         }
         tx.commit()
     }
+
+    /// The stored layout as lines: the views by name, then the cards by view and task.
+    pub fn layout(&self) -> Result<String, String> {
+        self.read_layout().map_err(|e| format!("the store: {e}"))
+    }
+
+    fn read_layout(&self) -> rusqlite::Result<String> {
+        let mut text = String::new();
+        let mut views = self
+            .db
+            .prepare("SELECT name, zoom, pan_x, pan_y FROM view ORDER BY name")?;
+        let mut rows = views.query([])?;
+        while let Some(r) = rows.next()? {
+            let (name, zoom): (String, f64) = (r.get(0)?, r.get(1)?);
+            let (x, y): (f64, f64) = (r.get(2)?, r.get(3)?);
+            text.push_str(&format!("view {name} {zoom} {x} {y}\n"));
+        }
+        let mut cards = self
+            .db
+            .prepare("SELECT view, task, x, y FROM card ORDER BY view, task")?;
+        let mut rows = cards.query([])?;
+        while let Some(r) = rows.next()? {
+            let (view, task): (String, i64) = (r.get(0)?, r.get(1)?);
+            let (x, y): (f64, f64) = (r.get(2)?, r.get(3)?);
+            text.push_str(&format!("card {view} {task} {x} {y}\n"));
+        }
+        Ok(text)
+    }
+
+    /// Applies the lines of `text` to the stored layout, in order and in one transaction. A line
+    /// that is not of the format is an error, and then nothing is applied.
+    pub fn apply_layout(&mut self, text: &str) -> Result<(), String> {
+        let lines = text.lines().filter(|l| !l.trim().is_empty());
+        let changes = lines.map(change).collect::<Result<Vec<_>, _>>()?;
+        self.write_layout(&changes)
+            .map_err(|e| format!("the store: {e}"))
+    }
+
+    fn write_layout(&mut self, changes: &[Change]) -> rusqlite::Result<()> {
+        let tx = self.db.transaction()?;
+        for c in changes {
+            match c {
+                Change::View(view, [zoom, x, y]) => tx.execute(
+                    "INSERT OR REPLACE INTO view (name, zoom, pan_x, pan_y) VALUES (?1, ?2, ?3, ?4)",
+                    params![view, zoom, x, y],
+                )?,
+                Change::Card(view, task, [x, y]) => tx.execute(
+                    "INSERT OR REPLACE INTO card (view, task, x, y) VALUES (?1, ?2, ?3, ?4)",
+                    params![view, *task as i64, x, y],
+                )?,
+                Change::Reset(view) => {
+                    tx.execute("DELETE FROM card WHERE view = ?1", params![view])?;
+                    tx.execute("DELETE FROM view WHERE name = ?1", params![view])?
+                }
+            };
+        }
+        tx.commit()
+    }
 }
 
 /// A file of its own in the temp folder for a test, removed when the test ends.
@@ -228,6 +343,45 @@ mod tests {
         // a save replaces what was there
         store.save_sessions(&sessions[1..], &[]).unwrap();
         assert_eq!(store.sessions().unwrap(), (sessions[1..].to_vec(), vec![]));
+    }
+
+    #[test]
+    fn the_layout_is_the_lines_applied_in_order() {
+        let file = TempDb::new("layout");
+        let mut store = Store::open(&file.0).unwrap();
+        assert_eq!(store.layout().unwrap(), "");
+        store
+            .apply_layout("view tree 0.5 10 -20.5\ncard tree 7 100 200.5\ncard areas 7 -1 2\n\n")
+            .unwrap();
+        // a later line of the same card or view replaces the earlier one
+        store
+            .apply_layout("card tree 7 1 2\ncard tree 3 0 0\nview tree 2 0 0\nview areas 1 5 6\n")
+            .unwrap();
+        let all = "view areas 1 5 6\nview tree 2 0 0\ncard areas 7 -1 2\ncard tree 3 0 0\ncard tree 7 1 2\n";
+        assert_eq!(store.layout().unwrap(), all);
+        // a line that is no layout: an error that names it, and nothing of the text is applied
+        for bad in [
+            "card tree 9 1 2\ncard tree x 1 2\n",
+            "view tree 1 2\n",
+            "card tree 9 NaN 2\n",
+            "card Tree 9 1 2\n",
+            "reset\n",
+            "drop everything\n",
+        ] {
+            let e = store.apply_layout(bad).unwrap_err();
+            assert!(e.contains(bad.lines().last().unwrap()), "{e}");
+            assert_eq!(store.layout().unwrap(), all, "{bad}");
+        }
+        // a reset forgets one view, and the lines after it are its new layout
+        store.apply_layout("reset tree\ncard tree 8 4 4\n").unwrap();
+        assert_eq!(
+            store.layout().unwrap(),
+            "view areas 1 5 6\ncard areas 7 -1 2\ncard tree 8 4 4\n"
+        );
+        // another process that opens the file finds it
+        drop(store);
+        let store = Store::open(&file.0).unwrap();
+        assert!(store.layout().unwrap().ends_with("card tree 8 4 4\n"));
     }
 
     #[test]

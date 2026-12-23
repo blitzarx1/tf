@@ -127,8 +127,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server. The state of the
   live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
   their history are there again when a server starts, and a session that ran goes on, its agent
-  speaks to the new server. The file holds nothing about a task: deleting it loses the sessions
-  and no task. An agent the server had started and that still planned when the server stopped is
+  speaks to the new server; the layout of the page is kept there too. The file holds nothing
+  about a task: deleting it loses the sessions, the layout and no task. An agent the server had started and that still planned when the server stopped is
   shown as `failed` (nobody saw the end of its plan), with the line that resumes it.
 * `tf agent` and `tf agent set <name>`: the one agent the live starts by itself. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
@@ -184,6 +184,16 @@ lands in another file in silence. The agent uses them so that every agent does t
   `blocked by` and `unblocks` add the cones of the tasks the others show. The page applies the
   updates in place (the filters and the layout stay), and a blocked task that a session plans is
   not held by an unmerged blocker.
+  The layout of the page is the owner's: for each tab the place of every card, the zoom and the
+  pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
+  opens or closes do not move them, and they are the same after a reload of the page and after
+  `tf live stop` and `tf live`: the page sends a change to the server once the layout has rested
+  for half a second, and the server keeps it in `~/.tf/.tf.db`. A new card gets a place beside
+  the cards it is linked to, the others stay. The view is fitted only when the owner asks (space,
+  the `fit` box) and the cards are laid out again only when the owner asks (`r`, `reset`,
+  `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
+  no layout yet. Two open pages do not follow each other's layout: the last change wins, and a
+  reload shows it.
   With no live view running the commands say so and succeed.
 * every command takes `-h` or `--help`; `tf help [<command>]` prints the same.
 

@@ -4,9 +4,16 @@
 //! highlight sent by the cli (`set_highlight`) wins while it is not empty, then the selection,
 //! then the search box. The tabs `tree` and `areas` draw the tasks in their layout. The page only
 //! draws: the tasks to show and their order come from the cli.
+//!
+//! The layout is the owner's (`layout`): the place of every card, the zoom and the pan of each
+//! tab are kept as the owner left them and stored by the server. The page lays the cards out by
+//! itself, and fits the view, only for the first picture of a tab and when the owner asks: space,
+//! the `fit` box, `r`, `reset`, `restart`, and the sliders that change the geometry of the tree.
+//! A change of tab, an update of the data, a filter and a replay move no card and no view.
 
 use crate::areas;
 use crate::card;
+use crate::layout::{self, Layout, Outbox};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::route;
 use eframe::egui::{self, Color32, RichText};
@@ -22,6 +29,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub enum Msg {
     Graph(Input),
     Highlight(HashSet<u64>),
+    /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
+    Layout(String),
 }
 
 thread_local! {
@@ -33,6 +42,28 @@ thread_local! {
     static PLAY: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
+    /// The changes of the layout that the page has not sent to the server yet.
+    static LAYOUT: RefCell<Outbox> = RefCell::new(Outbox::default());
+}
+
+/// The changes of the layout as lines for the server, once the layout rests (or at once with
+/// `force`, when the page closes); None when there is none or the layout still changes.
+pub fn take_layout(force: bool) -> Option<String> {
+    LAYOUT.with(|l| l.borrow_mut().take(now_ms(), force))
+}
+
+/// Unix milliseconds now, by the clock of the browser.
+fn now_ms() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    }
 }
 
 /// The session the owner ended with its `end` button, if any since the last call.
@@ -84,12 +115,8 @@ pub fn wants_all() -> bool {
     ALL.with(Cell::get)
 }
 
-/// The frames after a change of the tree in which the view is fitted to the screen, so that the
-/// layout has settled when the fit is done.
-const FIT_FRAMES: u8 = 5;
-
-/// The fit looks at the centres of the cards only, so a graph of one card or a few close ones would
-/// be zoomed until a card fills the page; the fit never zooms in beyond the real size of a card.
+/// A graph of one card or a few close ones would be zoomed until a card fills the page; the fit
+/// never zooms in beyond the real size of a card.
 const MAX_FIT_ZOOM: f32 = 1.0;
 /// the zoom per point of the mouse wheel, without a modifier key (the factor is `exp(delta * speed)`)
 const WHEEL_ZOOM_SPEED: f32 = 0.002;
@@ -200,7 +227,8 @@ pub struct App {
     /// The left bar (the sessions) and the right bar (the details) are shown.
     left_open: bool,
     right_open: bool,
-    /// Fit the view to the cards when the drawn set changes (the checkbox `fit`, off by default); space fits once.
+    /// Fit the view to the cards whenever one of them moves (the checkbox `fit`, off by default);
+    /// space fits once.
     fit: bool,
     /// The card places the view was last fitted for.
     fitted_for: Vec<(u64, i32, i32)>,
@@ -231,11 +259,24 @@ pub struct App {
     /// The ids of the tasks the graph was built for.
     built_for: Vec<u64>,
     graph: TaskGraph,
+    /// The layout of both tabs as the owner left it: where a card is put, and what is kept.
+    layout: Layout,
+    /// The graph was built again: the state of the layered layout is set before it is shown.
     relayout: bool,
-    fit_frames: u8,
-    /// The frames left in which the view is fitted to the cards without hiding them: one for
-    /// space, a few for `r`, which lays the cards out again first.
+    /// The cards of that graph have no kept place: the layout of the tab places them.
+    auto: bool,
+    /// The zoom and the pan of the open tab are put back from the kept layout: after the stored
+    /// layout came, and after a change of tab.
+    restore_frame: bool,
+    /// The corner of the canvas on the page in the previous frame: a bar that opens or closes
+    /// moves it.
+    origin: Option<egui::Pos2>,
+    /// The frames left in which the view is fitted to the cards: one for space, a few for the
+    /// first picture of a tab and for `r`, which lay the cards out first.
     fit_once: u8,
+    /// The first picture of the areas tab moves for a while: the fit follows the cards until they
+    /// rest, or until a card is taken in the hand.
+    fit_settling: bool,
     markdown: CommonMarkCache,
     /// The wires and the card positions they were routed for; None when they must be routed
     /// again whatever the positions are (an empty list is the positions of a graph with no card).
@@ -283,9 +324,13 @@ impl App {
             published: BTreeSet::new(),
             copied: std::cell::RefCell::new(None),
             built_for: Vec::new(),
+            layout: Layout::default(),
             relayout: true,
-            fit_frames: FIT_FRAMES,
+            auto: true,
+            restore_frame: false,
+            origin: None,
             fit_once: 0,
+            fit_settling: false,
             markdown: CommonMarkCache::default(),
             wires: Vec::new(),
             wires_for: None,
@@ -298,6 +343,13 @@ impl App {
             match m {
                 Msg::Graph(input) => self.apply(input),
                 Msg::Highlight(h) => self.cli_highlight = h,
+                Msg::Layout(text) => {
+                    self.layout = Layout::parse(&text);
+                    self.restore_frame = true;
+                    if !self.input.nodes.is_empty() {
+                        self.rebuild();
+                    }
+                }
             }
         }
     }
@@ -305,8 +357,8 @@ impl App {
     /// A new graph or a new state of the sessions is a patch: a card that stays is written again in
     /// place, a new task is put near what it links to, and the cards that stay do not move. The
     /// search, the filters, the view and the settings stay as the owner set them. The graph is
-    /// rebuilt, and the layout made again, only when a task or a link goes away or a link joins
-    /// tasks that are drawn already; the first graph also fits the view.
+    /// rebuilt when a task or a link goes away or a link joins tasks that are drawn already; its
+    /// cards are put where they were (`rebuild`).
     fn apply(&mut self, input: Input) {
         let first = self.input.nodes.is_empty();
         let (old_nodes, old_edges) = shape(&self.input);
@@ -323,9 +375,6 @@ impl App {
                 .all(|e| old_edges.contains(e));
         self.input = input;
         if first || !only_adds || self.replay.is_some() {
-            if first || (old_nodes != new_nodes || old_edges != new_edges) {
-                self.auto_fit();
-            }
             self.rebuild();
             return;
         }
@@ -361,7 +410,8 @@ impl App {
         }
     }
 
-    /// Opens the tab of the layout `next`: the cards are laid out in it.
+    /// Opens the tab of the layout `next`: the cards, the zoom and the pan are as the owner left
+    /// them in that tab.
     fn set_view(&mut self, next: View) {
         if self.view == next {
             return;
@@ -370,7 +420,17 @@ impl App {
         // the collapsed settings of the new tab start closed
         self.epoch += 1;
         self.rebuild();
-        self.auto_fit();
+        self.restore_frame = true;
+    }
+
+    /// The owner asks for the layout of the open tab to be made again: the kept places go (with
+    /// `whole` the zoom and the pan too, so the view is fitted as for a first picture).
+    fn reset_layout(&mut self, whole: bool) {
+        LAYOUT.with(|out| {
+            self.layout
+                .reset(self.view, whole, &mut out.borrow_mut(), now_ms())
+        });
+        self.rebuild();
     }
 
     /// Whether the closed tasks are asked for: the server gives them only then.
@@ -379,12 +439,12 @@ impl App {
         c.all || c.done || c.rip || c.blocked_by || c.unblocks
     }
 
-    /// The tasks a replay adds are put into the graph one by one, near what they link to, and only
-    /// then do the cards move that must (the areas view's force layout). Returns false when the set
-    /// is not the drawn one plus new tasks: the graph is rebuilt then.
+    /// A change of the drawn set (a filter, a search, a replay, new tasks) is made in the graph in
+    /// place: the cards that go are taken out, the ones that come are put where they were, or near
+    /// what they link to when they were never drawn (`add`), and the others do not move. Returns
+    /// false when the set is not the drawn one plus new tasks: the graph is rebuilt then.
     fn grow(&mut self) -> bool {
         let shown = self.shown();
-        let have: HashSet<u64> = self.built_for.iter().copied().collect();
         let want: HashSet<u64> = shown.nodes.iter().map(|t| t.id).collect();
         // a task that goes leaves its card out of the graph, the others stay where they are
         let gone: Vec<_> = self
@@ -400,27 +460,39 @@ impl App {
                 sim.remove(id);
             }
         }
-        let have: HashSet<u64> = have.intersection(&want).copied().collect();
         if self.selected.is_some_and(|id| !want.contains(&id)) {
             self.selected = None;
         }
         self.multi.retain(|id| want.contains(id));
+        self.add(&shown);
+        true
+    }
+
+    /// Adds to the graph the tasks of `shown` it does not hold, one by one: at the place the owner
+    /// left the card in this tab, else near what it links to (`spot`). In the areas tab a card
+    /// that comes back to its place disturbs nothing; a new one heats the force layout up.
+    fn add(&mut self, shown: &Input) {
+        let have: HashSet<u64> = self.built_for.iter().copied().collect();
         let areas = self.view == View::Areas;
         for t in shown.nodes.iter().filter(|t| !have.contains(&t.id)) {
-            let at = self.spot(&shown, t.id);
-            let n = model::add_task(&mut self.graph, &shown, t, self.settings.title_chars);
+            let kept = self.layout.of(self.view).at.get(&t.id).copied();
+            let at = match kept {
+                Some((x, y)) => egui::pos2(x, y),
+                None => self.spot(shown, t.id),
+            };
+            let n = model::add_task(&mut self.graph, shown, t, self.settings.title_chars);
             if let Some(node) = self.graph.node_mut(n) {
                 node.set_location(at);
             }
-            if areas {
-                if let Some(sim) = self.sim.as_mut() {
-                    sim.add(t.id, t.tags.clone(), t.projects.clone(), (at.x, at.y));
+            if let Some(sim) = self.sim.as_mut().filter(|_| areas) {
+                sim.put(t.id, t.tags.clone(), t.projects.clone(), (at.x, at.y));
+                if kept.is_none() {
+                    sim.reheat();
                 }
             }
             self.built_for.push(t.id);
         }
         self.wires_for = None;
-        true
     }
 
     /// Where the card of the new task `id` goes. Tree view: one level right of the tasks it waits
@@ -505,6 +577,53 @@ impl App {
             .find(|c| free(*c))
             .unwrap_or(base);
         from(along, across)
+    }
+
+    /// Puts the zoom and the pan of the open tab back as the owner left them, when it has them.
+    /// The kept pan is counted from the corner of the page and the pan of the library from the
+    /// corner of the canvas, `corner`: the picture comes back where it was on the screen, whatever
+    /// bars are open.
+    fn put_frame(&self, ui: &mut egui::Ui, corner: egui::Pos2) {
+        if let Some((zoom, x, y)) = self.layout.of(self.view).frame {
+            let mut meta = MetadataFrame::new(None).load(ui);
+            meta.zoom = zoom;
+            meta.pan = egui::vec2(x, y) - corner.to_vec2();
+            meta.save(ui);
+        }
+    }
+
+    /// A bar that opens or closes moves the canvas, and the picture stays where it is on the
+    /// screen. The pan is counted from the corner of the canvas, and the library adds the move
+    /// of that corner to it in the frame it sees it, which takes the picture twice as far as the
+    /// bar is wide: here the pan loses twice the move before the library looks.
+    fn hold_picture(&mut self, ui: &mut egui::Ui, corner: egui::Pos2) {
+        let Some(was) = self.origin.replace(corner) else {
+            return;
+        };
+        if was != corner {
+            let mut meta = MetadataFrame::new(None).load(ui);
+            meta.pan -= 2.0 * (corner - was);
+            meta.save(ui);
+        }
+    }
+
+    /// Takes the picture of this frame as the layout of the open tab: the zoom, the pan and the
+    /// place of every drawn card. What changed waits in `LAYOUT` for the page to send it. A page
+    /// with no card keeps nothing: there is no picture yet.
+    fn keep_layout(&mut self, ui: &egui::Ui, corner: egui::Pos2) {
+        if self.built_for.is_empty() {
+            return;
+        }
+        let meta = MetadataFrame::new(None).load(ui);
+        let frame = layout::frame(meta.zoom, meta.pan.x + corner.x, meta.pan.y + corner.y);
+        let cards = self.graph.nodes_iter().map(|(_, n)| {
+            let p = n.location();
+            (n.payload().0, layout::place(p.x, p.y))
+        });
+        LAYOUT.with(|out| {
+            self.layout
+                .keep(self.view, frame, cards, &mut out.borrow_mut(), now_ms())
+        });
     }
 
     /// With `fit` on, the view is fitted to the cards whenever one of them has moved: a card added
@@ -606,13 +725,6 @@ impl App {
         }
     }
 
-    /// Fits the view to the cards after a change of the drawn set, when the `fit` box is on.
-    fn auto_fit(&mut self) {
-        if self.fit {
-            self.fit_frames = FIT_FRAMES;
-        }
-    }
-
     /// The replay: `P` starts it on the tasks shown now, Esc stops it, a new search ends it. A task
     /// is revealed after a pause proportional to its id gap to the previous one, capped.
     fn step_replay(&mut self, ctx: &egui::Context) {
@@ -674,12 +786,50 @@ impl App {
         }
     }
 
+    /// Builds the graph of the drawn tasks again. The cards go where the owner left them in this
+    /// tab, and the ones that were never drawn near what they link to. Only when no card has a
+    /// kept place (the first picture of the tab, or after a reset) does the layout of the tab
+    /// place them; and only a tab with no zoom of its own yet is fitted to the screen.
     fn rebuild(&mut self) {
         let shown = self.shown();
-        self.graph = model::build(&shown, self.settings.title_chars);
-        self.built_for = shown.nodes.iter().map(|t| t.id).collect();
+        let areas = self.view == View::Areas;
+        let kept = self.layout.of(self.view);
+        if kept.frame.is_none() && !shown.nodes.is_empty() {
+            self.fit_once = 3;
+            self.fit_settling = areas;
+        }
+        let at: HashMap<u64, (f32, f32)> = shown
+            .nodes
+            .iter()
+            .filter_map(|t| kept.at.get(&t.id).map(|p| (t.id, *p)))
+            .collect();
         self.relayout = true;
+        self.auto = at.is_empty();
         self.sim = None;
+        self.wires_for = None;
+        if self.auto {
+            self.graph = model::build(&shown, self.settings.title_chars);
+            self.built_for = shown.nodes.iter().map(|t| t.id).collect();
+        } else {
+            let placed = model::only(&shown, &at.keys().copied().collect());
+            self.graph = model::build(&placed, self.settings.title_chars);
+            let nodes: Vec<_> = self
+                .graph
+                .nodes_iter()
+                .map(|(i, n)| (i, n.payload().0))
+                .collect();
+            for (i, id) in nodes {
+                if let (Some(n), Some((x, y))) = (self.graph.node_mut(i), at.get(&id)) {
+                    n.set_location(egui::pos2(*x, *y));
+                }
+            }
+            self.built_for = placed.nodes.iter().map(|t| t.id).collect();
+            if areas {
+                // the force layout starts where the owner left the cards, and at rest
+                self.sim = Some(areas::Sim::resting(&placed, card::size().0, &at));
+            }
+            self.add(&shown);
+        }
         if self
             .selected
             .is_some_and(|id| !shown.nodes.iter().any(|t| t.id == id))
@@ -914,6 +1064,7 @@ impl App {
     /// The collapsed settings of the areas view; a change heats the picture up again.
     fn areas_ui(&mut self, ui: &mut egui::Ui) {
         let old = self.areas.clone();
+        let mut restart = false;
         egui::CollapsingHeader::new("visual")
             .id_salt(("visual", self.epoch))
             .default_open(false)
@@ -956,14 +1107,16 @@ impl App {
                 ui.add(egui::Slider::new(&mut p.damping, 0.2..=0.95).text("damping"));
                 ui.add(egui::Slider::new(&mut p.cooling, 0.002..=0.05).text("cooling"));
                 ui.horizontal(|ui| {
-                    if ui.button("restart").clicked() {
-                        self.sim = None;
-                    }
+                    restart = ui.button("restart").clicked();
                     if ui.button("defaults").clicked() {
                         *p = areas::Params::default();
                     }
                 });
             });
+        if restart {
+            // the force layout starts again from its first picture; the zoom and the pan stay
+            self.reset_layout(false);
+        }
         if self.areas != old {
             if let Some(sim) = &mut self.sim {
                 sim.reheat();
@@ -998,6 +1151,7 @@ impl App {
     /// hand), moved by the forces and written back.
     fn step_areas(&mut self, ctx: &egui::Context) {
         if self.view != View::Areas {
+            self.fit_settling = false;
             return;
         }
         let cards: Vec<_> = self
@@ -1046,6 +1200,15 @@ impl App {
         }
         if fresh || !rest {
             ctx.request_repaint();
+        }
+        if self.fit_settling {
+            if self.grab.is_some() {
+                self.fit_settling = false;
+            } else {
+                // the last fit is the one of the cards at rest
+                self.fit_once = self.fit_once.max(1);
+                self.fit_settling = !rest;
+            }
         }
     }
 
@@ -1134,15 +1297,18 @@ impl App {
     /// The collapsed settings of the view; a change applies at once.
     /// The `fit` box and the `reset` button, the top of both visual sections.
     fn fit_ui(&mut self, ui: &mut egui::Ui) {
+        let mut reset = false;
         ui.horizontal(|ui| {
             ui.checkbox(&mut self.fit, "fit")
                 .on_hover_text("fit the view whenever a card moves; space fits once");
-            // the layout as the layered layout makes it, with no dragged card, then the fit
-            if ui.button("reset").clicked() {
-                self.rebuild();
-                self.fit_frames = FIT_FRAMES;
-            }
+            reset = ui
+                .button("reset")
+                .on_hover_text("lay the cards out again and fit the view (key `r`)")
+                .clicked();
         });
+        if reset {
+            self.reset_layout(true);
+        }
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
@@ -1177,8 +1343,9 @@ impl App {
             card::set_size(self.settings.card_w, self.settings.card_h);
             self.wires_for = None;
             if self.settings.relayouts(&old) {
-                self.rebuild();
-                self.auto_fit();
+                // the geometry of the tree changed: its cards are laid out again, the zoom and the
+                // pan stay
+                self.reset_layout(false);
             }
         }
     }
@@ -1686,33 +1853,6 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
-        if self.relayout {
-            // the work reads left to right: a blocking task stands left of the one it blocks
-            let s = &self.settings;
-            // `row_dist` is the step between levels, `col_dist` the step inside a level
-            let (row_dist, col_dist, orientation) = if s.vertical {
-                (
-                    s.card_h + s.level_gap,
-                    s.card_w + s.row_gap,
-                    LayoutHierarchicalOrientation::TopDown,
-                )
-            } else {
-                (
-                    s.card_w + s.level_gap,
-                    s.card_h + s.row_gap,
-                    LayoutHierarchicalOrientation::LeftRight,
-                )
-            };
-            let state = LayoutStateLayered {
-                // the areas view moves the cards itself, a replay places each new card
-                triggered: self.view == View::Areas || self.replay.is_some(),
-                row_dist,
-                col_dist,
-                orientation,
-            };
-            set_layout_state(ui, state, None);
-            self.relayout = false;
-        }
         // `[` and `]` hide the bars, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(egui::Key::OpenBracket)) {
@@ -1736,15 +1876,13 @@ impl eframe::App for App {
         }
         // the closed tasks come from the server only when it is asked for them
         ALL.with(|a| a.set(self.asks_all()));
-        // typing rebuilds and refits only when the set of the drawn tasks changes; a replay only
-        // adds the new cards, the others keep their places
+        // typing changes the graph only when the set of the drawn tasks changes
         let want: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
-        // a filter, a search and a replay already change the drawn set in place when the graph
-        // holds cards: the cards that stay keep their places, no refit
+        // a filter, a search and a replay change the drawn set in place when the graph holds
+        // cards: the cards that stay keep their places
         let in_place = !self.built_for.is_empty();
         if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
             self.rebuild();
-            self.auto_fit();
         }
         // space fits the view to the cards, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
@@ -1755,34 +1893,64 @@ impl eframe::App for App {
             && ui.input(|i| i.key_pressed(egui::Key::R) && !i.modifiers.any())
         {
             self.replay = None;
-            self.relayout = true;
-            self.fit_once = 3;
+            self.reset_layout(true);
+        }
+        // every rebuild of this frame is done: the layout of the graph is set before it is shown
+        if self.relayout {
+            // the work reads left to right: a blocking task stands left of the one it blocks
+            let s = &self.settings;
+            // `row_dist` is the step between levels, `col_dist` the step inside a level
+            let (row_dist, col_dist, orientation) = if s.vertical {
+                (
+                    s.card_h + s.level_gap,
+                    s.card_w + s.row_gap,
+                    LayoutHierarchicalOrientation::TopDown,
+                )
+            } else {
+                (
+                    s.card_w + s.level_gap,
+                    s.card_h + s.row_gap,
+                    LayoutHierarchicalOrientation::LeftRight,
+                )
+            };
+            let state = LayoutStateLayered {
+                // it runs once, for cards with no kept place; the areas view moves the cards
+                // itself, a replay places each new card
+                triggered: !self.auto || self.view == View::Areas || self.replay.is_some(),
+                row_dist,
+                col_dist,
+                orientation,
+            };
+            set_layout_state(ui, state, None);
+            self.relayout = false;
         }
         self.step_replay(ui.ctx());
         self.step_areas(ui.ctx());
         self.paint();
         egui::CentralPanel::default().show(ui, |ui| {
-            let fit = self.fit_frames > 0;
-            self.fit_frames = self.fit_frames.saturating_sub(1);
-            // the fit frames are not painted: the fit sizes the view by the card centres and a
-            // small graph is zoomed to the full screen for a frame before the cap below applies
-            if !fit {
-                self.wheel_zoom(ui);
+            // the zoom and the pan of the tab, as the owner left them
+            let corner = ui.max_rect().left_top();
+            self.hold_picture(ui, corner);
+            let restore = std::mem::take(&mut self.restore_frame);
+            if restore {
+                self.put_frame(ui, corner);
             }
+            self.wheel_zoom(ui);
             if self.view == View::Areas {
                 self.draw_areas(ui, ui.max_rect());
             }
             self.grab_card(ui, ui.max_rect());
+            // the fit is the page's own (`fit_view`), never the one of the library. The library
+            // fits a view it draws for the first time, and it knows a view by the id of its place
+            // in the page, which changes when a bar opens or closes: the id is given here, so the
+            // view is the same one whatever is around it
+            let own = egui::UiBuilder::new().scope_id(egui::Id::unique("tf graph"));
             let out = ui
-                .scope(|ui| {
-                    if fit {
-                        ui.set_invisible();
-                        ui.ctx().request_repaint();
-                    }
+                .scope_builder(own, |ui| {
                     GraphView::<LayoutStateLayered, LayoutLayered>::new()
                         .with_navigations(
                             &SettingsNavigation::new()
-                                .with_fit_to_screen_enabled(fit)
+                                .with_fit_to_screen_enabled(false)
                                 .with_zoom_and_pan_enabled(true),
                         )
                         .with_interactions(
@@ -1794,17 +1962,12 @@ impl eframe::App for App {
                         .show(ui, &mut self.graph)
                 })
                 .inner;
-            if fit {
-                let mut meta = MetadataFrame::new(None).load(ui);
-                if meta.zoom > MAX_FIT_ZOOM {
-                    let centre = out.response.rect.center().to_vec2();
-                    let on_canvas = (centre - meta.pan) / meta.zoom;
-                    meta.pan = centre - on_canvas * MAX_FIT_ZOOM;
-                    meta.zoom = MAX_FIT_ZOOM;
-                    meta.save(ui);
-                }
+            if restore {
+                // the library fits the view by itself in its very first frame: put it back again
+                self.put_frame(ui, corner);
+                ui.ctx().request_repaint();
             }
-            if self.fit && !fit {
+            if self.fit {
                 self.fit_moved(ui, out.response.rect);
             }
             if self.fit_once > 0 {
@@ -1813,6 +1976,7 @@ impl eframe::App for App {
                 ui.ctx().request_repaint();
                 self.fit_view(ui, out.response.rect);
             }
+            self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
             self.route();
             self.draw_wires(ui, out.response.rect);
@@ -2011,6 +2175,9 @@ fn chip(text: &str, color: Color32) -> egui::Button<'static> {
 mod tests {
     use super::*;
 
+    const TWO: &str = r#"{"nodes":[{"id":1,"title":"a","state":"todo"},
+        {"id":2,"title":"b","state":"bug"}],"edges":[[1,2]]}"#;
+
     /// An app that got the graph `json` and whose cards stand in a row, 400 apart, in id order.
     fn app(json: &str) -> App {
         let mut app = App::blank();
@@ -2027,16 +2194,37 @@ mod tests {
         app
     }
 
+    /// Where the cards of the graph are, by id.
+    fn places(app: &App) -> BTreeMap<u64, (i32, i32)> {
+        let at =
+            |n: &egui_graphs::Node<_, _, _, _, _>| (n.location().x as i32, n.location().y as i32);
+        app.graph
+            .nodes_iter()
+            .map(|(_, n)| (n.payload().0, at(n)))
+            .collect()
+    }
+
+    /// What `keep_layout` does after a frame, without the frame: the places of the cards are the
+    /// layout of the open tab.
+    fn keep(app: &mut App) {
+        let cards: Vec<_> = app
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| (n.payload().0, layout::place(n.location().x, n.location().y)))
+            .collect();
+        let mut out = Outbox::default();
+        app.layout
+            .keep(app.view, (1.0, 0.0, 0.0), cards.into_iter(), &mut out, 0.0);
+    }
+
     #[test]
     fn no_wire_is_left_when_the_last_card_leaves_the_tree() {
-        let mut app = app(
-            r#"{"nodes":[{"id":1,"title":"a","state":"todo"},{"id":2,"title":"b","state":"todo"}],
-                "edges":[[1,2]]}"#,
-        );
+        let mut app = app(TWO);
         app.route();
         assert_eq!(app.wires.len(), 1);
-        // the chip of the only state shown goes off: the filter takes every card out in place
+        // the chips of the states shown go off: the filter takes every card out in place
         app.filters.chips.todo = false;
+        app.filters.chips.bug = false;
         assert!(app.grow());
         assert_eq!(app.graph.nodes_iter().count(), 0);
         app.route();
@@ -2044,5 +2232,129 @@ mod tests {
             app.wires.is_empty(),
             "the wires of the cards that left stay"
         );
+    }
+
+    #[test]
+    fn the_first_picture_of_a_tab_is_laid_out_and_fitted_and_a_later_one_is_not() {
+        let mut app = App::blank();
+        app.apply(serde_json::from_str(TWO).unwrap());
+        assert!(app.auto && app.fit_once > 0, "nothing is kept yet");
+        // the owner sees it, moves the cards: that is the layout now
+        let mut app = self::app(TWO);
+        keep(&mut app);
+        app.fit_once = 0;
+        // a link goes away in the data: the graph is built again, and nothing moves
+        let unlinked = TWO.replace("[[1,2]]", "[]");
+        app.apply(serde_json::from_str(&unlinked).unwrap());
+        assert!(!app.auto && app.fit_once == 0);
+        assert_eq!(places(&app), BTreeMap::from([(1, (400, 0)), (2, (800, 0))]));
+        // the other tab was never shown: its first picture is laid out and fitted
+        app.set_view(View::Areas);
+        assert!(app.auto && app.fit_once > 0 && app.restore_frame);
+        // back in the tree the cards are where they were, and the view is not fitted
+        keep(&mut app);
+        app.fit_once = 0;
+        app.set_view(View::Tree);
+        assert!(!app.auto && app.fit_once == 0 && app.restore_frame);
+        assert_eq!(places(&app), BTreeMap::from([(1, (400, 0)), (2, (800, 0))]));
+    }
+
+    #[test]
+    fn a_card_comes_back_where_the_owner_left_it_and_a_new_one_near_its_links() {
+        let mut app = app(TWO);
+        keep(&mut app);
+        // a filter takes the bug out and brings it back: in place both times
+        app.filters.chips.bug = false;
+        assert!(app.grow());
+        assert_eq!(places(&app), BTreeMap::from([(1, (400, 0))]));
+        app.filters.chips.bug = true;
+        assert!(app.grow());
+        assert_eq!(places(&app), BTreeMap::from([(1, (400, 0)), (2, (800, 0))]));
+        // a task that was never drawn comes with the data: one level right of its blocker
+        let more = TWO
+            .replace("}],", r#"},{"id":3,"title":"c","state":"todo"}],"#)
+            .replace("[[1,2]]", "[[1,2],[2,3]]");
+        app.apply(serde_json::from_str(&more).unwrap());
+        let at = places(&app);
+        assert_eq!((at[&1], at[&2]), ((400, 0), (800, 0)), "the others stay");
+        assert!(at[&3].0 > 800, "{at:?}");
+    }
+
+    #[test]
+    fn the_stored_layout_places_the_cards_of_the_first_graph() {
+        let mut app = App::blank();
+        INBOX.with(|i| i.borrow_mut().clear());
+        send(Msg::Layout(
+            "view tree 0.5 30 40\ncard tree 1 -100 50\ncard tree 2 900 50\n".into(),
+        ));
+        send(Msg::Graph(serde_json::from_str(TWO).unwrap()));
+        app.take_messages();
+        assert!(!app.auto && app.restore_frame);
+        assert_eq!(app.fit_once, 0, "the tab has a zoom of its own");
+        assert_eq!(
+            places(&app),
+            BTreeMap::from([(1, (-100, 50)), (2, (900, 50))])
+        );
+        // `r`: the owner asks for the layout again, with its fit
+        app.reset_layout(true);
+        assert!(app.auto && app.fit_once > 0);
+        assert!(app.layout.of(View::Tree).at.is_empty());
+        let sent = take_layout(true).unwrap();
+        assert!(sent.starts_with("reset tree\n"), "{sent}");
+    }
+
+    #[test]
+    fn the_picture_stays_on_the_screen_when_a_bar_moves_the_canvas() {
+        let mut app = app(TWO);
+        app.layout = Layout::parse("view tree 0.5 300 40\ncard tree 1 400 0\ncard tree 2 800 0\n");
+        take_layout(true);
+        egui::__run_test_ui(|ui| {
+            // the left bar is open: the canvas starts 200 points from the corner of the page
+            let open = egui::pos2(200.0, 8.0);
+            app.hold_picture(ui, open);
+            app.put_frame(ui, open);
+            let meta = MetadataFrame::new(None).load(ui);
+            assert_eq!((meta.zoom, meta.pan), (0.5, egui::vec2(100.0, 32.0)));
+            app.keep_layout(ui, open);
+            assert_eq!(take_layout(true), None, "nothing changed");
+            // the bar closes: the canvas moves 200 to the left. The library adds that move to the
+            // pan when it draws, and with it the zero of the canvas is where it was on the page
+            let closed = egui::pos2(0.0, 8.0);
+            app.hold_picture(ui, closed);
+            let mut meta = MetadataFrame::new(None).load(ui);
+            assert_eq!(meta.pan, egui::vec2(500.0, 32.0));
+            meta.pan += closed - open;
+            meta.save(ui);
+            app.keep_layout(ui, closed);
+            assert_eq!(
+                take_layout(true),
+                None,
+                "the kept pan is counted from the page"
+            );
+        });
+    }
+
+    #[test]
+    fn the_areas_start_at_rest_where_the_owner_left_them() {
+        let mut app = App::blank();
+        app.view = View::Areas;
+        app.layout = Layout::parse("view areas 1 0 0\ncard areas 1 10 20\ncard areas 2 500 20\n");
+        app.apply(serde_json::from_str(TWO).unwrap());
+        let sim = app
+            .sim
+            .as_ref()
+            .expect("the force layout is made with the graph");
+        assert!(sim.at_rest());
+        let at: BTreeMap<u64, (f32, f32)> = sim.bodies.iter().map(|b| (b.id, b.pos)).collect();
+        assert_eq!(at, BTreeMap::from([(1, (10.0, 20.0)), (2, (500.0, 20.0))]));
+        // a card that comes back to its place heats nothing up; a new one does
+        app.filters.chips.bug = false;
+        assert!(app.grow());
+        app.filters.chips.bug = true;
+        assert!(app.grow());
+        assert!(app.sim.as_ref().unwrap().at_rest());
+        let more = TWO.replace("}],", r#"},{"id":3,"title":"c","state":"todo"}],"#);
+        app.apply(serde_json::from_str(&more).unwrap());
+        assert!(!app.sim.as_ref().unwrap().at_rest());
     }
 }

@@ -521,6 +521,22 @@ pub enum View {
     Areas,
 }
 
+impl View {
+    /// The name of the tab, which is also its name in the stored layout.
+    pub fn name(self) -> &'static str {
+        match self {
+            View::Tree => "tree",
+            View::Areas => "areas",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<View> {
+        [View::Tree, View::Areas]
+            .into_iter()
+            .find(|v| v.name() == name)
+    }
+}
+
 /// `input` reduced to the tasks whose state the chips show.
 pub fn by_state(input: &Input, chips: Chips) -> Input {
     only(
