@@ -486,8 +486,8 @@ pub fn replay_delay(gap: u64) -> f64 {
     (gap as f64 * SECS_PER_ID).clamp(MIN_DELAY, MAX_DELAY)
 }
 
-/// The chips of the panel but `match` and `selected`: the cones and the states. With every chip
-/// off (the default, and what the chip `all` does) they filter nothing.
+/// The chips of the panel but `all` and `match`: the cones and the states. With every chip off
+/// (the default) they filter nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Chips {
     /// Group `blocked by`, `unblocks`: add the cones of the tasks the other chips let through.

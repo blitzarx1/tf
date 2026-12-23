@@ -189,10 +189,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
   tasks of the states whose chips are on (of every state when none is), that the search finds,
-  plus the cones the chips `blocked by` and `unblocks` add. The chips `all`, `match` and
-  `selected` are one switch, exactly one of them on, which says what is drawn: every task (the
-  page opens so), only the filtered set, or only the selected tasks with their cones. Among the
-  drawn tasks the ones outside the filtered set are faded. A card is in one of four states:
+  plus the cones the chips `blocked by` and `unblocks` add. The chips `all` and `match` are one
+  switch, exactly one of them on, which says what is drawn: every task (the page opens so), or
+  only the filtered set. Among the drawn tasks the ones outside the filtered set are faded. A
+  card is in one of four states:
   focused, selected, lit (the normal one) or faded; a selection keeps the cones of its tasks lit
   and fades the rest, and the filters fade those cones too. The filters do not affect a selected
   or a focused task: it stays picked and drawn, and only its cones are faded or hidden. In the

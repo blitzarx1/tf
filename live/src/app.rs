@@ -9,11 +9,11 @@
 //! is not empty, else the tasks that are in the cones of the selection and in the filtered set
 //! (what the search and the chips let through). The filters have priority over the cones of a
 //! selection: they fade them, or hide them. A selected task and a focused one they leave alone:
-//! it stays picked and drawn. The chips `all`, `match` and `selected` are one switch, which says
-//! what is drawn: every task, only the filtered set, or only the cones of the selection. In the
-//! details the tags and the paths of the task are chips, as on its card: a click on one makes it
-//! the only tag, or the only project, of the search. The tabs `tree` and `areas` draw the tasks
-//! in their layout. The page only draws: the tasks to show and their order come from the cli.
+//! it stays picked and drawn. The chips `all` and `match` are one switch, which says what is
+//! drawn: every task, or only the filtered set. In the details the tags and the paths of the
+//! task are chips, as on its card: a click on one makes it the only tag, or the only project, of
+//! the search. The tabs `tree` and `areas` draw the tasks in their layout. The page only draws:
+//! the tasks to show and their order come from the cli.
 //!
 //! The layout is the owner's (`layout`): the place of every card, the zoom and the pan of each
 //! tab are kept as the owner left them and stored by the server. The page lays the cards out by
@@ -202,19 +202,18 @@ struct Replay {
     set: SearchSet,
 }
 
-/// What decides the drawn set: the query, the tags, the projects, the switch of `all`, `match`
-/// and `selected`, the other chips and, while `selected` is on, the picks.
+/// What decides the drawn set: the query, the tags, the projects, the switch of `all` and
+/// `match`, and the other chips.
 type SearchSet = (
     String,
     BTreeSet<String>,
     BTreeSet<String>,
     Show,
     model::Chips,
-    Option<BTreeSet<u64>>,
 );
 
-/// Which tasks the page draws: the switch of the chips `all`, `match` and `selected`, exactly
-/// one of them on. Among the drawn tasks the filters fade the ones they leave out.
+/// Which tasks the page draws: the switch of the chips `all` and `match`, exactly one of them
+/// on. Among the drawn tasks the filters fade the ones they leave out.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Show {
     /// Every task.
@@ -222,8 +221,6 @@ enum Show {
     All,
     /// Only the filtered set: the tasks the filters leave out are hidden.
     Match,
-    /// Only the cones of the selection; every task while nothing is selected.
-    Selected,
 }
 
 /// A box of the search by a group (the tags, the projects).
@@ -244,7 +241,7 @@ struct Filters {
     tags: Pick,
     /// The projects a task must be of to match the search: any of them.
     projects: Pick,
-    /// The chips `all`, `match` and `selected`: which tasks are drawn. The page opens with `all`.
+    /// The chips `all` and `match`: which tasks are drawn. The page opens with `all`.
     show: Show,
     /// The chips of the cones and of the states.
     chips: model::Chips,
@@ -439,18 +436,15 @@ impl App {
         model::with_cones(&self.input, &set, chips)
     }
 
-    /// The tasks drawn, by the switch: every task with `all`, the filtered set with `match`, the
-    /// cones of the selected tasks with `selected` (every task while nothing is selected). A
+    /// The tasks drawn, by the switch: every task with `all`, the filtered set with `match`. A
     /// picked task (selected, of a multiselect, focused) is drawn whatever the filters say: they
     /// do not affect it.
     fn shown(&self) -> Input {
-        let picks = self.picks();
         let mut keep: HashSet<u64> = match self.filters.show {
             Show::Match => self.filtered(),
-            Show::Selected if !picks.is_empty() => model::cones(&self.input, &picks),
-            Show::All | Show::Selected => self.input.nodes.iter().map(|t| t.id).collect(),
+            Show::All => self.input.nodes.iter().map(|t| t.id).collect(),
         };
-        keep.extend(&picks);
+        keep.extend(&self.picks());
         if let Some(r) = &self.replay {
             let revealed: HashSet<u64> = r.order[..r.shown].iter().copied().collect();
             keep.retain(|id| revealed.contains(id));
@@ -1035,7 +1029,6 @@ impl App {
             f.projects.sel.clone(),
             f.show,
             f.chips,
-            (f.show == Show::Selected).then(|| self.picks()),
         )
     }
 
@@ -1757,7 +1750,7 @@ impl App {
         if pass < shown.nodes.len() {
             count = format!("{pass} match · {count}");
         }
-        // the switch: exactly one of the three is on, and a click on another one selects it
+        // the switch: exactly one of the two is on, and a click on the other one selects it
         let f = &mut self.filters;
         let grey = Color32::from_rgb(190, 190, 200);
         ui.horizontal(|ui| {
@@ -1773,13 +1766,6 @@ impl App {
                     "match",
                     Color32::from_rgb(120, 170, 230),
                     "draw only the tasks the filters let through",
-                ),
-                (
-                    Show::Selected,
-                    "selected",
-                    Color32::from_rgb(235, 238, 245),
-                    "draw only the selected tasks and their cones; the filters fade the ones \
-                     they leave out",
                 ),
             ] {
                 let mut on = f.show == show;
@@ -2425,33 +2411,11 @@ mod tests {
     }
 
     #[test]
-    fn selected_draws_only_the_cones_of_the_selection() {
-        let mut app = app(FOUR);
-        app.filters.show = Show::Selected;
-        // nothing is selected: every task
-        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
-        app.click(2, false);
-        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
-        // a multiselect: the cones of all the picked tasks
-        app.click(4, true);
-        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
-        // with `all` the rest is only faded: the cones of the selection are lit
-        app.click(2, false);
-        app.filters.show = Show::All;
-        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
-        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-    }
-
-    #[test]
     fn the_filters_fade_the_cones_of_a_selection_too() {
         let mut app = app(FOUR);
         app.filters.chips.todo = true;
         // a faded card is selected: the cones of 2 are 1, 2 and 3, the todo tasks are 1 and 4
         app.click(2, false);
-        assert_eq!(lit(&app), Some(BTreeSet::from([1])));
-        // `selected` draws the cones, and the filters still fade them
-        app.filters.show = Show::Selected;
-        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
         // a search narrows what is lit like a chip does
         app.filters.chips.todo = false;
@@ -2477,10 +2441,6 @@ mod tests {
         assert!(app.grow());
         app.hold_focus();
         assert_eq!((app.focus, app.selected), (Some(2), Some(2)));
-        // `selected` draws its cones, faded where the filters say
-        app.filters.show = Show::Selected;
-        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
-        assert_eq!(lit(&app), Some(BTreeSet::from([1])));
     }
 
     #[test]
@@ -2549,9 +2509,6 @@ mod tests {
         // only the task is selected; its cones are lit and the rest is faded
         assert_eq!(app.picks(), BTreeSet::from([2]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-        // with `selected`, the page draws the focused task with its cones
-        app.filters.show = Show::Selected;
-        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
         // a click on its own card makes it a plain selection
         app.click(2, false);
         app.hold_focus();
