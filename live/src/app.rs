@@ -3,7 +3,8 @@
 //! A card is in one of four states (`model::Look`): focused, selected, lit (the normal one) or
 //! faded. A click on a task selects it, a click on the background clears the selection; a click
 //! on a task named in a bar (of a session card on the left; in the details on the right, a task
-//! it is linked to or a picked one) focuses it: it is selected and the view flies to it (`focus`).
+//! it is linked to or a picked one), or a click of the middle button on a card, focuses the
+//! task: it is selected and the view flies to it (`focus`).
 //! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
 //! is not empty, else the cones of the selection, else, with the chip `match` off, the filtered
 //! set (what the search and the chips let through). `match` hides what is outside the filtered
@@ -2143,6 +2144,14 @@ impl eframe::App for App {
                 self.multi.clear();
                 self.selected = None;
                 self.focus = None;
+            }
+            // a click of the middle button on a card focuses its task, also the focused one: the
+            // view flies to it again
+            if out.response.clicked_by(egui::PointerButton::Middle) {
+                let hovered = self.graph.hovered_node();
+                if let Some(id) = hovered.and_then(|i| self.graph.node(i).map(|n| n.payload().0)) {
+                    self.focus_on(id, ui.input(|i| i.time));
+                }
             }
             self.publish_picks();
         });

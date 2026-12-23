@@ -1,5 +1,6 @@
 //! The focus: a click on a task named in a bar (of a session card, or in the details of a task or
-//! of a multiselect) flies the view to it, in two phases.
+//! of a multiselect), or a click of the middle button on a card, flies the view to the task, in
+//! two phases.
 //!
 //! 1. `Out`: the view zooms out where it stands, until the card of the task is on the screen. A
 //!    task that is there already leaves nothing to do.

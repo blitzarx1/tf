@@ -179,8 +179,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   per session in the left bar, with its project: the running ones, then the history of the ended
   ones (the last 50, kept in `~/.tf/.tf.db`); a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by` and `blocks`,
-  or in the list of a multiselect): the task is selected, its card has a golden border, and the
-  view flies to it in two steps (a zoom out until the task is on the screen, none when it is
+  or in the list of a multiselect) and a click of the middle button on a card: the task is
+  selected, its card has a golden border, and the view flies to it in two steps (a zoom out until the task is on the screen, none when it is
   there already; a fit to the task and its cones up to 10 generations, which zooms in or out
   and pans so that they take the room of the screen; the slider `focus generations` of `visual`
   changes the 10). Taking the view in the hand ends the flight; another selection ends the
