@@ -1,85 +1,14 @@
-## ⬜ a linter and a formatter for `tf.md`
-`1796901683` `cli`\
-`<1796901684` `<1796932324` `>1796916239`
+## 🌱 session search toolbar
+`1798035614`
 
-The format of task 1796901673 has rules that are easy to break by hand. The formatter puts
-a file back in shape, and the linter reports what the formatter cannot fix.
+works by id or full text search
 
-The formatter:
+## 🌱 plan mode refactor
+`1798036576`
 
-* wraps at 100 columns and hangs the lines of a field at column 3;
-* orders the header lines and the links (`<` before `>`), puts the `\` at the end of every
-  header line but the last, and orders the groups: ⬜ and ❔, then ✅ and 🪦, then 💤, then 🔁;
-* makes the `<summary>` of a fold match the fields inside it;
-* leaves the heading line alone: a title may pass the 100 columns, because a `##` heading cannot
-  continue on the next line.
-
-The linter reports, and each of these is a violation that fails the run:
-
-* a task without an id: the id is required, and the formatter never invents one; it is written
-  by whoever creates the task (the agent, `tf new`, the editor);
-* a paragraph indented 4 or more inside a field: it would turn into a code block;
-* a link that names an id that does not exist, a cycle of links, and a duplicate id (a link
-  written on one side only is valid);
-* an unknown pic or a chip on the wrong header line, and a rip title that is not struck through.
-
-To decide in the plan:
-
-* where the two live; proposed: in the cli, as `tf fmt` and `tf lint`, so that the agent, the
-  owner and the editors share one implementation;
-* when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
-  and the editor runs it on save.
-
-## ⬜ the cli records `C:` comments and agent follow-ups
-`1797336596` `cli`\
-`<1796993935`
-
-Commands for the two fields of a task, so that every agent writes them the same way: add an `A:`
-note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
-its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
-
-## ⬜ `tf deps --live`: highlight the cone in the live page and bring the browser to front
-`1797368580` `live` `graph`\
-`<1797368579` `<1797342879`
-
-A new flag of `tf deps` (`parse_args` and `Opts` in `cli/src/deps.rs`). It looks for `.tf/.live`,
-checks that the server answers, and posts the cone, with `-r` and `-f` as given, to `/highlight`.
-
-* it brings the browser to front: `open <url>` on macOS, `xdg-open` on Linux; a page cannot
-  reliably focus itself;
-* with no server it says so, still prints the usual text and exits with a failure code.
-
-## ⬜ `tf ship`: push the feature branch and print the merge request link
-`1797368581` `git` `cli`\
-`<1797368578`
-
-One command for the end of the work of a task: it pushes the feature branch and prints the merge
-request link; when the owner chose it (rule 10 of `tf`) it also merges the branch into the default
-one and pushes it; then it updates the local default branch with `git fetch origin
-<default>:<default>`, so that nobody has to switch to an old checkout and pull.
-
-* the merge into the default branch happens only on the owner's choice, never by default;
-* a branch of a repository that is not the project of the task is refused, with the reason.
-
-## ⬜ the live view freezes while git is in a transient state
-`1797368582` `git` `live`\
-`<1797368578`
-
-A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
-of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
-picture until it ends, saying so on the page.
-
-## ⬜ the live view shows how the tasks close and what gets unblocked
-`1797368583` `live` `graph` `git`\
-`<1797368576` `<1797368578` `<1797368579`
-
-The state of the flow of a task comes from git: ⬜ open, in progress (its feature branch exists),
-in review (the branch is pushed, a merge request is open), ✅ merged into the default branch. It
-is an overlay: only the default branch turns a task into ✅.
-
-* the changes are applied forward only, in the order of the commit graph, so a stale read is
-  never drawn;
-* a task that a close unblocks is highlighted for a moment.
+1. Dynamic live planning:
+   While Claude is in plan mode and thinking on a task plan the live should already start getting updates. New blocking or follow up tasks should appear if some were derived during planning, questions asked to user should appear. As user gives answer - they are put into task comments. This means that orchestrator should not be limited by plan mode read only state, it should receive plan mode feedback from claude and change the corresponding tf.md, adding or modifying tasks on the fly. It should lock the file when it is beingg changed, queue changes from different agents. When change is persisted to tf.md - notify agents about it so they can reevaluate plan if needed. There should be explicit loop lifecycle in the orchestrator, which processed plan mode updates.
+2. Plan mode is highly dynamic and user can decline some new tasks are change answers to questions or do the whole new plan. to handle this lets do all the changes which are made during plan mode to be in draft state, but not draft state as in  tf.md but solely live mode draft state. We can also do not write changes to tf.md while in plan mode, only in session in sqlite. But we need to handle the concurrent writes as described above. to tf.md we write only when we cahnge from plan to auto and start implementation. also respecting concurrent writes with the same looped lifecycle handling
 
 ## 💤 tf cli
 `1796916239` `cli`\
@@ -141,6 +70,167 @@ From the first description of the cli:
 
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
+
+## 💤 a linter and a formatter for `tf.md`
+`1796901683` `cli`\
+`<1796901684` `<1796932324` `>1796916239`
+
+The format of task 1796901673 has rules that are easy to break by hand. The formatter puts
+a file back in shape, and the linter reports what the formatter cannot fix.
+
+The formatter:
+
+* wraps at 100 columns and hangs the lines of a field at column 3;
+* orders the header lines and the links (`<` before `>`), puts the `\` at the end of every
+  header line but the last, and orders the groups: ⬜ and ❔, then ✅ and 🪦, then 💤, then 🔁;
+* makes the `<summary>` of a fold match the fields inside it;
+* leaves the heading line alone: a title may pass the 100 columns, because a `##` heading cannot
+  continue on the next line.
+
+The linter reports, and each of these is a violation that fails the run:
+
+* a task without an id: the id is required, and the formatter never invents one; it is written
+  by whoever creates the task (the agent, `tf new`, the editor);
+* a paragraph indented 4 or more inside a field: it would turn into a code block;
+* a link that names an id that does not exist, a cycle of links, and a duplicate id (a link
+  written on one side only is valid);
+* an unknown pic or a chip on the wrong header line, and a rip title that is not struck through.
+
+To decide in the plan:
+
+* where the two live; proposed: in the cli, as `tf fmt` and `tf lint`, so that the agent, the
+  owner and the editors share one implementation;
+* when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
+  and the editor runs it on save.
+
+## 💤 the cli records `C:` comments and agent follow-ups
+`1797336596` `cli`\
+`<1796993935`
+
+Commands for the two fields of a task, so that every agent writes them the same way: add an `A:`
+note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
+its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
+
+## 💤 `tf deps --live`: highlight the cone in the live page and bring the browser to front
+`1797368580` `live` `graph`\
+`<1797368579` `<1797342879`
+
+A new flag of `tf deps` (`parse_args` and `Opts` in `cli/src/deps.rs`). It looks for `.tf/.live`,
+checks that the server answers, and posts the cone, with `-r` and `-f` as given, to `/highlight`.
+
+* it brings the browser to front: `open <url>` on macOS, `xdg-open` on Linux; a page cannot
+  reliably focus itself;
+* with no server it says so, still prints the usual text and exits with a failure code.
+
+## 💤 `tf ship`: push the feature branch and print the merge request link
+`1797368581` `git` `cli`\
+`<1797368578`
+
+One command for the end of the work of a task: it pushes the feature branch and prints the merge
+request link; when the owner chose it (rule 10 of `tf`) it also merges the branch into the default
+one and pushes it; then it updates the local default branch with `git fetch origin
+<default>:<default>`, so that nobody has to switch to an old checkout and pull.
+
+* the merge into the default branch happens only on the owner's choice, never by default;
+* a branch of a repository that is not the project of the task is refused, with the reason.
+
+## 💤 the live view freezes while git is in a transient state
+`1797368582` `git` `live`\
+`<1797368578`
+
+A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
+of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
+picture until it ends, saying so on the page.
+
+## ✅ an `in progress` state, only in the live, with the session id
+`1798035984` `live` `cli`\
+`<1798035981` `<1798035982` `<1797511887`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The owner's words: "Also lets introduce in_progress state, which also has this property (in_progress
+is solely live state)".
+
+Decided in the plan: an open task a running session holds is `in progress` on the page, with the id
+of that session; a done task with a session chip shows it too. Never written to `tf.md`.
+
+<details><summary>A</summary>
+
+A: Committed in c73b3bf and a test fix on the branch `only-claude-is-supported`. An open task a
+   running session holds is `in progress` in the live only.
+
+</details>
+
+## ✅ the live knows the Claude session of every session; a click on it in the session card copies the resume command
+`1798035982` `live` `cli`\
+`<1798035977` `<1797843336` `<1798020751`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The owner's words: "clicking on session id in session card in live should copy the command to resume
+the session".
+
+Decided in the plan: `tf session` sends the Claude session (`Tf-Claude`), the server keeps it with
+the session (store column `session.claude`) and builds the resume command; the session card shows a
+row with the id, a click copies the command.
+
+<details><summary>A</summary>
+
+A: Committed in 29b7fae on the branch `only-claude-is-supported`. Needs once, by hand, on
+   `~/.tf/.tf.db`: `ALTER TABLE session ADD COLUMN claude TEXT`. The click-to-copy was not checked
+   in a browser (a scripted click hung on the clipboard read); the row renders.
+
+</details>
+
+## ✅ the session id of the agent is a property of a done task
+`1798035981` `format` `cli` `skill` `docs`\
+`<1798035977` `<1796901673` `>1796901683`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The owner's words: "Session id should be added as a done task property."
+
+Decided in the plan: the header gets a fourth line, after the links, with one chip: the bare UUID of
+the Claude session that closed the task. `tf done` writes it from `CLAUDE_CODE_SESSION_ID` (nothing
+outside Claude); any other state removes it. A tag may not look like a UUID.
+
+<details><summary>A</summary>
+
+A: Committed in c6aab13 on the branch `only-claude-is-supported`. `tf done` writes
+   `CLAUDE_CODE_SESSION_ID` as the fourth header line; the other states remove it.
+
+</details>
+
+## ✅ only Claude is supported: Codex, the agent profiles and `tf agent` go
+`1798035977` `cli` `live` `skill` `install` `docs`\
+`<1797603623` `<1797498247` `<1797499521`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The owner's words: "Let stop support other agents. Only claude should be supported. We can
+integrated more deeply with its features if needed. remove support for chatgpt/codex in favor of
+simplification".
+
+Decided in the plan: no `tf agent`, no `~/.tf/agent`, no profiles; the live always starts `claude`;
+the Codex prompt, the `~/.agents/skills` links and the `~/AGENTS.md` line go with their tests; the
+words about Codex go from the skills, the README and `AGENTS.md` (value 1 loses "agent-agnostic").
+The leftovers in the home of the owner are removed by hand, not by code (pre-1.0).
+
+<details><summary>A</summary>
+
+A: Committed in 0d235ae on the branch `only-claude-is-supported`; the owner chose to close, push and
+   merge into main. The live always starts `claude`; Codex, `tf agent` and the profiles are removed.
+   Left by hand, for the owner: `~/.tf/agent`, `~/.codex/prompts/tf.md`, `~/.agents/skills/tf*`.
+
+</details>
+
+## 🪦 ~~the live view shows how the tasks close and what gets unblocked~~
+`1797368583` `live` `graph` `git`\
+`<1797368576` `<1797368578` `<1797368579`
+
+The state of the flow of a task comes from git: ⬜ open, in progress (its feature branch exists),
+in review (the branch is pushed, a merge request is open), ✅ merged into the default branch. It
+is an overlay: only the default branch turns a task into ✅.
+
+* the changes are applied forward only, in the order of the commit graph, so a stale read is
+  never drawn;
+* a task that a close unblocks is highlighted for a moment.
 
 ## ✅ do not save selection and focus if any filter changes
 `1798034365` `live`\
