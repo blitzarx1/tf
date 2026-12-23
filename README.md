@@ -182,9 +182,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
-  tasks of the states whose chips are on (of every state when none is), that the search finds,
-  plus the cones the chips `blocked by` and `unblocks` add. The chips `all` and `match` are one
-  switch, exactly one of them on, which says what is drawn: every task (the page opens so), or
+  tasks of the states whose chips are on (of every state when none is), that the search finds.
+  The chips `all` and `match` are one switch, exactly one of them on, which says what is drawn: every task (the page opens so), or
   only the filtered set. Among the drawn tasks the ones outside the filtered set are faded. A
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
   keeps the cones of its tasks lit and fades the rest, and the filters fade those cones too. A

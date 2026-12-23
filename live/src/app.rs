@@ -204,7 +204,7 @@ struct Replay {
 }
 
 /// The filters, to tell when one of them changes: the text of the search, the tags, the
-/// projects, the switch of `all` and `match`, and the chips of the states and of the cones.
+/// projects, the switch of `all` and `match`, and the chips of the states.
 type FilterKey = (
     String,
     BTreeSet<String>,
@@ -244,7 +244,7 @@ struct Filters {
     projects: Pick,
     /// The chips `all` and `match`: which tasks are drawn. The page opens with `all`.
     show: Show,
-    /// The chips of the cones and of the states.
+    /// The chips of the states.
     chips: model::Chips,
 }
 
@@ -444,8 +444,7 @@ impl App {
     }
 
     /// The filtered set: the tasks of the states whose chips are on (of any state when none is),
-    /// that the search finds when there is one, plus the cones the chips `blocked by` and
-    /// `unblocks` ask for.
+    /// that the search finds when there is one.
     fn filtered(&self) -> HashSet<u64> {
         let chips = self.filters.chips;
         let by_state = model::by_state(&self.input, chips);
@@ -454,8 +453,7 @@ impl App {
             let found = self.found();
             set.retain(|id| found.contains(id));
         }
-        // the chips of the second group add the cones of what the others let through
-        model::with_cones(&self.input, &set, chips)
+        set
     }
 
     /// The tasks drawn, by the switch: every task with `all`, the filtered set with `match`. A
@@ -1081,7 +1079,7 @@ impl App {
     }
 
     /// A selection and a focus are transient: a change of any filter (the text of the search,
-    /// the tags, the projects, a chip of the states or of the cones, the switch `all` and
+    /// the tags, the projects, a chip of the states, the switch `all` and
     /// `match`) drops the selected task, the multiselect and the focus with its flight. A task
     /// picked after that stays until the next change.
     fn drop_picks(&mut self) {
@@ -1851,22 +1849,6 @@ impl App {
         // the groups: one line each; a task passes every group, and inside a group any chip
         let c = &mut self.filters.chips;
         ui.horizontal_wrapped(|ui| {
-            filter_chip(
-                ui,
-                &mut c.blocked_by,
-                "blocked by",
-                grey,
-                "add the tasks that block the filtered ones",
-            );
-            filter_chip(
-                ui,
-                &mut c.unblocks,
-                "unblocks",
-                grey,
-                "add the tasks the filtered ones block",
-            );
-        });
-        ui.horizontal_wrapped(|ui| {
             let hint = "filter by this state; with no state on, every state passes";
             for (on, state) in [
                 (&mut c.draft, model::State::Draft),
@@ -2476,14 +2458,10 @@ mod tests {
         // a search that finds nothing fades every task
         app.filters.query = "nothing has this".into();
         assert_eq!(lit(&app), Some(BTreeSet::new()));
-        // the cone chips add the cones of what the others let through
         app.filters.query.clear();
         app.filters.chips.todo = false;
         app.filters.chips.bug = true;
-        app.filters.chips.blocked_by = true;
-        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2])));
-        app.filters.chips.unblocks = true;
-        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+        assert_eq!(lit(&app), Some(BTreeSet::from([2])));
     }
 
     #[test]
@@ -2547,9 +2525,9 @@ mod tests {
         app.filters.chips.done = true;
         app.drop_picks();
         assert_eq!(picked(&app), none);
-        // a chip of the cones, a tag and a project drop a focus and its flight
+        // a tag and a project drop a focus and its flight
         app.focus_on(1, 5.0);
-        app.filters.chips.unblocks = true;
+        app.filters.chips.bug = true;
         app.drop_picks();
         assert_eq!(picked(&app), none);
         app.focus_on(1, 5.0);

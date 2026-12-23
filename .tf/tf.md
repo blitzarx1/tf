@@ -137,6 +137,22 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## ✅ remove the `blocked by` and `unblocks` filters of the live page
+`1798058165` `live`\
+`<1797511887` `<1798032174`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The owner's words: "blocked by and unblock filters are not working now. please remove them and make
+sure there are no dangling code about this functionality"
+
+<details><summary>A</summary>
+
+A: Removed the chips `blocked by` and `unblocks` of the live page with `with_cones`, `upper`,
+   `lower` and their tests; the cones of a selection and `tf deps` stay. Committed on the branch
+   `remove-cone-chips` and merged into `main` (option 4).
+
+</details>
+
 ## ✅ session search toolbar
 `1798035614` `live`\
 `<1798035982` `<1797437626` `<1798032174`\

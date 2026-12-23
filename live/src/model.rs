@@ -337,40 +337,6 @@ pub fn cones(input: &Input, ids: &BTreeSet<u64>) -> HashSet<u64> {
     ids.iter().flat_map(|&id| cone(input, id)).collect()
 }
 
-/// `ids` and every task that blocks one of them, directly or through others: the upper cone of the
-/// set (the tasks `input` holds only).
-pub fn upper(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
-    let mut out = ids.clone();
-    let mut stack: Vec<u64> = ids.iter().copied().collect();
-    while let Some(at) = stack.pop() {
-        for (a, b) in &input.edges {
-            if *b == at && out.insert(*a) {
-                stack.push(*a);
-            }
-        }
-    }
-    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
-    out.retain(|t| known.contains(t));
-    out
-}
-
-/// `ids` and every task that waits for one of them, directly or through others: the lower cone of
-/// the set (the tasks `input` holds only).
-pub fn lower(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
-    let mut out = ids.clone();
-    let mut stack: Vec<u64> = ids.iter().copied().collect();
-    while let Some(at) = stack.pop() {
-        for (a, b) in &input.edges {
-            if *a == at && out.insert(*b) {
-                stack.push(*b);
-            }
-        }
-    }
-    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
-    out.retain(|t| known.contains(t));
-    out
-}
-
 /// The task `id` and the tasks at most `n` links from it, up its blockers and down what it blocks
 /// (the tasks `input` holds only): its cone cut at the `n`th generation.
 pub fn near(input: &Input, id: u64, n: usize) -> HashSet<u64> {
@@ -517,13 +483,10 @@ pub fn replay_delay(gap: u64) -> f64 {
     (gap as f64 * SECS_PER_ID).clamp(MIN_DELAY, MAX_DELAY)
 }
 
-/// The chips of the panel but `all` and `match`: the cones and the states. With every chip off
+/// The chips of the panel but `all` and `match`: the states. With every chip off
 /// (the default) they filter nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Chips {
-    /// Group `blocked by`, `unblocks`: add the cones of the tasks the other chips let through.
-    pub blocked_by: bool,
-    pub unblocks: bool,
     /// Group of the state: `draft`, `todo`, `bug`, `question`, `in progress`, `backlog`, `done`,
     /// `rip`, `job`: a chip for every state.
     pub draft: bool,
@@ -574,7 +537,7 @@ impl Chips {
 
     /// Whether the chips can let a closed task through; the server gives those only when asked.
     pub fn may_show_closed(&self) -> bool {
-        self.any_state() || self.done || self.rip || self.blocked_by || self.unblocks
+        self.any_state() || self.done || self.rip
     }
 }
 
@@ -646,19 +609,6 @@ pub fn by_state(input: &Input, chips: Chips) -> Input {
             .map(|t| t.id)
             .collect(),
     )
-}
-
-/// `base` and, by the chips `blocked by` and `unblocks`, the tasks that block them (upper cone) and
-/// the tasks they block (lower cone), taken in the whole `input`, whatever their state.
-pub fn with_cones(input: &Input, base: &HashSet<u64>, chips: Chips) -> HashSet<u64> {
-    let mut out = base.clone();
-    if chips.blocked_by {
-        out.extend(upper(input, base));
-    }
-    if chips.unblocks {
-        out.extend(lower(input, base));
-    }
-    out
 }
 
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
@@ -1114,13 +1064,6 @@ mod tests {
         let none = Chips::default();
         assert!(none.any_state());
         assert_eq!(by_state(&i, none).nodes.len(), i.nodes.len());
-        // a cone chip is no chip of a state
-        let cones = Chips {
-            blocked_by: true,
-            unblocks: true,
-            ..none
-        };
-        assert_eq!(by_state(&i, cones).nodes.len(), i.nodes.len());
         assert!(!open().any_state());
     }
 
@@ -1135,14 +1078,6 @@ mod tests {
             },
             Chips {
                 rip: true,
-                ..open()
-            },
-            Chips {
-                blocked_by: true,
-                ..open()
-            },
-            Chips {
-                unblocks: true,
                 ..open()
             },
         ] {
@@ -1318,38 +1253,6 @@ mod tests {
     }
 
     #[test]
-    fn the_cone_chips_add_the_blockers_and_the_blocked_whatever_their_state() {
-        let mut i = input();
-        i.edges = vec![(1, 2), (2, 3), (4, 3)];
-        i.nodes = (1..=5)
-            .map(|id| Task {
-                id,
-                state: if id == 2 { State::Todo } else { State::Done },
-                ..i.nodes[0].clone()
-            })
-            .collect();
-        let base = HashSet::from([2]);
-        let none = Chips::default();
-        assert_eq!(with_cones(&i, &base, none), base);
-        let up = Chips {
-            blocked_by: true,
-            ..none
-        };
-        assert_eq!(with_cones(&i, &base, up), HashSet::from([1, 2]));
-        let down = Chips {
-            unblocks: true,
-            ..none
-        };
-        assert_eq!(with_cones(&i, &base, down), HashSet::from([2, 3]));
-        let both = Chips {
-            blocked_by: true,
-            unblocks: true,
-            ..none
-        };
-        assert_eq!(with_cones(&i, &base, both), HashSet::from([1, 2, 3]));
-    }
-
-    #[test]
     fn near_is_the_cone_cut_at_a_generation() {
         let mut i = input();
         // 1 -> 2 -> 3 -> 4 -> 5, and 6 -> 3; 7 is alone; 99 is not a task
@@ -1368,21 +1271,6 @@ mod tests {
         // a generation goes one way: 6 blocks 3, it is not one link from 2
         assert_eq!(near(&i, 2, 1), HashSet::from([1, 2, 3]));
         assert_eq!(near(&i, 7, 10), HashSet::from([7]));
-    }
-
-    #[test]
-    fn upper_is_the_set_and_what_blocks_it() {
-        let mut i = input();
-        i.edges = vec![(1, 2), (2, 3), (4, 3)];
-        i.nodes = (1..=5)
-            .map(|id| Task {
-                id,
-                ..i.nodes[0].clone()
-            })
-            .collect();
-        let u = upper(&i, &HashSet::from([3]));
-        assert_eq!(u, HashSet::from([1, 2, 3, 4]));
-        assert_eq!(upper(&i, &HashSet::from([5])), HashSet::from([5]));
     }
 
     #[test]
