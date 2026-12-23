@@ -1,4 +1,5 @@
-//! The focus: a click on a task of a session card flies the view to it, in three phases.
+//! The focus: a click on a task named in a bar (of a session card, or in the details of a task or
+//! of a multiselect) flies the view to it, in three phases.
 //!
 //! 1. `Bird`: the view is fitted to every drawn card.
 //! 2. `Find`: at that zoom, the view is panned to the task and its cones, up to some

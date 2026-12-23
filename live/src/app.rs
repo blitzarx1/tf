@@ -2,7 +2,8 @@
 //!
 //! A card is in one of four states (`model::Look`): focused, selected, lit (the normal one) or
 //! faded. A click on a task selects it, a click on the background clears the selection; a click
-//! on a task of a session card focuses it: it is selected and the view flies to it (`focus`).
+//! on a task named in a bar (of a session card on the left; in the details on the right, a task
+//! it is linked to or a picked one) focuses it: it is selected and the view flies to it (`focus`).
 //! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
 //! is not empty, else the cones of the selection, else, with the chip `match` off, the filtered
 //! set (what the search and the chips let through). `match` hides what is outside the filtered
@@ -1925,9 +1926,9 @@ impl App {
                         });
                 }
             });
-        if jump.is_some() {
-            self.multi.clear();
-            self.selected = jump;
+        // a click on a task it is linked to focuses it
+        if let Some(id) = jump {
+            self.focus_on(id, ui.input(|i| i.time));
         }
     }
 }
@@ -1985,9 +1986,9 @@ impl App {
                     }
                 }
             });
-        if jump.is_some() {
-            self.multi.clear();
-            self.selected = jump;
+        // a click on a picked task focuses it, which ends the multiselect
+        if let Some(id) = jump {
+            self.focus_on(id, ui.input(|i| i.time));
         }
     }
 }
