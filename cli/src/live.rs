@@ -328,13 +328,32 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 g.pic(*b).is_some_and(Pic::is_open)
                     || (merge.get(b) == Some(&"unmerged") && !planned)
             });
+            // an open task a running session holds is in progress, with that session; a done
+            // task has the session its chip names. Only the page knows the state `in progress`
+            let holder = sessions
+                .iter()
+                .find(|s| s.ended.is_none() && s.tasks.iter().any(|(t, _)| t == id))
+                .filter(|_| pic.group() == 0);
+            let (state, session) = match (holder, &t.session) {
+                (Some(s), _) => ("inprogress", s.claude.clone().map(|c| (c, s.run, &s.root))),
+                (None, Some(c)) => (pic.name(), Some((c.clone(), None, home_of))),
+                (None, None) => (pic.name(), None),
+            };
+            let session = session.map_or(String::new(), |(c, run, root)| {
+                let resume = claude::resume_line(root, &c, run);
+                format!(
+                    ",\"session\":\"{}\",\"resume\":\"{}\"",
+                    escape(&c),
+                    escape(&resume)
+                )
+            });
             let noplay = NoPlay::of(*pic, *id, sessions, queued);
             let locked = noplay.is_some_and(NoPlay::locked);
             let noplay = noplay.map_or(String::new(), NoPlay::text);
             nodes.push(format!(
-                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"merge\":\"{}\",\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}}}",
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"merge\":\"{}\",\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}{session}}}",
                 escape(&t.title),
-                pic.name(),
+                state,
                 quoted(&t.tags),
                 escape(&index::label(home_of, home)),
                 quoted(&projects(t, home_of, home)),
@@ -2204,6 +2223,67 @@ mod tests {
         let rest = &json[from..];
         let last = rest.find("\"locked\":").unwrap();
         rest[..last + rest[last..].find('}').unwrap() + 1].to_string()
+    }
+
+    #[test]
+    fn a_task_a_running_session_holds_is_in_progress_and_a_done_one_has_its_session() {
+        let (u, v) = (
+            "d746a8bc-01a1-4548-94b5-e74de1e25e00",
+            "11111111-2222-4333-8444-555555555555",
+        );
+        let doc = format!(
+            "## ⬜ held\n`1`\n\n## 🐞 also held\n`2`\n\n## ⬜ free\n`3`\n\n## 💤 later\n`4`\n\n## ✅ closed\n`5`\\\n`{v}`\n\n## ✅ no chip\n`6`\n"
+        );
+        let mut s = session(
+            1,
+            P,
+            &[
+                (1, Status::Pending),
+                (2, Status::Working),
+                (4, Status::Pending),
+                (5, Status::Done),
+            ],
+        );
+        s.claude = Some(u.to_string());
+        s.run = Some(7);
+        let json = one(&doc, None, std::slice::from_ref(&s), true);
+        let resume = |c: &str, run: &str| {
+            format!("\"session\":\"{c}\",\"resume\":\"cd '{P}' && {run}claude --resume {c}\"")
+        };
+        // an open task of the session: in progress, with the session of the agent and its run
+        for id in [1, 2] {
+            let n = whole(&json, id);
+            assert!(n.contains("\"state\":\"inprogress\""), "{n}");
+            assert!(n.contains(&resume(u, "TF_AGENT_RUN=7 ")), "{n}");
+        }
+        // a backlog task or a closed one of the session keeps its state; the chip is the session
+        let n = whole(&json, 4);
+        assert!(
+            n.contains("\"state\":\"backlog\"") && !n.contains("\"session\""),
+            "{n}"
+        );
+        let n = whole(&json, 5);
+        assert!(
+            n.contains("\"state\":\"done\"") && n.contains(&resume(v, "")),
+            "{n}"
+        );
+        // a task no session holds, and a done one with no chip, have none
+        for id in [3, 6] {
+            assert!(!whole(&json, id).contains("\"session\""));
+        }
+        assert!(whole(&json, 3).contains("\"state\":\"todo\""));
+        // a session that is over holds nothing; one with no known Claude session holds in progress only
+        s.ended = Some(9);
+        let json = one(&doc, None, std::slice::from_ref(&s), true);
+        assert!(whole(&json, 1).contains("\"state\":\"todo\""));
+        s.ended = None;
+        s.claude = None;
+        let json = one(&doc, None, std::slice::from_ref(&s), true);
+        let n = whole(&json, 1);
+        assert!(
+            n.contains("\"state\":\"inprogress\"") && !n.contains("\"session\""),
+            "{n}"
+        );
     }
 
     #[test]

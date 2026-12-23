@@ -26,6 +26,8 @@ pub enum State {
     Rip,
     Backlog,
     Job,
+    /// An open task a running session holds: a state of the live only, never in `tf.md`.
+    InProgress,
 }
 
 impl State {
@@ -39,6 +41,7 @@ impl State {
             State::Rip => "rip",
             State::Backlog => "backlog",
             State::Job => "job",
+            State::InProgress => "in progress",
         }
     }
 
@@ -52,6 +55,7 @@ impl State {
             State::Rip => Color32::from_rgb(128, 128, 128),
             State::Backlog => Color32::from_rgb(167, 139, 250),
             State::Job => Color32::from_rgb(45, 212, 191),
+            State::InProgress => Color32::from_rgb(250, 204, 21),
         }
     }
 }
@@ -215,6 +219,13 @@ pub struct Task {
     /// An agent has it: it is in a running session, or in a play that waits to be taken.
     #[serde(default)]
     pub locked: bool,
+    /// The Claude Code session of the task: the one that closed it (the chip of a done task) or
+    /// the one that holds it (`in progress`); empty when none is known.
+    #[serde(default)]
+    pub session: String,
+    /// The shell line that resumes that session; empty with no `session`.
+    #[serde(default)]
+    pub resume: String,
 }
 
 impl Task {
@@ -285,7 +296,9 @@ pub fn label(t: &Task, title_chars: usize) -> String {
     if t.blocked && t.state != State::Done && t.state != State::Rip {
         marks.push_str("  · blocked");
     }
-    if t.locked {
+    if t.state == State::InProgress {
+        marks.push_str("  · in progress");
+    } else if t.locked {
         marks.push_str("  · locked");
     }
     let mut out = format!("{}{marks}\n{title}", t.id);
@@ -489,8 +502,8 @@ pub struct Chips {
     /// Group `blocked by`, `unblocks`: add the cones of the tasks the other chips let through.
     pub blocked_by: bool,
     pub unblocks: bool,
-    /// Group of the state: `draft`, `todo`, `bug`, `question`, `backlog`, `done`, `rip`, `job`:
-    /// a chip for every state.
+    /// Group of the state: `draft`, `todo`, `bug`, `question`, `in progress`, `backlog`, `done`,
+    /// `rip`, `job`: a chip for every state.
     pub draft: bool,
     pub todo: bool,
     pub bug: bool,
@@ -499,6 +512,8 @@ pub struct Chips {
     pub done: bool,
     pub rip: bool,
     pub job: bool,
+    /// Only the live knows it: an open task a running session holds.
+    pub in_progress: bool,
 }
 
 impl Chips {
@@ -513,6 +528,7 @@ impl Chips {
             self.done,
             self.rip,
             self.job,
+            self.in_progress,
         ]
         .contains(&true)
     }
@@ -530,6 +546,7 @@ impl Chips {
             State::Done => self.done,
             State::Rip => self.rip,
             State::Job => self.job,
+            State::InProgress => self.in_progress,
         }
     }
 
@@ -1143,6 +1160,50 @@ mod tests {
         let input: Input =
             serde_json::from_str(r#"{"nodes":[{"id":1,"title":"a","state":"bug"}]}"#).unwrap();
         assert_eq!(input.nodes[0].state, State::Bug);
+    }
+
+    #[test]
+    fn in_progress_is_a_state_of_the_live_with_its_own_chip_colour_and_session() {
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[
+                {"id":1,"title":"held","state":"inprogress","locked":true,"session":"u-1","resume":"cd '/h' && claude --resume u-1"},
+                {"id":2,"title":"free","state":"todo"}]}"#,
+        )
+        .unwrap();
+        let held = &i.nodes[0];
+        assert_eq!(
+            (held.state, held.state.name()),
+            (State::InProgress, "in progress")
+        );
+        assert_eq!(
+            (held.session.as_str(), i.nodes[1].session.as_str()),
+            ("u-1", "")
+        );
+        assert_ne!(State::InProgress.color(), State::Todo.color());
+        assert!(
+            label(held, 40).starts_with("1  · in progress\n")
+                && !label(held, 40).contains("locked")
+        );
+        // its chip lets it through, and only it; with no state chip every state passes
+        let chips = Chips {
+            in_progress: true,
+            ..Chips::default()
+        };
+        let kept = by_state(&i, chips);
+        assert_eq!(kept.nodes.iter().map(|t| t.id).collect::<Vec<_>>(), [1]);
+        assert!(!chips.may_show_closed() || chips.any_state());
+        let todo = Chips {
+            todo: true,
+            ..Chips::default()
+        };
+        assert_eq!(
+            by_state(&i, todo)
+                .nodes
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            [2]
+        );
     }
 
     #[test]

@@ -1844,6 +1844,7 @@ impl App {
                 (&mut c.todo, model::State::Todo),
                 (&mut c.bug, model::State::Bug),
                 (&mut c.question, model::State::Question),
+                (&mut c.in_progress, model::State::InProgress),
                 (&mut c.backlog, model::State::Backlog),
                 (&mut c.done, model::State::Done),
                 (&mut c.rip, model::State::Rip),
@@ -1887,12 +1888,14 @@ impl App {
         let projects = task.projects.clone();
         let (task_merge, task_color) = (task.merge, task.color());
         let (body, notes) = (task.body.clone(), task.notes.clone());
+        let task_session = (task.session.clone(), task.resume.clone());
         let (mut jump, mut by_tag, mut by_project) = (None, None, None);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let skipped = self.play_button(ui, &[id]);
                 Self::no_play_ui(ui, &skipped);
+                self.session_id_ui(ui, &task_session.0, &task_session.1);
                 // the session that holds this task: the agent the live started for it, and the
                 // Claude Code session it runs in
                 let session = self
