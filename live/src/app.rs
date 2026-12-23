@@ -7,12 +7,13 @@
 //! task: it is selected and the view flies to it (`focus`).
 //! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
 //! is not empty, else the tasks that are in the cones of the selection and in the filtered set
-//! (what the search and the chips let through). The filters have priority over the selection:
-//! they fade its cones, and a change of a filter drops a selection; a focused task they leave
-//! alone. The chips `all`, `match` and `selected` are one switch, which says what is drawn:
-//! every task, only the filtered set, or only the cones of the selection. The tabs `tree` and
-//! `areas` draw the tasks in their layout. The page only draws: the tasks to show and their order come
-//! from the cli.
+//! (what the search and the chips let through). The filters have priority over the cones of a
+//! selection: they fade them, or hide them. A selected task and a focused one they leave alone:
+//! it stays picked and drawn. The chips `all`, `match` and `selected` are one switch, which says
+//! what is drawn: every task, only the filtered set, or only the cones of the selection. In the
+//! details the tags and the paths of the task are chips, as on its card: a click on one makes it
+//! the only tag, or the only project, of the search. The tabs `tree` and `areas` draw the tasks
+//! in their layout. The page only draws: the tasks to show and their order come from the cli.
 //!
 //! The layout is the owner's (`layout`): the place of every card, the zoom and the pan of each
 //! tab are kept as the owner left them and stored by the server. The page lays the cards out by
@@ -212,11 +213,6 @@ type SearchSet = (
     Option<BTreeSet<u64>>,
 );
 
-/// The filters proper, what a task must pass: the query, the tags, the projects and the chips of
-/// the states and of the cones. The switch of `all`, `match` and `selected` is not one of them:
-/// it says what is done with the tasks they leave out.
-type FilterKey = (String, BTreeSet<String>, BTreeSet<String>, model::Chips);
-
 /// Which tasks the page draws: the switch of the chips `all`, `match` and `selected`, exactly
 /// one of them on. Among the drawn tasks the filters fade the ones they leave out.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -252,18 +248,6 @@ struct Filters {
     show: Show,
     /// The chips of the cones and of the states.
     chips: model::Chips,
-}
-
-impl Filters {
-    /// The filters proper, to tell when one of them changes.
-    fn key(&self) -> FilterKey {
-        (
-            self.query.trim().to_lowercase(),
-            self.tags.sel.clone(),
-            self.projects.sel.clone(),
-            self.chips,
-        )
-    }
 }
 
 pub struct App {
@@ -304,8 +288,6 @@ pub struct App {
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
-    /// The filters the selection was last checked against (`drop_picks`).
-    filtered_by: FilterKey,
     /// The resume line copied last and the time of the page it was copied at: its button says so.
     copied: std::cell::RefCell<Option<(String, f64)>>,
     /// The ids of the tasks the graph was built for.
@@ -377,7 +359,6 @@ impl App {
             flight: None,
             focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
-            filtered_by: FilterKey::default(),
             copied: std::cell::RefCell::new(None),
             built_for: Vec::new(),
             layout: Layout::default(),
@@ -459,8 +440,9 @@ impl App {
     }
 
     /// The tasks drawn, by the switch: every task with `all`, the filtered set with `match`, the
-    /// cones of the selected tasks with `selected` (every task while nothing is selected). The
-    /// focused task is drawn whatever the filters say: they do not affect it.
+    /// cones of the selected tasks with `selected` (every task while nothing is selected). A
+    /// picked task (selected, of a multiselect, focused) is drawn whatever the filters say: they
+    /// do not affect it.
     fn shown(&self) -> Input {
         let picks = self.picks();
         let mut keep: HashSet<u64> = match self.filters.show {
@@ -468,7 +450,7 @@ impl App {
             Show::Selected if !picks.is_empty() => model::cones(&self.input, &picks),
             Show::All | Show::Selected => self.input.nodes.iter().map(|t| t.id).collect(),
         };
-        keep.extend(self.focus);
+        keep.extend(&picks);
         if let Some(r) = &self.replay {
             let revealed: HashSet<u64> = r.order[..r.shown].iter().copied().collect();
             keep.retain(|id| revealed.contains(id));
@@ -1059,8 +1041,9 @@ impl App {
 
     /// The tasks that stay lit while the rest is faded, None when nothing is faded: the highlight
     /// of the cli, else the tasks that are in the cones of the selection, when there is one, and
-    /// in the filtered set, when the filters leave a task out. The filters have priority over a
-    /// selection: they fade its cones too. The selected and the focused card have their own look.
+    /// in the filtered set, when the filters leave a task out. The filters have priority over
+    /// the cones of a selection: they fade them too. The selected and the focused card have their
+    /// own look, which no filter changes.
     fn lit(&self) -> Option<HashSet<u64>> {
         if !self.cli_highlight.is_empty() {
             return Some(self.cli_highlight.clone());
@@ -1075,20 +1058,21 @@ impl App {
         }
     }
 
-    /// A selection is a transient state and the filters have priority: a change of the search
-    /// (the text, the tags, the projects) or of a chip of the states or of the cones drops it.
-    /// A focused task stays: the filters do not affect it. A change of the switch `all`,
-    /// `match`, `selected` is no change of the filters.
-    fn drop_picks(&mut self) {
-        let key = self.filters.key();
-        if key == self.filtered_by {
-            return;
-        }
-        self.filtered_by = key;
-        if self.focus.is_none() {
-            self.multi.clear();
-            self.selected = None;
-        }
+    /// A click on a tag chip of the details: the tag is the only one of the search. The text of
+    /// the search, the projects and the other chips stay.
+    fn filter_by_tag(&mut self, tag: String) {
+        let pick = &mut self.filters.tags;
+        pick.sel = BTreeSet::from([tag]);
+        pick.query.clear();
+        pick.open = false;
+    }
+
+    /// A click on a path chip of the details: the project is the only one of the search.
+    fn filter_by_project(&mut self, project: String) {
+        let pick = &mut self.filters.projects;
+        pick.sel = BTreeSet::from([project]);
+        pick.query.clear();
+        pick.open = false;
     }
 
     /// The plain mouse wheel zooms the graph around the pointer; ctrl+wheel and the pinch are
@@ -1880,7 +1864,7 @@ impl App {
         let projects = task.projects.clone();
         let (task_merge, task_color) = (task.merge, task.color());
         let (body, notes) = (task.body.clone(), task.notes.clone());
-        let mut jump = None;
+        let (mut jump, mut by_tag, mut by_project) = (None, None, None);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -1903,17 +1887,32 @@ impl App {
                         .color(color)
                         .monospace(),
                 );
+                // the tags and the paths are chips, as on the card: a click on one makes it the
+                // only tag, or the only project, of the search
                 if !tags.is_empty() {
-                    ui.label(
-                        RichText::new(tags.join("  ")).color(Color32::from_rgb(150, 158, 170)),
-                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for tag in &tags {
+                            let hint = "search by this tag only";
+                            if ui
+                                .add(chip(tag, tag_color(tag)))
+                                .on_hover_text(hint)
+                                .clicked()
+                            {
+                                by_tag = Some(tag.clone());
+                            }
+                        }
+                    });
                 }
                 if !projects.is_empty() {
-                    ui.label(
-                        RichText::new(projects.join("  "))
-                            .color(Color32::from_rgb(150, 158, 170))
-                            .monospace(),
-                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for project in &projects {
+                            let hint = "search by this project only";
+                            let chip = chip(project, project_color(project));
+                            if ui.add(chip).on_hover_text(hint).clicked() {
+                                by_project = Some(project.clone());
+                            }
+                        }
+                    });
                 }
                 for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
                     ui.add_space(8.0);
@@ -1964,6 +1963,12 @@ impl App {
         // a click on a task it is linked to focuses it
         if let Some(id) = jump {
             self.focus_on(id, ui.input(|i| i.time));
+        }
+        if let Some(tag) = by_tag {
+            self.filter_by_tag(tag);
+        }
+        if let Some(project) = by_project {
+            self.filter_by_project(project);
         }
     }
 }
@@ -2052,7 +2057,6 @@ impl eframe::App for App {
                 .default_size(320.0)
                 .show(ui, |ui| self.panel(ui));
         }
-        self.drop_picks();
         // the closed tasks come from the server only when it is asked for them
         ALL.with(|a| a.set(self.asks_all()));
         // typing changes the graph only when the set of the drawn tasks changes
@@ -2442,7 +2446,6 @@ mod tests {
     fn the_filters_fade_the_cones_of_a_selection_too() {
         let mut app = app(FOUR);
         app.filters.chips.todo = true;
-        app.drop_picks();
         // a faded card is selected: the cones of 2 are 1, 2 and 3, the todo tasks are 1 and 4
         app.click(2, false);
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
@@ -2457,53 +2460,10 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_a_filter_drops_a_selection_and_the_switch_keeps_it() {
-        let mut app = app(FOUR);
-        app.click(2, false);
-        app.click(4, true);
-        app.drop_picks();
-        assert_eq!(app.picks(), BTreeSet::from([2, 4]));
-        // the switch is no filter
-        app.filters.show = Show::Selected;
-        app.drop_picks();
-        app.filters.show = Show::Match;
-        app.drop_picks();
-        app.filters.show = Show::All;
-        app.drop_picks();
-        assert_eq!(app.picks(), BTreeSet::from([2, 4]));
-        // the text of the search
-        app.filters.query = "a".into();
-        app.drop_picks();
-        assert_eq!((app.picks(), app.selected), (BTreeSet::new(), None));
-        // the same search typed another way is no change
-        app.click(1, false);
-        app.filters.query = " A ".into();
-        app.drop_picks();
-        assert_eq!(app.picks(), BTreeSet::from([1]));
-        // a chip of a state, a chip of the cones, a tag, a project
-        app.filters.chips.done = true;
-        app.drop_picks();
-        assert_eq!(app.picks(), BTreeSet::new());
-        app.click(1, false);
-        app.filters.chips.unblocks = true;
-        app.drop_picks();
-        assert_eq!(app.picks(), BTreeSet::new());
-        app.click(1, false);
-        app.filters.tags.sel.insert("live".into());
-        app.drop_picks();
-        assert_eq!(app.picks(), BTreeSet::new());
-        app.click(1, false);
-        app.filters.projects.sel.insert("/cli".into());
-        app.drop_picks();
-        assert_eq!(app.picks(), BTreeSet::new());
-    }
-
-    #[test]
     fn the_filters_do_not_affect_a_focused_task_but_they_do_its_cones() {
         let mut app = app(FOUR);
         app.focus_on(2, 5.0);
         app.filters.chips.todo = true;
-        app.drop_picks();
         app.hold_focus();
         // the focus and its flight stay
         assert_eq!((app.focus, app.selected), (Some(2), Some(2)));
@@ -2521,12 +2481,62 @@ mod tests {
         app.filters.show = Show::Selected;
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
-        // a plain selection again: the next change of a filter drops it
+    }
+
+    #[test]
+    fn a_selection_is_kept_and_drawn_whatever_filter_changes() {
+        let mut app = app(FOUR);
         app.click(2, false);
-        app.hold_focus();
+        app.filters.show = Show::Match;
+        app.filters.query = "d".into();
+        assert_eq!(drawn(&app), BTreeSet::from([2, 4]));
+        assert!(app.grow());
+        assert_eq!(app.selected, Some(2));
+        app.filters.query.clear();
+        app.filters.chips.done = true;
+        app.filters.tags.sel.insert("no task has it".into());
+        assert_eq!(drawn(&app), BTreeSet::from([2]));
+        assert!(app.grow());
+        assert_eq!(app.selected, Some(2));
+    }
+
+    #[test]
+    fn every_task_of_a_multiselect_is_kept_and_drawn_under_the_filters() {
+        let mut app = app(FOUR);
+        app.click(1, false);
+        app.click(4, true);
+        app.filters.show = Show::Match;
+        app.filters.chips.done = true;
+        assert_eq!(drawn(&app), BTreeSet::from([1, 3, 4]));
+        assert!(app.grow());
+        assert_eq!(app.picks(), BTreeSet::from([1, 4]));
+    }
+
+    #[test]
+    fn a_click_on_a_chip_of_the_details_makes_it_the_only_one_of_its_search() {
+        let mut app = app(FOUR);
+        app.click(2, false);
+        app.filters.query = "b".into();
         app.filters.chips.bug = true;
-        app.drop_picks();
-        assert_eq!((app.focus, app.selected), (None, None));
+        app.filters.tags.sel = BTreeSet::from(["cli".to_string(), "docs".to_string()]);
+        app.filters.tags.query = "li".into();
+        app.filters.tags.open = true;
+        app.filter_by_tag("live".into());
+        // the chosen tags are replaced, the box of the tags is as after a choice
+        assert_eq!(app.filters.tags.sel, BTreeSet::from(["live".to_string()]));
+        assert!(app.filters.tags.query.is_empty() && !app.filters.tags.open);
+        // the rest of the filters and the selection stay
+        assert_eq!(app.filters.query, "b");
+        assert!(app.filters.chips.bug && app.filters.projects.sel.is_empty());
+        assert_eq!(app.selected, Some(2));
+        // the same for a path, and the tags stay
+        app.filters.projects.sel = BTreeSet::from(["/cli".to_string()]);
+        app.filter_by_project("/live".into());
+        assert_eq!(
+            app.filters.projects.sel,
+            BTreeSet::from(["/live".to_string()])
+        );
+        assert_eq!(app.filters.tags.sel, BTreeSet::from(["live".to_string()]));
     }
 
     #[test]
