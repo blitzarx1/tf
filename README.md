@@ -89,16 +89,18 @@ folder holds the current folder with the longest path, else `~/.tf`. Under a `.t
 registered (a fresh clone, a copy) they fail and say to run `tf init` there, so that a task never
 lands in another file in silence. The agent uses them so that every agent does the same thing:
 
-* `tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]`
+* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]`
   writes a task with a fresh id (⬜ with `--agent`, which the agent always passes; without it a 🌱
   draft, a task of the owner that is not prepared: the agent proposes its tags in its plan; `-t`
-  writes the tags it is given, the cli never chooses one), first of the open tasks, and prints the id. The description is
+  writes the tags it is given, the cli never chooses one) and prints the id. The task goes to the
+  end of its group, as in a queue: after the last open task (after the last task of the backlog
+  with `-b`); `--first` puts it before the first task of the group instead. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
   ids and cycles are refused), `-b` creates the task in the backlog, `-q` as a question and `--bug`
   as a bug (🐞);
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
-  same options and no description, the first title first;
+  same options and no description, the first title first of them;
 * `tf todo|bug|backlog|done|rip <id>...` moves tasks to a state and to its group (a task that is in
   that group already keeps its place); `rip` strikes the title, `done` refuses while a `<` task is
   open, `bug` marks an open task as a bug (🐞) and `todo` makes it a plain task again, a 🔁 job never

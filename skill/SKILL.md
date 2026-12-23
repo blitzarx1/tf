@@ -121,10 +121,13 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    what it affects, run `tf deps` (`## deps`) instead of following the chips by hand.
 
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> --agent
-   [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]` (a
-   description is markdown, pass a long one with `-d -` and a heredoc), `tf
+   [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...]
+   [-b|-q|--bug]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
    todo|bug|backlog|done|rip <id>...`. `tf new --batch <title>...` makes one task of each quoted
-   title, with no description (several pieces of work at once). They move the task to its group (a
+   title, with no description (several pieces of work at once). A new task goes to the end of its
+   group, as in a queue (the owner's priority is the order of the file, and what is typed later
+   waits its turn); `--first` puts it before the first task of the group, and the agent passes it
+   only for a task the session works at once (`tf <description>`, rule 7). The state commands move the task to its group (a
    task that is in it already keeps its place), strike a rip title and refuse a `done` while a `<`
    task is open. `--bug` writes a bug (🐞), `tf bug <id>` marks an open task as one and `tf todo
    <id>` makes it a plain task (⬜) again. An agent always passes `--agent`: without it
@@ -319,7 +322,8 @@ The new task is not picked from the file; it is made by this command.
    task": the heading with ⬜ (or 🐞 for a bug, ❔ for a question), the title, the tags it picks (`base.md`, `## tags`) (one sentence, lowercase start), the
    id (a unix timestamp, unique in the file), the header lines that differ from the default and the
    description with the owner's words kept as they are; a job is not created this way. It also names the `.tf`
-   that gets it and its projects (`## projects`), and puts it first of the open tasks. When the
+   that gets it and its projects (`## projects`), and puts it first of the open tasks (`tf new
+   --first`: it is the work of this session, not a task that waits in the queue). When the
    words are several pieces of work, the plan makes several tasks and links them (rule 9). The next
    items are the plan of `tf-task`.
 3. Right after the approval, start the live session (rule 12) with the id of the new task, which
