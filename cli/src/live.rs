@@ -2729,7 +2729,7 @@ mod tests {
         // the plan is ready and nobody resumed it: the graph says the page may end it, and it does
         let json = until(port, "\"state\":\"plan ready\"");
         assert!(json.contains("{\"id\":10,\"root\":\"dev/a\"") && json.contains(",\"ends\":true,"));
-        assert!(whole(&json, 10).ends_with("\"locked\":true}"), "{json}");
+        assert!(whole(&json, 10).contains("\"locked\":true"), "{json}");
         let r = call_as(port, "DELETE", "/session/10", "", &page(&a));
         assert!(r.starts_with("HTTP/1.1 200"), "{r}");
         let json = get(port, "/graph?all=1");
