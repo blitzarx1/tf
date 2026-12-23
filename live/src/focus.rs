@@ -1,14 +1,14 @@
 //! The focus: a click on a task named in a bar (of a session card, or in the details of a task or
-//! of a multiselect) flies the view to it, in three phases.
+//! of a multiselect) flies the view to it, in two phases.
 //!
-//! 1. `Bird`: the view is fitted to every drawn card.
-//! 2. `Find`: at that zoom, the view is panned to the task and its cones, up to some
-//!    generations: their middle comes to the middle of the graph. All the panning is here.
-//! 3. `Close`: the view is fitted to them: it zooms in where it stands, with no pan.
+//! 1. `Out`: the view zooms out where it stands, until the card of the task is on the screen. A
+//!    task that is there already leaves nothing to do.
+//! 2. `Cones`: the view is fitted to the task and its cones, up to some generations: it zooms in
+//!    or out, and pans to their middle, so that they take the room of the screen.
 //!
 //! This module is the maths of it, with no page: the frame of the view is a function of the
-//! frame the flight started on, the frames it goes to and the time. The page gives the targets
-//! of each frame from the places of its cards, and writes the result (`App::step_flight`).
+//! frame the flight started on, the frames it goes to and the time. The page gives the places of
+//! its cards, from which the frames are counted, and writes the result (`App::step_flight`).
 
 use eframe::egui::{Pos2, Rect, Vec2};
 
@@ -70,33 +70,43 @@ pub fn blend(from: Frame, to: Frame, t: f32, size: Vec2) -> Frame {
     centred(a + (b - a) * t, zoom, size)
 }
 
-/// The frames the three phases of a flight go to, in their order, in a graph of `size`: `all` is
-/// the bounds of every drawn card, `close` the bounds of the task with its cones up to the
-/// generations asked for. The second has the zoom of the first and the middle of the third, so
-/// the second phase only pans and the third only zooms.
-pub fn targets(all: Rect, close: Rect, size: Vec2, max_zoom: f32) -> [Frame; 3] {
-    let bird = fit(all, size, max_zoom);
-    [
-        bird,
-        centred(close.center(), bird.zoom, size),
-        fit(close, size, max_zoom),
-    ]
+/// The zoom at which the whole of `bounds` is on a graph of `size` whose middle shows the point
+/// `on` of the canvas: what is furthest from `on`, on each axis, comes to the free room at the
+/// side.
+fn zoom_around(on: Pos2, bounds: Rect, size: Vec2) -> f32 {
+    let room = (size - Vec2::splat(MARGIN)) / 2.0;
+    let far = (on - bounds.min).max(bounds.max - on);
+    (room.x / far.x).min(room.y / far.y)
+}
+
+/// The frames the two phases of a flight go to, in their order, in a graph of `size`: `start` is
+/// the frame the flight started on, `task` the card of the task and `close` the bounds of the
+/// task with its cones up to the generations asked for. The first keeps the middle of `start`
+/// and zooms out as far as the card asks, not at all when it is on the screen, so it only zooms;
+/// the second is the fit of `close`, zoomed in at most to `max_zoom`.
+pub fn targets(start: Frame, task: Rect, close: Rect, size: Vec2, max_zoom: f32) -> [Frame; 2] {
+    let middle = start.middle(size);
+    let reach = zoom_around(middle, task, size).max(MIN_ZOOM);
+    let out = if reach < start.zoom {
+        centred(middle, reach, size)
+    } else {
+        start
+    };
+    [out, fit(close, size, max_zoom)]
 }
 
 /// The phases of a flight, in their order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
-    Bird,
-    Find,
-    Close,
+    Out,
+    Cones,
 }
 
 impl Phase {
     fn next(self) -> Option<Phase> {
         match self {
-            Phase::Bird => Some(Phase::Find),
-            Phase::Find => Some(Phase::Close),
-            Phase::Close => None,
+            Phase::Out => Some(Phase::Cones),
+            Phase::Cones => None,
         }
     }
 }
@@ -106,6 +116,8 @@ impl Phase {
 pub struct Flight {
     pub id: u64,
     phase: Phase,
+    /// The frame the flight started on; None until the page gives its view.
+    start: Option<Frame>,
     /// The frame the phase started on; None until the first step gives the view of the page.
     from: Option<Frame>,
     /// The time of the page at which the phase started.
@@ -117,20 +129,28 @@ impl Flight {
     pub fn new(id: u64, now: f64) -> Self {
         Flight {
             id,
-            phase: Phase::Bird,
+            phase: Phase::Out,
+            start: None,
             from: None,
             since: now,
         }
     }
 
+    /// The frame the flight started on: `view`, the frame the page has, the first time it is
+    /// asked, and that one ever after. The frames the flight goes to are counted from it
+    /// (`targets`), so they do not move while the view does.
+    pub fn start(&mut self, view: Frame) -> Frame {
+        *self.start.get_or_insert(view)
+    }
+
     /// The frame of the view at the time `now`, and whether the flight is over with it. `view`
-    /// is the frame the page has, used once, as the start; `targets` are the frames the three
+    /// is the frame the page has, used once, as the start; `targets` are the frames the two
     /// phases go to, in their order. A phase with nothing to move takes no time.
     pub fn step(
         &mut self,
         now: f64,
         view: Frame,
-        targets: [Frame; 3],
+        targets: [Frame; 2],
         size: Vec2,
     ) -> (Frame, bool) {
         loop {
@@ -202,83 +222,142 @@ mod tests {
         assert!(close(blend(from, to, 7.0, SIZE), to));
     }
 
-    #[test]
-    fn the_second_phase_only_pans_and_the_third_only_zooms() {
-        let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(4000.0, 3000.0));
-        let near = Rect::from_min_max(pos2(3000.0, 200.0), pos2(3900.0, 500.0));
-        let [bird, find, close_up] = targets(all, near, SIZE, 1.0);
-        assert_eq!(bird, fit(all, SIZE, 1.0));
-        // the pan: the zoom of the bird eye, the middle of what the last phase shows
-        assert_eq!(find.zoom, bird.zoom);
-        assert!((find.middle(SIZE) - near.center()).length() < 1e-2);
-        // the zoom: the same middle, so no pan is left for it
-        assert_eq!(close_up, fit(near, SIZE, 1.0));
-        assert!((close_up.middle(SIZE) - find.middle(SIZE)).length() < 1e-2);
-        assert!(close_up.zoom > find.zoom);
-        // half way through the last phase the middle has not moved
-        let half = blend(find, close_up, 0.5, SIZE);
-        assert!((half.middle(SIZE) - near.center()).length() < 1e-2);
+    /// A card of the real size with its middle at `at`.
+    fn card(at: Pos2) -> Rect {
+        Rect::from_center_size(at, vec2(240.0, 96.0))
+    }
+
+    /// Where the frame draws the point `p` of the canvas, counted from the corner of the graph.
+    fn drawn(f: Frame, p: Pos2) -> Pos2 {
+        (p.to_vec2() * f.zoom + f.pan).to_pos2()
     }
 
     #[test]
-    fn a_flight_goes_through_the_three_phases_one_after_another() {
+    fn the_first_phase_zooms_out_until_the_task_is_on_the_screen() {
+        // the view is close up on the origin and the task is far to the right and a bit down
+        let start = centred(pos2(0.0, 0.0), 1.0, SIZE);
+        let task = card(pos2(4880.0, 300.0));
+        let [out, _] = targets(start, task, task, SIZE, 1.0);
+        // no pan: the middle of the view is where it was
+        assert!((out.middle(SIZE) - pos2(0.0, 0.0)).length() < 1e-2);
+        // the far side of the card, 5000 from the middle, comes to the free room at the side
+        assert!((out.zoom - 0.1).abs() < 1e-4);
+        assert!((drawn(out, task.right_bottom()).x - (SIZE.x - MARGIN / 2.0)).abs() < 1e-2);
+        assert!(drawn(out, task.right_bottom()).y < SIZE.y - MARGIN / 2.0);
+        // the height decides for a task that is below
+        let below = card(pos2(0.0, 2952.0));
+        let [out, _] = targets(start, below, below, SIZE, 1.0);
+        assert!((out.zoom - 0.1).abs() < 1e-4);
+        // a task further than any zoom reaches: the view goes out as far as it may
+        let nowhere = card(pos2(9.0e6, 0.0));
+        assert_eq!(
+            targets(start, nowhere, nowhere, SIZE, 1.0)[0].zoom,
+            MIN_ZOOM
+        );
+    }
+
+    #[test]
+    fn a_task_on_the_screen_leaves_the_first_phase_nothing_to_do() {
+        // off the middle, and all of it inside the free room: the view stays as it is
+        let start = centred(pos2(100.0, 50.0), 0.5, SIZE);
+        let task = card(pos2(700.0, -300.0));
+        assert_eq!(targets(start, task, task, SIZE, 1.0)[0], start);
+        // a card that the side of the screen cuts is not on it: the view goes out a little
+        let cut = card(pos2(1100.0, 50.0));
+        let [out, _] = targets(start, cut, cut, SIZE, 1.0);
+        assert!(out.zoom < 0.5 && out.zoom > 0.4);
+    }
+
+    #[test]
+    fn the_second_phase_fits_the_task_and_its_cones() {
+        let start = centred(pos2(0.0, 0.0), 1.0, SIZE);
+        let task = card(pos2(4880.0, 300.0));
+        // the cones are all to the left of the task
+        let close = Rect::from_min_max(pos2(3000.0, 200.0), pos2(5000.0, 400.0));
+        let [_, cones] = targets(start, task, close, SIZE, 1.0);
+        // the cones take the room of the screen: their middle is its middle, not the task
+        assert_eq!(cones, fit(close, SIZE, 1.0));
+        assert!((cones.middle(SIZE) - close.center()).length() < 1e-2);
+        assert!((cones.zoom - 0.5).abs() < 1e-4);
+        assert!((drawn(cones, close.left_top()).x - MARGIN / 2.0).abs() < 1e-2);
+        assert!((drawn(cones, close.right_bottom()).x - (SIZE.x - MARGIN / 2.0)).abs() < 1e-2);
+    }
+
+    #[test]
+    fn the_second_phase_zooms_out_for_wide_cones_and_never_in_beyond_the_cap() {
+        // the task is on the screen, close up, and its cones are far wider than the screen
+        let start = centred(pos2(0.0, 0.0), 1.0, SIZE);
+        let task = card(pos2(0.0, 0.0));
+        let wide = Rect::from_min_max(pos2(-16000.0, -100.0), pos2(4000.0, 100.0));
+        let [out, cones] = targets(start, task, wide, SIZE, 1.0);
+        assert_eq!(out, start);
+        assert!((cones.zoom - 0.05).abs() < 1e-4);
+        // a task with no cones: the zoom stops at the real size of a card
+        let far = centred(pos2(0.0, 0.0), 0.1, SIZE);
+        assert_eq!(
+            targets(far, task, task, SIZE, 1.0)[1],
+            centred(pos2(0.0, 0.0), 1.0, SIZE)
+        );
+    }
+
+    #[test]
+    fn a_flight_keeps_the_frame_it_started_on() {
         let view = centred(pos2(900.0, 900.0), 1.0, SIZE);
-        let bird = centred(pos2(0.0, 0.0), 0.1, SIZE);
-        let find = centred(pos2(500.0, 0.0), 0.1, SIZE);
-        let near = centred(pos2(450.0, 30.0), 0.8, SIZE);
-        let targets = [bird, find, near];
+        let later = centred(pos2(0.0, 0.0), 0.1, SIZE);
+        let mut flight = Flight::new(7, 10.0);
+        assert_eq!(flight.start(view), view);
+        assert_eq!(flight.start(later), view);
+    }
+
+    #[test]
+    fn a_flight_goes_through_the_two_phases_one_after_another() {
+        let view = centred(pos2(900.0, 900.0), 1.0, SIZE);
+        let out = centred(pos2(900.0, 900.0), 0.1, SIZE);
+        let cones = centred(pos2(450.0, 30.0), 0.8, SIZE);
+        let targets = [out, cones];
         let mut flight = Flight::new(7, 10.0);
         // the first step is the view the page has
         let (at, done) = flight.step(10.0, view, targets, SIZE);
         assert!(!done && close(at, view));
         let (mid, done) = flight.step(10.25, view, targets, SIZE);
-        assert!(!done && close(mid, blend(view, bird, 0.5, SIZE)));
+        assert!(!done && close(mid, blend(view, out, 0.5, SIZE)));
+        assert!(
+            (mid.middle(SIZE) - pos2(900.0, 900.0)).length() < 1e-2,
+            "the zoom out keeps the middle"
+        );
         // the second phase starts where the first ended, whatever the view is said to be
-        let (at, done) = flight.step(10.5, near, targets, SIZE);
-        assert!(!done && close(at, bird));
-        let (mid, done) = flight.step(10.75, near, targets, SIZE);
-        assert!(!done && close(mid, blend(bird, find, 0.5, SIZE)));
-        assert!((mid.zoom - 0.1).abs() < 1e-4, "the pan keeps the zoom");
-        let (mid, done) = flight.step(11.25, view, targets, SIZE);
-        assert!(!done && close(mid, blend(find, near, 0.5, SIZE)));
-        assert_eq!(flight.step(11.5, view, targets, SIZE), (near, true));
+        let (at, done) = flight.step(10.5, cones, targets, SIZE);
+        assert!(!done && close(at, out));
+        let (mid, done) = flight.step(10.75, view, targets, SIZE);
+        assert!(!done && close(mid, blend(out, cones, 0.5, SIZE)));
+        assert_eq!(flight.step(11.0, view, targets, SIZE), (cones, true));
     }
 
     #[test]
     fn a_phase_with_nothing_to_move_takes_no_time() {
-        // the view is the bird eye already, and the task is in its middle
-        let bird = centred(pos2(0.0, 0.0), 0.1, SIZE);
-        let near = centred(pos2(40.0, 0.0), 0.8, SIZE);
+        // the task is on the screen already: the fit starts at once
+        let out = centred(pos2(0.0, 0.0), 0.1, SIZE);
+        let cones = centred(pos2(40.0, 0.0), 0.8, SIZE);
         let mut flight = Flight::new(7, 3.0);
-        let (at, done) = flight.step(3.25, bird, [bird, bird, near], SIZE);
-        assert!(!done && close(at, blend(bird, near, 0.5, SIZE)));
-        assert_eq!(
-            flight.step(3.5, bird, [bird, bird, near], SIZE),
-            (near, true)
-        );
+        let (at, done) = flight.step(3.25, out, [out, cones], SIZE);
+        assert!(!done && close(at, blend(out, cones, 0.5, SIZE)));
+        assert_eq!(flight.step(3.5, out, [out, cones], SIZE), (cones, true));
         // nothing to do at all: over in its first step
         let mut flight = Flight::new(7, 3.0);
-        assert_eq!(
-            flight.step(3.0, near, [near, near, near], SIZE),
-            (near, true)
-        );
+        assert_eq!(flight.step(3.0, cones, [cones, cones], SIZE), (cones, true));
     }
 
     #[test]
     fn a_late_frame_lands_in_the_phase_of_its_time() {
         let view = centred(pos2(900.0, 900.0), 1.0, SIZE);
-        let bird = centred(pos2(0.0, 0.0), 0.1, SIZE);
-        let find = centred(pos2(500.0, 0.0), 0.1, SIZE);
-        let near = centred(pos2(450.0, 30.0), 0.8, SIZE);
+        let out = centred(pos2(900.0, 900.0), 0.1, SIZE);
+        let cones = centred(pos2(450.0, 30.0), 0.8, SIZE);
         // the page slept through the first phase and half of the second
         let mut flight = Flight::new(7, 0.0);
-        let (at, done) = flight.step(0.75, view, [bird, find, near], SIZE);
-        assert!(!done && close(at, blend(bird, find, 0.5, SIZE)));
+        let (at, done) = flight.step(0.75, view, [out, cones], SIZE);
+        assert!(!done && close(at, blend(out, cones, 0.5, SIZE)));
         // and through all of it
         let mut flight = Flight::new(7, 0.0);
-        assert_eq!(
-            flight.step(60.0, view, [bird, find, near], SIZE),
-            (near, true)
-        );
+        assert_eq!(flight.step(60.0, view, [out, cones], SIZE), (cones, true));
     }
 }

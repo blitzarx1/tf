@@ -755,37 +755,39 @@ impl App {
         }
     }
 
-    /// One frame of the flight to the focused task: the three frames it goes to are counted from
-    /// the places the cards have now (every card; the task and its cones up to `focus_gens`
-    /// generations), and the view is put where the flight is at this time.
+    /// One frame of the flight to the focused task: the two frames it goes to are counted from
+    /// the view the flight started on and the places the cards have now (the card of the task;
+    /// the task and its cones up to `focus_gens` generations), and the view is put where the
+    /// flight is at this time.
     fn step_flight(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let Some(flight) = self.flight.as_mut() else {
             return;
         };
         let (w, h) = card::size();
         let near = model::near(&self.input, flight.id, self.focus_gens);
-        let (mut all, mut close, mut drawn) = (None::<egui::Rect>, None::<egui::Rect>, false);
+        let (mut task, mut close) = (None::<egui::Rect>, None::<egui::Rect>);
         for (_, n) in self.graph.nodes_iter() {
             let id = n.payload().0;
             let card = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
-            all = Some(all.map_or(card, |b| b.union(card)));
             if near.contains(&id) {
                 close = Some(close.map_or(card, |b| b.union(card)));
             }
-            drawn |= id == flight.id;
+            if id == flight.id {
+                task = Some(card);
+            }
         }
         // the task is not drawn: there is nowhere to fly
-        let (Some(all), Some(close), true) = (all, close, drawn) else {
+        let (Some(task), Some(close)) = (task, close) else {
             self.flight = None;
             return;
         };
         let size = rect.size();
-        let targets = focus::targets(all, close, size, MAX_FIT_ZOOM);
         let mut meta = MetadataFrame::new(None).load(ui);
         let view = Frame {
             zoom: meta.zoom,
             pan: meta.pan,
         };
+        let targets = focus::targets(flight.start(view), task, close, size, MAX_FIT_ZOOM);
         let (frame, over) = flight.step(ui.input(|i| i.time), view, targets, size);
         (meta.zoom, meta.pan) = (frame.zoom, frame.pan);
         meta.save(ui);
