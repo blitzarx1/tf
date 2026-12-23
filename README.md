@@ -35,8 +35,9 @@ Three values guide tf, in order of priority:
 
 ## Install
 
-tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git` and `cargo`
-(https://rustup.rs) and, to build the live ui, the wasm target and `wasm-bindgen-cli`
+tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git`, `cargo`
+(https://rustup.rs) and a C compiler (`cc`: SQLite is built into the cli) and, to build the live
+ui, the wasm target and `wasm-bindgen-cli`
 (`rustup target add wasm32-unknown-unknown`, `cargo install wasm-bindgen-cli --version <v> --locked`;
 the build prints the exact version). The installer fails with a link or the command if one is
 missing, before it changes anything. The first build compiles the live ui for wasm and takes
@@ -89,16 +90,18 @@ folder holds the current folder with the longest path, else `~/.tf`. Under a `.t
 registered (a fresh clone, a copy) they fail and say to run `tf init` there, so that a task never
 lands in another file in silence. The agent uses them so that every agent does the same thing:
 
-* `tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]`
+* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]`
   writes a task with a fresh id (⬜ with `--agent`, which the agent always passes; without it a 🌱
   draft, a task of the owner that is not prepared: the agent proposes its tags in its plan; `-t`
-  writes the tags it is given, the cli never chooses one), first of the open tasks, and prints the id. The description is
+  writes the tags it is given, the cli never chooses one) and prints the id. The task goes to the
+  end of its group, as in a queue: after the last open task (after the last task of the backlog
+  with `-b`); `--first` puts it before the first task of the group instead. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
   ids and cycles are refused), `-b` creates the task in the backlog, `-q` as a question and `--bug`
   as a bug (🐞);
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
-  same options and no description, the first title first;
+  same options and no description, the first title first of them;
 * `tf todo|bug|backlog|done|rip <id>...` moves tasks to a state and to its group (a task that is in
   that group already keeps its place); `rip` strikes the title, `done` refuses while a `<` task is
   open, `bug` marks an open task as a bug (🐞) and `todo` makes it a plain task again, a 🔁 job never
@@ -121,8 +124,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   closed task is `merged` or `unmerged`, an open one `new` or `changed`; an unmerged task keeps the
   tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no
   ref and no markers. It never writes a `tf.md`; the port and the pid are in `~/.tf/.live`, the
-  output of the server in `~/.tf/.live.log`. `tf live stop` stops the server, with the sessions of
-  every agent in it.
+  output of the server in `~/.tf/.live.log`. `tf live stop` stops the server. The state of the
+  live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
+  their history are there again when a server starts, and a session that ran goes on, its agent
+  speaks to the new server; the layout of the page is kept there too. The file holds nothing
+  about a task: deleting it loses the sessions, the layout and no task. An agent the server had started and that still planned when the server stopped is
+  shown as `failed` (nobody saw the end of its plan), with the line that resumes it.
 * `tf agent` and `tf agent set <name>`: the one agent the live starts by itself. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
   the page goes to the agent that waits in the project of the task; with none waiting it is queued
@@ -170,19 +177,23 @@ lands in another file in silence. The agent uses them so that every agent does t
   no agent in a project the live starts one (`tf
   agent`), and the hint of the button says which of the three a click does. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
-  ones (kept in the memory of the server, gone when it stops); a click on a title of either shows
+  ones (the last 50, kept in `~/.tf/.tf.db`); a click on a title of either shows
   only its tasks. Both bars hide, with the buttons in the corners of the graph or the keys `[` and
-  `]`. The panel has three tabs. `tree` and `areas` draw every task, as the dependency tree or
-  pulled together by tags and projects. `pinned` draws the cone of the pinned task only: the tasks
-  that block it and the tasks it blocks, in the layout of the tab it was opened from. The `pin`
-  button in the details of a task, or a middle click on its card, pins the task and opens that
-  tab. The pinned view has a search, boxes and chips of its own, which look inside the cone only
-  and start with every state shown; the filters of `tree` and `areas` are not touched by a pin and
-  are there again in those tabs. The task stays pinned while another tab is open: its card keeps
-  an amber ring and a `pin` tab, and the name of the tab `pinned` is amber. `unpin` or a middle
-  click on the pinned card takes the pin off. With no pinned task the tab `pinned` leaves the
-  graph as it was and says how to pin one. The page applies the updates in place (the filters
-  and the layout stay), and a blocked task that a session plans is not held by an unmerged blocker.
+  `]`. The panel has two tabs, `tree` and `areas`: they draw the tasks as the dependency tree or
+  pulled together by tags and projects, and share one search and one set of chips; the chips
+  `blocked by` and `unblocks` add the cones of the tasks the others show. The page applies the
+  updates in place (the filters and the layout stay), and a blocked task that a session plans is
+  not held by an unmerged blocker.
+  The layout of the page is the owner's: for each tab the place of every card, the zoom and the
+  pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
+  opens or closes do not move them, and they are the same after a reload of the page and after
+  `tf live stop` and `tf live`: the page sends a change to the server once the layout has rested
+  for half a second, and the server keeps it in `~/.tf/.tf.db`. A new card gets a place beside
+  the cards it is linked to, the others stay. The view is fitted only when the owner asks (space,
+  the `fit` box) and the cards are laid out again only when the owner asks (`r`, `reset`,
+  `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
+  no layout yet. Two open pages do not follow each other's layout: the last change wins, and a
+  reload shows it.
   With no live view running the commands say so and succeed.
 * every command takes `-h` or `--help`; `tf help [<command>]` prints the same.
 

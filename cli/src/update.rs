@@ -236,6 +236,11 @@ fn update(force: bool) -> Result<(), String> {
     }
     need("git", "https://git-scm.com")?;
     need("cargo", "https://rustup.rs")?;
+    // SQLite is built into the cli from its C source
+    need(
+        "cc",
+        "a C compiler (macOS: xcode-select --install; Linux: the gcc or build-essential package)",
+    )?;
     let repo = env::var("TF_REPO").unwrap_or_else(|_| DEFAULT_REPO.to_string());
 
     if !force {

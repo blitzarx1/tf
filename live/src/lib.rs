@@ -1,11 +1,13 @@
 //! The live picture of the task graph of `tf.md`: an egui app for the browser.
 //!
-//! The page calls `start(canvas_id)` once, then `set_graph(json)` with the graph (`model::Input`)
-//! and `set_highlight(json)` with an array of ids as often as the file or the cone changes.
+//! The page calls `start(canvas_id)` once, `set_layout(text)` with the stored layout, then
+//! `set_graph(json)` with the graph (`model::Input`) and `set_highlight(json)` with an array of
+//! ids as often as the file or the cone changes; it sends what `take_layout` hands out.
 
 pub mod app;
 pub mod areas;
 pub mod card;
+pub mod layout;
 pub mod model;
 pub mod route;
 pub mod wire;
@@ -65,6 +67,20 @@ mod web {
     #[wasm_bindgen]
     pub fn take_end() -> String {
         serde_json::to_string(&crate::app::take_end()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// The stored layout, as the lines `GET /layout` gives: the page sets it before the first graph.
+    #[wasm_bindgen]
+    pub fn set_layout(text: &str) {
+        send(Msg::Layout(text.to_string()));
+    }
+
+    /// The changes of the layout as lines for `POST /layout`, or an empty string when there is
+    /// nothing to send yet: they are held back while the layout changes. `force` gives them at
+    /// once, for a page that closes.
+    #[wasm_bindgen]
+    pub fn take_layout(force: bool) -> String {
+        crate::app::take_layout(force).unwrap_or_default()
     }
 
     #[wasm_bindgen]

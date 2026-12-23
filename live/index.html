@@ -12,9 +12,12 @@
   <body>
     <canvas id="tf_live"></canvas>
     <script type="module">
-      import init, { start, set_graph, wants_all, take_pick, take_play, take_end } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end } from "./tf_live.js";
       await init();
       await start("tf_live");
+      // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
+      // first graph, so that its cards are drawn where they were
+      set_layout(await (await fetch("layout")).text());
       let all = null;
       const load = async () => {
         all = wants_all();
@@ -34,6 +37,28 @@
         const ids = JSON.parse(take_play());
         if (ids) fetch("play", { method: "POST", body: ids.join(" ") });
       }, 200);
+      // the changes of the layout go to the server once the layout rests, one request at a time;
+      // what a server that is away did not get waits for it, and a page that closes sends what
+      // is left at once. The lines are applied in order: the ones that wait go before the new.
+      let unsent = "";
+      let sending = false;
+      setInterval(async () => {
+        if (sending) return;
+        const lines = unsent + take_layout(false);
+        if (!lines) return;
+        unsent = "";
+        sending = true;
+        try {
+          await fetch("layout", { method: "POST", body: lines });
+        } catch {
+          unsent = lines;
+        }
+        sending = false;
+      }, 200);
+      addEventListener("pagehide", () => {
+        const lines = unsent + take_layout(true);
+        if (lines) navigator.sendBeacon("layout", lines);
+      });
       // the `end` button of a session whose plan waits ends it: its tasks are free again
       setInterval(() => {
         const goal = JSON.parse(take_end());

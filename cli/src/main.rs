@@ -7,6 +7,7 @@ mod live;
 mod live_assets;
 mod session;
 mod skills;
+mod store;
 mod sync;
 mod task;
 mod tfmd;
@@ -21,7 +22,7 @@ commands:
   init    create the .tf folder of the current project and register it in the index of ~/.tf
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
-  new     create a task: tf new <title> [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
+  new     create a task, last of its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
   todo|bug|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open; bug marks an open
           task as a bug, todo makes it a plain task again)

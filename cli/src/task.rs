@@ -52,6 +52,8 @@ pub struct NewTask {
     /// The tasks the new one blocks (`>id` chips).
     pub before: Vec<u64>,
     pub pic: Pic,
+    /// Put it before the first task of its group (`--first`), not after the last one.
+    pub first: bool,
 }
 
 impl Default for NewTask {
@@ -62,6 +64,7 @@ impl Default for NewTask {
             after: vec![],
             before: vec![],
             pic: Pic::Todo,
+            first: false,
         }
     }
 }
@@ -86,8 +89,9 @@ fn check_links(doc: &Document, n: &NewTask, others: &Others) -> Result<(), Strin
     Ok(())
 }
 
-/// Adds a new task to the group of its pic, before the first task of the group; returns its id,
-/// which no task of the file or of another registered one (`others`) has.
+/// Adds a new task to the group of its pic: after the last task of the group, as a queue, or
+/// before the first one with `n.first`. Returns its id, which no task of the file or of another
+/// registered one (`others`) has.
 pub fn new_task(
     doc: &mut Document,
     title: &str,
@@ -137,9 +141,33 @@ pub fn new_task(
     }
     let mut diags = vec![];
     let task = Task::parse(0, text.lines().map(str::to_string).collect(), &mut diags);
-    let at = insert_at(doc, n.pic.group(), true);
+    let at = insert_at(doc, n.pic.group(), n.first);
     doc.tasks.insert(at, task);
     Ok(id)
+}
+
+/// Adds a task of each title (`--batch`); the first title stands first among the new ones, at the
+/// end of the group or, with `n.first`, at its start. Returns the ids in the order of the titles.
+pub fn new_tasks(
+    doc: &mut Document,
+    titles: &[String],
+    n: &NewTask,
+    now: u64,
+    others: &Others,
+) -> Result<Vec<u64>, String> {
+    // at the start of the group the last title is made first, so that the first one ends up first
+    let mut order: Vec<&String> = titles.iter().collect();
+    if n.first {
+        order.reverse();
+    }
+    let mut ids = vec![];
+    for title in order {
+        ids.push(new_task(doc, title, n, now, others)?);
+    }
+    if n.first {
+        ids.reverse();
+    }
+    Ok(ids)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,9 +317,12 @@ fn edit_file(
     }
 }
 
-pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
+pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
+  The task goes to the end of its group, as in a queue: after the last open task, or after the
+  last task of the backlog with -b.
+  --first   put it before the first task of its group instead
   --batch   every word of the title part is a title of its own (quote the ones with spaces); the
-            options apply to all of them; no description. The first title goes first
+            options apply to all of them; no description. The first title goes first of them
   --agent   the caller is an agent: the task is open (⬜); without it the task is a draft (🌱), the
             task of an owner that is not prepared yet, and the agent proposes its tags in its plan
   -t        writes the tags it is given; the cli never chooses a tag, the agent does
@@ -333,6 +364,7 @@ fn parse_new(
         match a.as_str() {
             "--agent" => agent = true,
             "--batch" => batch = true,
+            "--first" => n.first = true,
             "-t" => cur = In::Tags,
             "-d" => cur = In::Desc,
             "--after" => cur = In::After,
@@ -409,12 +441,7 @@ pub fn run_new(args: &[String]) -> ExitCode {
         Err(e) => return fail(&format!("tf new: {e}\n{NEW_USAGE}")),
     };
     edit_file("new", |doc, others| {
-        // the last one is made first, so that the first title ends up first of the open tasks
-        let mut ids = vec![];
-        for title in titles.iter().rev() {
-            ids.push(new_task(doc, title, &n, unix_now(), others)?);
-        }
-        ids.reverse();
+        let ids = new_tasks(doc, &titles, &n, unix_now(), others)?;
         let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
         Ok(format!("created {}", ids.join(" ")))
     })
@@ -441,6 +468,18 @@ mod tests {
 
     fn order(d: &Document) -> Vec<u64> {
         d.tasks.iter().filter_map(|t| t.id).collect()
+    }
+
+    /// The lines of the task `id`.
+    fn lines(d: &Document, id: u64) -> &[String] {
+        &d.tasks[d.find(id).unwrap()].lines
+    }
+
+    fn first() -> NewTask {
+        NewTask {
+            first: true,
+            ..NewTask::default()
+        }
     }
 
     #[test]
@@ -472,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn new_goes_first_of_the_open() {
+    fn new_goes_last_of_the_open_and_first_when_asked() {
         let mut d = Document::parse(DOC);
         let n = NewTask {
             tags: vec!["cli".into()],
@@ -480,11 +519,24 @@ mod tests {
             ..NewTask::default()
         };
         let id = new_task(&mut d, "fresh one", &n, 100, &Others::default()).unwrap();
-        assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
+        // a queue: after the last open task, before the backlog
+        assert_eq!(order(&d), [1, 2, id, 3, 4, 5]);
         assert_eq!(
-            d.tasks[0].lines,
+            lines(&d, id),
             ["## ⬜ fresh one", "`100` `cli`", "", "some words"]
         );
+        let top = new_task(&mut d, "urgent", &first(), 200, &Others::default()).unwrap();
+        assert_eq!(order(&d), [top, 1, 2, id, 3, 4, 5]);
+        // a file with no open task: the first place of the file either way
+        let mut closed = Document::parse("## 💤 b\n`3`\n\n## ✅ old\n`4`\n");
+        let only = new_task(
+            &mut closed,
+            "x",
+            &NewTask::default(),
+            300,
+            &Others::default(),
+        );
+        assert_eq!(order(&closed), [only.unwrap(), 3, 4]);
         let bad = NewTask {
             tags: vec!["123".into()],
             ..NewTask::default()
@@ -497,17 +549,34 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_makes_the_titles_in_order_at_the_top() {
+    fn a_batch_makes_the_titles_in_order_at_the_end_or_at_the_top() {
+        let titles = ["x", "y", "z"].map(String::from);
         let mut d = Document::parse(DOC);
-        let n = NewTask::default();
-        let mut ids = vec![];
-        for t in ["x", "y", "z"].iter().rev() {
-            ids.push(new_task(&mut d, t, &n, 100, &Others::default()).unwrap());
-        }
-        ids.reverse();
-        assert_eq!(ids, [102, 101, 100]);
-        assert_eq!(order(&d)[..3], [102, 101, 100]);
+        let ids = new_tasks(
+            &mut d,
+            &titles,
+            &NewTask::default(),
+            100,
+            &Others::default(),
+        );
+        assert_eq!(ids.unwrap(), [100, 101, 102]);
+        assert_eq!(order(&d), [1, 2, 100, 101, 102, 3, 4, 5]);
+        assert_eq!(d.tasks[2].title, "x");
+        // `--first`: the same order of the titles, before the open tasks
+        let mut d = Document::parse(DOC);
+        let ids = new_tasks(&mut d, &titles, &first(), 100, &Others::default());
+        assert_eq!(ids.unwrap(), [102, 101, 100]);
+        assert_eq!(order(&d), [102, 101, 100, 1, 2, 3, 4, 5]);
         assert_eq!(d.tasks[0].title, "x");
+        // a title that is refused leaves the ids of the others unreported: the caller writes nothing
+        assert!(new_tasks(
+            &mut d,
+            &["ok".into(), " ".into()],
+            &first(),
+            100,
+            &Others::default()
+        )
+        .is_err());
     }
 
     #[test]
@@ -558,7 +627,7 @@ mod tests {
         };
         new_task(&mut d, "linked", &n, 100, &Others::default()).unwrap();
         assert_eq!(
-            d.tasks[0].lines,
+            lines(&d, 100),
             [
                 "## ⬜ linked",
                 "`100`\\",
@@ -587,9 +656,13 @@ mod tests {
             new_task(&mut d, "b", &b, 100, &Others::default()).unwrap(),
             new_task(&mut d, "q", &q, 100, &Others::default()).unwrap(),
         );
-        assert_eq!(order(&d), [qid, 1, 2, bid, 3, 4, 5]);
-        assert_eq!(d.tasks[0].lines[0], "## ❔ q");
-        assert_eq!(d.tasks[3].lines[0], "## 💤 b");
+        assert_eq!(order(&d), [1, 2, qid, 3, bid, 4, 5]);
+        assert_eq!(lines(&d, qid)[0], "## ❔ q");
+        assert_eq!(lines(&d, bid)[0], "## 💤 b");
+        // `--first` is the first of the group of the task, not of the file
+        let b = NewTask { first: true, ..b };
+        let top = new_task(&mut d, "b2", &b, 200, &Others::default()).unwrap();
+        assert_eq!(order(&d), [1, 2, qid, top, 3, bid, 4, 5]);
     }
 
     #[test]
@@ -637,7 +710,7 @@ mod tests {
             &Others::default(),
         )
         .unwrap();
-        assert_eq!(d.tasks[0].lines[0], "## 🌱 mine");
+        assert_eq!(lines(&d, id)[0], "## 🌱 mine");
         assert!(set_state(&mut d, &[id], State::Done, &Others::default())
             .unwrap_err()
             .contains("draft"));
@@ -659,7 +732,7 @@ mod tests {
         let mut d = Document::parse(DOC);
         let bug = NewTask {
             pic: Pic::Bug,
-            ..NewTask::default()
+            ..first()
         };
         let id = new_task(&mut d, "it breaks", &bug, 100, &Others::default()).unwrap();
         assert_eq!(d.tasks[0].lines[0], "## 🐞 it breaks");
@@ -712,9 +785,14 @@ mod tests {
             ("my title", vec!["a".to_string(), "b".into()], "some words")
         );
         assert_eq!(
-            (n.after, n.before, n.pic),
-            (vec![1, 2], vec![3], Pic::Backlog)
+            (n.after, n.before, n.pic, n.first),
+            (vec![1, 2], vec![3], Pic::Backlog, false)
         );
+        // `--first` is a word of its own, before the title or after it
+        for line in ["--first my title", "my --first title -t a"] {
+            let (t, n) = parse_new(&args(line), none).unwrap();
+            assert_eq!((t[0].as_str(), n.first), ("my title", true));
+        }
         assert!(parse_new(&args("t -b stray"), none).is_err());
         assert!(parse_new(&args("t --after x"), none).is_err());
         assert!(parse_new(&args("t -b -q"), none).is_err());
