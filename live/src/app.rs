@@ -266,9 +266,10 @@ pub struct App {
     /// space, a few for `r`, which lays the cards out again first.
     fit_once: u8,
     markdown: CommonMarkCache,
-    /// The wires and the card positions they were routed for.
+    /// The wires and the card positions they were routed for; None when they must be routed
+    /// again whatever the positions are (an empty list is the positions of a graph with no card).
     wires: Vec<route::Wire>,
-    wires_for: Vec<(u64, i32, i32)>,
+    wires_for: Option<Vec<(u64, i32, i32)>>,
 }
 
 /// The same tasks, whatever their order.
@@ -283,6 +284,11 @@ fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        Self::blank()
+    }
+
+    /// The app before the first graph; it needs no egui context.
+    fn blank() -> Self {
         let input = Input::default();
         Self {
             left_open: true,
@@ -315,7 +321,7 @@ impl App {
             fit_once: 0,
             markdown: CommonMarkCache::default(),
             wires: Vec::new(),
-            wires_for: Vec::new(),
+            wires_for: None,
         }
     }
 
@@ -503,7 +509,7 @@ impl App {
             }
             self.built_for.push(t.id);
         }
-        self.wires_for.clear();
+        self.wires_for = None;
         true
     }
 
@@ -928,15 +934,15 @@ impl App {
                 Vec::new()
             };
             self.wires = route::straight(&cards, &edges);
-            self.wires_for.clear();
-        } else if at != self.wires_for {
+            self.wires_for = None;
+        } else if self.wires_for.as_ref() != Some(&at) {
             let edges = self.input_edges();
             self.wires = if self.settings.vertical {
                 route::route_vertical(&cards, &edges)
             } else {
                 route::route(&cards, &edges)
             };
-            self.wires_for = at;
+            self.wires_for = Some(at);
         }
     }
 
@@ -1280,7 +1286,7 @@ impl App {
             });
         if self.settings != old {
             card::set_size(self.settings.card_w, self.settings.card_h);
-            self.wires_for.clear();
+            self.wires_for = None;
             if self.settings.relayouts(&old) {
                 self.rebuild();
                 self.auto_fit();
@@ -2205,4 +2211,44 @@ fn chip(text: &str, color: Color32) -> egui::Button<'static> {
     .fill(color)
     .corner_radius(10)
     .small()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An app that got the graph `json` and whose cards stand in a row, 400 apart, in id order.
+    fn app(json: &str) -> App {
+        let mut app = App::blank();
+        app.apply(serde_json::from_str(json).unwrap());
+        let nodes: Vec<_> = app
+            .graph
+            .nodes_iter()
+            .map(|(i, n)| (i, n.payload().0))
+            .collect();
+        for (i, id) in nodes {
+            let at = egui::pos2(id as f32 * 400.0, 0.0);
+            app.graph.node_mut(i).unwrap().set_location(at);
+        }
+        app
+    }
+
+    #[test]
+    fn no_wire_is_left_when_the_last_card_leaves_the_tree() {
+        let mut app = app(
+            r#"{"nodes":[{"id":1,"title":"a","state":"todo"},{"id":2,"title":"b","state":"todo"}],
+                "edges":[[1,2]]}"#,
+        );
+        app.route();
+        assert_eq!(app.wires.len(), 1);
+        // the chip of the only state shown goes off: the filter takes every card out in place
+        app.filters.chips.todo = false;
+        assert!(app.grow());
+        assert_eq!(app.graph.nodes_iter().count(), 0);
+        app.route();
+        assert!(
+            app.wires.is_empty(),
+            "the wires of the cards that left stay"
+        );
+    }
 }
