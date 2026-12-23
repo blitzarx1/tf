@@ -72,20 +72,9 @@ link_skill() {
 	ln -s "$3" "$1/$2"
 	echo "  $1/$2 -> $3"
 }
-for dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
-	link_skill "$dir" tf "$tf/skill"
-	for name in $subskills; do link_skill "$dir" "$name" "$tf/skill/$name"; done
-done
-
-# Codex has no slash commands of skills: a custom prompt makes `/prompts:tf <args>` (`tf <args>`) work.
-# Only where Codex is installed; the text is codex/tf.md of the repository, the same file `tf update`
-# installs, so a run changes nothing when it is there.
-if [ -d "$HOME/.codex" ]; then
-	prompt="$HOME/.codex/prompts/tf.md"
-	mkdir -p "$HOME/.codex/prompts"
-	if [ -f "$prompt" ] && cmp -s "$tmp/tf/codex/tf.md" "$prompt"; then echo "  $prompt: unchanged"
-	else put "$tmp/tf/codex/tf.md" "$prompt"; echo "  $prompt: installed"; fi
-fi
+dir="$HOME/.claude/skills"
+link_skill "$dir" tf "$tf/skill"
+for name in $subskills; do link_skill "$dir" "$name" "$tf/skill/$name"; done
 
 # add_line FILE LINE: appends LINE to FILE (created if missing) unless it is already there; says
 # which of the two happened.
@@ -99,7 +88,6 @@ add_line() {
 	echo "  $1: added $2"
 }
 add_line "$HOME/CLAUDE.md" "@.tf/skill/AGENTS.md"                             # Claude Code imports it
-add_line "$HOME/AGENTS.md" "Tasks: follow .tf/skill/AGENTS.md (tf task flow)." # Codex reads only the root AGENTS.md
 
 # The task file is the owner's: created only when there is none.
 [ -e "$tf/tf.md" ] || { : > "$tf/tf.md"; echo "  $tf/tf.md: created"; }

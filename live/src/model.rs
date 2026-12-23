@@ -251,10 +251,6 @@ pub struct Input {
     /// Those of them where an agent waits right now: it gets the play itself.
     #[serde(default)]
     pub waiting: Vec<String>,
-    /// The agent the live starts for a play of a project where none listens; empty when it starts
-    /// none.
-    #[serde(default)]
-    pub agent: String,
 }
 
 /// The payload of a node: the id of its task.
@@ -411,7 +407,7 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     let taken: Vec<&&Task> = picked.iter().filter(|t| t.noplay.is_empty()).collect();
     let roots: BTreeSet<&str> = taken.iter().map(|t| t.root.as_str()).collect();
     let has = |list: &[String], root: &str| list.iter().any(|l| l == root);
-    let mut can = !roots.is_empty();
+    let can = !roots.is_empty();
     let lines: Vec<String> = roots
         .iter()
         .map(|root| {
@@ -419,11 +415,8 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
                 "goes to the waiting agent".to_string()
             } else if has(&input.listening, root) {
                 "queued for the running session".to_string()
-            } else if !input.agent.is_empty() {
-                format!("starts {}", input.agent)
             } else {
-                can = false;
-                "no agent is waiting, and the live starts none".to_string()
+                "starts claude".to_string()
             };
             format!("{root}: {does}")
         })
@@ -645,7 +638,6 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         history: input.history.clone(),
         listening: input.listening.clone(),
         waiting: input.waiting.clone(),
-        agent: input.agent.clone(),
     }
 }
 
@@ -916,14 +908,10 @@ mod tests {
         i.nodes[1].root = "dev/b".into();
         i.nodes[2].root = "dev/c".into();
         let (a, b, c) = (i.nodes[0].id, i.nodes[1].id, i.nodes[2].id);
-        // nobody anywhere and no agent to start: no play
+        // nobody anywhere: the live starts claude
         let play = play_does(&i, &[a]);
-        assert!(!play.can);
-        assert_eq!(
-            play.lines,
-            ["dev/a: no agent is waiting, and the live starts none"]
-        );
-        i.agent = "claude".into();
+        assert!(play.can);
+        assert_eq!(play.lines, ["dev/a: starts claude"]);
         i.listening = vec!["dev/a".into(), "dev/b".into()];
         i.waiting = vec!["dev/a".into()];
         let play = play_does(&i, &[c, a, b]);
@@ -943,7 +931,6 @@ mod tests {
     #[test]
     fn a_play_takes_the_tasks_the_live_lets_it_take() {
         let mut i = input();
-        i.agent = "claude".into();
         for t in &mut i.nodes {
             t.root = "dev/a".into();
         }
@@ -992,7 +979,7 @@ mod tests {
                 {"id":1,"root":"dev/a","tasks":[],"agent":{"name":"claude","state":"plan ready",
                  "resume":"cd '/h/dev/a' && claude --resume u-1","log":"~/.tf/.agents/5.log","note":""}},
                 {"id":2,"tasks":[]}],
-              "agent":"claude","waiting":["dev/a"]}"#,
+              "waiting":["dev/a"]}"#,
         )
         .unwrap();
         let started = i.sessions[0].agent.as_ref().unwrap();
@@ -1002,7 +989,7 @@ mod tests {
         );
         assert_eq!(started.resume, "cd '/h/dev/a' && claude --resume u-1");
         assert_eq!(i.sessions[1].agent, None);
-        assert_eq!((i.agent.as_str(), i.waiting.len()), ("claude", 1));
+        assert_eq!(i.waiting.len(), 1);
     }
 
     #[test]

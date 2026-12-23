@@ -7,8 +7,8 @@
 //!
 //! The server is the orchestrator of the plays, by rule and with no reasoning: a play of the page
 //! goes to the agent that waits in the project of its tasks; with none waiting it is queued for
-//! the session that runs there; with no session the server starts the one agent of the machine
-//! (`tf agent`) in the background, up to its plan, and the page gives the line that resumes it.
+//! the session that runs there; with no session the server starts Claude Code
+//! in the background, up to its plan, and the page gives the line that resumes it.
 //!
 //! `tf live` is a client: it asks the server recorded in `$HOME/.tf/.live` (port and pid) and,
 //! when none answers, starts one as a detached process (`tf live --serve`, output in
@@ -22,7 +22,7 @@
 //! `merged` when it is closed on the ref too, else `unmerged`, and an open task is `new` or
 //! `changed` against it. A `.tf` outside git, or one that the ref does not have, has no markers.
 
-use crate::agent::{self, Agent};
+use crate::claude;
 use crate::index;
 use crate::live_assets;
 use crate::store::{self, Store};
@@ -51,8 +51,8 @@ pub const USAGE: &str = "usage: tf live [--port <n>] [--ref <ref>] [--no-open]
   connected to the server. The sessions, their history and the layout of the page are kept in
   ~/.tf/.tf.db: a server that starts finds them as the last one left them.
   The server also places the plays of the page: to the agent that waits in the project of the
-  task, else to the session that runs there, else it starts the agent set when it started
-  (`tf agent`) in the background, up to its plan, and the page gives the line that resumes it.
+  task, else to the session that runs there, else it starts Claude Code in the background, up to
+  its plan, and the page gives the line that resumes it.
   stop      stop the server
   --port    the port on 127.0.0.1 of a server that is started (default 7878, else a free one)
   --ref     the git ref the merge is judged against, in the repositories that have it (default:
@@ -219,7 +219,6 @@ struct Desk<'a> {
     queued: &'a [u64],
     listening: &'a [PathBuf],
     waiting: &'a [PathBuf],
-    agent: &'a str,
 }
 
 /// Without a base every closed task is `merged` and every open one `open`. An unmerged blocker
@@ -228,7 +227,7 @@ struct Desk<'a> {
 /// in `sessions`, the ended ones (`ended` is set) in `history`, the newest first; a session of an
 /// agent the server started carries that agent (`agent`: its name, its state, the line that
 /// resumes it, its log), and `ends` when the page may end it (`State::ends_from_the_page`). `listening` is the home folders where a play is taken (`waiting`: by an
-/// agent that waits for it right now), `agent` the agent the server starts elsewhere.
+/// agent that waits for it right now).
 fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -> String {
     let Desk {
         sessions,
@@ -236,7 +235,6 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         queued,
         listening,
         waiting,
-        agent,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -398,12 +396,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         quoted(&set.into_iter().collect::<Vec<_>>())
     };
     format!(
-        "{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"agent\":\"{}\",\"waiting\":[{}],\"listening\":[{}]}}",
+        "{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"waiting\":[{}],\"listening\":[{}]}}",
         nodes.join(","),
         edges.join(","),
         running.join(","),
         history.join(","),
-        escape(agent),
         labels(waiting),
         labels(listening)
     )
@@ -567,42 +564,39 @@ pub(crate) struct Run {
     pub(crate) note: String,
 }
 
-/// What the server starts for a play nobody takes: the agent, the folder of the logs of its runs
+/// How the server starts Claude Code for a play nobody takes: the folder of the logs of its runs
 /// and the `PATH` it is started with (None: the one of the server), with the words that say whose
 /// `PATH` that is.
 #[derive(Debug, Clone)]
 struct Start {
-    agent: Agent,
     logs: PathBuf,
     path: Option<String>,
     path_of: String,
 }
 
 impl Start {
-    /// The agent with the `PATH` of the server.
-    fn inherit(agent: Agent, logs: PathBuf) -> Start {
+    /// The `PATH` of the server.
+    fn inherit(logs: PathBuf) -> Start {
         Start {
-            agent,
             logs,
             path: None,
             path_of: "the process that started the live".into(),
         }
     }
 
-    /// The agent with the `PATH` of the login shell `shell` of the owner (`$SHELL`), which is
-    /// the one a terminal has, whoever started the server; with the one of the server when the
-    /// shell gives none. Says which.
-    fn of_shell(agent: Agent, logs: PathBuf, shell: Option<&Path>) -> Start {
+    /// The `PATH` of the login shell `shell` of the owner (`$SHELL`), which is the one a terminal
+    /// has, whoever started the server; the one of the server when the shell gives none. Says
+    /// which.
+    fn of_shell(logs: PathBuf, shell: Option<&Path>) -> Start {
         let Some(shell) = shell else {
-            eprintln!("tf live: $SHELL is not set: agents get the PATH of this server");
-            return Start::inherit(agent, logs);
+            eprintln!("tf live: $SHELL is not set: claude gets the PATH of this server");
+            return Start::inherit(logs);
         };
-        match agent::shell_path(shell, SHELL_WAIT) {
+        match claude::shell_path(shell, SHELL_WAIT) {
             Ok(path) => {
                 let path_of = format!("`{} -l -i`", shell.display());
-                eprintln!("tf live: agents get the PATH of {path_of}");
+                eprintln!("tf live: claude gets the PATH of {path_of}");
                 Start {
-                    agent,
                     logs,
                     path: Some(path),
                     path_of,
@@ -610,10 +604,10 @@ impl Start {
             }
             Err(e) => {
                 eprintln!(
-                    "tf live: `{} -l -i` gave no PATH ({e}): agents get the PATH of this server",
+                    "tf live: `{} -l -i` gave no PATH ({e}): claude gets the PATH of this server",
                     shell.display()
                 );
-                Start::inherit(agent, logs)
+                Start::inherit(logs)
             }
         }
     }
@@ -622,8 +616,8 @@ impl Start {
 /// How long the server waits for the login shell to say its `PATH`, when it starts.
 const SHELL_WAIT: Duration = Duration::from_secs(5);
 
-/// What the server starts; the error says why it can start no agent.
-type Starter = Result<Start, String>;
+/// What the server starts.
+type Starter = Start;
 
 /// The ended sessions the server keeps; the oldest go out first.
 const HISTORY: usize = 50;
@@ -653,7 +647,7 @@ struct State {
     /// The `tf session wait` requests that are pending, by home folder: an agent listens for a
     /// play there, with or without a session.
     waiting: HashMap<PathBuf, usize>,
-    /// The agent the server starts for a play nobody takes; read once, when the server starts.
+    /// How the server starts Claude Code for a play nobody takes.
     starter: Starter,
     /// The agents it started, oldest first.
     runs: Vec<Run>,
@@ -780,7 +774,6 @@ impl State {
             queued: &queued,
             listening: &listening,
             waiting: &waiting,
-            agent: self.starter.as_ref().map_or("", |s| &s.agent.name),
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -954,20 +947,16 @@ impl State {
     /// background, and registers its session. A start that fails is a failed run: it is on the
     /// page, in the history. Returns what was done, in a few words.
     fn start_agent(&mut self, shared: &Arc<Shared>, root: &Path, ids: &[u64]) -> String {
-        let Ok(Start {
-            agent,
+        let Start {
             logs,
             path,
             path_of,
-        }) = self.starter.clone()
-        else {
-            return "no agent can be started".into();
-        };
+        } = self.starter.clone();
         // the number of a run is the time, pushed on when two start in one second
         let n = now().max(self.runs.last().map_or(0, |r| r.n + 1));
         let log = logs.join(format!("{n}.log"));
-        let session = agent.takes_a_session().then(agent::new_session);
-        let line = agent.start_line(root, ids, session.as_deref().unwrap_or(""));
+        let session = claude::new_session();
+        let line = claude::start_line(ids, &session);
         let spawned = std::fs::create_dir_all(&logs)
             .and_then(|_| std::fs::File::create(&log))
             .and_then(|out| {
@@ -977,7 +966,7 @@ impl State {
                     .stdin(Stdio::null())
                     .stdout(out.try_clone()?)
                     .stderr(out)
-                    .env("TF_AGENT", &agent.name)
+                    .env("TF_AGENT", "claude")
                     .env("TF_AGENT_RUN", n.to_string());
                 // the agent starts the same whoever started the server: with the `PATH` of the
                 // owner's shell, and not as the child of the agent whose shell that was
@@ -985,8 +974,7 @@ impl State {
                     cmd.env("PATH", path);
                 }
                 for (key, _) in std::env::vars_os() {
-                    let name = key.to_string_lossy();
-                    if name.starts_with("CLAUDE") || name.starts_with("CODEX") {
+                    if key.to_string_lossy().starts_with("CLAUDE") {
                         cmd.env_remove(&key);
                     }
                 }
@@ -994,9 +982,9 @@ impl State {
             });
         let mut run = Run {
             n,
-            agent: agent.name.clone(),
+            agent: "claude".into(),
             state: RunState::Planning,
-            resume: session.as_deref().map(|id| agent.resume_line(root, id, n)),
+            resume: Some(claude::resume_line(root, &session, Some(n))),
             log: log.clone(),
             note: String::new(),
         };
@@ -1015,74 +1003,38 @@ impl State {
         };
         match child {
             Some(child) => {
-                let (shared, root) = (Arc::clone(shared), root.to_path_buf());
-                let (named, said) = (session.is_some(), format!("started {}", agent.name));
-                thread::spawn(move || {
-                    watch(&shared, child, n, &agent, &path_of, &root, &log, named)
-                });
-                said
+                let shared = Arc::clone(shared);
+                thread::spawn(move || watch(&shared, child, n, &path_of));
+                "started claude".into()
             }
             None => {
                 let _ = self.end(goal);
-                format!("could not start {}", agent.name)
+                "could not start claude".into()
             }
         }
     }
 }
 
-/// How often the server looks at an agent it started.
+/// How often the server looks at the agent it started.
 const WATCH: Duration = Duration::from_millis(200);
 
-/// Follows an agent the server started until its process ends: the session it names in its
-/// output (when the server did not name it) gives the line that resumes it, and the end of the
-/// process says whether the plan is ready. `path_of` says whose `PATH` it was started with.
-#[allow(clippy::too_many_arguments)]
-fn watch(
-    shared: &Shared,
-    mut child: std::process::Child,
-    n: u64,
-    agent: &Agent,
-    path_of: &str,
-    root: &Path,
-    log: &Path,
-    mut named: bool,
-) {
-    let name_it = |named: &mut bool| {
-        let said = std::fs::read_to_string(log).unwrap_or_default();
-        if let Some(id) = agent::session_in(&said) {
-            *named = true;
-            let mut st = shared.state.lock().unwrap();
-            if let Some(r) = st.runs.iter_mut().find(|r| r.n == n) {
-                r.resume = Some(agent.resume_line(root, &id, n));
-            }
-            st.render_and_tell(shared);
-        }
-    };
+/// Follows the agent the server started until its process ends: the end of the process says
+/// whether the plan is ready. `path_of` says whose `PATH` it was started with.
+fn watch(shared: &Shared, mut child: std::process::Child, n: u64, path_of: &str) {
     let status = loop {
-        if !named {
-            name_it(&mut named);
-        }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) => thread::sleep(WATCH),
             Err(e) => break Err(e),
         }
     };
-    if !named {
-        name_it(&mut named);
-    }
     let mut st = shared.state.lock().unwrap();
-    let hint =
-        "install it or set the other agent (`tf agent set`), then `tf live stop` and `tf live`";
+    let hint = "install it or put it on that PATH, then `tf live stop` and `tf live`";
     let (state, note) = match status {
-        Ok(s) if s.success() && named => (RunState::Ready, String::new()),
-        Ok(s) if s.success() => (
-            RunState::Ready,
-            "the agent did not name its session: see the log".into(),
-        ),
+        Ok(s) if s.success() => (RunState::Ready, String::new()),
         Ok(s) if s.code() == Some(127) => (
             RunState::Failed,
-            format!("`{}` is not on the PATH of {path_of}: {hint}", agent.name),
+            format!("`claude` is not on the PATH of {path_of}: {hint}"),
         ),
         Ok(s) => (RunState::Failed, format!("the agent ended with {s}")),
         Err(e) => (RunState::Failed, format!("the agent was lost: {e}")),
@@ -1370,20 +1322,6 @@ fn play(
                 return respond(s, "400 Bad Request", "text/plain", b"no known task");
             }
             let (waiters, listeners) = (st.waiters(), st.listeners());
-            if let Err(why) = &st.starter {
-                let deaf: Vec<String> = groups
-                    .iter()
-                    .filter(|(r, _)| !listeners.contains(r))
-                    .map(|(r, _)| index::label(r, st.home.as_deref()))
-                    .collect();
-                if !deaf.is_empty() {
-                    let text = format!(
-                        "no agent is listening in {} and none can be started: {why}",
-                        deaf.join(", ")
-                    );
-                    return respond(s, "409 Conflict", "text/plain", text.as_bytes());
-                }
-            }
             let mut said = String::new();
             for (r, ids) in groups {
                 let label = index::label(&r, st.home.as_deref());
@@ -1464,17 +1402,14 @@ fn play(
 }
 
 /// `GET /ping`: says that this is a tf live, its version, its pid, how many pages are connected,
-/// how long ago the browser was opened for it (`opened=` in seconds, nothing when never) and the
-/// agent it starts (`agent=`, nothing when it can start none).
+/// and how long ago the browser was opened for it (`opened=` in seconds, nothing when never).
 fn ping_text(shared: &Shared) -> String {
     let opened = match shared.opened.load(Ordering::SeqCst) {
         0 => String::new(),
         at => now().saturating_sub(at).to_string(),
     };
-    let st = shared.state.lock().unwrap();
-    let agent = st.starter.as_ref().map_or("", |s| &s.agent.name);
     format!(
-        "tf live\nversion={}\npid={}\npages={}\nopened={opened}\nagent={agent}\n",
+        "tf live\nversion={}\npid={}\npages={}\nopened={opened}\n",
         version::text(),
         std::process::id(),
         shared.pages.load(Ordering::SeqCst)
@@ -1855,8 +1790,6 @@ struct Ping {
     pages: usize,
     /// The seconds since the browser was opened for it.
     opened: Option<u64>,
-    /// The agent it starts; empty when it can start none.
-    agent: String,
 }
 
 /// One request to `127.0.0.1:port`: the status and the body; None when nothing answers.
@@ -1887,7 +1820,6 @@ fn ping(port: u16) -> Option<Ping> {
         pid: field(&body, "pid")?.parse().ok()?,
         pages: field(&body, "pages")?.parse().ok()?,
         opened: field(&body, "opened").and_then(|s| s.parse().ok()),
-        agent: field(&body, "agent").unwrap_or("").to_string(),
     })
 }
 
@@ -1898,12 +1830,6 @@ fn running(home: &Path) -> Option<(u16, Ping)> {
     let port: u16 = field(&text, "port")?.parse().ok()?;
     let pid: u32 = field(&text, "pid")?.parse().ok()?;
     ping(port).filter(|p| p.pid == pid).map(|p| (port, p))
-}
-
-/// The agent the running server of `home` starts; None with no server, or one that starts none.
-pub fn running_agent(home: &Path) -> Option<String> {
-    let (_, p) = running(home)?;
-    (!p.agent.is_empty()).then_some(p.agent)
 }
 
 /// The browser is opened again only after this many seconds: a page takes a moment to connect.
@@ -2015,16 +1941,10 @@ fn run_server(opts: &Opts) -> Result<(), String> {
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let mut reader = Reader::new(home.clone(), opts.git_ref.clone());
-    // the agent of the server is the one set when it starts, until it stops; so is its `PATH`
-    let starter = agent::read(&home).map(|a| {
-        eprintln!("tf live: starts {} for a play no agent takes", a.name);
-        let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty());
-        let logs = home.join(".tf").join(".agents");
-        Start::of_shell(a, logs, shell.as_deref().map(Path::new))
-    });
-    if let Err(e) = &starter {
-        eprintln!("tf live: starts no agent: {e}");
-    }
+    // the `PATH` claude is started with is the one of the login shell when the server starts
+    let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty());
+    let logs = home.join(".tf").join(".agents");
+    let starter = Start::of_shell(logs, shell.as_deref().map(Path::new));
     // the state of the live view outlives the server: the sessions are in the store
     let store = match Store::open(&store::file(&home)) {
         Ok(store) => Some(store),
@@ -2134,7 +2054,7 @@ mod tests {
         let json = one(DOC, None, &[], true);
         assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"root\":\"dev/p\",\"projects\":[\"dev/p\"],\"size\":2,\"body\":\"\",\"notes\":[],\"merge\":\"merged\",\"blocked\":false,\"noplay\":\"done: only an open task is played\",\"locked\":false}"), "{json}");
         assert!(json.ends_with(
-            "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"agent\":\"\",\"waiting\":[],\"listening\":[]}"
+            "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"waiting\":[],\"listening\":[]}"
         ));
     }
 
@@ -2218,7 +2138,7 @@ mod tests {
         assert!(!m[&2].1, "planned: the unmerged blocker does not block it");
         assert!(m[&3].1, "not planned: it stays blocked");
         // the unknown task 7 is left out of the sessions the page gets
-        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"root\":\"dev/p\",\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[],\"agent\":\"\",\"waiting\":[],\"listening\":[]}"), "{json}");
+        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"root\":\"dev/p\",\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[],\"waiting\":[],\"listening\":[]}"), "{json}");
     }
 
     /// Two projects and the home: `a` has a task blocked by one of `b`, and both have a task 7.
@@ -2309,9 +2229,14 @@ mod tests {
         call_as(port, method, path, body, "")
     }
 
+    /// A start that is never used: no test of it plays a task of a project nobody listens in.
+    fn no_start() -> Start {
+        Start::inherit(PathBuf::from("/nowhere/.agents"))
+    }
+
     /// A server over `sources` that starts no agent; returns its port.
     fn server(sources: Vec<Source>) -> u16 {
-        server_of(sources, Path::new(HOME), Err("none is set up".into()))
+        server_of(sources, Path::new(HOME), no_start())
     }
 
     fn server_of(sources: Vec<Source>, home: &Path, starter: Starter) -> u16 {
@@ -2342,7 +2267,7 @@ mod tests {
     #[test]
     fn the_sessions_outlive_the_server_in_the_store() {
         let file = store::TempDb::new("outlive");
-        let none = || Err("none".to_string());
+        let none = no_start;
         let server = || {
             let store = Store::open(&file.0).unwrap();
             server_over(
@@ -2381,7 +2306,7 @@ mod tests {
     fn the_layout_of_the_page_is_kept_by_the_server_and_outlives_it() {
         let file = store::TempDb::new("page");
         let server = |store: Option<Store>| {
-            let none = Err("none".to_string());
+            let none = no_start();
             server_over(vec![src(P, DOC, None)], Path::new(HOME), none, store)
         };
         let body = |answer: String| answer.split_once("\r\n\r\n").unwrap().1.to_string();
@@ -2414,7 +2339,7 @@ mod tests {
     fn an_agent_that_planned_when_the_server_stopped_is_failed_and_frees_its_tasks() {
         let file = store::TempDb::new("lost");
         let state = || {
-            let none = Err("none".to_string());
+            let none = no_start();
             let mut st = State::new(vec![src(P, DOC, None)], Some(PathBuf::from(HOME)), none);
             st.keep_in(Store::open(&file.0).unwrap()).unwrap();
             st
@@ -2555,20 +2480,12 @@ mod tests {
     fn a_play_goes_to_the_agent_of_the_project_of_its_tasks() {
         let (a, b) = ("/h/dev/a", "/h/dev/b");
         let port = server(world());
-        // nobody listens: a play is refused, and so is a wait that names no project
-        let r = call(port, "POST", "/play", "10");
-        assert!(r.starts_with("HTTP/1.1 409"));
-        assert!(
-            r.ends_with("no agent is listening in dev/a and none can be started: none is set up")
-        );
+        // a wait that names no project is refused
         assert!(call(port, "GET", "/play", "").starts_with("HTTP/1.1 400"));
         // the sessions are over other tasks than the played ones: a task of a session is locked
         assert!(call_as(port, "POST", "/session", "11", a).ends_with("\r\n\r\n11"));
         assert!(call(port, "POST", "/play", "x").starts_with("HTTP/1.1 400"));
         assert!(call(port, "POST", "/play", "99").starts_with("HTTP/1.1 400"));
-        // `b` has no agent: a click that touches it is refused as a whole
-        let r = call(port, "POST", "/play", "10 21");
-        assert!(r.starts_with("HTTP/1.1 409") && r.contains("no agent is listening in dev/b and"));
         assert!(call_as(port, "GET", "/play", "", a).starts_with("HTTP/1.1 204"));
         // one click is one entry for each project
         assert!(call_as(port, "POST", "/session", "22", b).ends_with("\r\n\r\n22"));
@@ -2686,7 +2603,7 @@ mod tests {
             home.join("dev/b").to_string_lossy().into_owned(),
         );
         // an agent the server started: while it plans the page cannot end its session
-        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started fake\n"));
+        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started claude\n"));
         let r = call_as(port, "DELETE", "/session/10", "", &page(&a));
         assert!(
             r.starts_with("HTTP/1.1 409") && r.contains("the page ends only"),
@@ -2711,7 +2628,7 @@ mod tests {
         assert!(!json.contains("\"ends\":true"), "{json}");
         assert!(whole(&json, 10).ends_with("\"noplay\":\"\",\"locked\":false}"));
         // a resumed one is the session of an agent that works: the page does not end it
-        assert!(call(port, "POST", "/play", "7").ends_with("dev/a: started fake\n"));
+        assert!(call(port, "POST", "/play", "7").ends_with("dev/a: started claude\n"));
         let json = until(port, "\"state\":\"plan ready\"");
         let n = json.split("TF_AGENT_RUN=").last().unwrap();
         let n: u64 = n[..n.find(' ').unwrap()].parse().unwrap();
@@ -2729,25 +2646,31 @@ mod tests {
         let port = server(world());
         let listening = |v: &str| call(port, "GET", "/graph", "").contains(v);
         assert!(listening("\"listening\":[]}"));
-        assert!(call(port, "POST", "/play", "21").starts_with("HTTP/1.1 409"));
         let waiter =
             std::thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", "/h/dev/b"));
         std::thread::sleep(Duration::from_millis(300));
         assert!(listening("\"listening\":[\"dev/b\"]}"));
-        assert!(
-            call(port, "POST", "/play", "10").starts_with("HTTP/1.1 409"),
-            "it listens in `b`, not in `a`"
-        );
         assert!(call(port, "POST", "/play", "21").starts_with("HTTP/1.1 200"));
         assert!(waiter.join().unwrap().ends_with("\r\n\r\n21\n"));
         std::thread::sleep(Duration::from_millis(100));
         assert!(listening("\"listening\":[]}"));
     }
 
+    /// A folder in `home` with an executable `claude`, whose body is `script`.
+    fn fake_claude(home: &Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = home.join("my bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let file = bin.join("claude");
+        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
     /// A home with the projects `dev/a` (task 10, blocked by 20, and tasks 7 and 3) and `dev/b` (task 20)
-    /// on the disk, and a server over them that starts the agent of `lines` (the text of
-    /// `~/.tf/agent`). Returns the home and the port.
-    fn desk(name: &str, lines: &str) -> (PathBuf, u16) {
+    /// on the disk, and a server over them whose `claude` is the script `script`. Returns the home and
+    /// the port.
+    fn desk(name: &str, script: &str) -> (PathBuf, u16) {
         let home = std::env::temp_dir().join(format!("tf-live-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let home = {
@@ -2765,8 +2688,12 @@ mod tests {
             ),
             src(&at("dev/b"), "## ⬜ b one\n`20`\n", None),
         ];
-        let starter =
-            agent::parse(lines).map(|a| Start::inherit(a, home.join(".tf").join(".agents")));
+        // `claude` is a script in a folder that comes first on the `PATH` of the agent
+        let bin = fake_claude(&home, script);
+        let starter = Start {
+            path: Some(format!("{}:/usr/bin:/bin", bin.display())),
+            ..Start::inherit(home.join(".tf").join(".agents"))
+        };
         let port = server_of(sources, &home, starter);
         (home, port)
     }
@@ -2783,19 +2710,19 @@ mod tests {
         panic!("the graph never held {text}: {}", get(port, "/graph?all=1"));
     }
 
-    const FAKE: &str = "agent=fake\nfake.start=echo '{\"thread_id\":\"t-1\"}'; echo ids {ids} as $TF_AGENT run $TF_AGENT_RUN in $(basename \"$PWD\"); sleep 0.4\nfake.resume=cd {root} && TF_AGENT_RUN={run} fake resume {session}\n";
+    const FAKE: &str = "echo \"args $*\"; echo \"as $TF_AGENT run $TF_AGENT_RUN in $(basename \"$PWD\")\"; sleep 0.4";
 
     #[test]
     fn a_play_nobody_takes_starts_the_agent_and_gives_the_line_that_resumes_it() {
         let (home, port) = desk("start", FAKE);
-        assert!(get(port, "/graph").contains("\"agent\":\"fake\",\"waiting\":[],\"listening\":[]}"));
+        assert!(get(port, "/graph").contains("\"waiting\":[],\"listening\":[]}"));
         // nobody waits and no session runs in `a`: the agent is started there, on the tasks
         let r = call(port, "POST", "/play", "10 99");
         assert!(
-            r.starts_with("HTTP/1.1 200") && r.ends_with("dev/a: started fake\n"),
+            r.starts_with("HTTP/1.1 200") && r.ends_with("dev/a: started claude\n"),
             "{r}"
         );
-        // it has a session at once, and plans; it names its own session in its output
+        // it has a session at once, and plans; the server named the session, so the line is known
         let json = until(port, "\"state\":\"planning\",\"resume\":\"cd ");
         assert!(
             json.contains("\"sessions\":[{\"id\":10,\"root\":\"dev/a\""),
@@ -2803,25 +2730,22 @@ mod tests {
         );
         assert!(json.contains("\"listening\":[\"dev/a\"]}"));
         // the line that resumes it carries its number, which is the one the agent was started with
-        let (cd, rest) = (
-            format!(
-                "\"resume\":\"cd '{}' && TF_AGENT_RUN=",
-                home.join("dev/a").display()
-            ),
-            " fake resume t-1\"",
+        let cd = format!(
+            "\"resume\":\"cd '{}' && TF_AGENT_RUN=",
+            home.join("dev/a").display()
         );
         let n = json.split_once(&cd).unwrap_or_else(|| panic!("{json}")).1;
         let (n, after) = n.split_at(n.find(' ').unwrap());
-        assert!(after.starts_with(rest), "{json}");
+        assert!(after.starts_with(" claude --resume "), "{json}");
         let n: u64 = n.parse().unwrap();
         // a play that comes while it plans is queued for its session; another project starts its own
         let r = call(port, "POST", "/play", "7 20");
         assert!(
-            r.ends_with("dev/a: queued for the running session\ndev/b: started fake\n"),
+            r.ends_with("dev/a: queued for the running session\ndev/b: started claude\n"),
             "{r}"
         );
         // the process ended well: the plan is ready, the session goes on for the owner to resume
-        let json = until(port, "\"name\":\"fake\",\"state\":\"plan ready\"");
+        let json = until(port, "\"name\":\"claude\",\"state\":\"plan ready\"");
         assert!(json.contains("\"log\":\"~/.tf/.agents/"), "{json}");
         let logs = home.join(".tf").join(".agents");
         let mut said: Vec<String> = std::fs::read_dir(&logs)
@@ -2830,8 +2754,9 @@ mod tests {
             .collect();
         said.sort();
         assert_eq!(said.len(), 2);
-        assert!(said[0].contains(&format!("ids 10 as fake run {n} in a\n")));
-        assert!(said[1].contains("ids 20 as fake run ") && said[1].ends_with(" in b\n"));
+        assert!(said[0].contains("args -p /tf -t 10 --permission-mode plan --session-id "));
+        assert!(said[0].contains(&format!("as claude run {n} in a\n")));
+        assert!(said[1].contains("-t 20 ") && said[1].ends_with(" in b\n"));
         // the owner resumes it: the session says its number (`Tf-Run`) and starts with the blocker
         // first, another goal than the one the server registered. It is that session, resumed
         let a = home.join("dev/a").to_string_lossy().into_owned();
@@ -2844,7 +2769,7 @@ mod tests {
             "{json}"
         );
         assert!(
-            json.contains("\"name\":\"fake\",\"state\":\"resumed\""),
+            json.contains("\"name\":\"claude\",\"state\":\"resumed\""),
             "{json}"
         );
         // the queued play is there for the agent once it waits
@@ -2861,9 +2786,8 @@ mod tests {
 
     #[test]
     fn an_agent_that_fails_is_in_the_history_with_its_log_and_holds_no_play() {
-        let lines = "agent=fake\nfake.start=echo no; exit 3\nfake.resume=fake {session}\n";
-        let (home, port) = desk("fail", lines);
-        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started fake\n"));
+        let (home, port) = desk("fail", "echo no; exit 3");
+        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started claude\n"));
         let json = until(port, "\"state\":\"failed\"");
         assert!(
             json.contains("\"sessions\":[],\"history\":[{\"id\":10,"),
@@ -2875,61 +2799,47 @@ mod tests {
         );
         assert!(json.contains("\"listening\":[]}"));
         // nothing holds the project: the next play starts an agent again
-        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started fake\n"));
-        std::fs::remove_dir_all(home).unwrap();
-        // an agent that is not installed says how to take the other
-        let lines =
-            "agent=fake\nfake.start=no-such-agent-of-tf {ids}\nfake.resume=fake {session}\n";
-        let (home, port) = desk("missing", lines);
-        call(port, "POST", "/play", "20");
-        let json = until(port, "\"state\":\"failed\"");
-        assert!(
-            json.contains(
-                "`fake` is not on the PATH of the process that started the live: install it or set the other agent"
-            ),
-            "{json}"
-        );
+        assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started claude\n"));
         std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
-    fn an_agent_is_started_with_the_path_of_the_shell_of_the_owner() {
-        // a "shell" whose startup files add a folder: the agent is there, and nowhere on the
-        // `PATH` of this process
+    fn claude_is_started_with_the_path_of_the_shell_of_the_owner() {
+        // a "shell" whose startup files add a folder: claude is there, and nowhere on the `PATH`
+        // of this process
         let home = crate::index::tests::tmp("live-shell-path");
-        let bin = home.join("my bin");
-        std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(home.join("dev/a")).unwrap();
-        std::os::unix::fs::symlink("/bin/echo", bin.join("agent-of-tf")).unwrap();
-        let lines = "agent=fake\nfake.start=agent-of-tf '{\"thread_id\":\"t-7\"}' planned {ids}\nfake.resume=fake {session}\n";
+        let bin = fake_claude(&home, "echo planned $2");
         let start = |path: Option<String>| {
             let logs = home.join(".tf").join(".agents");
-            let a = agent::parse(lines).unwrap();
             let sources = vec![src(
                 &home.join("dev/a").to_string_lossy(),
                 "## ⬜ a\n`10`\n",
                 None,
             )];
-            let starter = Ok(match path {
+            let starter = match path {
                 Some(path) => Start {
                     path: Some(path),
                     path_of: "`/bin/zsh -l -i`".into(),
-                    ..Start::inherit(a, logs)
+                    ..Start::inherit(logs)
                 },
-                None => Start::inherit(a, logs),
-            });
+                None => Start::inherit(logs),
+            };
             server_of(sources, &home, starter)
         };
-        // with the `PATH` of the server it is not found
-        let port = start(None);
+        // with the `PATH` of the server it is not found (a folder with no claude first: the path
+        // of the server may have one of its own, so the test names an empty one)
+        let empty = home.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let port = start(Some(format!("{}:/usr/bin:/bin", empty.display())));
         call(port, "POST", "/play", "10");
         until(
             port,
-            "is not on the PATH of the process that started the live",
+            "`claude` is not on the PATH of `/bin/zsh -l -i`: install it",
         );
         // with the one the shell gave it is, and the plan is ready
         let path = format!("{}:/usr/bin:/bin", bin.display());
-        let port = start(Some(path.clone()));
+        let port = start(Some(path));
         call(port, "POST", "/play", "10");
         until(port, "\"state\":\"plan ready\"");
         let logs: Vec<String> = std::fs::read_dir(home.join(".tf").join(".agents"))
@@ -2937,28 +2847,20 @@ mod tests {
             .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
             .collect();
         assert!(
-            logs.iter().any(|l| l.ends_with(" planned 10\n")),
+            logs.iter().any(|l| l.ends_with("planned /tf -t 10\n")),
             "{logs:?}"
-        );
-        // an agent that is on neither names the shell that was asked
-        std::fs::remove_file(bin.join("agent-of-tf")).unwrap();
-        let port = start(Some(path));
-        call(port, "POST", "/play", "10");
-        until(
-            port,
-            "`fake` is not on the PATH of `/bin/zsh -l -i`: install it",
         );
         std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
     fn the_session_of_a_started_agent_replaces_the_one_the_server_made_for_it() {
-        let none = Err("none".to_string());
+        let none = no_start();
         let mut st = State::new(world(), Some(PathBuf::from(HOME)), none);
         let a = Path::new("/h/dev/a");
         st.runs.push(Run {
             n: 5,
-            agent: "fake".into(),
+            agent: "claude".into(),
             state: RunState::Planning,
             resume: None,
             log: PathBuf::from("/h/.tf/.agents/5.log"),
@@ -3058,32 +2960,6 @@ mod tests {
     }
 
     #[test]
-    fn a_server_keeps_the_agent_it_started_with() {
-        let (home, port) = desk("keeps", FAKE);
-        std::fs::write(
-            record(&home),
-            format!("port={port}\npid={}\n", std::process::id()),
-        )
-        .unwrap();
-        assert_eq!(running_agent(&home).as_deref(), Some("fake"));
-        // the file changes for the next server; this one answers as before
-        std::fs::write(agent::file(&home), "agent=codex\n").unwrap();
-        assert_eq!(agent::read(&home).unwrap().name, "codex");
-        assert_eq!(running_agent(&home).as_deref(), Some("fake"));
-        assert!(call(port, "POST", "/play", "20").ends_with("dev/b: started fake\n"));
-        // a server that starts none names none
-        let none = server(world());
-        std::fs::write(
-            record(&home),
-            format!("port={none}\npid={}\n", std::process::id()),
-        )
-        .unwrap();
-        assert_eq!(running_agent(&home), None);
-        until(port, "\"state\":\"plan ready\"");
-        std::fs::remove_dir_all(home).unwrap();
-    }
-
-    #[test]
     fn a_ping_says_it_is_a_tf_live_and_counts_the_pages() {
         let port = server(vec![src(P, DOC, None)]);
         let p = ping(port).unwrap();
@@ -3132,7 +3008,7 @@ mod tests {
 
     #[test]
     fn the_history_is_newest_first_and_capped() {
-        let none = Err("none".to_string());
+        let none = no_start();
         let mut st = State::new(vec![src(P, DOC, None)], Some(PathBuf::from(HOME)), none);
         for i in 0..(HISTORY as u64 + 3) {
             let mut s = session(100 + i, P, &[(2, Status::Done)]);
@@ -3181,7 +3057,7 @@ mod tests {
             move || Ok(vec![src(P, &t.lock().unwrap(), None)]),
             Duration::from_millis(20),
             Some(PathBuf::from(HOME)),
-            Err("none".into()),
+            no_start(),
             None,
         )
         .unwrap();
