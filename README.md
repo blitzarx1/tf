@@ -189,12 +189,15 @@ lands in another file in silence. The agent uses them so that every agent does t
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
   tasks of the states whose chips are on (of every state when none is), that the search finds,
-  plus the cones the chips `blocked by` and `unblocks` add. With the chip `match` the tasks
-  outside it are hidden, without it they are drawn faded; `selected` hides the tasks that are
-  neither selected nor in the cones of the selected ones, and both may be on. `all` switches
-  every chip off, and the page opens so: every task, none faded. A card is in one of four
-  states: focused, selected, lit (the normal one) or faded; a selection keeps the cones of its
-  tasks lit and fades the rest. The page applies the updates in place (the filters and the
+  plus the cones the chips `blocked by` and `unblocks` add. The chips `all`, `match` and
+  `selected` are one switch, exactly one of them on, which says what is drawn: every task (the
+  page opens so), only the filtered set, or only the selected tasks with their cones. Among the
+  drawn tasks the ones outside the filtered set are faded. A card is in one of four states:
+  focused, selected, lit (the normal one) or faded; a selection keeps the cones of its tasks lit
+  and fades the rest, and the filters fade those cones too. The filters have priority over a
+  selection: a change of the search or of a chip of the states or the cones drops it (a change
+  of the switch keeps it). A focused task they do not affect: it stays focused and drawn, and
+  only its cones are faded or hidden. The page applies the updates in place (the filters and the
   layout stay), and a blocked task that a session plans is not held by an unmerged blocker.
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
