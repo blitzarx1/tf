@@ -142,6 +142,83 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ search fields should work as filters fading everything which is not matching them
+`1798032174` `live`\
+`<1798023786` `<1798023534`
+
+search fields should work as filters fading everything which is not mathcing them. only when match
+is enabled the tasks not matching should be hidden. when match and selected enabled they work like
+AND
+
+Decided in the plan:
+
+* a selection and a focus are transient states, the filters have priority: a change of a filter
+  drops a plain selection;
+* a focused task is not affected by the filters; its cones are, they are faded or hidden;
+* `all`, `match` and `selected` are one switch, exactly one is on: `match` and `selected` are never
+  on together, so there is no AND; switching between them keeps the selection;
+* `all` is only a mode: it no longer switches the other chips off.
+
+<details><summary>A</summary>
+
+A: The chips `all`, `match` and `selected` are one switch, and the filters have priority over the
+   selection.
+
+   * The switch says what is drawn, exactly one of the three on: every task (`all`, the page opens
+     so), only the filtered set (`match`), or only the selected tasks with their cones
+     (`selected`; every task while nothing is selected). `all` leaves the other chips as they are.
+   * Among the drawn tasks the search and the chips fade what they leave out, the cones of a
+     selection too: a card is lit when it is in the cones and passes the filters.
+   * A change of the search (the text, the tags, the projects) or of a chip of the states or of
+     the cones drops a plain selection and a multiselect. A change of the switch keeps them.
+   * A focused task is not affected: it stays focused and drawn, under `match` too, and only its
+     cones are faded or hidden.
+
+   The code is in `live/src/app.rs`: the enum `Show`, `shown`, `lit` and `drop_picks`.
+
+   Committed in 18081d6 on the branch `focus-from-the-right-bar`; the owner chose "close both,
+   commit, merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` (77) and in `cli/` (110 unit, 18 integration). In a browser,
+   on a test server with a scratch `$HOME`: with a focused task, a search kept the focus and
+   faded the cones that do not match; `match` switched `all` off and hid the rest, the focused
+   task staying.
+
+   Note: not tried in the browser: the position `selected` and the drop of a plain selection (the
+   owner was trying the page by hand at that time); the unit tests cover both. No chip clears the
+   chips of the states at once any more. A click on a link of the right bar to a task that `match`
+   hides now shows it, because it is focused.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
+
+## ✅ force focus with middle mouse button
+`1798032175` `live` `graph`\
+`<1798023534`
+
+force focus with middle mouse button
+
+<details><summary>A</summary>
+
+A: A click of the middle button on a card of the graph focuses its task: it is selected, its card
+   has the golden border and the view flies to it, as from a link of a bar.
+
+   It flies again for a task that is focused already. A drag with the middle button still pans.
+   The click is read in `ui` of `live/src/app.rs`, on the card the graph says is hovered.
+
+   Committed in 9bc4dec on the branch `focus-from-the-right-bar`; the owner chose "close both,
+   commit, merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` (75 at this commit). In a browser, on a test server with a
+   scratch `$HOME`: a scripted middle click on a card focused it and the view flew to its cones.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
+
 ## ✅ change focus animation steps
 `1798030828` `live` `graph`\
 `<1798023534`
