@@ -7,6 +7,7 @@
 pub mod app;
 pub mod areas;
 pub mod card;
+pub mod focus;
 pub mod layout;
 pub mod model;
 pub mod route;

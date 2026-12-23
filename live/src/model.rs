@@ -359,6 +359,35 @@ pub fn lower(input: &Input, ids: &HashSet<u64>) -> HashSet<u64> {
     out
 }
 
+/// The task `id` and the tasks at most `n` links from it, up its blockers and down what it blocks
+/// (the tasks `input` holds only): its cone cut at the `n`th generation.
+pub fn near(input: &Input, id: u64, n: usize) -> HashSet<u64> {
+    let mut out = HashSet::from([id]);
+    for forward in [true, false] {
+        let mut seen = HashSet::from([id]);
+        let mut generation = vec![id];
+        for _ in 0..n {
+            let mut next = Vec::new();
+            for at in &generation {
+                for (a, b) in &input.edges {
+                    let (from, to) = if forward { (a, b) } else { (b, a) };
+                    if from == at && seen.insert(*to) {
+                        next.push(*to);
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            generation = next;
+        }
+        out.extend(seen);
+    }
+    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+    out.retain(|t| known.contains(t));
+    out
+}
+
 /// What a click on the play button of the tasks `ids` does.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Play {
@@ -1214,6 +1243,27 @@ mod tests {
             ..none
         };
         assert_eq!(with_cones(&i, &base, both), HashSet::from([1, 2, 3]));
+    }
+
+    #[test]
+    fn near_is_the_cone_cut_at_a_generation() {
+        let mut i = input();
+        // 1 -> 2 -> 3 -> 4 -> 5, and 6 -> 3; 7 is alone; 99 is not a task
+        i.edges = vec![(1, 2), (2, 3), (3, 4), (4, 5), (6, 3), (5, 99)];
+        i.nodes = (1..=7)
+            .map(|id| Task {
+                id,
+                ..i.nodes[0].clone()
+            })
+            .collect();
+        assert_eq!(near(&i, 3, 0), HashSet::from([3]));
+        assert_eq!(near(&i, 3, 1), HashSet::from([2, 3, 4, 6]));
+        assert_eq!(near(&i, 3, 2), HashSet::from([1, 2, 3, 4, 5, 6]));
+        // far enough it is the whole cone, and no more
+        assert_eq!(near(&i, 3, 10), cone(&i, 3));
+        // a generation goes one way: 6 blocks 3, it is not one link from 2
+        assert_eq!(near(&i, 2, 1), HashSet::from([1, 2, 3]));
+        assert_eq!(near(&i, 7, 10), HashSet::from([7]));
     }
 
     #[test]

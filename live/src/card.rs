@@ -1,6 +1,6 @@
 //! The node of the page: a card with the id and the title of a task, in the colour of its state.
-//! A dimmed card (the task is outside the highlight) comes with a colour of low alpha, see
-//! `model::paint`.
+//! A faded card comes with a colour of low alpha, a selected one with the mark of the library,
+//! see `model::paint`; the focused one is named by `set_focused`.
 
 use crate::model::Payload;
 use eframe::egui::{
@@ -17,6 +17,12 @@ pub const H: f32 = 96.0;
 
 thread_local! {
     static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
+    static FOCUSED: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Names the focused task, if any: its card has the golden border.
+pub fn set_focused(id: Option<u64>) {
+    FOCUSED.with(|f| f.set(id));
 }
 
 /// Sets the size of the cards; the settings of the page change it live.
@@ -33,9 +39,12 @@ const PAPER: Color32 = Color32::from_rgb(38, 43, 51);
 const PAPER_HOT: Color32 = Color32::from_rgb(52, 59, 70);
 const TEXT: Color32 = Color32::from_rgb(232, 235, 240);
 const MUTED: Color32 = Color32::from_rgb(150, 158, 170);
+/// The border of the focused card.
+const GOLD: Color32 = Color32::from_rgb(250, 204, 21);
 
 #[derive(Clone, Debug)]
 pub struct Card {
+    id: u64,
     pos: Pos2,
     color: Option<Color32>,
     label: String,
@@ -46,6 +55,7 @@ pub struct Card {
 impl From<NodeProps<Payload>> for Card {
     fn from(p: NodeProps<Payload>) -> Self {
         Card {
+            id: p.payload.0,
             pos: p.location(),
             color: p.color(),
             label: p.label.to_string(),
@@ -158,7 +168,9 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
                 c
             }
         };
-        let (width, edge) = if self.selected {
+        let (width, edge) = if FOCUSED.with(Cell::get) == Some(self.id) {
+            (3.0, GOLD)
+        } else if self.selected {
             (3.0, Color32::WHITE)
         } else if self.hot {
             (2.0, accent)

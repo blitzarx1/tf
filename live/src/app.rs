@@ -1,22 +1,25 @@
 //! The egui app: the graph in the middle, the details of a task in a panel on the right.
 //!
 //! A card is in one of four states (`model::Look`): focused, selected, lit (the normal one) or
-//! faded. A click on a task selects it, a click on the background clears the selection. What is
-//! lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it is not
-//! empty, else the cones of the selection, else, with the chip `match` off, the filtered set (what
-//! the search and the chips let through). `match` hides what is outside the filtered set and
-//! `selected` what is outside the cones of the selection. The tabs `tree` and `areas` draw the
-//! tasks in their layout. The page only draws: the tasks to show and their order come from the
-//! cli.
+//! faded. A click on a task selects it, a click on the background clears the selection; a click
+//! on a task of a session card focuses it: it is selected and the view flies to it (`focus`).
+//! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
+//! is not empty, else the cones of the selection, else, with the chip `match` off, the filtered
+//! set (what the search and the chips let through). `match` hides what is outside the filtered
+//! set and `selected` what is outside the cones of the selection. The tabs `tree` and `areas`
+//! draw the tasks in their layout. The page only draws: the tasks to show and their order come
+//! from the cli.
 //!
 //! The layout is the owner's (`layout`): the place of every card, the zoom and the pan of each
 //! tab are kept as the owner left them and stored by the server. The page lays the cards out by
 //! itself, and fits the view, only for the first picture of a tab and when the owner asks: space,
-//! the `fit` box, `r`, `reset`, `restart`, and the sliders that change the geometry of the tree.
+//! the `fit` box, `r`, `reset`, `restart`, the sliders that change the geometry of the tree, and
+//! a focus, which moves the view and no card.
 //! A change of tab, an update of the data, a filter and a replay move no card and no view.
 
 use crate::areas;
 use crate::card;
+use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::route;
@@ -275,6 +278,13 @@ pub struct App {
     selected: Option<u64>,
     /// The tasks of a multiselect (ctrl, cmd or shift click); empty while one task is selected.
     multi: BTreeSet<u64>,
+    /// The focused task: the one a click on a session card selected. It is focused while it is
+    /// the selection.
+    focus: Option<u64>,
+    /// The flight of the view to the focused task, while it runs.
+    flight: Option<Flight>,
+    /// How many links away from the focused task the flight zooms in on.
+    focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
     /// The resume line copied last and the time of the page it was copied at: its button says so.
@@ -344,6 +354,9 @@ impl App {
             cli_highlight: HashSet::new(),
             selected: None,
             multi: BTreeSet::new(),
+            focus: None,
+            flight: None,
+            focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
             copied: std::cell::RefCell::new(None),
             built_for: Vec::new(),
@@ -452,6 +465,7 @@ impl App {
             return;
         }
         self.view = next;
+        self.flight = None;
         // the collapsed settings of the new tab start closed
         self.epoch += 1;
         self.rebuild();
@@ -691,14 +705,94 @@ impl App {
             bounds = Some(bounds.map_or(c, |b| b.union(c)));
         }
         let Some(b) = bounds else { return };
-        let room = rect.size() - egui::vec2(80.0, 80.0);
-        let zoom = (room.x / b.width())
-            .min(room.y / b.height())
-            .clamp(0.02, MAX_FIT_ZOOM);
+        let frame = focus::fit(b, rect.size(), MAX_FIT_ZOOM);
         let mut meta = MetadataFrame::new(None).load(ui);
-        meta.zoom = zoom;
-        meta.pan = rect.size() / 2.0 - b.center().to_vec2() * zoom;
+        (meta.zoom, meta.pan) = (frame.zoom, frame.pan);
         meta.save(ui);
+    }
+
+    /// Focuses the task `id`: it is the selection, its card is the focused one, and the view
+    /// starts its flight to it at the time `now` of the page.
+    fn focus_on(&mut self, id: u64, now: f64) {
+        self.multi.clear();
+        self.selected = Some(id);
+        self.focus = Some(id);
+        self.flight = Some(Flight::new(id, now));
+    }
+
+    /// A task is focused while it is the selection: when the selection changes, the focus and
+    /// its flight end.
+    fn hold_focus(&mut self) {
+        if self.focus.is_some() && self.picks() != self.focus.into_iter().collect() {
+            self.focus = None;
+        }
+        if self.focus.is_none() {
+            self.flight = None;
+        }
+    }
+
+    /// The owner takes the view in the hand: a press, the wheel or a pinch over the graph, or
+    /// space, `r` and Esc end the flight where it is.
+    fn cancel_flight(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        if self.flight.is_none() {
+            return;
+        }
+        let keys = !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| {
+                [egui::Key::Space, egui::Key::R, egui::Key::Escape]
+                    .iter()
+                    .any(|k| i.key_pressed(*k))
+            });
+        let hand = ui.input(|i| {
+            i.pointer.hover_pos().is_some_and(|p| rect.contains(p))
+                && (i.pointer.any_pressed()
+                    || i.smooth_scroll_delta != egui::Vec2::ZERO
+                    || i.zoom_delta() != 1.0)
+        });
+        if keys || hand {
+            self.flight = None;
+        }
+    }
+
+    /// One frame of the flight to the focused task: the three frames it goes to are counted from
+    /// the places the cards have now (every card; the task and its cones up to `focus_gens`
+    /// generations), and the view is put where the flight is at this time.
+    fn step_flight(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let Some(flight) = self.flight.as_mut() else {
+            return;
+        };
+        let (w, h) = card::size();
+        let near = model::near(&self.input, flight.id, self.focus_gens);
+        let (mut all, mut close, mut drawn) = (None::<egui::Rect>, None::<egui::Rect>, false);
+        for (_, n) in self.graph.nodes_iter() {
+            let id = n.payload().0;
+            let card = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
+            all = Some(all.map_or(card, |b| b.union(card)));
+            if near.contains(&id) {
+                close = Some(close.map_or(card, |b| b.union(card)));
+            }
+            drawn |= id == flight.id;
+        }
+        // the task is not drawn: there is nowhere to fly
+        let (Some(all), Some(close), true) = (all, close, drawn) else {
+            self.flight = None;
+            return;
+        };
+        let size = rect.size();
+        let targets = focus::targets(all, close, size, MAX_FIT_ZOOM);
+        let mut meta = MetadataFrame::new(None).load(ui);
+        let view = Frame {
+            zoom: meta.zoom,
+            pan: meta.pan,
+        };
+        let (frame, over) = flight.step(ui.input(|i| i.time), view, targets, size);
+        (meta.zoom, meta.pan) = (frame.zoom, frame.pan);
+        meta.save(ui);
+        if over {
+            self.flight = None;
+        }
+        // the frames of the flight come one after another, with no input to wake the page
+        ui.ctx().request_repaint();
     }
 
     /// The drag of a card, kept here and not in `egui_graphs`: the library sets the centre of a
@@ -887,6 +981,8 @@ impl App {
     /// A click on a task: with `add` it toggles the task in the multiselect, else it is the one
     /// selected.
     fn click(&mut self, id: u64, add: bool) {
+        // a click makes a plain selection, of the focused task too
+        self.focus = None;
         if !add {
             self.multi.clear();
             self.selected = Some(id);
@@ -986,7 +1082,14 @@ impl App {
     /// Colours the cards and marks the selected ones, by the state each is in.
     fn paint(&mut self) {
         let (lit, picks) = (self.lit(), self.picks());
-        model::paint(&mut self.graph, &self.input, None, &picks, lit.as_ref());
+        model::paint(
+            &mut self.graph,
+            &self.input,
+            self.focus,
+            &picks,
+            lit.as_ref(),
+        );
+        card::set_focused(self.focus);
     }
 
     /// Routes the links round the cards again when a card has moved.
@@ -1341,6 +1444,11 @@ impl App {
                 .on_hover_text("lay the cards out again and fit the view (key `r`)")
                 .clicked();
         });
+        ui.add(egui::Slider::new(&mut self.focus_gens, 1..=30).text("focus generations"))
+            .on_hover_text(
+                "a click on a task of a session card flies the view to it: how many links away \
+                 from the task the view zooms in on",
+            );
         if reset {
             self.reset_layout(true);
         }
@@ -1418,9 +1526,9 @@ impl App {
                 self.session_block(ui, s, &mut select);
             }
         }
-        if select.is_some() {
-            self.multi.clear();
-            self.selected = select;
+        // a click on a task of a session focuses it
+        if let Some(id) = select {
+            self.focus_on(id, ui.input(|i| i.time));
         }
     }
 
@@ -1505,6 +1613,7 @@ impl App {
                 if st.status == model::Status::Done {
                     text = text.strikethrough();
                 }
+                // no hover text here: it would open over the next task and take its click
                 if ui.link(text).clicked() {
                     *select = Some(st.id);
                 }
@@ -1917,6 +2026,7 @@ impl eframe::App for App {
         if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
             self.rebuild();
         }
+        self.hold_focus();
         // space fits the view to the cards, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
             self.fit_once = 1;
@@ -1968,6 +2078,7 @@ impl eframe::App for App {
             if restore {
                 self.put_frame(ui, corner);
             }
+            self.cancel_flight(ui, ui.max_rect());
             self.wheel_zoom(ui);
             if self.view == View::Areas {
                 self.draw_areas(ui, ui.max_rect());
@@ -2000,7 +2111,8 @@ impl eframe::App for App {
                 self.put_frame(ui, corner);
                 ui.ctx().request_repaint();
             }
-            if self.fit {
+            // the flight has the view while it runs: the `fit` box waits for its end
+            if self.fit && self.flight.is_none() {
                 self.fit_moved(ui, out.response.rect);
             }
             if self.fit_once > 0 {
@@ -2009,6 +2121,7 @@ impl eframe::App for App {
                 ui.ctx().request_repaint();
                 self.fit_view(ui, out.response.rect);
             }
+            self.step_flight(ui, out.response.rect);
             self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
             self.route();
@@ -2026,6 +2139,7 @@ impl eframe::App for App {
             if !clicked && out.response.clicked() && self.graph.hovered_node().is_none() {
                 self.multi.clear();
                 self.selected = None;
+                self.focus = None;
             }
             self.publish_picks();
         });
@@ -2292,6 +2406,40 @@ mod tests {
         app.filters.matching = false;
         app.filters.selected = false;
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+    }
+
+    #[test]
+    fn a_focus_selects_its_task_and_ends_when_the_selection_changes() {
+        let mut app = app(FOUR);
+        app.focus_on(2, 5.0);
+        app.hold_focus();
+        assert_eq!((app.focus, app.selected), (Some(2), Some(2)));
+        assert_eq!(app.flight, Some(Flight::new(2, 5.0)));
+        // only the task is selected; its cones are lit and the rest is faded
+        assert_eq!(app.picks(), BTreeSet::from([2]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+        // with `selected` on, the page draws the focused task with its cones
+        app.filters.selected = true;
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
+        // a click on its own card makes it a plain selection
+        app.click(2, false);
+        app.hold_focus();
+        assert_eq!((app.focus, app.flight, app.selected), (None, None, Some(2)));
+        // a focus replaces a multiselect, and another selection ends it
+        app.click(4, true);
+        app.focus_on(1, 6.0);
+        assert_eq!(app.picks(), BTreeSet::from([1]));
+        app.selected = Some(4);
+        app.hold_focus();
+        assert_eq!((app.focus, app.flight), (None, None));
+        // a task the filters hide loses the selection, and the focus with it
+        app.filters.all();
+        app.filters.matching = true;
+        app.filters.chips.todo = true;
+        app.focus_on(3, 7.0);
+        assert!(app.grow());
+        app.hold_focus();
+        assert_eq!((app.focus, app.flight, app.selected), (None, None, None));
     }
 
     #[test]
