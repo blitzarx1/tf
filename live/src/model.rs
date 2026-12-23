@@ -47,7 +47,6 @@ impl State {
             State::Draft => Color32::from_rgb(163, 230, 53),
             State::Todo => Color32::from_rgb(96, 165, 250),
             State::Bug => Color32::from_rgb(248, 113, 113),
-            // white: gold is the colour of the pinned task and of nothing else
             State::Question => Color32::from_rgb(232, 235, 240),
             State::Done => Color32::from_rgb(94, 190, 120),
             State::Rip => Color32::from_rgb(128, 128, 128),
@@ -512,24 +511,6 @@ impl Chips {
             State::Job => self.job,
         }
     }
-
-    /// The chips the pinned view starts with: every state, so that the whole cone of the pinned
-    /// task shows. The cone chips are off: the two cones are the set of the view, not a filter.
-    pub fn pinned() -> Chips {
-        Chips {
-            all: false,
-            blocked_by: false,
-            unblocks: false,
-            draft: true,
-            todo: true,
-            bug: true,
-            question: true,
-            backlog: true,
-            done: true,
-            rip: true,
-            job: true,
-        }
-    }
 }
 
 /// The layout of the cards: the dependency tree, or the tasks pulled together by their tags and
@@ -538,97 +519,6 @@ impl Chips {
 pub enum View {
     Tree,
     Areas,
-}
-
-/// A tab of the panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
-    Tree,
-    Areas,
-    Pinned,
-}
-
-/// The tabs of the panel and the pinned task. `tree` and `areas` draw every task in their layout;
-/// `pinned` draws the cone of the pinned task in the layout of the tab that was open before it,
-/// and with no pinned task it leaves the picture as that tab drew it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Tabs {
-    /// The layout of the cards: the tab `tree` or `areas` opened last.
-    pub view: View,
-    /// The tab `pinned` is the open one.
-    pub on_pin: bool,
-    /// The pinned task. It stays pinned while another tab is open.
-    pub pin: Option<u64>,
-}
-
-impl Default for Tabs {
-    fn default() -> Self {
-        Tabs {
-            view: View::Tree,
-            on_pin: false,
-            pin: None,
-        }
-    }
-}
-
-impl Tabs {
-    /// The open tab.
-    pub fn tab(&self) -> Tab {
-        match (self.on_pin, self.view) {
-            (true, _) => Tab::Pinned,
-            (false, View::Tree) => Tab::Tree,
-            (false, View::Areas) => Tab::Areas,
-        }
-    }
-
-    /// Opens a tab. `tree` and `areas` set the layout and keep the pin; `pinned` keeps the layout.
-    pub fn open(&mut self, tab: Tab) {
-        match tab {
-            Tab::Tree => (self.view, self.on_pin) = (View::Tree, false),
-            Tab::Areas => (self.view, self.on_pin) = (View::Areas, false),
-            Tab::Pinned => self.on_pin = true,
-        }
-    }
-
-    /// Pins the task `id`, or moves the pin to it, and opens the tab `pinned`.
-    pub fn pin(&mut self, id: u64) {
-        self.pin = Some(id);
-        self.on_pin = true;
-    }
-
-    /// Takes the pin off; the tab `pinned` gives way to the tab of its layout.
-    pub fn unpin(&mut self) {
-        self.pin = None;
-        self.on_pin = false;
-    }
-
-    /// Unpins the task `id` when it is the pinned one, else pins it.
-    pub fn toggle(&mut self, id: u64) {
-        if self.pin == Some(id) {
-            self.unpin();
-        } else {
-            self.pin(id);
-        }
-    }
-
-    /// The pinned task when its cone is what the page draws: the tab `pinned` is open and a task
-    /// is pinned.
-    pub fn drawn(&self) -> Option<u64> {
-        self.pin.filter(|_| self.on_pin)
-    }
-}
-
-/// What the pinned view leaves of `shown`: its tasks that are in the cone of the task `pin` (what
-/// blocks it, what it blocks, taken in the whole `input`), and the pinned task itself, which is
-/// drawn whatever the filters say. A pin `input` does not hold leaves nothing.
-pub fn pinned(input: &Input, shown: &HashSet<u64>, pin: u64) -> HashSet<u64> {
-    let cone = cone(input, pin);
-    if !cone.contains(&pin) {
-        return HashSet::new();
-    }
-    let mut out: HashSet<u64> = shown.intersection(&cone).copied().collect();
-    out.insert(pin);
-    out
 }
 
 /// `input` reduced to the tasks whose state the chips show.
@@ -1175,7 +1065,7 @@ mod tests {
 
     #[test]
     fn every_state_has_a_chip_of_its_own() {
-        // gold is kept for the pin: no state has it, and no two states share a colour
+        // no two states share a colour
         let states = [
             State::Draft,
             State::Todo,
@@ -1187,7 +1077,6 @@ mod tests {
             State::Job,
         ];
         for (n, a) in states.iter().enumerate() {
-            assert_ne!(a.color(), crate::app::PIN, "{a:?}");
             for b in &states[n + 1..] {
                 assert_ne!(a.color(), b.color(), "{a:?} {b:?}");
             }
@@ -1264,86 +1153,6 @@ mod tests {
             ..none
         };
         assert_eq!(with_cones(&i, &base, both), HashSet::from([1, 2, 3]));
-    }
-
-    #[test]
-    fn a_pin_keeps_its_two_cones_of_what_is_shown_and_itself() {
-        let mut i = input();
-        // 1 > 2 > 3 with 4 > 3 beside it, 3 > 6, and 5 alone
-        i.edges = vec![(1, 2), (2, 3), (4, 3), (3, 6)];
-        i.nodes = (1..=6)
-            .map(|id| Task {
-                id,
-                ..i.nodes[0].clone()
-            })
-            .collect();
-        let all: HashSet<u64> = (1..=6).collect();
-        // the blockers and the blocked of 2; 4 blocks 3 but is in neither cone of 2
-        assert_eq!(pinned(&i, &all, 2), HashSet::from([1, 2, 3, 6]));
-        assert_eq!(pinned(&i, &all, 5), HashSet::from([5]));
-        // the other filters still narrow, the pinned task stays
-        assert_eq!(
-            pinned(&i, &HashSet::from([3, 4, 5]), 2),
-            HashSet::from([2, 3])
-        );
-        assert_eq!(pinned(&i, &HashSet::new(), 2), HashSet::from([2]));
-        // a task the data does not hold pins nothing, even when a link names it
-        i.edges.push((2, 99));
-        assert!(pinned(&i, &all, 99).is_empty());
-    }
-
-    #[test]
-    fn the_tabs_keep_the_pin_and_the_layout() {
-        let mut t = Tabs::default();
-        assert_eq!((t.tab(), t.drawn()), (Tab::Tree, None));
-        // `pinned` with no pinned task draws no cone and keeps the layout
-        t.open(Tab::Pinned);
-        assert_eq!(
-            (t.tab(), t.view, t.drawn()),
-            (Tab::Pinned, View::Tree, None)
-        );
-        // a pin from `areas` opens `pinned` and draws its cone as areas
-        t.open(Tab::Areas);
-        t.pin(7);
-        assert_eq!(
-            (t.tab(), t.view, t.drawn()),
-            (Tab::Pinned, View::Areas, Some(7))
-        );
-        // another tab keeps the pin and draws every task; `pinned` returns to the cone
-        t.open(Tab::Tree);
-        assert_eq!((t.tab(), t.pin, t.drawn()), (Tab::Tree, Some(7), None));
-        t.open(Tab::Pinned);
-        assert_eq!((t.view, t.drawn()), (View::Tree, Some(7)));
-        // a pin on another task moves it
-        t.toggle(8);
-        assert_eq!(t.drawn(), Some(8));
-        // the unpin goes back to the tab of the layout
-        t.toggle(8);
-        assert_eq!((t.tab(), t.pin, t.drawn()), (Tab::Tree, None, None));
-        // an unpin from another tab changes no tab
-        t.open(Tab::Areas);
-        t.pin(9);
-        t.open(Tab::Areas);
-        t.unpin();
-        assert_eq!((t.tab(), t.pin), (Tab::Areas, None));
-    }
-
-    #[test]
-    fn the_pinned_view_starts_with_every_state_and_no_cone_chip() {
-        let c = Chips::pinned();
-        assert!(!c.all && !c.blocked_by && !c.unblocks);
-        for s in [
-            State::Draft,
-            State::Todo,
-            State::Bug,
-            State::Question,
-            State::Backlog,
-            State::Done,
-            State::Rip,
-            State::Job,
-        ] {
-            assert!(c.shows(s));
-        }
     }
 
     #[test]

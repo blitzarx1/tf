@@ -174,17 +174,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   per session in the left bar, with its project: the running ones, then the history of the ended
   ones (kept in the memory of the server, gone when it stops); a click on a title of either shows
   only its tasks. Both bars hide, with the buttons in the corners of the graph or the keys `[` and
-  `]`. The panel has three tabs. `tree` and `areas` draw every task, as the dependency tree or
-  pulled together by tags and projects. `pinned` draws the cone of the pinned task only: the tasks
-  that block it and the tasks it blocks, in the layout of the tab it was opened from. The `pin`
-  button in the details of a task, or a middle click on its card, pins the task and opens that
-  tab. The pinned view has a search, boxes and chips of its own, which look inside the cone only
-  and start with every state shown; the filters of `tree` and `areas` are not touched by a pin and
-  are there again in those tabs. The task stays pinned while another tab is open: its card keeps
-  an amber ring and a `pin` tab, and the name of the tab `pinned` is amber. `unpin` or a middle
-  click on the pinned card takes the pin off. With no pinned task the tab `pinned` leaves the
-  graph as it was and says how to pin one. The page applies the updates in place (the filters
-  and the layout stay), and a blocked task that a session plans is not held by an unmerged blocker.
+  `]`. The panel has two tabs, `tree` and `areas`: they draw the tasks as the dependency tree or
+  pulled together by tags and projects, and share one search and one set of chips; the chips
+  `blocked by` and `unblocks` add the cones of the tasks the others show. The page applies the
+  updates in place (the filters and the layout stay), and a blocked task that a session plans is
+  not held by an unmerged blocker.
   With no live view running the commands say so and succeed.
 * every command takes `-h` or `--help`; `tf help [<command>]` prints the same.
 
