@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS session (
     root  TEXT NOT NULL,       -- the home folder of the .tf the agent works in
     at    INTEGER NOT NULL,    -- the unix time of its last word
     ended INTEGER,             -- the unix time it ended; NULL while it runs
-    run   INTEGER              -- the agent the server started for it, if it did
+    run   INTEGER,             -- the agent the server started for it, if it did
+    claude TEXT                -- the Claude Code session it works in (a UUID), if it is known
 );
 CREATE TABLE IF NOT EXISTS session_task (
     session INTEGER NOT NULL,
@@ -34,7 +35,6 @@ CREATE TABLE IF NOT EXISTS run (
     n      INTEGER PRIMARY KEY, -- the number of the run: the unix time of its start
     agent  TEXT NOT NULL,
     state  TEXT NOT NULL,       -- planning, plan ready, resumed, failed
-    resume TEXT,                -- the line that resumes its session, when it is known
     log    TEXT NOT NULL,       -- the file of its output
     note   TEXT NOT NULL
 );
@@ -126,7 +126,7 @@ impl Store {
             .prepare("SELECT task, status FROM session_task WHERE session = ?1 ORDER BY pos")?;
         let mut rows = self
             .db
-            .prepare("SELECT id, root, at, ended, run FROM session ORDER BY pos")?;
+            .prepare("SELECT id, root, at, ended, run, claude FROM session ORDER BY pos")?;
         let rows = rows.query_map([], |r| {
             Ok(Session {
                 id: r.get::<_, i64>(0)? as u64,
@@ -135,6 +135,7 @@ impl Store {
                 at: r.get::<_, i64>(2)? as u64,
                 ended: r.get::<_, Option<i64>>(3)?.map(|t| t as u64),
                 run: r.get::<_, Option<i64>>(4)?.map(|n| n as u64),
+                claude: r.get(5)?,
             })
         })?;
         let mut sessions = Vec::new();
@@ -153,16 +154,15 @@ impl Store {
         }
         let mut rows = self
             .db
-            .prepare("SELECT n, agent, state, resume, log, note FROM run ORDER BY n")?;
+            .prepare("SELECT n, agent, state, log, note FROM run ORDER BY n")?;
         let rows = rows.query_map([], |r| {
             Ok(Run {
                 n: r.get::<_, i64>(0)? as u64,
                 agent: r.get(1)?,
                 // a state this version does not know is an agent nobody follows: failed
                 state: RunState::named(&r.get::<_, String>(2)?).unwrap_or(RunState::Failed),
-                resume: r.get(3)?,
-                log: PathBuf::from(r.get::<_, String>(4)?),
-                note: r.get(5)?,
+                log: PathBuf::from(r.get::<_, String>(3)?),
+                note: r.get(4)?,
             })
         })?;
         let runs = rows.collect::<rusqlite::Result<Vec<Run>>>()?;
@@ -181,14 +181,15 @@ impl Store {
         tx.execute_batch("DELETE FROM session; DELETE FROM session_task; DELETE FROM run;")?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
-                "INSERT INTO session (id, pos, root, at, ended, run) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO session (id, pos, root, at, ended, run, claude) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     s.id as i64,
                     pos as i64,
                     text(&s.root),
                     s.at as i64,
                     s.ended.map(|t| t as i64),
-                    s.run.map(|n| n as i64)
+                    s.run.map(|n| n as i64),
+                    s.claude
                 ],
             )?;
             for (at, (task, status)) in s.tasks.iter().enumerate() {
@@ -200,15 +201,8 @@ impl Store {
         }
         for r in runs {
             tx.execute(
-                "INSERT INTO run (n, agent, state, resume, log, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    r.n as i64,
-                    r.agent,
-                    r.state.name(),
-                    r.resume,
-                    text(&r.log),
-                    r.note
-                ],
+                "INSERT INTO run (n, agent, state, log, note) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![r.n as i64, r.agent, r.state.name(), text(&r.log), r.note],
             )?;
         }
         tx.commit()
@@ -307,6 +301,7 @@ mod tests {
                 at: 100,
                 ended: Some(140),
                 run: None,
+                claude: None,
             },
             Session {
                 id: 5,
@@ -315,13 +310,13 @@ mod tests {
                 at: 150,
                 ended: None,
                 run: Some(1798000000),
+                claude: Some("d746a8bc-01a1-4548-94b5-e74de1e25e00".into()),
             },
         ];
         let runs = vec![Run {
             n: 1798000000,
             agent: "claude".into(),
             state: RunState::Ready,
-            resume: Some("cd '/h/dev/p' && claude --resume x".into()),
             log: PathBuf::from("/h/.tf/.agents/1798000000.log"),
             note: "a note\nof two lines".into(),
         }];

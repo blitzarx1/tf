@@ -8,7 +8,7 @@
 
 use crate::index;
 use crate::live;
-use crate::tfmd;
+use crate::tfmd::{self, parser::is_session_id};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -137,9 +137,14 @@ fn send(port: u16, r: &Request, root: &Path) -> Result<Option<(u16, String)>, St
         .ok()
         .and_then(|n| n.parse::<u64>().ok())
         .map_or(String::new(), |n| format!("Tf-Run: {n}\r\n"));
+    // the Claude Code session the agent runs in: the live gives its resume command
+    let claude = std::env::var("CLAUDE_CODE_SESSION_ID")
+        .ok()
+        .filter(|s| is_session_id(s))
+        .map_or(String::new(), |s| format!("Tf-Claude: {s}\r\n"));
     write!(
         s,
-        "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTf-Root: {}\r\n{run}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTf-Root: {}\r\n{run}{claude}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
         r.method,
         r.path,
         root.display(),

@@ -100,6 +100,18 @@ pub struct Task {
     /// The `>` chips: the tasks this one blocks.
     pub blocking: Vec<u64>,
     pub has_fold: bool,
+    /// The session chip: the UUID of the agent session that closed the task, the last header line.
+    pub session: Option<String>,
+}
+
+/// Whether `s` is the shape of a session id: a UUID, `8-4-4-4-12` hexadecimal digits.
+pub fn is_session_id(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.len() == 5
+        && parts
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(p, n)| p.len() == n && p.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -143,6 +155,7 @@ impl Task {
             blocked_by: vec![],
             blocking: vec![],
             has_fold: false,
+            session: None,
             lines: vec![],
         };
         // The header: the lines right under the heading that start with a backtick.
@@ -273,6 +286,8 @@ impl Task {
                     message: format!("bad link `{chip}`"),
                 }),
             }
+        } else if is_session_id(chip) {
+            self.session = Some(chip.to_string());
         } else {
             self.tags.push(chip.to_string());
         }
@@ -357,6 +372,23 @@ mod tests {
         assert_eq!(t.blocked_by, [1790000002]);
         assert_eq!(t.blocking, [1790000004]);
         assert_eq!(d.tasks[1].pic, Some(Pic::Rip));
+    }
+
+    #[test]
+    fn the_session_chip_is_a_uuid_and_no_tag() {
+        let u = "d746a8bc-01a1-4548-94b5-e74de1e25e00";
+        let src = format!("## ✅ t\n`1` `x`\\\n`<2`\\\n`{u}`\n\nBody.\n");
+        let d = Document::parse(&src);
+        assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+        let t = &d.tasks[0];
+        assert_eq!(
+            (t.session.as_deref(), t.tags.as_slice()),
+            (Some(u), &["x".to_string()][..])
+        );
+        assert_eq!(t.blocked_by, [2]);
+        assert_eq!(d.render(), src);
+        assert!(is_session_id(u) && !is_session_id("d746a8bc-01a1-4548-94b5-e74de1e25e0"));
+        assert!(!is_session_id("g746a8bc-01a1-4548-94b5-e74de1e25e00") && !is_session_id("cli"));
     }
 
     #[test]

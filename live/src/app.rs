@@ -302,7 +302,7 @@ pub struct App {
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
-    /// The resume line copied last and the time of the page it was copied at: its button says so.
+    /// The resume line copied last and the time of the page it was copied at: its row says so.
     copied: std::cell::RefCell<Option<(String, f64)>>,
     /// The ids of the tasks the graph was built for.
     built_for: Vec<u64>,
@@ -1618,13 +1618,14 @@ impl App {
             if let Some(started) = &s.agent {
                 self.started_ui(ui, started);
             }
+            self.session_id_ui(ui, &s.claude, &s.resume);
             // the live says which session the page may end: a plan that waits and nobody resumed
             if s.ends
                 && ui
                     .small_button("end")
                     .on_hover_text(
                         "end this session: its tasks are free to play again; the plan stays in \
-                         the session of the agent, the line above still resumes it",
+                         the session of the agent, its id above still resumes it",
                     )
                     .clicked()
             {
@@ -1658,8 +1659,7 @@ impl App {
         });
     }
 
-    /// An agent the live started in the background: its name and how far it is, and the line that
-    /// resumes its session in a terminal, with a `copy` button (a click on the line copies too).
+    /// An agent the live started in the background: its name and how far it is.
     fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started) {
         let muted = Color32::from_rgb(150, 158, 170);
         let state = RichText::new(format!("{} · {}", a.name, a.state.name()))
@@ -1672,7 +1672,13 @@ impl App {
         if a.state == model::AgentState::Failed && !a.log.is_empty() {
             ui.label(RichText::new(&a.log).small().monospace().color(muted));
         }
-        if a.resume.is_empty() {
+    }
+
+    /// The id of a Claude Code session, short, on a row of its own: a click copies the line that
+    /// resumes it (`resume`), to paste in a terminal; the row says `copied` for a moment. Nothing
+    /// when the live does not know the session.
+    fn session_id_ui(&self, ui: &mut egui::Ui, claude: &str, resume: &str) {
+        if claude.is_empty() || resume.is_empty() {
             return;
         }
         let now = ui.input(|i| i.time);
@@ -1680,22 +1686,29 @@ impl App {
             .copied
             .borrow()
             .as_ref()
-            .is_some_and(|(line, at)| *line == a.resume && now - at < 1.5);
-        let mut copy = false;
-        let line = egui::Label::new(RichText::new(&a.resume).small().monospace())
-            .wrap()
+            .is_some_and(|(line, at)| line == resume && now - at < 1.5);
+        let short: String = claude.chars().take(8).collect();
+        let text = if copied {
+            format!("session {short}  copied")
+        } else {
+            format!("session {short}")
+        };
+        let color = if copied {
+            Color32::from_rgb(94, 190, 120)
+        } else {
+            Color32::from_rgb(150, 158, 170)
+        };
+        let row = egui::Label::new(RichText::new(text).small().monospace().color(color))
             .sense(egui::Sense::click());
-        copy |= ui
-            .add(line)
-            .on_hover_text("paste it in a terminal: the session of the agent, with its plan")
+        let hint = format!("click to copy the command that resumes it:\n{resume}");
+        if ui
+            .add(row)
+            .on_hover_text(hint)
             .on_hover_cursor(egui::CursorIcon::Copy)
-            .clicked();
-        copy |= ui
-            .small_button(if copied { "copied" } else { "copy" })
-            .clicked();
-        if copy {
-            ui.ctx().copy_text(a.resume.clone());
-            *self.copied.borrow_mut() = Some((a.resume.clone(), now));
+            .clicked()
+        {
+            ui.ctx().copy_text(resume.to_string());
+            *self.copied.borrow_mut() = Some((resume.to_string(), now));
         }
         if copied {
             ui.ctx()
@@ -1831,6 +1844,7 @@ impl App {
                 (&mut c.todo, model::State::Todo),
                 (&mut c.bug, model::State::Bug),
                 (&mut c.question, model::State::Question),
+                (&mut c.in_progress, model::State::InProgress),
                 (&mut c.backlog, model::State::Backlog),
                 (&mut c.done, model::State::Done),
                 (&mut c.rip, model::State::Rip),
@@ -1874,21 +1888,26 @@ impl App {
         let projects = task.projects.clone();
         let (task_merge, task_color) = (task.merge, task.color());
         let (body, notes) = (task.body.clone(), task.notes.clone());
+        let task_session = (task.session.clone(), task.resume.clone());
         let (mut jump, mut by_tag, mut by_project) = (None, None, None);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let skipped = self.play_button(ui, &[id]);
                 Self::no_play_ui(ui, &skipped);
-                // the agent the live started for a session of this task: the line to resume it
-                let started = self
+                self.session_id_ui(ui, &task_session.0, &task_session.1);
+                // the session that holds this task: the agent the live started for it, and the
+                // Claude Code session it runs in
+                let session = self
                     .input
                     .sessions
                     .iter()
-                    .filter(|s| s.tasks.iter().any(|t| t.id == id))
-                    .find_map(|s| s.agent.clone());
-                if let Some(started) = started {
-                    self.started_ui(ui, &started);
+                    .find(|s| s.tasks.iter().any(|t| t.id == id));
+                if let Some(s) = session {
+                    if let Some(started) = &s.agent {
+                        self.started_ui(ui, started);
+                    }
+                    self.session_id_ui(ui, &s.claude, &s.resume);
                 }
                 let (merge, color) = (task_merge, task_color);
                 let word = merge.mark().map_or(String::new(), |m| format!("  {m}"));

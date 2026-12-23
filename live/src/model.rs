@@ -26,6 +26,8 @@ pub enum State {
     Rip,
     Backlog,
     Job,
+    /// An open task a running session holds: a state of the live only, never in `tf.md`.
+    InProgress,
 }
 
 impl State {
@@ -39,6 +41,7 @@ impl State {
             State::Rip => "rip",
             State::Backlog => "backlog",
             State::Job => "job",
+            State::InProgress => "in progress",
         }
     }
 
@@ -52,6 +55,7 @@ impl State {
             State::Rip => Color32::from_rgb(128, 128, 128),
             State::Backlog => Color32::from_rgb(167, 139, 250),
             State::Job => Color32::from_rgb(45, 212, 191),
+            State::InProgress => Color32::from_rgb(250, 204, 21),
         }
     }
 }
@@ -122,6 +126,12 @@ pub struct Session {
     /// ready and that nobody resumed.
     #[serde(default)]
     pub ends: bool,
+    /// The Claude Code session the agent works in (a UUID); empty when the live does not know it.
+    #[serde(default)]
+    pub claude: String,
+    /// The shell line that resumes that session in a terminal; empty with no `claude`.
+    #[serde(default)]
+    pub resume: String,
     pub tasks: Vec<SessionTask>,
 }
 
@@ -159,15 +169,12 @@ impl AgentState {
     }
 }
 
-/// An agent the live started in the background for a play: its name, how far it is, the line the
-/// owner pastes in a terminal to resume its session (empty until the session is known), the file
-/// its output went to and, for a failed one, what went wrong.
+/// An agent the live started in the background for a play: its name, how far it is, the file its
+/// output went to and, for a failed one, what went wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Started {
     pub name: String,
     pub state: AgentState,
-    #[serde(default)]
-    pub resume: String,
     #[serde(default)]
     pub log: String,
     #[serde(default)]
@@ -212,6 +219,13 @@ pub struct Task {
     /// An agent has it: it is in a running session, or in a play that waits to be taken.
     #[serde(default)]
     pub locked: bool,
+    /// The Claude Code session of the task: the one that closed it (the chip of a done task) or
+    /// the one that holds it (`in progress`); empty when none is known.
+    #[serde(default)]
+    pub session: String,
+    /// The shell line that resumes that session; empty with no `session`.
+    #[serde(default)]
+    pub resume: String,
 }
 
 impl Task {
@@ -251,10 +265,6 @@ pub struct Input {
     /// Those of them where an agent waits right now: it gets the play itself.
     #[serde(default)]
     pub waiting: Vec<String>,
-    /// The agent the live starts for a play of a project where none listens; empty when it starts
-    /// none.
-    #[serde(default)]
-    pub agent: String,
 }
 
 /// The payload of a node: the id of its task.
@@ -286,7 +296,9 @@ pub fn label(t: &Task, title_chars: usize) -> String {
     if t.blocked && t.state != State::Done && t.state != State::Rip {
         marks.push_str("  · blocked");
     }
-    if t.locked {
+    if t.state == State::InProgress {
+        marks.push_str("  · in progress");
+    } else if t.locked {
         marks.push_str("  · locked");
     }
     let mut out = format!("{}{marks}\n{title}", t.id);
@@ -411,7 +423,7 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     let taken: Vec<&&Task> = picked.iter().filter(|t| t.noplay.is_empty()).collect();
     let roots: BTreeSet<&str> = taken.iter().map(|t| t.root.as_str()).collect();
     let has = |list: &[String], root: &str| list.iter().any(|l| l == root);
-    let mut can = !roots.is_empty();
+    let can = !roots.is_empty();
     let lines: Vec<String> = roots
         .iter()
         .map(|root| {
@@ -419,11 +431,8 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
                 "goes to the waiting agent".to_string()
             } else if has(&input.listening, root) {
                 "queued for the running session".to_string()
-            } else if !input.agent.is_empty() {
-                format!("starts {}", input.agent)
             } else {
-                can = false;
-                "no agent is waiting, and the live starts none".to_string()
+                "starts claude".to_string()
             };
             format!("{root}: {does}")
         })
@@ -493,8 +502,8 @@ pub struct Chips {
     /// Group `blocked by`, `unblocks`: add the cones of the tasks the other chips let through.
     pub blocked_by: bool,
     pub unblocks: bool,
-    /// Group of the state: `draft`, `todo`, `bug`, `question`, `backlog`, `done`, `rip`, `job`:
-    /// a chip for every state.
+    /// Group of the state: `draft`, `todo`, `bug`, `question`, `in progress`, `backlog`, `done`,
+    /// `rip`, `job`: a chip for every state.
     pub draft: bool,
     pub todo: bool,
     pub bug: bool,
@@ -503,6 +512,8 @@ pub struct Chips {
     pub done: bool,
     pub rip: bool,
     pub job: bool,
+    /// Only the live knows it: an open task a running session holds.
+    pub in_progress: bool,
 }
 
 impl Chips {
@@ -517,6 +528,7 @@ impl Chips {
             self.done,
             self.rip,
             self.job,
+            self.in_progress,
         ]
         .contains(&true)
     }
@@ -534,6 +546,7 @@ impl Chips {
             State::Done => self.done,
             State::Rip => self.rip,
             State::Job => self.job,
+            State::InProgress => self.in_progress,
         }
     }
 
@@ -645,7 +658,6 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         history: input.history.clone(),
         listening: input.listening.clone(),
         waiting: input.waiting.clone(),
-        agent: input.agent.clone(),
     }
 }
 
@@ -916,14 +928,10 @@ mod tests {
         i.nodes[1].root = "dev/b".into();
         i.nodes[2].root = "dev/c".into();
         let (a, b, c) = (i.nodes[0].id, i.nodes[1].id, i.nodes[2].id);
-        // nobody anywhere and no agent to start: no play
+        // nobody anywhere: the live starts claude
         let play = play_does(&i, &[a]);
-        assert!(!play.can);
-        assert_eq!(
-            play.lines,
-            ["dev/a: no agent is waiting, and the live starts none"]
-        );
-        i.agent = "claude".into();
+        assert!(play.can);
+        assert_eq!(play.lines, ["dev/a: starts claude"]);
         i.listening = vec!["dev/a".into(), "dev/b".into()];
         i.waiting = vec!["dev/a".into()];
         let play = play_does(&i, &[c, a, b]);
@@ -943,7 +951,6 @@ mod tests {
     #[test]
     fn a_play_takes_the_tasks_the_live_lets_it_take() {
         let mut i = input();
-        i.agent = "claude".into();
         for t in &mut i.nodes {
             t.root = "dev/a".into();
         }
@@ -989,10 +996,10 @@ mod tests {
     fn a_session_carries_the_agent_the_live_started() {
         let i: Input = serde_json::from_str(
             r#"{"nodes":[],"sessions":[
-                {"id":1,"root":"dev/a","tasks":[],"agent":{"name":"claude","state":"plan ready",
-                 "resume":"cd '/h/dev/a' && claude --resume u-1","log":"~/.tf/.agents/5.log","note":""}},
+                {"id":1,"root":"dev/a","claude":"u-1","resume":"cd '/h/dev/a' && claude --resume u-1","tasks":[],"agent":{"name":"claude","state":"plan ready",
+                 "log":"~/.tf/.agents/5.log","note":""}},
                 {"id":2,"tasks":[]}],
-              "agent":"claude","waiting":["dev/a"]}"#,
+              "waiting":["dev/a"]}"#,
         )
         .unwrap();
         let started = i.sessions[0].agent.as_ref().unwrap();
@@ -1000,9 +1007,11 @@ mod tests {
             (started.name.as_str(), started.state),
             ("claude", AgentState::Ready)
         );
-        assert_eq!(started.resume, "cd '/h/dev/a' && claude --resume u-1");
         assert_eq!(i.sessions[1].agent, None);
-        assert_eq!((i.agent.as_str(), i.waiting.len()), ("claude", 1));
+        assert_eq!(i.sessions[0].claude, "u-1");
+        assert_eq!(i.sessions[0].resume, "cd '/h/dev/a' && claude --resume u-1");
+        assert_eq!(i.sessions[1].claude, "");
+        assert_eq!(i.waiting.len(), 1);
     }
 
     #[test]
@@ -1151,6 +1160,50 @@ mod tests {
         let input: Input =
             serde_json::from_str(r#"{"nodes":[{"id":1,"title":"a","state":"bug"}]}"#).unwrap();
         assert_eq!(input.nodes[0].state, State::Bug);
+    }
+
+    #[test]
+    fn in_progress_is_a_state_of_the_live_with_its_own_chip_colour_and_session() {
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[
+                {"id":1,"title":"held","state":"inprogress","locked":true,"session":"u-1","resume":"cd '/h' && claude --resume u-1"},
+                {"id":2,"title":"free","state":"todo"}]}"#,
+        )
+        .unwrap();
+        let held = &i.nodes[0];
+        assert_eq!(
+            (held.state, held.state.name()),
+            (State::InProgress, "in progress")
+        );
+        assert_eq!(
+            (held.session.as_str(), i.nodes[1].session.as_str()),
+            ("u-1", "")
+        );
+        assert_ne!(State::InProgress.color(), State::Todo.color());
+        assert!(
+            label(held, 40).starts_with("1  · in progress\n")
+                && !label(held, 40).contains("locked")
+        );
+        // its chip lets it through, and only it; with no state chip every state passes
+        let chips = Chips {
+            in_progress: true,
+            ..Chips::default()
+        };
+        let kept = by_state(&i, chips);
+        assert_eq!(kept.nodes.iter().map(|t| t.id).collect::<Vec<_>>(), [1]);
+        assert!(!chips.may_show_closed() || chips.any_state());
+        let todo = Chips {
+            todo: true,
+            ..Chips::default()
+        };
+        assert_eq!(
+            by_state(&i, todo)
+                .nodes
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            [2]
+        );
     }
 
     #[test]

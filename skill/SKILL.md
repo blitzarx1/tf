@@ -1,13 +1,12 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (in Codex `$tf` or `/prompts:tf`; open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the 🔁 job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the 🔁 job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
 
 Read `$HOME/.tf/skill/base.md` (the format, states and links) and query the `tf.md` of the nearest
-`.tf` (rule 1) from disk before acting. A command is typed by the owner and run by the agent (Codex has no commands of skills: `$tf <args>`, or
-`/prompts:tf <args>` from the prompt the installer writes; the words after it are the same). The
+`.tf` (rule 1) from disk before acting. A command is typed by the owner and run by the agent. The
 work of each kind of item is described in its own skill, which you load with the Skill tool when
 step 1 below sends you there: `tf-task` (questions, tasks, bugs), `tf-job`,
 `tf-followup` (closing, follow-ups, options), `tf-update`.
@@ -65,8 +64,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    mode (Claude Code: `EnterPlanMode`), even if the session is in auto mode or another permission
    mode: enter it before investigating (the custom skills of rule 11 come first: reading them is
    not investigating), and leave it only when the owner approves the plan. Never
-   write the plan in chat instead. An agent without a plan-mode tool (Codex: `/plan` when the owner has turned
-   it on) states the plan and waits for approval.
+   write the plan in chat instead.
 
 4. If the owner types `tf <something>` that is not `update`, a number `<n>`, or a `-t`/`-j` flag,
    it is the description of a new task: work it as `tf <description>` says. If nothing follows
@@ -165,16 +163,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.
 
-12. Live session: required, not optional. When `tf` is on the `PATH`, the first actions of every
-    command of `tf` (but `update`) are `tf agent set <your own name>` (Claude Code: `tf agent set
-    claude`; Codex: `tf agent set codex`) and then `tf live` (`tf live --no-open` for an agent with
-    no browser at hand). Both return at once, so they are plain commands, not background ones. There
+12. Live session: required, not optional. When `tf` is on the `PATH`, the first action of every
+    command of `tf` (but `update`) is `tf live` (`tf live --no-open` for an agent with
+    no browser at hand). It returns at once, so it is a plain command, not a background one. There
     is one live view for the whole machine, with the tasks of every registered `.tf` and the
     sessions of every agent; `tf live` starts its server when none runs, opens the tab `tf live`
     when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
-    for a play of a project where no agent listens it starts the agent that was set when it started,
-    in the background and up to its plan; that is why you set yourself first (a server that runs
-    already keeps its agent, and the command says so). Never stop it (`tf live stop`) unless the
+    for a play of a project where no agent listens it starts Claude Code,
+    in the background and up to its plan. Never stop it (`tf live stop`) unless the
     owner asks: the agents of other sessions talk to it and wait on it (the sessions themselves
     are kept in `$HOME/.tf/.tf.db` and are there again when it starts). A bare `tf` stops there (`### tf`). The next
     action of `tf <n>`, `-t`, `-j` and `<description>` is the discovery of the custom skills, `tf
@@ -191,8 +187,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     session picked` (the picked tasks of your project, one id per line, nothing when none or with no
     live view); the picked tasks are tasks of the plan, one line each, and are added after the
     approval. The owner may also press play on the page for one task or a multiselect: right after
-    the start run `tf session wait` as a background command (Codex has none: run it between the
-    steps of the work); it exits when a play of a task of your project comes, printing the ids on
+    the start run `tf session wait` as a background command ; it exits when a play of a task of your project comes, printing the ids on
     one line (exit 3 after its timeout: run it again while the session runs). Those tasks are worked
     as `tf -t <id>`, or as `tf <n>` for several, in the same session. Hand them to the live at
     once, before plan mode and before anything else: `tf session update <goal> --add <id>` for
@@ -209,8 +204,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     An agent the live started (the environment has `TF_AGENT`): you run in the background, with no
     terminal and nobody to answer, for a play of the page (`tf -t <ids>`). Work the command up to
     the plan and no further: the plan is the last text of your turn, in full, and you change nothing
-    (rules 2 and 3 hold; there is no approval in this turn). Do not run `tf agent set` (the server
-    has its agent), and do not wait for a play: `tf session wait` returns at once for you, a
+    (rules 2 and 3 hold; there is no approval in this turn). Do not wait for a play: `tf session wait` returns at once for you, a
     background wait would only hold your process. The owner sees `plan ready` on the live page,
     copies the line that resumes this session into a terminal, reads the plan and answers there;
     from that message on you work as any session does, `tf session wait` included. That line sets
@@ -268,9 +262,8 @@ For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 Open the live view and wait for the owner. It is the entry of the tf session mode (rule 7): no
 task is picked, nothing is planned.
 
-1. Rule 12: run `tf agent set <your own name>` and `tf live` (one view for every project, the tab is
-   named `tf live`), then `tf session wait` as a background command (Codex: between the steps, with
-   `--timeout`). Tell the owner which `tf.md` and the url of the view, and that you wait for a
+1. Rule 12: run `tf live` (one view for every project, the tab is
+   named `tf live`), then `tf session wait` as a background command. Tell the owner which `tf.md` and the url of the view, and that you wait for a
    message here or for a play on the live page (a task of this project, or a multiselect). Without
    `tf` on the `PATH` say so and wait for the message only.
 2. A message of the owner is judged as rule 7 says. A play (the ids `tf session wait` printed) is

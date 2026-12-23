@@ -18,7 +18,7 @@ session (`tf skills`); if not, do it before the report.
    push, and their combinations), so the owner answers with digits. Run `tf deps -r <id>` first
    and name in the report the tasks that the close unblocks (`## deps` of `tf`).
 
-   Only after the answer (digits or the options' words), turn the pic of the task to ✅ (with `tf done <id>` when the cli is there; a task is
+   Only after the answer (digits or the options' words), turn the pic of the task to ✅ (with `tf done <id>` when the cli is there, which also writes the id of this session as the session chip of the task; a task is
    closed only when all its `<` tasks are ✅), add a short `A:` summary (commit hash if any, and
    which option the owner chose) inside the fold, and move the task to the top of the ✅ group,
    then commit, push and merge as chosen (rule 10). Right after every push give

@@ -129,29 +129,13 @@ pub fn install_from(
         )?;
     }
 
-    for dir in [home.join(".claude/skills"), home.join(".agents/skills")] {
-        link_skill(&dir, "tf", &tf.join("skill"), r)?;
-        for name in &subskills {
-            link_skill(&dir, name, &tf.join("skill").join(name), r)?;
-        }
-    }
-
-    // Codex has no commands of skills: the prompt makes `/prompts:tf <args>` work. Only where Codex is.
-    if home.join(".codex").is_dir() {
-        put(
-            &fs::read(src.join("codex/tf.md"))?,
-            &home.join(".codex/prompts/tf.md"),
-            None,
-            r,
-        )?;
+    let dir = home.join(".claude/skills");
+    link_skill(&dir, "tf", &tf.join("skill"), r)?;
+    for name in &subskills {
+        link_skill(&dir, name, &tf.join("skill").join(name), r)?;
     }
 
     add_line(&home.join("CLAUDE.md"), "@.tf/skill/AGENTS.md", r)?;
-    add_line(
-        &home.join("AGENTS.md"),
-        "Tasks: follow .tf/skill/AGENTS.md (tf task flow).",
-        r,
-    )?;
     let rc = match shell {
         "zsh" => ".zshenv",
         "bash" => ".bashrc",
@@ -375,8 +359,6 @@ mod tests {
         for f in ["AGENTS.md", "SKILL.md", "base.md", "tf-task/SKILL.md"] {
             fs::write(src.join("skill").join(f), format!("text of {f}")).unwrap();
         }
-        fs::create_dir_all(src.join("codex")).unwrap();
-        fs::write(src.join("codex/tf.md"), "codex prompt").unwrap();
         let bin = root.join("tf-bin");
         fs::write(&bin, "binary").unwrap();
         (src, bin)
@@ -432,7 +414,8 @@ mod tests {
         assert!(paths.contains(&home.join(".tf/skill/tf-task/SKILL.md")));
         assert!(paths.contains(&home.join(".claude/skills/tf")));
         assert!(paths.contains(&home.join(".zshenv")));
-        assert!(!home.join(".codex").exists(), "no Codex, no prompt");
+        assert!(!home.join(".codex").exists() && !home.join(".agents").exists());
+        assert!(!home.join("AGENTS.md").exists());
         assert!(!home.join(".tf/.git").exists());
         assert_eq!(fs::read_to_string(home.join(".tf/tf.md")).unwrap(), "mine");
         let mode = fs::metadata(home.join(".tf/bin/tf"))
@@ -444,16 +427,6 @@ mod tests {
         let mut again = Report::default();
         install_from(&src, &bin, &home, "zsh", &mut again).unwrap();
         assert!(again.touched.is_empty(), "{:?}", again.touched);
-
-        // With Codex there, the prompt is created once, then left alone.
-        fs::create_dir_all(home.join(".codex")).unwrap();
-        let mut codex = Report::default();
-        install_from(&src, &bin, &home, "zsh", &mut codex).unwrap();
-        let paths: Vec<_> = codex.touched.iter().map(|(p, _)| p.clone()).collect();
-        assert_eq!(paths, vec![home.join(".codex/prompts/tf.md")]);
-        let mut codex = Report::default();
-        install_from(&src, &bin, &home, "zsh", &mut codex).unwrap();
-        assert!(codex.touched.is_empty(), "{:?}", codex.touched);
 
         // One changed skill file is the only one touched.
         fs::write(src.join("skill/base.md"), "new base").unwrap();

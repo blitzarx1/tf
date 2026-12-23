@@ -5,7 +5,7 @@ local deterministic agentic task tracker `tf.md`
 *T'fuck task tracker for millenial vibecoders ~~enjoying~~ suffering from OCD...*
 
 
-It's a single `tf.md` markdown file in your repo, with skills for Claude and Codex. Control plane for
+It's a single `tf.md` markdown file in your repo, with skills for Claude Code. Control plane for
 your llm: while the agent works, you plan the next moves.
 
 ## Why
@@ -53,14 +53,12 @@ holds `skill/` too, if you add custom skills); the agent works the nearest `.tf`
 that holds the folder it was started in (`~/.tf/projects` is the index of them all), and
 `$HOME/.tf/tf.md` holds the tasks of no project in particular. The installer asks nothing:
 - clones the repository into a temporary folder, builds the cli from `cli/` and installs it as
-  `~/.tf/bin/tf`; copies `skill/` and, with Codex, the prompt `codex/tf.md`. Nothing else is copied: `~/.tf` is not a git
+  `~/.tf/bin/tf`; copies `skill/`. Nothing else is copied: `~/.tf` is not a git
   repository and has no `install.sh`;
-- writes the Codex prompt `~/.codex/prompts/tf.md` (from `codex/tf.md`, when `~/.codex` exists), so
-  `/prompts:tf <args>` is `tf <args>`; `tf update` does the same as the installer;
-- links `~/.claude/skills/tf` and `~/.agents/skills/tf` to `~/.tf/skill`, the one original, and
+- links `~/.claude/skills/tf` to `~/.tf/skill`, the one original, and
   each sub-skill (`tf-task`, `tf-job`, `tf-followup`, `tf-update`) to `~/.tf/skill/<name>`;
-- adds `@.tf/skill/AGENTS.md` to `~/CLAUDE.md` and a pointer line to `~/AGENTS.md`; agents started
-  in a project below read those parent files too;
+- adds `@.tf/skill/AGENTS.md` to `~/CLAUDE.md`; Claude Code started in a project below reads that
+  parent file too (`tf update` does the same as the installer);
 - creates `~/.tf/tf.md` if there is none; an existing `tf.md` is never touched.
 
 The installer adds `export PATH="$HOME/.tf/bin:$PATH"` to the startup file of your shell
@@ -130,25 +128,20 @@ lands in another file in silence. The agent uses them so that every agent does t
   speaks to the new server; the layout of the page is kept there too. The file holds nothing
   about a task: deleting it loses the sessions, the layout and no task. An agent the server had started and that still planned when the server stopped is
   shown as `failed` (nobody saw the end of its plan), with the line that resumes it.
-* `tf agent` and `tf agent set <name>`: the one agent the live starts by itself. The server of
+* The agent the live starts by itself is Claude Code. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
   the page goes to the agent that waits in the project of the task; with none waiting it is queued
-  for the session that runs there; with no session the server starts the agent, in the background
-  and up to its plan (Claude Code in plan mode, Codex in a read-only sandbox: it changes nothing).
+  for the session that runs there; with no session the server starts `claude`, in the background
+  and up to its plan (plan mode: it changes nothing).
   The page shows it on a session block: the agent, `planning`, then `plan ready` (or `failed`, with
-  the file of its output in `~/.tf/.agents`), and the line that resumes that session, with a `copy`
-  button. Paste it in a terminal, read the plan and answer there. The line sets `TF_AGENT_RUN` for
+  the file of its output in `~/.tf/.agents`), and, on its own row, the id of the Claude Code session: a
+  click copies the line that resumes it. Paste it in a terminal, read the plan and answer there. The line sets `TF_AGENT_RUN` for
   the session it opens, so the live knows the resumed session as the one it started: the block turns
   to `resumed`, and whatever goal that session starts with, it stays one session on the page. A
-  session resumed another way (the picker of `claude --resume`) is not known as that one. The agent
-  is the one set when the server started (`claude` when none was): `tf agent set claude|codex`
-  writes it to `~/.tf/agent`, and an agent that is about to run `tf live` sets itself first. The
-  server starts the agent with the `PATH` of your login shell (`$SHELL -l -i`, asked once when the
-  server starts), so the agent your terminal finds is found wherever `tf live` was run from: a
-  terminal, an agent, an editor that never reads the startup files of the shell. For another agent
-  add `<name>.start=` and `<name>.resume=` lines to that file: the shell lines that start it on
-  `{ids}` and resume `{session}` in `{root}` (put `TF_AGENT_RUN={run}` before the command of the
-  resume line, as the built-in ones do). The server answers only requests that name it as their host
+  session resumed another way (the picker of `claude --resume`) is not known as that one. The
+  server starts `claude` with the `PATH` of your login shell (`$SHELL -l -i`, asked once when the
+  server starts), so the `claude` your terminal finds is found wherever `tf live` was run from: a
+  terminal, an agent, an editor that never reads the startup files of the shell. The server answers only requests that name it as their host
   and, for a change, come from its own page or from the cli: a page of another site cannot make it
   start an agent.
 * `tf skills` lists the custom skills (`## Customization`): it takes from the index every registered
@@ -161,7 +154,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of
-  several agents and projects show side by side. `tf session picked` prints the tasks of its project
+  several agents and projects show side by side. Every `tf session` command from Claude Code carries the id of that session (`CLAUDE_CODE_SESSION_ID`), so every session block has its row, whoever started it, and a click on it copies `claude --resume <id>`. `tf session picked` prints the tasks of its project
   the owner picked on the page (ctrl, cmd or shift click: a multiselect, the union of their cones is
   highlighted), one id per line, for the plan. The `▶ play` button in the details of a task, or of a
   multiselect, asks an agent to plan it, whether a session runs or an agent only waits (a bare
@@ -385,6 +378,8 @@ The states are pics in the heading: 🌱 draft (open, not prepared yet), ⬜ ope
 🪦 rip (cancelled; the title is struck through), 💤 backlog and 🔁 job. The first header line is the
 id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the tags in backticks (areas of work, chosen by the agent);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
+A done task has a last line with the session: the UUID of the Claude Code session that closed it,
+which `tf done` writes by itself (`claude --resume <uuid>` opens it).
 Lines that have nothing to say are left out. A title is one sentence that starts in lowercase. The
 full format is in `skill/base.md`.
 
@@ -502,9 +497,9 @@ skill, or ask the owner for the key. Put the key in the branch name too.
 **A plain `AGENTS.md` or `CLAUDE.md`**, for short rules that always hold (code style, conventions,
 commands), in every session and not only under `tf`. tf has no part in it: the agent loads them
 itself from the folder it was started in and from the folders above. `CLAUDE.md` is read by Claude
-Code, `AGENTS.md` by the other agents (Codex and others); keep one and import it from the other
+Code, `AGENTS.md` by other tools; keep one and import it from the other
 (`@AGENTS.md` in `CLAUDE.md`). They sit in the project folder, not in `.tf`. The installer adds its
-own lines to `~/CLAUDE.md` and `~/AGENTS.md`; write yours above or below them.
+own line to `~/CLAUDE.md`; write yours above or below it.
 
 Rule of thumb: always on and short, `AGENTS.md` or `CLAUDE.md`; a procedure for a step of `tf`, a
 custom skill.
@@ -533,7 +528,6 @@ curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 | `tf.md` | Your tasks |
 | `skill/base.md` | The format, the states and the links (tf's; replaced by updates) |
 | `skill/AGENTS.md` | Points the agent to `skill/base.md` and `tf.md` |
-| `codex/tf.md` | The Codex prompt (`/prompts:tf`), written to `~/.codex/prompts/tf.md` by the installer and `tf update` |
-| `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` and `~/.agents/skills/tf` link to it |
+| `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` links to it |
 | `skill/tf-task/`, `tf-job/`, `tf-followup/`, `tf-update/` | The skills `tf` loads for a task, a job, closing and follow-ups, and `tf update`; each is linked next to `tf` in the skills folders |
 | `bin/tf` | The cli, built by the installer from `cli/` of the repository; `tf version` prints its version: the release tag and the commit hash |

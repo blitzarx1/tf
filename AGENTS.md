@@ -12,7 +12,7 @@ before you plan, naming the value; the owner decides. A higher value wins over a
 1. **Deterministic.** The same input gives the same result in every agentic flow: the `tf` cli, the
    scripts of jobs and the skills. It also covers indexing of tasks and code (solutions like
    `.codegraph`, maybe our own later): the agent asks an index instead of reading and guessing. It
-   makes tf agent-agnostic and saves tokens: what the cli or an index can answer by rule, the agent
+   saves tokens: what the cli or an index can answer by rule, the agent
    does not work out by reasoning.
 2. **Approachable.** Simple, modular, customizable: human-readable code, custom tf skills and
    pluggable extensions of the cli. It makes tf easy to fit into the flows people already have and
