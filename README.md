@@ -194,11 +194,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   page opens so), only the filtered set, or only the selected tasks with their cones. Among the
   drawn tasks the ones outside the filtered set are faded. A card is in one of four states:
   focused, selected, lit (the normal one) or faded; a selection keeps the cones of its tasks lit
-  and fades the rest, and the filters fade those cones too. The filters have priority over a
-  selection: a change of the search or of a chip of the states or the cones drops it (a change
-  of the switch keeps it). A focused task they do not affect: it stays focused and drawn, and
-  only its cones are faded or hidden. The page applies the updates in place (the filters and the
-  layout stay), and a blocked task that a session plans is not held by an unmerged blocker.
+  and fades the rest, and the filters fade those cones too. The filters do not affect a selected
+  or a focused task: it stays picked and drawn, and only its cones are faded or hidden. In the
+  details of a task its tags and its paths are chips, as on its card: a click on one makes it
+  the only tag, or the only project, of the search. The page applies the updates in place (the
+  filters and the layout stay), and a blocked task that a session plans is not held by an
+  unmerged blocker.
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
   opens or closes do not move them, and they are the same after a reload of the page and after
