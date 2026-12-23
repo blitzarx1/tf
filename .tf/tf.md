@@ -142,6 +142,47 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ highlight tags and paths in the task view the same way they are highlighted on task card (chips) in explorer
+`1798032728` `live`\
+`<1797432445` `<1797603641` `<1798032174`
+
+highlight tags and paths in the task view the same way they are highlighted on task card (chips) in
+explorer. click on them replacess corresponding filter values with value from the chip
+
+Decided in the plan: a selected task is preserved from the filters like a focused one, so a change
+of a filter no longer drops a selection (this replaces that rule of `1798032174`).
+
+<details><summary>A</summary>
+
+A: The details of a task show its tags and its paths as chips, and a click on one sets the search.
+
+   * The tags are chips in the colours of the card, the paths chips in the colours of the project
+     search; a hint on hover says what a click does.
+   * A click on a tag chip makes it the only tag of the search; a click on a path chip makes it
+     the only project. The other filters stay.
+   * A change of a filter no longer drops a selection: a selected task, a multiselect and a
+     focused task stay picked and drawn under any filter and under `match`, and only their cones
+     are faded or hidden.
+
+   The code is in `live/src/app.rs`: `panel`, `filter_by_tag`, `filter_by_project` and `shown`;
+   `drop_picks` and the comparison of the filters per frame are removed.
+
+   Committed in 7ec3d25 on the branch `focus-from-the-right-bar`; the owner chose "close, commit,
+   merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` (79) and in `cli/`. In a browser, on a test server with a
+   scratch `$HOME`: the chips of a selected task; a click on a tag chip (the only tag of the
+   search, the rest faded, the task still selected); a click on a path chip.
+
+   Note: not confirmed in the browser: a second tag chip replacing the first (one click on `git`
+   while `graph` was set left `graph`; the owner was using the page at that time) and `match`
+   with a selected task that does not pass; the unit tests cover both.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
+
 ## ✅ search fields should work as filters fading everything which is not matching them
 `1798032174` `live`\
 `<1798023786` `<1798023534`
@@ -191,6 +232,14 @@ A: The chips `all`, `match` and `selected` are one switch, and the filters have 
 
    Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
    that waits in the live).
+
+A: Follow-up: a change of a filter no longer drops a selection.
+
+   The rule "a change of a filter drops a plain selection" was replaced by `1798032728`: a
+   selected task is preserved from the filters like a focused one, and only its cones are faded
+   or hidden. `drop_picks` is removed.
+
+   Committed in 7ec3d25.
 
 </details>
 
