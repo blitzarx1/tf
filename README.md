@@ -189,17 +189,16 @@ lands in another file in silence. The agent uses them so that every agent does t
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
   tasks of the states whose chips are on (of every state when none is), that the search finds,
-  plus the cones the chips `blocked by` and `unblocks` add. The chips `all`, `match` and
-  `selected` are one switch, exactly one of them on, which says what is drawn: every task (the
-  page opens so), only the filtered set, or only the selected tasks with their cones. Among the
-  drawn tasks the ones outside the filtered set are faded. A card is in one of four states:
-  focused, selected, lit (the normal one) or faded; a selection keeps the cones of its tasks lit
-  and fades the rest, and the filters fade those cones too. The filters do not affect a selected
-  or a focused task: it stays picked and drawn, and only its cones are faded or hidden. In the
-  details of a task its tags and its paths are chips, as on its card: a click on one makes it
-  the only tag, or the only project, of the search. The page applies the updates in place (the
-  filters and the layout stay), and a blocked task that a session plans is not held by an
-  unmerged blocker.
+  plus the cones the chips `blocked by` and `unblocks` add. The chips `all` and `match` are one
+  switch, exactly one of them on, which says what is drawn: every task (the page opens so), or
+  only the filtered set. Among the drawn tasks the ones outside the filtered set are faded. A
+  card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
+  keeps the cones of its tasks lit and fades the rest, and the filters fade those cones too. A
+  selection and a focus are transient: a change of any filter (the search, a chip, the switch)
+  drops them. In the details of a task its tags and its paths are chips, as on its card: a click
+  on one makes it the only tag, or the only project, of the search, and so closes the details.
+  The page applies the updates in place (the filters and the layout stay), and a blocked task
+  that a session plans is not held by an unmerged blocker.
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
   opens or closes do not move them, and they are the same after a reload of the page and after

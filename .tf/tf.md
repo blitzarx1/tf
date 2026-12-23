@@ -142,6 +142,73 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ do not save selection and focus if any filter changes
+`1798034365` `live`\
+`<1798032728` `<1798032174`
+
+do not save selection and focus if any filter changes
+
+Decided in the plan:
+
+* any filter: the text of the search, the tags, the projects, the chips of the states and of the
+  cones, and the switch `all` / `match`;
+* no exception for the chips of the details: a click on one sets the filter, drops the selection and
+  the details close.
+
+<details><summary>A</summary>
+
+A: A change of any filter drops the selection and the focus.
+
+   * Any filter: the text of the search, the tags, the projects, a chip of the states or of the
+     cones, and the switch `all` / `match`. The same search typed another way (spaces, case) is
+     no change, and neither is what is typed in the box of the tags before a tag is chosen.
+   * The change drops the selected task, the multiselect and the focus with its flight.
+   * A click on a tag or path chip of the details is such a change: it sets the filter and the
+     details close.
+   * A task picked after the change (a click on a faded card, a link of a bar to a task `match`
+     hides) is drawn and has its own look until the next change.
+
+   The code is in `live/src/app.rs`: `Filters::key`, `drop_picks` and the field `filtered_by`.
+   The key is one for the drop and for the replay (`SearchSet` is gone).
+
+   Committed in 48f2e6e on the branch `focus-from-the-right-bar`; the owner chose "close both,
+   commit, merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` (77) and in `cli/`. In a browser, on a test server with a
+   scratch `$HOME`: a click on a tag chip of the details set the tag and closed the details; a
+   chip of a state dropped a focus (the golden border went); `match` dropped a selection; a
+   typed search dropped a selection.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
+
+## ✅ remove selected from the first row and the functionality
+`1798034364` `live`\
+`<1798023786` `<1798032174`
+
+remove selected from the first row and the functionality
+
+<details><summary>A</summary>
+
+A: The chip `selected` is removed: the first row of the filters is the switch `all` / `match`.
+
+   The position that drew only the cones of the selection is gone, with its code and its test
+   (`Show::Selected` in `live/src/app.rs`). A selection still keeps its cones lit and fades the
+   rest.
+
+   Committed in dbaf94d on the branch `focus-from-the-right-bar`; the owner chose "close both,
+   commit, merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` and in `cli/`. In a browser, on a test server with a scratch
+   `$HOME`: the first row shows `all` and `match` only.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
+
 ## ✅ highlight tags and paths in the task view the same way they are highlighted on task card (chips) in explorer
 `1798032728` `live`\
 `<1797432445` `<1797603641` `<1798032174`
@@ -152,7 +219,7 @@ explorer. click on them replacess corresponding filter values with value from th
 Decided in the plan: a selected task is preserved from the filters like a focused one, so a change
 of a filter no longer drops a selection (this replaces that rule of `1798032174`).
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: The details of a task show its tags and its paths as chips, and a click on one sets the search.
 
@@ -181,6 +248,13 @@ A: The details of a task show its tags and its paths as chips, and a click on on
    Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
    that waits in the live).
 
+A: Follow-up: a click on a chip of the details now drops the selection, and the details close.
+
+   The rule "a selected task is preserved from the filters" was replaced by `1798034365`: a
+   change of any filter drops the selection and the focus, a click on a chip included.
+
+   Committed in 48f2e6e.
+
 </details>
 
 ## ✅ search fields should work as filters fading everything which is not matching them
@@ -200,7 +274,7 @@ Decided in the plan:
   on together, so there is no AND; switching between them keeps the selection;
 * `all` is only a mode: it no longer switches the other chips off.
 
-<details><summary>A</summary>
+<details><summary>A · A · A</summary>
 
 A: The chips `all`, `match` and `selected` are one switch, and the filters have priority over the
    selection.
@@ -240,6 +314,12 @@ A: Follow-up: a change of a filter no longer drops a selection.
    or hidden. `drop_picks` is removed.
 
    Committed in 7ec3d25.
+
+A: Follow-up: a change of any filter drops the selection and the focus, and `selected` is gone.
+
+   * `1798034365`: a focused task is no longer kept under a filter change, and the switch counts
+     as a filter, so a change of it drops the picks too. Committed in 48f2e6e.
+   * `1798034364`: the switch has two positions, `all` and `match`. Committed in dbaf94d.
 
 </details>
 
@@ -423,7 +503,7 @@ when there are some filters and match is not enabled we just fade what is not in
 (like we do now). when we select or focus task we also include in selection its cones (like we do
 now), others are faded if selected is not enabled.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: The search, the tags, the projects and the chips of the live page make one filtered set; the
    chip `match` hides what is outside it and the new chip `selected` hides by the selection.
@@ -459,6 +539,10 @@ A: The search, the tags, the projects and the chips of the live page make one fi
 
    Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
    that waits in the live).
+
+A: Follow-up: the chip `selected` and what it did are removed by `1798034364`.
+
+   Committed in dbaf94d.
 
 </details>
 
