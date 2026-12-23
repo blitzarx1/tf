@@ -52,7 +52,8 @@ fn help(cmd: &str) -> Option<String> {
         "roots" => index::ROOTS_USAGE.to_string(),
         "new" => task::NEW_USAGE.to_string(),
         "todo" | "bug" | "backlog" | "done" | "rip" => format!(
-            "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file (a task that is in that group\n  already keeps its place); a rip title is struck through; `done` refuses while a task it is\n  blocked by is open; `bug` marks an open task as a bug (🐞) and refuses a closed one, `todo`\n  makes a bug a plain task (⬜) again"
+            "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file (a task that is in that group\n  already keeps its place); a rip title is struck through; `done` refuses while a task it is\n  blocked by is open; `bug` marks an open task as a bug (🐞) and refuses a closed one, `todo`\n  makes a bug a plain task (⬜) again\n{}",
+            task::STATE_USAGE
         ),
         "list" => list::USAGE.to_string(),
         "deps" => deps::USAGE.to_string(),

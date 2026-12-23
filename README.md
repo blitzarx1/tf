@@ -378,6 +378,8 @@ The states are pics in the heading: 🌱 draft (open, not prepared yet), ⬜ ope
 🪦 rip (cancelled; the title is struck through), 💤 backlog and 🔁 job. The first header line is the
 id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the tags in backticks (areas of work, chosen by the agent);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
+A done task has a last line with the session: the UUID of the Claude Code session that closed it,
+which `tf done` writes by itself (`claude --resume <uuid>` opens it).
 Lines that have nothing to say are left out. A title is one sentence that starts in lowercase. The
 full format is in `skill/base.md`.
 

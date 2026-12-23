@@ -34,14 +34,15 @@ The pic that starts the heading, then a space and the title:
 
 ## task header
 
-Up to three lines under the heading. A chip is a value in backticks; a line holds one kind of
+Up to four lines under the heading. A chip is a value in backticks; a line holds one kind of
 property, and the lines go in this order:
 
 ```
 ## ⬜ <title>
 `<id>` `<tag>` `<tag>`\
 `/<path>` `/<path>`\
-`<<id>` `<<id>` `><id>`
+`<<id>` `<<id>` `><id>`\
+`<session>`
 ```
 
 1. The id, then the tags. The id is required: every task has one, in every state, from the moment it
@@ -54,6 +55,10 @@ property, and the lines go in this order:
    above it: no `..`, no `~`, no absolute path outside it. A project is a git repository, and its
    path is the root of that repository; a plain subfolder is not a project (see `## projects`).
 3. The links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`).
+4. The session, only on a done task (✅): the id of the Claude Code session that closed it, a UUID
+   (`d746a8bc-01a1-4548-94b5-e74de1e25e00`), recognised by its shape, so a tag may not look like
+   one. `tf done` writes it from `CLAUDE_CODE_SESSION_ID`, nothing outside Claude; any other state
+   takes it off. `claude --resume <session>` opens that session.
 
 A line that has nothing to say is left out; the first one always exists. Every header line but the
 last ends with `\`, so that a preview keeps them on separate lines. A links line that passes 100
@@ -170,7 +175,8 @@ Check it for the size of the production table.
 ## ✅ write the migration
 `1790000002` `db`\
 `/backend`\
-`>1790000003`
+`>1790000003`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
 
 One migration for the three new columns.
 
