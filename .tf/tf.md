@@ -1,8 +1,3 @@
-## 🌱 session search toolbar
-`1798035614`
-
-works by id or full text search
-
 ## 🌱 plan mode refactor
 `1798036576`
 
@@ -141,6 +136,21 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## ✅ session search toolbar
+`1798035614` `live`\
+`<1798035982` `<1797437626` `<1798032174`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+works by id or full text search
+
+<details><summary>A</summary>
+
+A: The left bar has a search box that hides the sessions that do not match: goal id, Claude session id
+   (any part), project, or the id, title or description of a task of the plan (notes excluded).
+   Committed on the branch `session-search-toolbar` and merged into `main` (option 4).
+
+</details>
 
 ## ✅ an `in progress` state, only in the live, with the session id
 `1798035984` `live` `cli`\

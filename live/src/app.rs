@@ -281,6 +281,9 @@ pub struct App {
     gradient: bool,
     /// The filters of what is drawn.
     filters: Filters,
+    /// The text of the search box of the left bar: only the sessions that match it are listed. Not
+    /// a filter of the page, so it does not touch the selection or the focus.
+    session_query: String,
     /// The filters the picks were last checked against (`drop_picks`).
     filtered_by: FilterKey,
     /// Counts the switches of the view: the collapsed settings start closed again.
@@ -361,6 +364,7 @@ impl App {
             areas: areas::Params::default(),
             gradient: true,
             filters: Filters::default(),
+            session_query: String::new(),
             epoch: 0,
             sim: None,
             settings: Settings::default(),
@@ -1546,20 +1550,32 @@ impl App {
             );
             return;
         }
+        flat_input(
+            ui,
+            &mut self.session_query,
+            "search session id, task, text",
+            egui::Id::new(SESSION_SEARCH_ID),
+        );
+        let (running, history) = self.visible_sessions();
+        if running.is_empty() && history.is_empty() {
+            ui.add_space(4.0);
+            ui.label(RichText::new("no session matches").small().color(muted));
+            return;
+        }
         let mut select = None;
-        if !self.input.sessions.is_empty() {
+        if !running.is_empty() {
             // the dot breathes while a session runs, so the bar needs frames
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
             ui.label(RichText::new("running").strong());
-            for s in &self.input.sessions {
+            for s in running {
                 self.session_block(ui, s, &mut select);
             }
         }
-        if !self.input.history.is_empty() {
+        if !history.is_empty() {
             ui.add_space(10.0);
             ui.label(RichText::new("history").strong());
-            for s in &self.input.history {
+            for s in history {
                 self.session_block(ui, s, &mut select);
             }
         }
@@ -1567,6 +1583,19 @@ impl App {
         if let Some(id) = select {
             self.focus_on(id, ui.input(|i| i.time));
         }
+    }
+
+    /// The running sessions and the history that match the search box of the bar.
+    fn visible_sessions(&self) -> (Vec<&model::Session>, Vec<&model::Session>) {
+        fn pick<'a>(app: &App, all: &'a [model::Session]) -> Vec<&'a model::Session> {
+            all.iter()
+                .filter(|s| model::session_matches(&app.input, s, &app.session_query))
+                .collect()
+        }
+        (
+            pick(self, &self.input.sessions),
+            pick(self, &self.input.history),
+        )
     }
 
     fn session_block(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>) {
@@ -2260,6 +2289,9 @@ fn logo(ui: &mut egui::Ui) {
 /// The id of the text search box, so that `/` can focus it.
 const SEARCH_ID: &str = "search";
 
+/// The id of the search box of the left bar.
+const SESSION_SEARCH_ID: &str = "session-search";
+
 /// A search box: flat, tall, full width, with its hint inside; both search boxes look like this.
 fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) -> egui::Response {
     ui.scope(|ui| {
@@ -2626,6 +2658,33 @@ mod tests {
             app.graph.node_mut(i).unwrap().set_location(at);
         }
         app
+    }
+
+    #[test]
+    fn the_search_of_the_sessions_lists_only_the_matching_ones_and_keeps_the_page() {
+        let mut app = app(
+            r#"{"nodes":[{"id":1,"title":"alpha","state":"todo"},{"id":2,"title":"beta","state":"todo"}],
+                "edges":[],
+                "sessions":[{"id":1,"tasks":[{"id":1}]}],
+                "history":[{"id":2,"ended":5,"tasks":[{"id":2}]}]}"#,
+        );
+        let ids = |a: &App| {
+            let (r, h) = a.visible_sessions();
+            (
+                r.iter().map(|s| s.id).collect::<Vec<_>>(),
+                h.iter().map(|s| s.id).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(ids(&app), (vec![1], vec![2]));
+        let before = lit(&app);
+        app.session_query = "BETA".into();
+        assert_eq!(ids(&app), (vec![], vec![2]));
+        app.session_query = "alpha".into();
+        assert_eq!(ids(&app), (vec![1], vec![]));
+        app.session_query = "nothing like it".into();
+        assert_eq!(ids(&app), (vec![], vec![]));
+        // the page does not notice it
+        assert_eq!(lit(&app), before);
     }
 
     /// Where the cards of the graph are, by id.

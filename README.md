@@ -167,10 +167,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   a multiselect it plays the tasks it can (`▶ play 3 of 5 tasks`); the server applies the same rule
   to every `POST /play`. The lock ends with the session; a session whose plan is ready and that
   nobody resumed has an `end` button on its block for that, the only session the page ends. With
-  no agent in a project the live starts one (`tf
-  agent`), and the hint of the button says which of the three a click does. The page shows a block
+  no agent in a project the live starts Claude Code, and the hint of the button says which of the three a click does. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
-  ones (the last 50, kept in `~/.tf/.tf.db`); a click on a task of either focuses it, and so
+  ones (the last 50, kept in `~/.tf/.tf.db`); the search box on top of the bar hides the sessions
+  that do not match its text: a part of the goal id, of the Claude session id or of the project, the
+  id, title or description of a task of the plan (not the notes); a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by` and `blocks`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
   selected, its card has a golden border, and the view flies to it in two steps (a zoom out until the task is on the screen, none when it is

@@ -477,6 +477,28 @@ pub fn find(
         .collect()
 }
 
+/// Whether a session matches the text of the search box of the left bar: the text (ignoring case)
+/// is in the id of its goal, in its Claude session id (any part), in its project, or in the id,
+/// title or description of a task of its plan the graph has. An empty text matches every session.
+/// The notes (`C:`, `A:`) are not searched, as in `find`.
+pub fn session_matches(input: &Input, s: &Session, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    s.id.to_string().contains(&q)
+        || s.claude.to_lowercase().contains(&q)
+        || s.root.to_lowercase().contains(&q)
+        || s.tasks.iter().any(|st| {
+            st.id.to_string().contains(&q)
+                || input.nodes.iter().any(|t| {
+                    t.id == st.id
+                        && (t.title.to_lowercase().contains(&q)
+                            || t.body.to_lowercase().contains(&q))
+                })
+        })
+}
+
 /// The tasks whose id, title or description holds `query`; none for an empty query.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     find(input, query, &BTreeSet::new(), &BTreeSet::new())
@@ -845,6 +867,35 @@ mod tests {
                 "edges":[[1,2],[2,3],[2,99]]}"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_session_is_found_by_its_ids_its_project_and_the_text_of_its_tasks() {
+        let i = input();
+        let s: Session = serde_json::from_str(
+            r#"{"id":1,"root":"dev/Proj","claude":"d746a8bc-01a1-4548-94b5-e74de1e25e00",
+                "tasks":[{"id":2},{"id":77}]}"#,
+        )
+        .unwrap();
+        for q in [
+            "",
+            "  ",
+            "1",
+            "d746",
+            "E74DE1",
+            "proj",
+            "2",
+            "77",
+            "second",
+            "hidden word",
+            "SECOND",
+        ] {
+            assert!(session_matches(&i, &s, q), "{q}");
+        }
+        // the title of a task that is not of the plan, the note of a task and a word nobody has
+        for q in ["first", "only in a note", "zzz", "999"] {
+            assert!(!session_matches(&i, &s, q), "{q}");
+        }
     }
 
     #[test]
