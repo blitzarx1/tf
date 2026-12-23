@@ -122,6 +122,12 @@ pub struct Session {
     /// ready and that nobody resumed.
     #[serde(default)]
     pub ends: bool,
+    /// The Claude Code session the agent works in (a UUID); empty when the live does not know it.
+    #[serde(default)]
+    pub claude: String,
+    /// The shell line that resumes that session in a terminal; empty with no `claude`.
+    #[serde(default)]
+    pub resume: String,
     pub tasks: Vec<SessionTask>,
 }
 
@@ -159,15 +165,12 @@ impl AgentState {
     }
 }
 
-/// An agent the live started in the background for a play: its name, how far it is, the line the
-/// owner pastes in a terminal to resume its session (empty until the session is known), the file
-/// its output went to and, for a failed one, what went wrong.
+/// An agent the live started in the background for a play: its name, how far it is, the file its
+/// output went to and, for a failed one, what went wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Started {
     pub name: String,
     pub state: AgentState,
-    #[serde(default)]
-    pub resume: String,
     #[serde(default)]
     pub log: String,
     #[serde(default)]
@@ -976,8 +979,8 @@ mod tests {
     fn a_session_carries_the_agent_the_live_started() {
         let i: Input = serde_json::from_str(
             r#"{"nodes":[],"sessions":[
-                {"id":1,"root":"dev/a","tasks":[],"agent":{"name":"claude","state":"plan ready",
-                 "resume":"cd '/h/dev/a' && claude --resume u-1","log":"~/.tf/.agents/5.log","note":""}},
+                {"id":1,"root":"dev/a","claude":"u-1","resume":"cd '/h/dev/a' && claude --resume u-1","tasks":[],"agent":{"name":"claude","state":"plan ready",
+                 "log":"~/.tf/.agents/5.log","note":""}},
                 {"id":2,"tasks":[]}],
               "waiting":["dev/a"]}"#,
         )
@@ -987,8 +990,10 @@ mod tests {
             (started.name.as_str(), started.state),
             ("claude", AgentState::Ready)
         );
-        assert_eq!(started.resume, "cd '/h/dev/a' && claude --resume u-1");
         assert_eq!(i.sessions[1].agent, None);
+        assert_eq!(i.sessions[0].claude, "u-1");
+        assert_eq!(i.sessions[0].resume, "cd '/h/dev/a' && claude --resume u-1");
+        assert_eq!(i.sessions[1].claude, "");
         assert_eq!(i.waiting.len(), 1);
     }
 

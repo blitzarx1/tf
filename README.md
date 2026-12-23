@@ -134,8 +134,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   for the session that runs there; with no session the server starts `claude`, in the background
   and up to its plan (plan mode: it changes nothing).
   The page shows it on a session block: the agent, `planning`, then `plan ready` (or `failed`, with
-  the file of its output in `~/.tf/.agents`), and the line that resumes that session, with a `copy`
-  button. Paste it in a terminal, read the plan and answer there. The line sets `TF_AGENT_RUN` for
+  the file of its output in `~/.tf/.agents`), and, on its own row, the id of the Claude Code session: a
+  click copies the line that resumes it. Paste it in a terminal, read the plan and answer there. The line sets `TF_AGENT_RUN` for
   the session it opens, so the live knows the resumed session as the one it started: the block turns
   to `resumed`, and whatever goal that session starts with, it stays one session on the page. A
   session resumed another way (the picker of `claude --resume`) is not known as that one. The
@@ -154,7 +154,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of
-  several agents and projects show side by side. `tf session picked` prints the tasks of its project
+  several agents and projects show side by side. Every `tf session` command from Claude Code carries the id of that session (`CLAUDE_CODE_SESSION_ID`), so every session block has its row, whoever started it, and a click on it copies `claude --resume <id>`. `tf session picked` prints the tasks of its project
   the owner picked on the page (ctrl, cmd or shift click: a multiselect, the union of their cones is
   highlighted), one id per line, for the plan. The `▶ play` button in the details of a task, or of a
   multiselect, asks an agent to plan it, whether a session runs or an agent only waits (a bare

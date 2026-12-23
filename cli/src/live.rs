@@ -29,7 +29,7 @@ use crate::store::{self, Store};
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::{
     self,
-    parser::{Document, Pic, Task},
+    parser::{is_session_id, Document, Pic, Task},
 };
 use crate::version;
 use std::collections::VecDeque;
@@ -367,16 +367,24 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         };
         let agent = run.map_or(String::new(), |r| {
             format!(
-                ",\"agent\":{{\"name\":\"{}\",\"state\":\"{}\",\"resume\":\"{}\",\"log\":\"{}\",\"note\":\"{}\"}}",
+                ",\"agent\":{{\"name\":\"{}\",\"state\":\"{}\",\"log\":\"{}\",\"note\":\"{}\"}}",
                 escape(&r.agent),
                 r.state.name(),
-                escape(r.resume.as_deref().unwrap_or("")),
                 escape(&tilde(&r.log, home)),
                 escape(&r.note)
             )
         });
+        // the session of Claude Code and the line that resumes it, for a click on the page
+        let claude = s.claude.as_ref().map_or(String::new(), |c| {
+            let resume = claude::resume_line(&s.root, c, s.run);
+            format!(
+                ",\"claude\":\"{}\",\"resume\":\"{}\"",
+                escape(c),
+                escape(&resume)
+            )
+        });
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{agent},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{claude}{agent},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -512,6 +520,9 @@ pub(crate) struct Session {
     pub(crate) at: u64,
     pub(crate) ended: Option<u64>,
     pub(crate) run: Option<u64>,
+    /// The Claude Code session the agent works in (a UUID), when it said (`Tf-Claude`) or the
+    /// server named it: `claude --resume` opens it.
+    pub(crate) claude: Option<String>,
 }
 
 /// How far an agent the server started is: it plans while its process runs; its plan is ready
@@ -552,14 +563,13 @@ impl RunState {
 const LOST: &str = "the live stopped while this agent planned, so the end of its plan was not seen: its output is in the log, and the line that resumes it works if it got that far";
 
 /// An agent the server started in the background for a play: which agent, how far it is, the
-/// line that resumes its session in a terminal (None until the session is known), the file its
-/// output goes to and, for a failed one, what went wrong.
+/// file its output goes to and, for a failed one, what went wrong. The line that resumes its
+/// session in a terminal is made from the session of the Claude Code it runs (`Session::claude`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Run {
     pub(crate) n: u64,
     pub(crate) agent: String,
     pub(crate) state: RunState,
-    pub(crate) resume: Option<String>,
     pub(crate) log: PathBuf,
     pub(crate) note: String,
 }
@@ -817,11 +827,25 @@ impl State {
     /// `root` is the home folder the agent works in; without it, the one of the goal. `run` is the
     /// agent the server started, when it is that agent that speaks: its session replaces the one
     /// the server registered for it at the start, whatever its goal.
+    #[cfg(test)]
     fn start(
         &mut self,
         ids: &[u64],
         root: Option<&Path>,
         run: Option<u64>,
+    ) -> Result<u64, &'static str> {
+        self.begin(ids, root, run, None)
+    }
+
+    /// `start`, with the Claude Code session the agent says it runs in (`Tf-Claude`), or the one
+    /// the server named for the agent it started. A session that starts again and says none keeps
+    /// the one the replaced session had.
+    fn begin(
+        &mut self,
+        ids: &[u64],
+        root: Option<&Path>,
+        run: Option<u64>,
+        claude: Option<&str>,
     ) -> Result<u64, &'static str> {
         let mut tasks: Vec<(u64, Status)> = Vec::new();
         for &id in ids.iter().filter(|&&id| self.known(id)) {
@@ -838,6 +862,11 @@ impl State {
         let before = self.sessions.iter().find(|x| x.id == goal);
         let kept = before.filter(|x| x.ended.is_none()).and_then(|x| x.run);
         let run = run.filter(|n| self.runs.iter().any(|r| r.n == *n)).or(kept);
+        let replaced =
+            |x: &&Session| x.ended.is_none() && (x.id == goal || (run.is_some() && x.run == run));
+        let claude = claude
+            .map(str::to_string)
+            .or_else(|| self.sessions.iter().find(replaced)?.claude.clone());
         let s = Session {
             id: goal,
             root: root.clone(),
@@ -845,6 +874,7 @@ impl State {
             at: now(),
             ended: None,
             run,
+            claude,
         };
         // a goal that starts again replaces its running session and its place in the history
         self.sessions
@@ -984,7 +1014,6 @@ impl State {
             n,
             agent: "claude".into(),
             state: RunState::Planning,
-            resume: Some(claude::resume_line(root, &session, Some(n))),
             log: log.clone(),
             note: String::new(),
         };
@@ -997,7 +1026,7 @@ impl State {
             }
         };
         self.runs.push(run);
-        let Ok(goal) = self.start(ids, Some(root), Some(n)) else {
+        let Ok(goal) = self.begin(ids, Some(root), Some(n), Some(&session)) else {
             self.runs.retain(|r| r.n != n);
             return "no known task".into();
         };
@@ -1155,7 +1184,8 @@ fn ids_of(body: &str) -> Option<Vec<u64>> {
 }
 
 /// `POST /session` (body: the ids of the plan, the first is the goal; the `Tf-Root` header is the
-/// home folder the agent works in, `Tf-Run` the number of the agent when the server started it),
+/// home folder the agent works in, `Tf-Run` the number of the agent when the server started it,
+/// `Tf-Claude` the Claude Code session it runs in),
 /// `POST /session/<goal>/update` (body: `<task> <status>` or
 /// `add <task>`) and `DELETE /session/<goal>`. The sessions go to the page inside the graph, so a
 /// change of them is a `graph` event like any other. `page` says the request comes from the page
@@ -1167,14 +1197,14 @@ fn session(
     method: &str,
     path: &str,
     body: &str,
-    (root, run, page): (Option<&Path>, Option<u64>, bool),
+    (root, run, claude, page): (Option<&Path>, Option<u64>, Option<&str>, bool),
 ) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let result = {
         let mut st = shared.state.lock().unwrap();
         let r = match (method, parts.as_slice()) {
             ("POST", ["session"]) => match ids_of(body) {
-                Some(ids) => st.start(&ids, root, run).map(|g| g.to_string()),
+                Some(ids) => st.begin(&ids, root, run, claude).map(|g| g.to_string()),
                 None => Err("body is the ids of the plan"),
             },
             ("POST", ["session", goal, "update"]) => goal
@@ -1430,6 +1460,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     let mut length = 0;
     let mut root: Option<PathBuf> = None;
     let mut run: Option<u64> = None;
+    let mut claude: Option<String> = None;
     let (mut host, mut origin) = (String::new(), None);
     loop {
         let mut h = String::new();
@@ -1444,6 +1475,8 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 root = Some(PathBuf::from(v));
             } else if k.eq_ignore_ascii_case("tf-run") {
                 run = v.parse().ok();
+            } else if k.eq_ignore_ascii_case("tf-claude") {
+                claude = Some(v.to_string()).filter(|v| is_session_id(v));
             } else if k.eq_ignore_ascii_case("host") {
                 host = v.to_string();
             } else if k.eq_ignore_ascii_case("origin") {
@@ -1504,7 +1537,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 method,
                 path,
                 &body,
-                (root, run, origin.is_some()),
+                (root, run, claude.as_deref(), origin.is_some()),
             ),
         };
     }
@@ -2124,6 +2157,7 @@ mod tests {
             at: 5,
             ended: None,
             run: None,
+            claude: None,
         }
     }
 
@@ -2348,7 +2382,6 @@ mod tests {
             n,
             agent: "fake".into(),
             state,
-            resume: Some(format!("resume {n}")),
             log: PathBuf::from(format!("/h/.tf/.agents/{n}.log")),
             note: String::new(),
         };
@@ -2364,7 +2397,6 @@ mod tests {
         let st = state();
         let of = |n: u64| st.runs.iter().find(|r| r.n == n).unwrap();
         assert_eq!((of(8).state, of(8).note.as_str()), (RunState::Failed, LOST));
-        assert_eq!(of(8).resume.as_deref(), Some("resume 8"), "the line stays");
         assert_eq!((of(9).state, of(9).note.as_str()), (RunState::Ready, ""));
         let running: Vec<u64> = st
             .sessions
@@ -2723,7 +2755,7 @@ mod tests {
             "{r}"
         );
         // it has a session at once, and plans; the server named the session, so the line is known
-        let json = until(port, "\"state\":\"planning\",\"resume\":\"cd ");
+        let json = until(port, "\"state\":\"planning\"");
         assert!(
             json.contains("\"sessions\":[{\"id\":10,\"root\":\"dev/a\""),
             "{json}"
@@ -2737,6 +2769,13 @@ mod tests {
         let n = json.split_once(&cd).unwrap_or_else(|| panic!("{json}")).1;
         let (n, after) = n.split_at(n.find(' ').unwrap());
         assert!(after.starts_with(" claude --resume "), "{json}");
+        // the session is the one the server named: the id and the line are the same one
+        let named = after[" claude --resume ".len()..]
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string();
+        assert!(json.contains(&format!("\"claude\":\"{named}\"")), "{json}");
         let n: u64 = n.parse().unwrap();
         // a play that comes while it plans is queued for its session; another project starts its own
         let r = call(port, "POST", "/play", "7 20");
@@ -2763,6 +2802,17 @@ mod tests {
         let said = format!("Tf-Root: {a}\r\nTf-Run: {n}\r\n");
         assert!(call_as(port, "POST", "/session", "3 10", &said).ends_with("\r\n\r\n3"));
         let json = get(port, "/graph");
+        // it said no Claude session of its own: the one the server named stays
+        assert!(json.contains(&format!("\"claude\":\"{named}\"")), "{json}");
+        // one that says its session (a bad one is no session) replaces it
+        let u = "d746a8bc-01a1-4548-94b5-e74de1e25e00";
+        let bad = format!("{said}Tf-Claude: nope\r\n");
+        call_as(port, "POST", "/session", "3 10", &bad);
+        assert!(get(port, "/graph").contains(&named));
+        let own = format!("{said}Tf-Claude: {u}\r\n");
+        call_as(port, "POST", "/session", "3 10", &own);
+        let json = get(port, "/graph");
+        assert!(json.contains(&format!("\"claude\":\"{u}\",\"resume\":\"cd '{a}' && TF_AGENT_RUN={n} claude --resume {u}\"")), "{json}");
         assert!(
             json.contains("{\"id\":3,\"root\":\"dev/a\"")
                 && !json.contains("{\"id\":10,\"root\":\"dev/a\""),
@@ -2862,7 +2912,6 @@ mod tests {
             n: 5,
             agent: "claude".into(),
             state: RunState::Planning,
-            resume: None,
             log: PathBuf::from("/h/.tf/.agents/5.log"),
             note: String::new(),
         });
