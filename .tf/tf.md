@@ -142,6 +142,40 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ trigger focus on task by clicking the blocks and blocked by tasks in the task view on the right side bar
+`1798030224` `live` `graph`\
+`<1798023534` `<1797502013`
+
+trigger focus on task by clicking the blocks and blocked by tasks in the task view on the right side
+bar
+
+Decided in the plan: every task link of the right bar focuses, the list of a multiselect too.
+
+<details><summary>A</summary>
+
+A: A click on a task link of the right bar focuses the task: it is selected, its card has the
+   golden border and the view flies to it, as from a session card.
+
+   * the links under `blocked by` and `blocks` in the details of a task;
+   * the list of a multiselect; the click ends the multiselect, as before.
+
+   Both call the `focus_on` of the session cards, in `live/src/app.rs`.
+
+   Committed in 80e44f4 on the branch `focus-from-the-right-bar`; the owner chose "close, commit,
+   merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` (71) and in `cli/` (110 unit, 18 integration); no new test,
+   the change only calls a function that is covered. In a browser, on a test server with a scratch
+   `$HOME`: a click under `blocked by`, one under `blocks` and one in a multiselect list.
+
+   Note: a focus on a direct neighbour also flies out to the bird eye and back, as every focus
+   does.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
+
 ## ✅ animated layout change for focusing the task from session card on click
 `1798023534` `live` `graph`\
 `<1798020976` `<1797437626` `<1798020620`
