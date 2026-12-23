@@ -180,10 +180,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   ones (the last 50, kept in `~/.tf/.tf.db`); a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by` and `blocks`,
   or in the list of a multiselect): the task is selected, its card has a golden border, and the
-  view flies to it in three steps (a fit of every card, a pan to the task with its cones up to
-  10 generations, a zoom in on them with no more pan; the slider `focus generations` of `visual`
-  changes the 10). Taking the view in the hand ends the flight; another selection ends the focus. Both bars hide, with the buttons in the corners of
-  the graph or the keys `[` and `]`. The panel has two tabs, `tree` and `areas`: they draw the
+  view flies to it in two steps (a zoom out until the task is on the screen, none when it is
+  there already; a fit to the task and its cones up to 10 generations, which zooms in or out
+  and pans so that they take the room of the screen; the slider `focus generations` of `visual`
+  changes the 10). Taking the view in the hand ends the flight; another selection ends the
+  focus. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
+  The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
   tasks of the states whose chips are on (of every state when none is), that the search finds,

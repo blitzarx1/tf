@@ -142,6 +142,53 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
+## ✅ change focus animation steps
+`1798030828` `live` `graph`\
+`<1798023534`
+
+change focus animation steps
+
+1. Zoom out until the focused task is on the screen
+2. Center the focused task on the screen
+3. Zoom in/out untill both cones up to N generations are visible on the screen
+
+Decided while it was built: step 3 also pans, to use the room of the screen, and step 2 is dropped:
+steps 1 and 3 are enough.
+
+<details><summary>A</summary>
+
+A: The flight of a focus has two steps of half a second each, in place of the three it had.
+
+   1. Out: the view zooms out where it stands, with no pan, until the whole card of the task is on
+      the screen. A task that is there already leaves nothing to do, and the step takes no time.
+   2. Fit: the view is fitted to the task with its cones up to `N` generations: it zooms in or
+      out and pans to their middle, never beyond the real size of a card.
+
+   The fit of every card (the bird eye) is gone. The first frame is counted from the view the
+   flight started on, which the flight keeps. The code is in `live/src/focus.rs` (`targets`) and
+   in `step_flight` of `live/src/app.rs`.
+
+   Decided by the owner while it was planned and built:
+
+   * in the plan: the task stays in the middle in step 3, which only zooms;
+   * then, on seeing it: step 3 may pan, so that the cones take the room of the screen;
+   * then: step 2 (the pan that centres the task) is dropped.
+
+   Committed in 4610bfc on the branch `focus-from-the-right-bar`; the owner chose "close, commit,
+   merge into `main` and push `main`". The branch itself is not pushed.
+
+   Checked: `cargo test` in `live/` (75) and in `cli/` (110 unit, 18 integration). In a browser,
+   on a test server with a scratch `$HOME`: one flight sampled frame by frame, to a task that was
+   on the screen (a pan of half a second, the size of the card unchanged).
+
+   Note: a flight to a task that is off the screen (the zoom out) was not sampled in the browser:
+   the owner was trying the page by hand at that time; the unit tests cover it.
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` (the stop ends the plays of every agent
+   that waits in the live).
+
+</details>
+
 ## ✅ trigger focus on task by clicking the blocks and blocked by tasks in the task view on the right side bar
 `1798030224` `live` `graph`\
 `<1798023534` `<1797502013`
