@@ -241,7 +241,7 @@ pub struct Input {
     pub edges: Vec<(u64, u64)>,
     #[serde(default)]
     pub sessions: Vec<Session>,
-    /// The ended sessions the server keeps in memory, the newest first.
+    /// The ended sessions the server keeps, the newest first.
     #[serde(default)]
     pub history: Vec<Session>,
     /// The projects (`Task::root`) where an agent waits for a play (`tf session wait`) or a session

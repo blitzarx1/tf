@@ -8,3 +8,4 @@ authors = ["starlord <blitzar90@gmail.com>"]
 
 [dependencies]
 regex = "1.13.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }

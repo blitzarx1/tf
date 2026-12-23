@@ -12,7 +12,8 @@
 //! `tf live` is a client: it asks the server recorded in `$HOME/.tf/.live` (port and pid) and,
 //! when none answers, starts one as a detached process (`tf live --serve`, output in
 //! `$HOME/.tf/.live.log`) under a lock, so that two callers never start two. The server outlives
-//! its caller; `tf live stop` stops it.
+//! its caller; `tf live stop` stops it. The sessions outlive the server too: they are kept in the
+//! store, `$HOME/.tf/.tf.db` (`store`), and the next server starts with them.
 //!
 //! The picture is the files on the disk (the index is read again on every poll, so a new `.tf`
 //! shows up by itself), and an edit shows within a poll. A git ref (the tip of the default branch
@@ -23,6 +24,7 @@
 use crate::agent::{self, Agent};
 use crate::index;
 use crate::live_assets;
+use crate::store::{self, Store};
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::{
     self,
@@ -45,7 +47,8 @@ pub const USAGE: &str = "usage: tf live [--port <n>] [--ref <ref>] [--no-open]
   One live serves every registered .tf (`tf roots`) and every agent. `tf live` asks the server
   recorded in ~/.tf/.live; when none answers it starts one, detached (its output is in
   ~/.tf/.live.log), prints the url and returns. The browser is opened only when no page is
-  connected to the server.
+  connected to the server. The sessions and their history are kept in ~/.tf/.tf.db: a server
+  that starts finds them as the last one left them.
   The server also places the plays of the page: to the agent that waits in the project of the
   task, else to the session that runs there, else it starts the agent set when it started
   (`tf agent`) in the background, up to its plan, and the page gives the line that resumes it.
@@ -462,7 +465,7 @@ fn shared_ids(sources: &[Source]) -> Vec<String> {
 
 /// The status of a task of a session, as the agent reports it: `pending` until it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Status {
+pub(crate) enum Status {
     Pending,
     Working,
     Blocked,
@@ -470,7 +473,7 @@ enum Status {
 }
 
 impl Status {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Status::Pending => "pending",
             Status::Working => "working",
@@ -479,33 +482,45 @@ impl Status {
         }
     }
 
+    /// The status an agent may report: every one but `pending`.
     fn parse(s: &str) -> Option<Status> {
-        [Status::Working, Status::Blocked, Status::Done]
-            .into_iter()
-            .find(|st| st.name() == s)
+        Status::named(s).filter(|st| *st != Status::Pending)
+    }
+
+    /// The status of the name `s`, as `name` gives it.
+    pub(crate) fn named(s: &str) -> Option<Status> {
+        [
+            Status::Pending,
+            Status::Working,
+            Status::Blocked,
+            Status::Done,
+        ]
+        .into_iter()
+        .find(|st| st.name() == s)
     }
 }
 
 /// A session: the tasks an agent works, in the order of its plan, and the time of its last word.
 /// The first of them, the goal, names it; `root` is the home folder of the `.tf` the agent works
 /// in, which is where the plays of the page for that project go. Several sessions run side by
-/// side. `ended` is the time it ended: it is then in the history, not running. It lives in memory
-/// only. `run` is the agent the server started for it, when it did.
+/// side. `ended` is the time it ended: it is then in the history, not running. `run` is the agent
+/// the server started for it, when it did. The sessions are kept in the store (`store`), so they
+/// outlive the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Session {
-    id: u64,
-    root: PathBuf,
-    tasks: Vec<(u64, Status)>,
-    at: u64,
-    ended: Option<u64>,
-    run: Option<u64>,
+pub(crate) struct Session {
+    pub(crate) id: u64,
+    pub(crate) root: PathBuf,
+    pub(crate) tasks: Vec<(u64, Status)>,
+    pub(crate) at: u64,
+    pub(crate) ended: Option<u64>,
+    pub(crate) run: Option<u64>,
 }
 
 /// How far an agent the server started is: it plans while its process runs; its plan is ready
 /// when the process ends well, else it failed; it is resumed when its session speaks again after
 /// that, which is the owner who opened it in a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RunState {
+pub(crate) enum RunState {
     Planning,
     Ready,
     Resumed,
@@ -513,7 +528,7 @@ enum RunState {
 }
 
 impl RunState {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             RunState::Planning => "planning",
             RunState::Ready => "plan ready",
@@ -521,19 +536,34 @@ impl RunState {
             RunState::Failed => "failed",
         }
     }
+
+    /// The state of the name `s`, as `name` gives it.
+    pub(crate) fn named(s: &str) -> Option<RunState> {
+        [
+            RunState::Planning,
+            RunState::Ready,
+            RunState::Resumed,
+            RunState::Failed,
+        ]
+        .into_iter()
+        .find(|st| st.name() == s)
+    }
 }
+
+/// What a started agent says when the server stopped while it planned.
+const LOST: &str = "the live stopped while this agent planned, so the end of its plan was not seen: its output is in the log, and the line that resumes it works if it got that far";
 
 /// An agent the server started in the background for a play: which agent, how far it is, the
 /// line that resumes its session in a terminal (None until the session is known), the file its
 /// output goes to and, for a failed one, what went wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Run {
-    n: u64,
-    agent: String,
-    state: RunState,
-    resume: Option<String>,
-    log: PathBuf,
-    note: String,
+pub(crate) struct Run {
+    pub(crate) n: u64,
+    pub(crate) agent: String,
+    pub(crate) state: RunState,
+    pub(crate) resume: Option<String>,
+    pub(crate) log: PathBuf,
+    pub(crate) note: String,
 }
 
 /// What the server starts for a play nobody takes: the agent, the folder of the logs of its runs
@@ -626,6 +656,11 @@ struct State {
     starter: Starter,
     /// The agents it started, oldest first.
     runs: Vec<Run>,
+    /// Where the sessions and the started agents are kept, so that they outlive the server; None:
+    /// they live in memory only.
+    store: Option<Store>,
+    /// The sessions and the started agents as the store has them.
+    saved: (Vec<Session>, Vec<Run>),
     open: String,
     all: String,
 }
@@ -642,11 +677,58 @@ impl State {
             waiting: HashMap::new(),
             starter,
             runs: Vec::new(),
+            store: None,
+            saved: (Vec::new(), Vec::new()),
             open: String::new(),
             all: String::new(),
         };
         st.render();
         st
+    }
+
+    /// Takes the sessions and the started agents of `store`, as an earlier server left them, and
+    /// keeps them there from now on. A session that ran is running again: its agent finds this
+    /// server as it found the other. An agent that planned was followed by the server that
+    /// started it, and nobody saw its end: it is failed, and its session ends into the history.
+    fn keep_in(&mut self, store: Store) -> Result<(), String> {
+        let (sessions, runs) = store.sessions()?;
+        self.saved = (sessions.clone(), runs.clone());
+        (self.sessions, self.runs) = (sessions, runs);
+        self.store = Some(store);
+        let mut lost = Vec::new();
+        for r in self
+            .runs
+            .iter_mut()
+            .filter(|r| r.state == RunState::Planning)
+        {
+            r.state = RunState::Failed;
+            r.note = LOST.into();
+            lost.push(r.n);
+        }
+        for n in lost {
+            let of = |s: &&Session| s.run == Some(n) && s.ended.is_none();
+            if let Some(goal) = self.sessions.iter().find(of).map(|s| s.id) {
+                let _ = self.end(goal);
+            }
+        }
+        self.render();
+        self.persist();
+        Ok(())
+    }
+
+    /// Writes the sessions and the started agents to the store when they differ from what it has.
+    /// A write that fails is said once per change and tried again with the next one.
+    fn persist(&mut self) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        if self.saved.0 == self.sessions && self.saved.1 == self.runs {
+            return;
+        }
+        if let Err(e) = store.save_sessions(&self.sessions, &self.runs) {
+            eprintln!("tf live: the sessions are not saved: {e}");
+        }
+        self.saved = (self.sessions.clone(), self.runs.clone());
     }
 
     /// The home folders where an agent waits for a play right now.
@@ -708,8 +790,10 @@ impl State {
         changed
     }
 
-    /// Renders again and, when the picture changed, tells the pages.
+    /// Renders again and, when the picture changed, tells the pages. Every change of the sessions
+    /// comes through here, so this is where they are saved.
     fn render_and_tell(&mut self, shared: &Shared) {
+        self.persist();
         if self.render() {
             self.version += 1;
             shared.changed.notify_all();
@@ -1478,13 +1562,15 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
 }
 
 /// Starts the poller and the accept loop on `listener`; `source` reads the current sources.
-/// Returns once both threads run; the threads live as long as the process.
+/// Returns once both threads run; the threads live as long as the process. The sessions are kept
+/// in `store`; with none, or with one that cannot be read, in memory only.
 fn serve<F>(
     listener: TcpListener,
     mut source: F,
     poll: Duration,
     home: Option<PathBuf>,
     starter: Starter,
+    store: Option<Store>,
 ) -> Result<(), String>
 where
     F: FnMut() -> Result<Vec<Source>, String> + Send + 'static,
@@ -1493,9 +1579,15 @@ where
     let mut said = shared_ids(&first);
     said.iter().for_each(|l| eprintln!("{l}"));
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let mut state = State::new(first, home, starter);
+    if let Some(store) = store {
+        if let Err(e) = state.keep_in(store) {
+            eprintln!("tf live: {e}: the sessions live in memory only");
+        }
+    }
     let shared = Arc::new(Shared {
         port,
-        state: Mutex::new(State::new(first, home, starter)),
+        state: Mutex::new(state),
         changed: Condvar::new(),
         pages: AtomicUsize::new(0),
         opened: AtomicU64::new(0),
@@ -1786,7 +1878,7 @@ fn announce(port: u16, p: &Ping, opts: &Opts) {
     println!("tf live: {url}");
     if p.version != version::text() {
         eprintln!(
-            "tf live: the server is tf {}, this is tf {}: `tf live stop` and `tf live` start the new one (the running sessions end with it)",
+            "tf live: the server is tf {}, this is tf {}: `tf live stop` and `tf live` start the new one (the sessions are kept in ~/.tf/.tf.db)",
             p.version,
             version::text()
         );
@@ -1896,12 +1988,21 @@ fn run_server(opts: &Opts) -> Result<(), String> {
     if let Err(e) = &starter {
         eprintln!("tf live: starts no agent: {e}");
     }
+    // the state of the live view outlives the server: the sessions are in the store
+    let store = match Store::open(&store::file(&home)) {
+        Ok(store) => Some(store),
+        Err(e) => {
+            eprintln!("tf live: {e}: the sessions live in memory only");
+            None
+        }
+    };
     serve(
         listener,
         move || Ok(reader.read()),
         POLL,
         Some(home.clone()),
         starter,
+        store,
     )?;
     let path = record(&home);
     let tmp = path.with_extension("tmp");
@@ -2177,6 +2278,16 @@ mod tests {
     }
 
     fn server_of(sources: Vec<Source>, home: &Path, starter: Starter) -> u16 {
+        server_over(sources, home, starter, None)
+    }
+
+    /// A server that keeps its sessions in `store`.
+    fn server_over(
+        sources: Vec<Source>,
+        home: &Path,
+        starter: Starter,
+        store: Option<Store>,
+    ) -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         serve(
@@ -2185,9 +2296,96 @@ mod tests {
             Duration::from_millis(20),
             Some(home.to_path_buf()),
             starter,
+            store,
         )
         .unwrap();
         port
+    }
+
+    #[test]
+    fn the_sessions_outlive_the_server_in_the_store() {
+        let file = store::TempDb::new("outlive");
+        let none = || Err("none".to_string());
+        let server = || {
+            let store = Store::open(&file.0).unwrap();
+            server_over(
+                vec![src(P, DOC, None)],
+                Path::new(HOME),
+                none(),
+                Some(store),
+            )
+        };
+        let sessions = |port| {
+            let graph = get(port, "/graph?all=1");
+            graph.split("\"sessions\":").nth(1).unwrap().to_string()
+        };
+        // a session that runs and one that ended, through the requests an agent makes
+        let first = server();
+        assert!(call(first, "POST", "/session", "2 4").ends_with("\r\n\r\n2"));
+        assert!(call(first, "POST", "/session/2/update", "4 working").starts_with("HTTP/1.1 200"));
+        assert!(call(first, "POST", "/session", "5").ends_with("\r\n\r\n5"));
+        assert!(call(first, "DELETE", "/session/5", "").starts_with("HTTP/1.1 200"));
+        let before = sessions(first);
+        assert!(before.contains("\"history\":[{\"id\":5,"), "{before}");
+        // another server over the same file, as after `tf live stop` and `tf live`: the same page
+        let second = server();
+        assert_eq!(sessions(second), before);
+        // the running session goes on there: its agent speaks to the new server
+        assert!(call(second, "POST", "/session/2/update", "4 done").starts_with("HTTP/1.1 200"));
+        assert!(call(second, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
+        let (kept, _) = Store::open(&file.0).unwrap().sessions().unwrap();
+        // in the order they started; both ended, the second one by the second server
+        let ended: Vec<u64> = kept.iter().filter_map(|s| s.ended.map(|_| s.id)).collect();
+        assert_eq!(ended, [2, 5]);
+        assert_eq!(kept[0].tasks, [(2, Status::Pending), (4, Status::Done)]);
+    }
+
+    #[test]
+    fn an_agent_that_planned_when_the_server_stopped_is_failed_and_frees_its_tasks() {
+        let file = store::TempDb::new("lost");
+        let state = || {
+            let none = Err("none".to_string());
+            let mut st = State::new(vec![src(P, DOC, None)], Some(PathBuf::from(HOME)), none);
+            st.keep_in(Store::open(&file.0).unwrap()).unwrap();
+            st
+        };
+        let run = |n: u64, state: RunState| Run {
+            n,
+            agent: "fake".into(),
+            state,
+            resume: Some(format!("resume {n}")),
+            log: PathBuf::from(format!("/h/.tf/.agents/{n}.log")),
+            note: String::new(),
+        };
+        let p = Path::new(P);
+        let mut st = state();
+        st.runs.push(run(8, RunState::Planning));
+        st.runs.push(run(9, RunState::Ready));
+        assert_eq!(st.start(&[2], Some(p), Some(8)), Ok(2));
+        assert_eq!(st.start(&[4], Some(p), Some(9)), Ok(4));
+        st.persist();
+        drop(st);
+        // the server that followed the agent 8 is gone: nobody sees the end of its plan
+        let st = state();
+        let of = |n: u64| st.runs.iter().find(|r| r.n == n).unwrap();
+        assert_eq!((of(8).state, of(8).note.as_str()), (RunState::Failed, LOST));
+        assert_eq!(of(8).resume.as_deref(), Some("resume 8"), "the line stays");
+        assert_eq!((of(9).state, of(9).note.as_str()), (RunState::Ready, ""));
+        let running: Vec<u64> = st
+            .sessions
+            .iter()
+            .filter(|s| s.ended.is_none())
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(running, [4], "the session of the lost agent ended");
+        assert!(st.noplay(2).is_none(), "its task is free to play again");
+        assert!(
+            st.ends_from_the_page(4),
+            "a ready plan is still ended from the page"
+        );
+        // what the start changed is in the file: a third server finds the same
+        let third = state();
+        assert_eq!((&third.sessions, &third.runs), (&st.sessions, &st.runs));
     }
 
     fn get(port: u16, path: &str) -> String {
@@ -2914,6 +3112,7 @@ mod tests {
             Duration::from_millis(20),
             Some(PathBuf::from(HOME)),
             Err("none".into()),
+            None,
         )
         .unwrap();
 

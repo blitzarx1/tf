@@ -175,7 +175,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     for a play of a project where no agent listens it starts the agent that was set when it started,
     in the background and up to its plan; that is why you set yourself first (a server that runs
     already keeps its agent, and the command says so). Never stop it (`tf live stop`) unless the
-    owner asks: the sessions of other agents are in it. A bare `tf` stops there (`### tf`). The next
+    owner asks: the agents of other sessions talk to it and wait on it (the sessions themselves
+    are kept in `$HOME/.tf/.tf.db` and are there again when it starts). A bare `tf` stops there (`### tf`). The next
     action of `tf <n>`, `-t`, `-j` and `<description>` is the discovery of the custom skills, `tf
     skills` (rule 11); then, for `tf <n>`, `-t` and `-j`, to hand the tasks it picked to the running
     `tf live`, before plan mode (rule 3) and before anything else: `tf session start <id>...` with

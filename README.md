@@ -35,8 +35,9 @@ Three values guide tf, in order of priority:
 
 ## Install
 
-tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git` and `cargo`
-(https://rustup.rs) and, to build the live ui, the wasm target and `wasm-bindgen-cli`
+tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git`, `cargo`
+(https://rustup.rs) and a C compiler (`cc`: SQLite is built into the cli) and, to build the live
+ui, the wasm target and `wasm-bindgen-cli`
 (`rustup target add wasm32-unknown-unknown`, `cargo install wasm-bindgen-cli --version <v> --locked`;
 the build prints the exact version). The installer fails with a link or the command if one is
 missing, before it changes anything. The first build compiles the live ui for wasm and takes
@@ -123,8 +124,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   closed task is `merged` or `unmerged`, an open one `new` or `changed`; an unmerged task keeps the
   tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no
   ref and no markers. It never writes a `tf.md`; the port and the pid are in `~/.tf/.live`, the
-  output of the server in `~/.tf/.live.log`. `tf live stop` stops the server, with the sessions of
-  every agent in it.
+  output of the server in `~/.tf/.live.log`. `tf live stop` stops the server. The state of the
+  live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
+  their history are there again when a server starts, and a session that ran goes on, its agent
+  speaks to the new server. The file holds nothing about a task: deleting it loses the sessions
+  and no task. An agent the server had started and that still planned when the server stopped is
+  shown as `failed` (nobody saw the end of its plan), with the line that resumes it.
 * `tf agent` and `tf agent set <name>`: the one agent the live starts by itself. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
   the page goes to the agent that waits in the project of the task; with none waiting it is queued
@@ -172,7 +177,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   no agent in a project the live starts one (`tf
   agent`), and the hint of the button says which of the three a click does. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
-  ones (kept in the memory of the server, gone when it stops); a click on a title of either shows
+  ones (the last 50, kept in `~/.tf/.tf.db`); a click on a title of either shows
   only its tasks. Both bars hide, with the buttons in the corners of the graph or the keys `[` and
   `]`. The panel has two tabs, `tree` and `areas`: they draw the tasks as the dependency tree or
   pulled together by tags and projects, and share one search and one set of chips; the chips

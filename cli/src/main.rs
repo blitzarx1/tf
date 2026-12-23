@@ -7,6 +7,7 @@ mod live;
 mod live_assets;
 mod session;
 mod skills;
+mod store;
 mod sync;
 mod task;
 mod tfmd;
