@@ -5,6 +5,7 @@ mod init;
 mod list;
 mod live;
 mod live_assets;
+mod plan;
 mod session;
 mod skills;
 mod store;
@@ -30,6 +31,7 @@ commands:
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   live    open the one live graph of every registered .tf: tf live [--port <n>] [--ref <ref>] [--no-open]
   session hand the tasks of a plan to the running tf live: tf session start|update|end ...
+  plan    propose tasks and ask questions while in plan mode, nothing written until the approval: tf plan add|ask|commit ...
   skills  list the custom skills of the nearest .tf and of the ones above it: tf skills
   update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it
           is the latest: tf update [--force]
@@ -39,9 +41,9 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "init", "sync", "roots", "new", "todo", "bug", "backlog", "done", "rip", "list", "deps",
-    "live", "session", "skills", "update", "version",
+    "live", "session", "plan", "skills", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -59,6 +61,7 @@ fn help(cmd: &str) -> Option<String> {
         "deps" => deps::USAGE.to_string(),
         "live" => live::USAGE.to_string(),
         "session" => session::USAGE.to_string(),
+        "plan" => plan::USAGE.to_string(),
         "skills" => skills::USAGE.to_string(),
         "update" => "usage: tf update [--force]\n  updates tf in ~/.tf to the latest version and lists the files touched; does nothing when it\n  is the latest\n  --force, -f  update anyway".to_string(),
         "version" => "usage: tf version\n  prints the version of this tf: tag and commit".to_string(),
@@ -127,6 +130,7 @@ fn main() -> ExitCode {
         Some("deps") => deps::run(&args[1..]),
         Some("live") => live::run(&args[1..]),
         Some("session") => session::run(&args[1..]),
+        Some("plan") => plan::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
         Some(c @ ("todo" | "bug" | "backlog" | "done" | "rip")) => {
             let state = match c {

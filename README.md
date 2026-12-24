@@ -150,6 +150,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   (`shadowed by <path>` ends the line of a skill that a nearer one replaces). The agent runs it
   before it plans, in every command, so a skill of a `.tf` above the project is never missed. It
   reads files and changes nothing.
+* `tf plan add|ask|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
+  agent plans it proposes the tasks it derives and asks questions; they show on the live page, in
+  the session, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
+  proposals live in the memory of the live server, never in `.tf.db`). At the approval, `tf plan
+  commit` writes the proposals that stand and the answers (a `C:` note of the goal task) in one batch
+  under a lock of the file; every writer of a `tf.md` takes that lock, so two agents queue, and `tf
+  plan changes <n>` tells an agent what the others wrote meanwhile.
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in

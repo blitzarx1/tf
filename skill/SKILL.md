@@ -215,6 +215,23 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     then, even when the goal is another task than the one that was played: without it the page
     keeps the registered session, which nobody ends.
 
+13. Plan-time channel: while you are in plan mode nothing is written to a `tf.md` (rules 2 and 3);
+    what you derive goes to the live page, in memory, through `tf plan <cmd> <goal> ...` (`<goal>`
+    is the first task of your session; the commands change no `tf.md`, so plan mode allows them).
+    A task that the work needs and that is not written (a blocker, a follow-up) is proposed with
+    `tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]`; a question for
+    the owner with `tf plan ask <goal> <text>`, besides the plan itself. The owner declines, renames
+    and answers on the page: read it with `tf plan answers <goal>` and `tf plan list <goal>` before
+    you finish the plan, and plan with what stands. Run `tf plan changes <n>` (`n` is the number
+    it printed last, `0` the first time) before the plan is final and after the approval: it lists
+    the tasks that other agents wrote to the project meanwhile, so that you can re-evaluate the
+    plan. At the approval of the plan, with the first action after it, run `tf plan commit <goal>`:
+    under the lock of the file it writes the proposals that stand as `[todo]` tasks, in order, and
+    the owner's answers as a `C:` note of the goal task (the owner's words, which the page took);
+    the approval of the plan is the approval of that edit. `tf plan discard <goal>` forgets the plan.
+    The plan lives in the memory of the live server only: a restart loses it, and you propose it
+    again. With no live view the commands say so and succeed: write the tasks as the plan says.
+
 ## deps
 
 The links order the work (`base.md`, `## links`). The deps of a task are its upper cone: the tasks

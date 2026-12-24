@@ -126,7 +126,8 @@ reads a paragraph indented 4 or more as a code block, which is why the label is 
 `C : `.
 
 `C:` is the owner's comment and `A:` the agent's note: its answers, summaries and follow-ups. The
-agent never writes `C:`. A job has no field for its instructions: they are its description. In
+agent never writes `C:`; the one exception is `tf plan commit`, which writes the answers the owner
+gave on the live page to the questions of a plan. A job has no field for its instructions: they are its description. In
 this document and in the skills the fields are named by their letter, `C:`, `A:`.
 
 The `<summary>` of the fold names the fields in order, as in `C · A · A`; the blank line after the

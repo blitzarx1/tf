@@ -57,6 +57,9 @@ thread_local! {
     static PLAY: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
+    /// What the owner did to a plan: the goal, the action (`answer`, `decline`, `restore`,
+    /// `edit`) and its body; the page sends each to the server.
+    static PLAN: RefCell<Vec<(u64, &'static str, String)>> = const { RefCell::new(Vec::new()) };
     /// The changes of the layout that the page has not sent to the server yet.
     static LAYOUT: RefCell<Outbox> = RefCell::new(Outbox::default());
 }
@@ -90,6 +93,11 @@ pub fn take_end() -> Option<u64> {
 /// call.
 pub fn take_play() -> Option<Vec<u64>> {
     PLAY.with(|p| p.borrow_mut().take())
+}
+
+/// What the owner did to the plans since the last call, in order.
+pub fn take_plan() -> Vec<(u64, &'static str, String)> {
+    PLAN.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
 
 /// The picked tasks if they changed since the last call.
@@ -1813,6 +1821,9 @@ impl App {
                 self.started_ui(ui, started);
             }
             self.session_id_ui(ui, &s.claude, &s.resume);
+            if running {
+                self.plan_ui(ui, s.id);
+            }
             // the live says which session the page may end: a plan that waits and nobody resumed
             if s.ends
                 && ui
@@ -1851,6 +1862,90 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The plan the agent of the session `goal` makes in plan mode: the tasks it proposes (the
+    /// owner declines, restores or renames them) and its questions (the owner answers). Nothing
+    /// of it is in `tf.md` before the approval of the plan, and each action goes to the server.
+    fn plan_ui(&self, ui: &mut egui::Ui, goal: u64) {
+        let Some(plan) = self.input.plans.iter().find(|p| p.goal == goal) else {
+            return;
+        };
+        let muted = Color32::from_rgb(150, 158, 170);
+        ui.add_space(4.0);
+        ui.label(RichText::new("plan, not written yet").strong().small());
+        ui.label(
+            RichText::new(
+                "tasks it proposes and questions it asks: written to tf.md at the approval",
+            )
+            .small()
+            .color(muted),
+        );
+        let said = |what: &'static str, body: String| {
+            PLAN.with(|p| p.borrow_mut().push((goal, what, body)))
+        };
+        for p in &plan.proposals {
+            ui.horizontal_wrapped(|ui| {
+                let mut title = RichText::new(format!("{}  {}", p.key, p.title));
+                if p.declined {
+                    title = title.strikethrough().color(muted);
+                }
+                ui.label(title);
+                if !p.tags.is_empty() || !p.after.is_empty() {
+                    let after: Vec<String> = p.after.iter().map(|a| format!("<{a}")).collect();
+                    ui.label(
+                        RichText::new(format!("{} {}", p.tags.join(" "), after.join(" ")))
+                            .small()
+                            .monospace()
+                            .color(muted),
+                    );
+                }
+                let label = if p.declined { "restore" } else { "decline" };
+                if ui.small_button(label).clicked() {
+                    said(
+                        if p.declined { "restore" } else { "decline" },
+                        p.key.clone(),
+                    );
+                }
+            });
+            // the title can be changed: the box keeps what the owner types until it leaves it
+            let id = egui::Id::new(("plan title", goal, &p.key));
+            let mut text: String = ui.data_mut(|d| {
+                d.get_temp_mut_or_insert_with(id, || p.title.clone())
+                    .clone()
+            });
+            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY));
+            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+            if r.lost_focus() && text.trim() != p.title && !text.trim().is_empty() {
+                said("edit", format!("{} {}", p.key, text.trim()));
+            }
+            if !r.has_focus() && text == p.title {
+                ui.data_mut(|d| d.remove_temp::<String>(id));
+            }
+        }
+        for q in &plan.questions {
+            ui.add(egui::Label::new(RichText::new(format!("{}  {}", q.key, q.text))).wrap());
+            let id = egui::Id::new(("plan answer", goal, &q.key));
+            let mut text: String = ui.data_mut(|d| {
+                d.get_temp_mut_or_insert_with(id, || q.answer.clone())
+                    .clone()
+            });
+            let r = ui.add(
+                egui::TextEdit::multiline(&mut text)
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("your answer"),
+            );
+            ui.data_mut(|d| d.insert_temp(id, text.clone()));
+            let changed = text.trim() != q.answer;
+            if ui
+                .add_enabled(changed, egui::Button::new("answer").small())
+                .clicked()
+            {
+                said("answer", format!("{} {}", q.key, text.trim()));
+            }
+            let _ = r;
+        }
     }
 
     /// An agent the live started in the background: its name and how far it is.

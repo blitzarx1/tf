@@ -12,7 +12,7 @@
   <body>
     <canvas id="tf_live"></canvas>
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end, take_plan } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -36,6 +36,12 @@
       setInterval(() => {
         const ids = JSON.parse(take_play());
         if (ids) fetch("play", { method: "POST", body: ids.join(" ") });
+      }, 200);
+      // what the owner does to the plan of a session (answers, declines, edits) goes to the server
+      setInterval(() => {
+        for (const [goal, what, body] of JSON.parse(take_plan())) {
+          fetch(`plan/${goal}/${what}`, { method: "POST", body });
+        }
       }, 200);
       // the changes of the layout go to the server once the layout rests, one request at a time;
       // what a server that is away did not get waits for it, and a page that closes sends what

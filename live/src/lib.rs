@@ -71,6 +71,13 @@ mod web {
         serde_json::to_string(&crate::app::take_end()).unwrap_or_else(|_| "null".into())
     }
 
+    /// What the owner did to the plans of the sessions since the last call, as a JSON array of
+    /// `[goal, action, body]`, in order; `[]` when nothing.
+    #[wasm_bindgen]
+    pub fn take_plan() -> String {
+        serde_json::to_string(&crate::app::take_plan()).unwrap_or_else(|_| "[]".into())
+    }
+
     /// The stored layout, as the lines `GET /layout` gives: the page sets it before the first graph.
     #[wasm_bindgen]
     pub fn set_layout(text: &str) {

@@ -290,6 +290,37 @@ pub fn ref_exists(path: &Path, git_ref: &str) -> bool {
     })
 }
 
+/// Takes the lock of the `tf.md` at `path`, for as long as the returned file lives: every writer
+/// of a `tf.md` holds it from the read to the save, so two writers queue, in the order they ask,
+/// and the second one reads what the first one wrote. The lock file is in the service folder
+/// `$HOME/.tf/.locks`, never in a project.
+pub fn lock(path: &Path) -> Result<fs::File, String> {
+    let home = index::home().ok_or("no HOME: cannot lock tf.md")?;
+    lock_in(&home, path)
+}
+
+fn lock_in(home: &Path, path: &Path) -> Result<fs::File, String> {
+    let dir = home.join(".tf").join(".locks");
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // a stable name from the path (FNV-1a): the same file, the same lock, for every process
+    let name = canon
+        .to_string_lossy()
+        .bytes()
+        .fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(0x100000001b3)
+        });
+    let file = dir.join(format!("{name:016x}.lock"));
+    let f = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&file)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    f.lock().map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(f)
+}
+
 /// Writes the document back through a temporary file in the same folder.
 pub fn save(path: &Path, doc: &Document) -> std::io::Result<()> {
     let tmp = path.with_extension("md.tmp");
@@ -318,6 +349,32 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join(".tf")).unwrap();
         d
+    }
+
+    #[test]
+    fn two_writers_of_one_file_queue_on_its_lock_and_two_files_do_not() {
+        use std::sync::{Arc, Mutex};
+        let home = env::temp_dir().join(format!("tf-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let (a, b) = (home.join("a.md"), home.join("b.md"));
+        let log = Arc::new(Mutex::new(vec![]));
+        let first = lock_in(&home, &a).unwrap();
+        // another file is not held up
+        drop(lock_in(&home, &b).unwrap());
+        let t = {
+            let (home, a, log) = (home.clone(), a.clone(), log.clone());
+            std::thread::spawn(move || {
+                let _l = lock_in(&home, &a).unwrap();
+                log.lock().unwrap().push("second");
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        log.lock().unwrap().push("first");
+        drop(first);
+        t.join().unwrap();
+        assert_eq!(*log.lock().unwrap(), ["first", "second"]);
+        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

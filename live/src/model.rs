@@ -265,6 +265,44 @@ pub struct Input {
     /// Those of them where an agent waits right now: it gets the play itself.
     #[serde(default)]
     pub waiting: Vec<String>,
+    /// The plans the agents of the running sessions propose in plan mode (kept in the memory of the
+    /// server only): nothing of them is in `tf.md` before the approval.
+    #[serde(default)]
+    pub plans: Vec<PlanView>,
+}
+
+/// A task an agent proposes in plan mode.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlanProposal {
+    pub key: String,
+    pub title: String,
+    #[serde(default)]
+    pub declined: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub after: Vec<String>,
+    #[serde(default)]
+    pub desc: String,
+}
+
+/// A question an agent asks the owner in plan mode; `answer` is empty until the owner answers.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlanQuestion {
+    pub key: String,
+    pub text: String,
+    #[serde(default)]
+    pub answer: String,
+}
+
+/// The plan of the session of the goal `goal`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlanView {
+    pub goal: u64,
+    #[serde(default)]
+    pub proposals: Vec<PlanProposal>,
+    #[serde(default)]
+    pub questions: Vec<PlanQuestion>,
 }
 
 /// The payload of a node: the id of its task.
@@ -630,6 +668,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         history: input.history.clone(),
         listening: input.listening.clone(),
         waiting: input.waiting.clone(),
+        plans: input.plans.clone(),
     }
 }
 
@@ -780,6 +819,28 @@ mod tests {
         assert_eq!(input.nodes[0].projects, ["dev/a/sub"]);
         assert!(input.nodes[1].root.is_empty() && input.nodes[1].projects.is_empty());
         assert_eq!(input.sessions[0].root, "dev/a");
+    }
+
+    #[test]
+    fn the_plans_of_the_sessions_come_with_the_graph() {
+        let input: Input = serde_json::from_str(
+            r#"{"nodes":[],"plans":[{"goal":5,"proposals":[{"key":"p1","title":"t","declined":true,"tags":["a"],"after":["5"],"desc":"d"}],"questions":[{"key":"q1","text":"why","answer":""}]}]}"#,
+        )
+        .unwrap();
+        let p = &input.plans[0];
+        assert_eq!(
+            (
+                p.goal,
+                p.proposals[0].declined,
+                p.questions[0].answer.as_str()
+            ),
+            (5, true, "")
+        );
+        assert_eq!(only(&input, &HashSet::new()).plans.len(), 1);
+        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
+            .unwrap()
+            .plans
+            .is_empty());
     }
 
     #[test]

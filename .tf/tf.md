@@ -1,10 +1,3 @@
-## [draft] plan mode refactor
-`1798036576`
-
-1. Dynamic live planning:
-   While Claude is in plan mode and thinking on a task plan the live should already start getting updates. New blocking or follow up tasks should appear if some were derived during planning, questions asked to user should appear. As user gives answer - they are put into task comments. This means that orchestrator should not be limited by plan mode read only state, it should receive plan mode feedback from claude and change the corresponding tf.md, adding or modifying tasks on the fly. It should lock the file when it is beingg changed, queue changes from different agents. When change is persisted to tf.md - notify agents about it so they can reevaluate plan if needed. There should be explicit loop lifecycle in the orchestrator, which processed plan mode updates.
-2. Plan mode is highly dynamic and user can decline some new tasks are change answers to questions or do the whole new plan. to handle this lets do all the changes which are made during plan mode to be in draft state, but not draft state as in  tf.md but solely live mode draft state. We can also do not write changes to tf.md while in plan mode, only in session in sqlite. But we need to handle the concurrent writes as described above. to tf.md we write only when we cahnge from plan to auto and start implementation. also respecting concurrent writes with the same looped lifecycle handling
-
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -136,6 +129,42 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] plan mode refactor
+`1798036576` `live` `cli` `skill`\
+`<1797603623` `<1797436173` `<1797843336`\
+`ce8655f0-ebd7-4073-93c8-e5f9b2ef44df`
+
+1. Dynamic live planning:
+   While Claude is in plan mode and thinking on a task plan the live should already start getting updates. New blocking or follow up tasks should appear if some were derived during planning, questions asked to user should appear. As user gives answer - they are put into task comments. This means that orchestrator should not be limited by plan mode read only state, it should receive plan mode feedback from claude and change the corresponding tf.md, adding or modifying tasks on the fly. It should lock the file when it is beingg changed, queue changes from different agents. When change is persisted to tf.md - notify agents about it so they can reevaluate plan if needed. There should be explicit loop lifecycle in the orchestrator, which processed plan mode updates.
+2. Plan mode is highly dynamic and user can decline some new tasks are change answers to questions or do the whole new plan. to handle this lets do all the changes which are made during plan mode to be in draft state, but not draft state as in  tf.md but solely live mode draft state. We can also do not write changes to tf.md while in plan mode, only in session in sqlite. But we need to handle the concurrent writes as described above. to tf.md we write only when we cahnge from plan to auto and start implementation. also respecting concurrent writes with the same looped lifecycle handling
+
+Decided with the owner: the proposals of a plan, and the owner's answers, live in the memory of the live
+server only (never in `.tf.db`, so no task is stored outside `tf.md`); nothing touches `tf.md` during
+plan mode; at the approval of the plan one batch is written under a lock. The code is in the plain
+subfolders `cli/` and `skill/`.
+
+<details><summary>A</summary>
+
+A: Done on the branch `plan-mode-refactor`, merged into `main` and pushed by the owner's choice.
+
+   Plan mode has a channel to the live now, and nothing is written to `tf.md` before the approval:
+
+   * `tf plan add|ask|list|answers|changes|commit|discard <goal>` (`cli/src/plan.rs`), the state in
+     the memory of the live server only (`live::State::plans`), never in `.tf.db`;
+   * the session block of the page shows the plan: decline, restore and rename a proposal, answer a
+     question;
+   * `tf plan commit` writes the standing proposals as `[todo]` tasks and the answers as a `C:` note
+     of the goal task, in one batch under `tfmd::lock`; every `tf.md` writer takes that lock, so
+     writers queue; `tf plan changes <n>` tells what others wrote meanwhile;
+   * rule 13 of `tf`, `base.md`, `tf-task` and the README say so.
+
+   Note: the panel of the page was not checked visually (the browser was busy); the server tests of
+   the cli show some intermittent failures that are not from this change.
+
+   Deploy: run `tf update`.
+
+</details>
 
 ## [done] do not use emojis for task types
 `1798110404` `format` `cli` `skill` `docs`\

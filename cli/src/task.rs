@@ -171,6 +171,49 @@ pub fn new_tasks(
     Ok(ids)
 }
 
+/// Adds the field `letter` (`C` or `A`) with `text` to the fold of the task: the fold is made when
+/// the task has none, and the letter goes into its `<summary>`. The text hangs at column 3.
+pub fn add_note(task: &mut Task, letter: char, text: &str) {
+    let mut note: Vec<String> = vec![];
+    for (i, l) in text.trim().lines().enumerate() {
+        let l = l.trim_end();
+        note.push(match (i, l.is_empty()) {
+            (0, _) => format!("{letter}: {l}"),
+            (_, true) => String::new(),
+            _ => format!("   {l}"),
+        });
+    }
+    let mut lines = task.lines.clone();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    let close = lines.iter().rposition(|l| l.trim() == "</details>");
+    match close {
+        Some(at) if task.has_fold => {
+            if let Some(open) = lines
+                .iter()
+                .position(|l| l.starts_with("<details><summary>"))
+            {
+                lines[open] =
+                    lines[open].replacen("</summary>", &format!(" · {letter}</summary>"), 1);
+            }
+            let mut add = note;
+            add.push(String::new());
+            lines.splice(at..at, add);
+        }
+        _ => {
+            lines.push(String::new());
+            lines.push(format!("<details><summary>{letter}</summary>"));
+            lines.push(String::new());
+            lines.extend(note);
+            lines.push(String::new());
+            lines.push("</details>".into());
+        }
+    }
+    let mut diags = vec![];
+    *task = Task::parse(task.line, lines, &mut diags);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Todo,
@@ -321,10 +364,19 @@ fn fail(msg: &str) -> ExitCode {
 
 /// Loads `tf.md` and the tasks of the other registered files, runs `edit`, and saves `tf.md`. A
 /// file with parse problems is never written.
-fn edit_file(
+pub(crate) fn edit_file(
     cmd: &str,
     edit: impl FnOnce(&mut Document, &Others) -> Result<String, String>,
 ) -> ExitCode {
+    // the writers of one file queue: the lock is held from the read to the save
+    let _lock = match std::env::current_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|d| tfmd::find_tf_md(&d))
+        .and_then(|p| tfmd::lock(&p))
+    {
+        Ok(l) => l,
+        Err(e) => return fail(&format!("tf {cmd}: {e}")),
+    };
     let (path, mut doc, others) = match tfmd::load_all(cmd, None) {
         Ok(x) => x,
         Err(e) => return fail(&e),
@@ -653,6 +705,38 @@ mod tests {
 
     const SESSION: &str = "d746a8bc-01a1-4548-94b5-e74de1e25e00";
     const OTHER: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn a_note_goes_into_the_fold_or_makes_one() {
+        let mut d = Document::parse("## [todo] a\n`1`\n\nBody.\n\n## [todo] b\n`2`\n");
+        add_note(&mut d.tasks[0], 'C', "Q: why\nA: because\n\nmore");
+        let want = [
+            "## [todo] a",
+            "`1`",
+            "",
+            "Body.",
+            "",
+            "<details><summary>C</summary>",
+            "",
+            "C: Q: why",
+            "   A: because",
+            "",
+            "   more",
+            "",
+            "</details>",
+        ];
+        assert_eq!(d.tasks[0].lines, want);
+        add_note(&mut d.tasks[0], 'A', "second");
+        assert!(d.tasks[0]
+            .lines
+            .contains(&"<details><summary>C · A</summary>".to_string()));
+        assert_eq!(d.tasks[0].notes().len(), 2);
+        assert_eq!(d.tasks[0].notes()[1], ('A', "second".to_string()));
+        // a task with no body gets the fold after a blank line
+        add_note(&mut d.tasks[1], 'C', "x");
+        assert_eq!(d.tasks[1].lines[..3], ["## [todo] b", "`2`", ""]);
+        assert!(d.diagnostics.is_empty());
+    }
 
     #[test]
     fn done_writes_the_session_and_any_other_state_takes_it_off() {

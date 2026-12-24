@@ -41,12 +41,12 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
 
 /// One request to the server: the method, the path and the body.
 #[derive(Debug, PartialEq)]
-struct Request {
-    method: &'static str,
-    path: String,
-    body: String,
+pub(crate) struct Request {
+    pub(crate) method: &'static str,
+    pub(crate) path: String,
+    pub(crate) body: String,
     /// How long the answer may take, in seconds.
-    wait: u64,
+    pub(crate) wait: u64,
 }
 
 fn id(s: &str) -> Result<u64, String> {
@@ -112,7 +112,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
 }
 
 /// The home folder of the nearest `.tf`: the project this agent works in.
-fn root() -> Result<PathBuf, String> {
+pub(crate) fn root() -> Result<PathBuf, String> {
     let cwd = std::env::current_dir().map_err(|e| format!("tf session: {e}"))?;
     let path = tfmd::find_tf_md(&cwd).map_err(|e| format!("tf session: {e}"))?;
     let root = path.parent().and_then(Path::parent);
@@ -120,12 +120,12 @@ fn root() -> Result<PathBuf, String> {
 }
 
 /// The port of the running server, from `$HOME/.tf/.live`; None when there is no record.
-fn port() -> Option<u16> {
+pub(crate) fn port() -> Option<u16> {
     live::recorded_port(&index::home()?)
 }
 
 /// Sends the request in the name of the project `root`; Ok(None) when nothing answers on the port.
-fn send(port: u16, r: &Request, root: &Path) -> Result<Option<(u16, String)>, String> {
+pub(crate) fn send(port: u16, r: &Request, root: &Path) -> Result<Option<(u16, String)>, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
         return Ok(None);

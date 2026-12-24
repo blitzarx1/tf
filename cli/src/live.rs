@@ -25,6 +25,7 @@
 use crate::claude;
 use crate::index;
 use crate::live_assets;
+use crate::plan::{self, Plan};
 use crate::store::{self, Store};
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::{
@@ -219,6 +220,8 @@ struct Desk<'a> {
     queued: &'a [u64],
     listening: &'a [PathBuf],
     waiting: &'a [PathBuf],
+    /// The plans of the running sessions, by goal: what the agents propose in plan mode.
+    plans: &'a [(u64, Plan)],
 }
 
 /// Without a base every closed task is `merged` and every open one `open`. An unmerged blocker
@@ -235,6 +238,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         queued,
         listening,
         waiting,
+        plans,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -422,14 +426,60 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let set: BTreeSet<String> = roots.iter().map(|r| index::label(r, home)).collect();
         quoted(&set.into_iter().collect::<Vec<_>>())
     };
+    let plans: Vec<String> = plans
+        .iter()
+        .filter(|(g, _)| sessions.iter().any(|s| s.id == *g && s.ended.is_none()))
+        .map(|(g, p)| plan_json(*g, p))
+        .collect();
     format!(
-        "{{\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"waiting\":[{}],\"listening\":[{}]}}",
+        "{{\"plans\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"waiting\":[{}],\"listening\":[{}]}}",
+        plans.join(","),
         nodes.join(","),
         edges.join(","),
         running.join(","),
         history.join(","),
         labels(waiting),
         labels(listening)
+    )
+}
+
+/// The plan of the session of the goal `g` as the page reads it: the proposals and the questions.
+fn plan_json(g: u64, p: &Plan) -> String {
+    let list = |v: &[String]| {
+        let v: Vec<String> = v.iter().map(|x| format!("\"{}\"", escape(x))).collect();
+        format!("[{}]", v.join(","))
+    };
+    let proposals: Vec<String> = p
+        .proposals
+        .iter()
+        .map(|x| {
+            format!(
+                "{{\"key\":\"{}\",\"title\":\"{}\",\"declined\":{},\"tags\":{},\"after\":{},\"desc\":\"{}\"}}",
+                x.key,
+                escape(&x.title),
+                x.declined,
+                list(&x.tags),
+                list(&x.after),
+                escape(&x.desc)
+            )
+        })
+        .collect();
+    let questions: Vec<String> = p
+        .questions
+        .iter()
+        .map(|q| {
+            format!(
+                "{{\"key\":\"{}\",\"text\":\"{}\",\"answer\":\"{}\"}}",
+                q.key,
+                escape(&q.text),
+                escape(q.answer.as_deref().unwrap_or(""))
+            )
+        })
+        .collect();
+    format!(
+        "{{\"goal\":{g},\"proposals\":[{}],\"questions\":[{}]}}",
+        proposals.join(","),
+        questions.join(",")
     )
 }
 
@@ -685,6 +735,11 @@ struct State {
     store: Option<Store>,
     /// The sessions and the started agents as the store has them.
     saved: (Vec<Session>, Vec<Run>),
+    /// The plans of the running sessions, by goal, in memory only (`plan`).
+    plans: Vec<(u64, Plan)>,
+    /// The commits of plans: the number, the home folder and the tasks they wrote, oldest first;
+    /// an agent reads what others wrote (`tf plan changes`).
+    changes: Vec<(u64, PathBuf, Vec<u64>)>,
     open: String,
     all: String,
 }
@@ -703,6 +758,8 @@ impl State {
             runs: Vec::new(),
             store: None,
             saved: (Vec::new(), Vec::new()),
+            plans: Vec::new(),
+            changes: Vec::new(),
             open: String::new(),
             all: String::new(),
         };
@@ -803,6 +860,7 @@ impl State {
             queued: &queued,
             listening: &listening,
             waiting: &waiting,
+            plans: &self.plans,
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -974,6 +1032,7 @@ impl State {
             .ok_or("no such session")?;
         s.ended = Some(now());
         let root = s.root.clone();
+        self.plans.retain(|(g, _)| *g != goal);
         // the picks and the plays of a project are for its sessions: gone with the last of them
         if !self.runs_in(&root) {
             self.unpick(&root);
@@ -990,6 +1049,58 @@ impl State {
         let shown: HashSet<u64> = self.sessions.iter().filter_map(|s| s.run).collect();
         self.runs.retain(|r| shown.contains(&r.n));
         Ok(())
+    }
+
+    /// The running session of the goal, for the plan commands.
+    fn running(&self, goal: u64) -> Result<&Session, &'static str> {
+        self.sessions
+            .iter()
+            .find(|s| s.id == goal && s.ended.is_none())
+            .ok_or("no such session")
+    }
+
+    /// One event of the plan of a running session; the only way a plan changes (`Plan::step`).
+    fn plan_event(&mut self, goal: u64, e: plan::Event) -> Result<String, &'static str> {
+        self.running(goal)?;
+        let at = match self.plans.iter().position(|(g, _)| *g == goal) {
+            Some(i) => i,
+            None => {
+                self.plans.push((goal, Plan::default()));
+                self.plans.len() - 1
+            }
+        };
+        let r = self.plans[at].1.step(e);
+        if self.plans[at].1 == Plan::default() {
+            self.plans.remove(at);
+        }
+        r
+    }
+
+    /// The plan is approved and written: it is gone, and the tasks it wrote are told to the agents
+    /// of the project (`changes`).
+    fn plan_committed(&mut self, goal: u64, root: Option<&Path>, ids: Vec<u64>) {
+        let home = self
+            .sessions
+            .iter()
+            .find(|s| s.id == goal)
+            .map(|s| s.root.clone());
+        self.plans.retain(|(g, _)| *g != goal);
+        if let Some(root) = root.map(Path::to_path_buf).or(home) {
+            let n = self.changes.last().map_or(1, |c| c.0 + 1);
+            self.changes.push((n, root, ids));
+        }
+    }
+
+    /// The last commit and the tasks the commits of `root` wrote after the number `since`.
+    fn plan_changes(&self, root: &Path, since: u64) -> String {
+        let last = self.changes.last().map_or(0, |c| c.0);
+        let ids: Vec<String> = self
+            .changes
+            .iter()
+            .filter(|(n, r, _)| *n > since && r == root)
+            .flat_map(|(_, _, ids)| ids.iter().map(u64::to_string))
+            .collect();
+        format!("{last}\n{}\n", ids.join(" "))
     }
 
     /// Starts the agent of the server on the tasks `ids` of the home folder `root`, in the
@@ -1252,6 +1363,104 @@ fn session(
             respond(s, "404 Not Found", "text/plain", b"not found")
         }
         Err(PAGE_ENDS) => respond(s, "409 Conflict", "text/plain", PAGE_ENDS.as_bytes()),
+        Err(e) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
+    }
+}
+
+/// `/plan/<goal>/...` and `/changes`: what an agent proposes in plan mode and what the owner
+/// makes of it on the page (`plan`). Nothing here touches a `tf.md`.
+fn plan_request(
+    s: &mut TcpStream,
+    shared: &Shared,
+    method: &str,
+    path: &str,
+    query: &str,
+    body: &str,
+    root: Option<&Path>,
+) -> std::io::Result<()> {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let result: Result<String, &'static str> = {
+        let mut st = shared.state.lock().unwrap();
+        let key_text = |b: &str| -> Result<(String, String), &'static str> {
+            let (k, t) = b
+                .trim()
+                .split_once(char::is_whitespace)
+                .unwrap_or((b.trim(), ""));
+            Ok((k.to_string(), t.trim().to_string()))
+        };
+        let r = match (method, parts.as_slice()) {
+            ("GET", ["changes"]) => {
+                let since = query
+                    .split('&')
+                    .find_map(|p| p.strip_prefix("since="))
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(0);
+                match root {
+                    Some(root) => Ok(st.plan_changes(root, since)),
+                    None => Err("no project"),
+                }
+            }
+            ("GET", ["plan", goal]) => {
+                goal.parse::<u64>()
+                    .map_err(|_| "bad session id")
+                    .and_then(|g| {
+                        st.running(g)?;
+                        Ok(st
+                            .plans
+                            .iter()
+                            .find(|(x, _)| *x == g)
+                            .map(|(_, p)| p.encode())
+                            .unwrap_or_default())
+                    })
+            }
+            ("DELETE", ["plan", goal]) => goal
+                .parse::<u64>()
+                .map_err(|_| "bad session id")
+                .and_then(|g| st.running(g).map(|_| g))
+                .map(|g| {
+                    st.plans.retain(|(x, _)| *x != g);
+                    "ok".to_string()
+                }),
+            ("POST", ["plan", goal, "committed"]) => {
+                goal.parse::<u64>().map_err(|_| "bad session id").map(|g| {
+                    let ids = body.split_whitespace().filter_map(|i| i.parse().ok());
+                    st.plan_committed(g, root, ids.collect());
+                    "ok".to_string()
+                })
+            }
+            ("POST", ["plan", goal, what]) => goal
+                .parse::<u64>()
+                .map_err(|_| "bad session id")
+                .and_then(|g| {
+                    let ev = match *what {
+                        "add" => plan::parse_add(body)?,
+                        "ask" => plan::Event::Ask(body.to_string()),
+                        "answer" => {
+                            let (k, t) = key_text(body)?;
+                            plan::Event::Answer(k, t)
+                        }
+                        "edit" => {
+                            let (k, t) = key_text(body)?;
+                            plan::Event::Edit(k, t)
+                        }
+                        "decline" => plan::Event::Decline(body.trim().to_string()),
+                        "restore" => plan::Event::Restore(body.trim().to_string()),
+                        _ => return Err("not found"),
+                    };
+                    st.plan_event(g, ev)
+                }),
+            _ => Err("not found"),
+        };
+        if r.is_ok() && method != "GET" {
+            st.render_and_tell(shared);
+        }
+        r
+    };
+    match result {
+        Ok(text) => respond(s, "200 OK", "text/plain", text.as_bytes()),
+        Err("not found" | "no such session") => {
+            respond(s, "404 Not Found", "text/plain", b"not found")
+        }
         Err(e) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
     }
 }
@@ -1530,7 +1739,11 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     let path = target.split('?').next().unwrap_or("");
     let query = target.split_once('?').map_or("", |(_, q)| q);
     let posts = ["/play", "/pick", "/session", "/opened", "/layout"];
-    if posts.contains(&path) || path.starts_with("/session/") {
+    if posts.contains(&path)
+        || path.starts_with("/session/")
+        || path.starts_with("/plan/")
+        || path == "/changes"
+    {
         let most = if path == "/layout" {
             MAX_LAYOUT
         } else {
@@ -1546,6 +1759,9 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             "/play" => play(&mut s, shared, method, query, &body, root),
             "/pick" => pick(&mut s, shared, method, &body, root),
             "/layout" => layout(&mut s, shared, method, &body),
+            p if p.starts_with("/plan/") || p == "/changes" => {
+                plan_request(&mut s, shared, method, path, query, &body, root)
+            }
             "/opened" => {
                 shared.opened.store(now(), Ordering::SeqCst);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
@@ -2501,6 +2717,55 @@ mod tests {
         let mut out = Vec::new();
         s.read_to_end(&mut out).unwrap();
         String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn a_plan_is_proposed_answered_and_committed_through_the_server_and_never_stored() {
+        let port = server(vec![src(P, DOC, None)]);
+        let graph = |port| get(port, "/graph?all=1");
+        assert!(
+            call(port, "POST", "/plan/2/ask", "which?").starts_with("HTTP/1.1 404"),
+            "no session"
+        );
+        assert!(call(port, "POST", "/session", "2").starts_with("HTTP/1.1 200"));
+        let add = "title: a proposal\ntag: live\nafter: 2\n\ndescribed";
+        assert!(call(port, "POST", "/plan/2/add", add).ends_with("\r\n\r\np1"));
+        assert!(call(port, "POST", "/plan/2/ask", "which?").ends_with("\r\n\r\nq1"));
+        assert!(call(port, "POST", "/plan/2/add", "no title: here").starts_with("HTTP/1.1 400"));
+        let g = graph(port);
+        assert!(g.contains("\"plans\":[{\"goal\":2,\"proposals\":[{\"key\":\"p1\",\"title\":\"a proposal\",\"declined\":false"), "{g}");
+        // the owner answers and declines on the page
+        let page = format!("Origin: http://127.0.0.1:{port}\r\n");
+        assert!(
+            call_as(port, "POST", "/plan/2/answer", "q1 the second", &page)
+                .starts_with("HTTP/1.1 200")
+        );
+        assert!(call_as(port, "POST", "/plan/2/decline", "p1", &page).starts_with("HTTP/1.1 200"));
+        let plan = Plan::decode(
+            call(port, "GET", "/plan/2", "")
+                .split("\r\n\r\n")
+                .nth(1)
+                .unwrap(),
+        );
+        assert_eq!(plan.questions[0].answer.as_deref(), Some("the second"));
+        assert!(plan.proposals[0].declined);
+        // a page of another site changes nothing
+        let foreign = format!("Origin: http://evil.example\r\n");
+        assert!(
+            call_as(port, "POST", "/plan/2/restore", "p1", &foreign).starts_with("HTTP/1.1 403")
+        );
+        // the commit: the plan is gone and the project is told which tasks were written
+        let me = "Tf-Root: /h/dev/p\r\n";
+        assert!(call_as(port, "POST", "/plan/2/committed", "55 56", me).starts_with("HTTP/1.1 200"));
+        assert!(graph(port).contains("\"plans\":[]"));
+        assert!(call_as(port, "GET", "/changes?since=0", "", me).ends_with("\r\n\r\n1\n55 56\n"));
+        assert!(call_as(port, "GET", "/changes?since=1", "", me).ends_with("\r\n\r\n1\n\n"));
+        // a plan that is discarded, and one that dies with its session
+        call(port, "POST", "/plan/2/ask", "again?");
+        assert!(call(port, "DELETE", "/plan/2", "").starts_with("HTTP/1.1 200"));
+        call(port, "POST", "/plan/2/ask", "once more?");
+        assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
+        assert!(graph(port).contains("\"plans\":[]"));
     }
 
     #[test]
