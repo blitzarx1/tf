@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the 🔁 job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the `[job]` job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -54,7 +54,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    investigation. Reading the `tf.md` and the skills is not the plan: do both first.
 
 2. Touch only the items the command works on. Keep the owner's wording and the other items as they
-   are; reflow only to stay within the format. Never rip an item (🪦, `~~...~~`) yourself.
+   are; reflow only to stay within the format. Never rip an item (`[rip]`, `~~...~~`) yourself.
    Edit a `tf.md` only after the owner explicitly approves that edit, since the owner may
    be writing in it: say what you are about to write and wait for the answer. An approved plan is
    not that approval. In the session of a task, the options chosen as rule 8 says cover the
@@ -72,7 +72,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
 5. Flags `-t <ref>` and `-j <ref>` of `tf` pick an item. `<ref>` is
    a task or job id, or natural-language words. An id matches exactly; words are matched against
-   the headings and descriptions of the candidates (`-t`: open tasks, ⬜, 🐞, ❔ and 🌱; `-j`: the 🔁
+   the headings and descriptions of the candidates (`-t`: open tasks, `[todo]`, `[bug]`, `[question]` and `[draft]`; `-j`: the `[job]`
    jobs). Name the one match in the plan; if several or none match, ask. Several ids after `-t`
    (`tf -t <id> <id>`: the tasks of one play of the live page) are worked together, as `tf <n>`
    works its tasks. They don't combine
@@ -85,12 +85,12 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    later owner message is judged by the agent, the owner never says what kind it is. By its
    nature:
 
-   * a question about the project: answer it as `tf-task` says (❔), recorded when the owner
+   * a question about the project: answer it as `tf-task` says (`[question]`), recorded when the owner
      approves;
    * work to do (a change, a bug, an idea): a new task, worked as `tf <description>` says: plan
      mode (rule 3), the agent picks the tags, links and projects from the context and the words,
      and keeps the owner's wording in the description; something that works wrong is written as
-     a bug (🐞, `tf new --agent --bug`);
+     a bug (`[bug]`, `tf new --agent --bug`);
    * the words of a job (`-j`): `tf-job`;
    * about the task just worked: a follow-up (rule 6);
    * a command of `tf` typed again (`tf <n>`, `-t`; a bare `tf` only says the view is open): worked as the command says, in the same
@@ -111,7 +111,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    obvious link is never left out for later, and "linked to nothing" is written in a plan only
    after that search and says what was searched. A new task is written with its links in the
    same step (`--after`, `--before`, or the `<` chips in the text), never without them; a live
-   session of a task with no links shows it alone, which is the symptom. A task counts whatever its state: a ✅ (or 🪦)
+   session of a task with no links shows it alone, which is the symptom. A task counts whatever its state: a `[done]` (or `[rip]`)
    task the work directly builds on is linked too, so that the dependency stays visible once it is
    done. Only direct dependencies: never link the blockers of a blocker, they are reached through
    its chips (one level). A link is written on one task only, `<id` on the
@@ -127,9 +127,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    waits its turn); `--first` puts it before the first task of the group, and the agent passes it
    only for a task the session works at once (`tf <description>`, rule 7). The state commands move the task to its group (a
    task that is in it already keeps its place), strike a rip title and refuse a `done` while a `<`
-   task is open. `--bug` writes a bug (🐞), `tf bug <id>` marks an open task as one and `tf todo
-   <id>` makes it a plain task (⬜) again. An agent always passes `--agent`: without it
-   the cli writes a 🌱 draft, which is what a task typed by the owner is. `-t` writes the tags it is
+   task is open. `--bug` writes a bug (`[bug]`), `tf bug <id>` marks an open task as one and `tf todo
+   <id>` makes it a plain task ([todo]) again. An agent always passes `--agent`: without it
+   the cli writes a `[draft]` draft, which is what a task typed by the owner is. `-t` writes the tags it is
    given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
    owner who knows what they are doing may pass `-t` too. Rule 2 still holds: ask before running
    them on `tf.md`.
@@ -194,7 +194,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     each (with no session yet, `tf session start <id>...`). A task of a running session is locked
     on the page: it has no play, so nobody plays it a second time while you plan. Then plan mode
     (rule 3), the plan in `tf deps` order, and `--add` after the approval for the tasks the plan
-    grows by. The page plays only the open tasks (⬜, 🐞, ❔, 🌱) that no session has; a play you
+    grows by. The page plays only the open tasks (`[todo]`, `[bug]`, `[question]`, `[draft]`) that no session has; a play you
     get holds no other. While you work send `tf session update
     <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session
     update <goal> --add <id>` for a task the plan grows by. The close of the last task ends it: `tf
@@ -223,7 +223,7 @@ that block it, directly or through others. Whenever you work a task (`tf`, `tf <
 chips by hand; it is the way to know what comes before the task and what the task affects.
 
 * the dependencies, what must be done first: `tf deps <id>` prints the open tasks behind it
-  (⬜ 🐞 ❔ 🌱 💤) in a valid order, the task last and marked `*`; `tf deps -f <id>` adds the closed
+  (`[todo]` `[bug]` `[question]` `[draft]` `[backlog]`) in a valid order, the task last and marked `*`; `tf deps -f <id>` adds the closed
   ones, for the picture. Run it at the start of the plan;
 * the impact, what the task affects: `tf deps -r <id>` prints the tasks it blocks, directly or
   through others, the task first (`-f` for the closed ones too). Name them in the plan: what waits
@@ -244,14 +244,14 @@ chips by hand; it is the way to know what comes before the task and what the tas
 
 For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 
-* every open task behind it (⬜, 🐞, ❔, 🌱 or 💤) is planned in the same plan, in the order of the
+* every open task behind it (`[todo]`, `[bug]`, `[question]`, `[draft]` or `[backlog]`) is planned in the same plan, in the order of the
   output, the deepest first, then the task itself. The plan says so explicitly and names every task
   it covers and the order;
-* a 🪦 task among them (`tf deps -f`) is named in the plan: it unblocks, but the task it blocked
-  may make no sense any more; a 💤 task is named as promoted by the plan; a `<` to a 🔁 job means
+* a `[rip]` task among them (`tf deps -f`) is named in the plan: it unblocks, but the task it blocked
+  may make no sense any more; a `[backlog]` task is named as promoted by the plan; a `<` to a `[job]` job means
   the job is run as part of the work (`tf-job`);
 * each task of the plan is closed on its own (`tf-followup`), and never before all its `<` tasks
-  are ✅;
+  are `[done]`;
 * when the deps are too much for one go, the plan still lists all of them and says where it
   proposes to stop; the tasks that get finished are closed and the goal stays open.
 
@@ -275,27 +275,27 @@ task is picked, nothing is planned.
 Work the open task `-t` names (rule 5), or run the job `-j` names.
 
 1. Rule 11: the custom skills first (`tf skills`), before anything else but `tf live`. Then take
-   the open task (⬜, 🐞, ❔ or 🌱) that `<ref>` names. With `-j`, go to `tf-job` instead. Never
-   pick a 💤 or 🔁 task otherwise. Work it with the tasks behind it, as `## deps` says.
+   the open task (`[todo]`, `[bug]`, `[question]` or `[draft]`) that `<ref>` names. With `-j`, go to `tf-job` instead. Never
+   pick a `[backlog]` or `[job]` task otherwise. Work it with the tasks behind it, as `## deps` says.
 
 Then, by the pic:
 
-* ❔ a question: load `tf-task`; it is answered, not implemented;
-* ⬜ a task: load `tf-task`;
-* 🐞 a bug: load `tf-task`, it finds the root cause first;
-* 🌱 a draft of the owner, not prepared: load `tf-task`, its plan proposes the tags (`## Draft`);
+* `[question]` a question: load `tf-task`; it is answered, not implemented;
+* `[todo]` a task: load `tf-task`;
+* `[bug]` a bug: load `tf-task`, it finds the root cause first;
+* `[draft]` a draft of the owner, not prepared: load `tf-task`, its plan proposes the tags (`## Draft`);
 * `-j <ref>`: load `tf-job`;
 * when the work is finished: load `tf-followup`, it closes the item and handles later messages.
 
 ### `tf <n>`
 
 Work the first `<n>` open tasks together (`tf 1` is the first one). Pick them in file order:
-the tasks that are ⬜, 🐞, ❔ or 🌱 (not ✅, 🪦, 💤 or 🔁); every open task of the loaded `tf.md` counts,
+the tasks that are `[todo]`, `[bug]`, `[question]` or `[draft]` (not `[done]`, `[rip]`, `[backlog]` or `[job]`); every open task of the loaded `tf.md` counts,
 there is no filter by the current folder. The tasks behind them (`## deps`) are part of their plans
 and are not counted. If fewer are open, take those and say so; if none, say so and stop.
 
 0. Rule 11: the custom skills first (`tf skills`), before anything else but `tf live`.
-1. Questions (❔) among them: answer in the same reply and close them as `tf-task` and `tf-followup`
+1. Questions (`[question]`) among them: answer in the same reply and close them as `tf-task` and `tf-followup`
    say.
 2. Tasks: one plan (plan mode, rule 3) for all of them, with a section per task in file order,
    plus what they share (common files, the order the links give, conflicts between their specs).
@@ -313,7 +313,7 @@ The new task is not picked from the file; it is made by this command.
 1. Read `base.md` and the nearest `tf.md` (rule 1), then discover the custom skills (rule 11:
    `tf skills`). Read the tasks that look connected, and propose links in the plan (rule 9).
 2. Enter plan mode (rule 3) and investigate. The first item of the plan is always "create the
-   task": the heading with ⬜ (or 🐞 for a bug, ❔ for a question), the title, the tags it picks (`base.md`, `## tags`) (one sentence, lowercase start), the
+   task": the heading with `[todo]` (or `[bug]` for a bug, `[question]` for a question), the title, the tags it picks (`base.md`, `## tags`) (one sentence, lowercase start), the
    id (a unix timestamp, unique in the file), the header lines that differ from the default and the
    description with the owner's words kept as they are; a job is not created this way. It also names the `.tf`
    that gets it and its projects (`## projects`), and puts it first of the open tasks (`tf new

@@ -13,7 +13,7 @@ impl Home {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".tf")).unwrap();
         let home = fs::canonicalize(&dir).unwrap();
-        fs::write(home.join(".tf/tf.md"), "## ⬜ a\n`10` `x`\n\nBody.\n").unwrap();
+        fs::write(home.join(".tf/tf.md"), "## [todo] a\n`10` `x`\n\nBody.\n").unwrap();
         Home(home)
     }
 
@@ -48,12 +48,12 @@ fn done_in_claude_writes_the_session_and_reopening_takes_it_off() {
     assert!(said.contains(&format!("session {SESSION}")), "{said}");
     assert_eq!(
         h.file(),
-        format!("## ✅ a\n`10` `x`\\\n`{SESSION}`\n\nBody.\n")
+        format!("## [done] a\n`10` `x`\\\n`{SESSION}`\n\nBody.\n")
     );
     // the chip is kept by `tf list --full`, and is no tag
     assert!(h.run("list --state done --full", None).contains(SESSION));
     h.run("todo 10", Some(SESSION));
-    assert_eq!(h.file(), "## ⬜ a\n`10` `x`\n\nBody.\n");
+    assert_eq!(h.file(), "## [todo] a\n`10` `x`\n\nBody.\n");
 }
 
 #[test]
@@ -62,6 +62,6 @@ fn done_outside_claude_or_with_a_bad_variable_writes_none() {
         let h = Home::new(name);
         let said = h.run("done 10", session);
         assert!(said.contains("no session id written"), "{said}");
-        assert_eq!(h.file(), "## ✅ a\n`10` `x`\n\nBody.\n");
+        assert_eq!(h.file(), "## [done] a\n`10` `x`\n\nBody.\n");
     }
 }

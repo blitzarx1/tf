@@ -167,7 +167,7 @@ pub mod tests {
     pub fn project(root: &Path, dir: &str) -> PathBuf {
         let d = root.join(dir);
         fs::create_dir_all(d.join(".tf")).unwrap();
-        fs::write(tf_md(&d), "## ⬜ a\n`1`\n").unwrap();
+        fs::write(tf_md(&d), "## [todo] a\n`1`\n").unwrap();
         d
     }
 

@@ -154,7 +154,7 @@ fn projects(t: &Task, root: &Path, home: Option<&Path>) -> Vec<String> {
 /// first, trees of the same size in the order of their first task (the order of the sources, then
 /// of the file), and in that order inside a tree; the ui lays the trees out in that order. The
 /// edges are sorted, each from the blocking task to the blocked one. Without `all` only the trees
-/// that hold an open task (⬜ ❔ 💤) or an unmerged one are given: the closed tasks nothing waits on
+/// that hold an open task ([todo] [question] [backlog]) or an unmerged one are given: the closed tasks nothing waits on
 /// are history, not the picture of the work.
 ///
 /// Each node has `root` (the home folder of its `.tf`, relative to `home`), `projects`
@@ -174,7 +174,7 @@ fn tilde(path: &Path, home: Option<&Path>) -> String {
 /// and for `POST /play`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoPlay {
-    /// It is not open: a play is worked as `tf -t`, which takes ⬜, 🐞, ❔ and 🌱 only.
+    /// It is not open: a play is worked as `tf -t`, which takes [todo], [bug], [question] and [draft] only.
     Pic(Pic),
     /// It is a task of the running session of that goal: an agent plans or works it.
     Session(u64),
@@ -2063,7 +2063,7 @@ fn stop() -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const DOC: &str = "## ✅ first \"one\"\n`1` `t`\\\n`>2`\n\n## ⬜ second\n`2`\\\n`<1` `>99`\n\n## ✅ lone\n`3`\n\n## ⬜ small\n`4`\\\n`>5`\n\n## ⬜ end\n`5`\n\n## ✅ big a\n`6`\\\n`>7`\n\n## ⬜ big b\n`7`\\\n`>8`\n\n## ⬜ big c\n`8`\n";
+    const DOC: &str = "## [done] first \"one\"\n`1` `t`\\\n`>2`\n\n## [todo] second\n`2`\\\n`<1` `>99`\n\n## [done] lone\n`3`\n\n## [todo] small\n`4`\\\n`>5`\n\n## [todo] end\n`5`\n\n## [done] big a\n`6`\\\n`>7`\n\n## [todo] big b\n`7`\\\n`>8`\n\n## [todo] big c\n`8`\n";
     /// The home of the tests, and the home folder of the one project most of them have.
     const HOME: &str = "/h";
     const P: &str = "/h/dev/p";
@@ -2112,7 +2112,7 @@ mod tests {
 
     #[test]
     fn json_has_the_body_and_the_notes() {
-        let json = one("## ⬜ a\n`1`\n\nSome *words*.\n\n<details><summary>A</summary>\n\nA: noted\n\n</details>\n", None, &[], true);
+        let json = one("## [todo] a\n`1`\n\nSome *words*.\n\n<details><summary>A</summary>\n\nA: noted\n\n</details>\n", None, &[], true);
         assert!(json.contains("\"body\":\"Some *words*.\",\"notes\":[{\"k\":\"A\",\"text\":\"noted\"}],\"merge\":\"open\""), "{json}");
     }
 
@@ -2146,8 +2146,8 @@ mod tests {
 
     #[test]
     fn merge_is_against_the_ref_and_unmerged_keeps_the_blocked_blocked() {
-        let base = "## ✅ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\\\n`>4`\n\n## ⬜ d\n`4`\n\n## ⬜ e\n`5`\n";
-        let disk = "## ✅ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n\n## ✅ c\n`3`\\\n`>4`\n\n## ⬜ d\n`4`\n\n## ⬜ e renamed\n`5`\n\n## ⬜ f\n`6`\n";
+        let base = "## [done] a\n`1`\\\n`>2`\n\n## [todo] b\n`2`\n\n## [todo] c\n`3`\\\n`>4`\n\n## [todo] d\n`4`\n\n## [todo] e\n`5`\n";
+        let disk = "## [done] a\n`1`\\\n`>2`\n\n## [todo] b\n`2`\n\n## [done] c\n`3`\\\n`>4`\n\n## [todo] d\n`4`\n\n## [todo] e renamed\n`5`\n\n## [todo] f\n`6`\n";
         let m = merges(&one(disk, Some(base), &[], true));
         assert_eq!(m[&1], ("merged".into(), false));
         assert_eq!(m[&3], ("unmerged".into(), false));
@@ -2163,7 +2163,7 @@ mod tests {
 
     #[test]
     fn an_unmerged_task_keeps_its_tree_in_the_open_picture() {
-        let (base, disk) = ("## ⬜ a\n`1`\n", "## ✅ a\n`1`\n");
+        let (base, disk) = ("## [todo] a\n`1`\n", "## [done] a\n`1`\n");
         assert_eq!(ids(&one(disk, None, &[], false)), Vec::<u64>::new());
         assert_eq!(ids(&one(disk, Some(base), &[], false)), [1]);
     }
@@ -2182,8 +2182,8 @@ mod tests {
 
     #[test]
     fn a_session_unblocks_what_it_plans_and_stays_out_of_the_rest() {
-        let base = "## ⬜ a\n`1`\\\n`>2` `>3`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\n";
-        let disk = "## ✅ a\n`1`\\\n`>2` `>3`\n\n## ⬜ b\n`2`\n\n## ⬜ c\n`3`\n";
+        let base = "## [todo] a\n`1`\\\n`>2` `>3`\n\n## [todo] b\n`2`\n\n## [todo] c\n`3`\n";
+        let disk = "## [done] a\n`1`\\\n`>2` `>3`\n\n## [todo] b\n`2`\n\n## [todo] c\n`3`\n";
         let s = session(2, P, &[(2, Status::Working), (7, Status::Pending)]);
         let json = one(disk, Some(base), std::slice::from_ref(&s), true);
         let m = merges(&json);
@@ -2197,18 +2197,18 @@ mod tests {
     /// Two projects and the home: `a` has a task blocked by one of `b`, and both have a task 7.
     fn world() -> Vec<Source> {
         vec![
-            src(HOME, "## ⬜ home\n`100`\\\n`/dev/b`\n", None),
+            src(HOME, "## [todo] home\n`100`\\\n`/dev/b`\n", None),
             src(
                 "/h/dev/a",
-                "## ⬜ a one\n`10`\\\n`<20`\n\n## ⬜ a seven\n`7`\n\n## ⬜ a goal\n`11`\n",
-                Some("## ⬜ a one\n`10`\\\n`<20`\n"),
+                "## [todo] a one\n`10`\\\n`<20`\n\n## [todo] a seven\n`7`\n\n## [todo] a goal\n`11`\n",
+                Some("## [todo] a one\n`10`\\\n`<20`\n"),
             ),
             src(
                 "/h/dev/b",
-                "## ✅ b one\n`20`\\\n`/sub` `/`\n\n## ⬜ b seven\n`7`\n\n## ⬜ b two\n`21`\n\n## ⬜ b goal\n`22`\n",
-                Some("## ⬜ b one\n`20`\n"),
+                "## [done] b one\n`20`\\\n`/sub` `/`\n\n## [todo] b seven\n`7`\n\n## [todo] b two\n`21`\n\n## [todo] b goal\n`22`\n",
+                Some("## [todo] b one\n`20`\n"),
             ),
-            src("/srv/x", "## ⬜ far\n`30`\n", None),
+            src("/srv/x", "## [todo] far\n`30`\n", None),
         ]
     }
 
@@ -2232,7 +2232,7 @@ mod tests {
             "11111111-2222-4333-8444-555555555555",
         );
         let doc = format!(
-            "## ⬜ held\n`1`\n\n## 🐞 also held\n`2`\n\n## ⬜ free\n`3`\n\n## 💤 later\n`4`\n\n## ✅ closed\n`5`\\\n`{v}`\n\n## ✅ no chip\n`6`\n"
+            "## [todo] held\n`1`\n\n## [bug] also held\n`2`\n\n## [todo] free\n`3`\n\n## [backlog] later\n`4`\n\n## [done] closed\n`5`\\\n`{v}`\n\n## [done] no chip\n`6`\n"
         );
         let mut s = session(
             1,
@@ -2795,10 +2795,10 @@ mod tests {
         let sources = vec![
             src(
                 &at("dev/a"),
-                "## ⬜ a one\n`10`\\\n`<20`\n\n## ⬜ a seven\n`7`\n\n## ⬜ a three\n`3`\n",
+                "## [todo] a one\n`10`\\\n`<20`\n\n## [todo] a seven\n`7`\n\n## [todo] a three\n`3`\n",
                 None,
             ),
-            src(&at("dev/b"), "## ⬜ b one\n`20`\n", None),
+            src(&at("dev/b"), "## [todo] b one\n`20`\n", None),
         ];
         // `claude` is a script in a folder that comes first on the `PATH` of the agent
         let bin = fake_claude(&home, script);
@@ -2944,7 +2944,7 @@ mod tests {
             let logs = home.join(".tf").join(".agents");
             let sources = vec![src(
                 &home.join("dev/a").to_string_lossy(),
-                "## ⬜ a\n`10`\n",
+                "## [todo] a\n`10`\n",
                 None,
             )];
             let starter = match path {
@@ -3208,7 +3208,7 @@ mod tests {
             line.clear();
             r.read_line(&mut line).unwrap();
         }
-        *text.lock().unwrap() = format!("{DOC}\n## ⬜ third\n`9`\n");
+        *text.lock().unwrap() = format!("{DOC}\n## [todo] third\n`9`\n");
         let mut got = String::new();
         while !got.starts_with("event: graph") {
             got.clear();
@@ -3241,12 +3241,12 @@ mod tests {
             std::fs::write(d.join("tf.md"), text).unwrap();
             home.join(root)
         };
-        let repo = write("repo", "## ⬜ committed\n`1`\n");
+        let repo = write("repo", "## [todo] committed\n`1`\n");
         sh(&repo, &["init", "-q", "-b", "main"]);
         sh(&repo, &["add", "."]);
         sh(&repo, &["commit", "-q", "-m", "one"]);
-        write("repo", "## ✅ committed\n`1`\n");
-        let plain = write("plain", "## ⬜ plain\n`2`\n");
+        write("repo", "## [done] committed\n`1`\n");
+        let plain = write("plain", "## [todo] plain\n`2`\n");
         index::write(&home, &[repo.clone(), plain.clone(), home.join("gone")]).unwrap();
 
         let mut reader = Reader::new(home.clone(), None);
@@ -3263,10 +3263,10 @@ mod tests {
         assert_eq!(merges(&json)[&2].0, "open");
         assert!(node(&json, 1).ends_with("\"root\":\"repo\",\"projects\":[\"repo\"],"));
         // a new `.tf` in the index and an edit show on the next read; the home joins when it has a file
-        let later = write("later", "## ⬜ later\n`3`\n");
+        let later = write("later", "## [todo] later\n`3`\n");
         index::add(&home, &[later.clone()]).unwrap();
-        write("", "## ⬜ home\n`4`\n");
-        write("plain", "## ⬜ plain edited\n`2`\n");
+        write("", "## [todo] home\n`4`\n");
+        write("plain", "## [todo] plain edited\n`2`\n");
         let sources = reader.read();
         let roots: Vec<&Path> = sources.iter().map(|s| s.root.as_path()).collect();
         assert_eq!(

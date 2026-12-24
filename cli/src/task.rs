@@ -134,7 +134,7 @@ pub fn new_task(
         .enumerate()
         .map(|(i, h)| if i < last { format!("{h}\\") } else { h })
         .collect();
-    let mut text = format!("## {} {title}\n{}", n.pic.glyph(), header.join("\n"));
+    let mut text = format!("## {} {title}\n{}", n.pic.mark(), header.join("\n"));
     let desc = markdown(&n.desc);
     if !desc.is_empty() {
         text.push_str("\n\n");
@@ -231,7 +231,7 @@ fn set_heading(task: &mut Task, pic: Pic, session: Option<&str>) {
     };
     task.title = title.clone();
     task.pic = Some(pic);
-    task.lines[0] = format!("## {} {title}", pic.glyph());
+    task.lines[0] = format!("## {} {title}", pic.mark());
     // only a done task has the session that closed it
     set_session(task, session.filter(|_| pic == Pic::Done));
 }
@@ -356,7 +356,7 @@ pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] 
   --first   put it before the first task of its group instead
   --batch   every word of the title part is a title of its own (quote the ones with spaces); the
             options apply to all of them; no description. The first title goes first of them
-  --agent   the caller is an agent: the task is open (⬜); without it the task is a draft (🌱), the
+  --agent   the caller is an agent: the task is open ([todo]); without it the task is a draft ([draft]), the
             task of an owner that is not prepared yet, and the agent proposes its tags in its plan
   -t        writes the tags it is given; the cli never chooses a tag, the agent does
   -d        the description (markdown); `-d -` reads it from stdin
@@ -364,8 +364,8 @@ pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] 
   --before  the new task blocks these tasks (`>id` chips)
             a link may name a task of another registered .tf (`tf list --all`); the chip is
             written on the new task only
-  -b, -q    create it in the backlog (💤), or as a question (❔)
-  --bug     create it as a bug (🐞): an open task that is worked root cause first; with or
+  -b, -q    create it in the backlog ([backlog]), or as a question ([question])
+  --bug     create it as a bug ([bug]): an open task that is worked root cause first; with or
             without --agent";
 
 /// Whether a word is an option, known or not: `--word` or `-` and a letter, with no space in it.
@@ -507,7 +507,7 @@ mod tests {
     use super::*;
 
     const DOC: &str =
-        "## ⬜ a\n`1`\n\n## ❔ q\n`2`\n\n## 💤 b\n`3`\n\n## ✅ old\n`4`\n\n## 🔁 j\n`5`\n";
+        "## [todo] a\n`1`\n\n## [question] q\n`2`\n\n## [backlog] b\n`3`\n\n## [done] old\n`4`\n\n## [job] j\n`5`\n";
 
     fn order(d: &Document) -> Vec<u64> {
         d.tasks.iter().filter_map(|t| t.id).collect()
@@ -566,12 +566,12 @@ mod tests {
         assert_eq!(order(&d), [1, 2, id, 3, 4, 5]);
         assert_eq!(
             lines(&d, id),
-            ["## ⬜ fresh one", "`100` `cli`", "", "some words"]
+            ["## [todo] fresh one", "`100` `cli`", "", "some words"]
         );
         let top = new_task(&mut d, "urgent", &first(), 200, &Others::default()).unwrap();
         assert_eq!(order(&d), [top, 1, 2, id, 3, 4, 5]);
         // a file with no open task: the first place of the file either way
-        let mut closed = Document::parse("## 💤 b\n`3`\n\n## ✅ old\n`4`\n");
+        let mut closed = Document::parse("## [backlog] b\n`3`\n\n## [done] old\n`4`\n");
         let only = new_task(
             &mut closed,
             "x",
@@ -629,16 +629,16 @@ mod tests {
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
         set_state(&mut d, &[3], State::Rip, &Others::default(), None).unwrap();
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
-        assert_eq!(d.tasks[1].lines[0], "## 🪦 ~~b~~");
+        assert_eq!(d.tasks[1].lines[0], "## [rip] ~~b~~");
         set_state(&mut d, &[3], State::Backlog, &Others::default(), None).unwrap();
-        assert_eq!(d.tasks[0].lines[0], "## ❔ q");
+        assert_eq!(d.tasks[0].lines[0], "## [question] q");
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
-        assert_eq!(d.tasks[1].lines[0], "## 💤 b");
+        assert_eq!(d.tasks[1].lines[0], "## [backlog] b");
     }
 
     #[test]
     fn done_refuses_while_blocked_and_is_atomic() {
-        let mut d = Document::parse("## ⬜ a\n`1`\\\n`<2`\n\n## ⬜ b\n`2`\n");
+        let mut d = Document::parse("## [todo] a\n`1`\\\n`<2`\n\n## [todo] b\n`2`\n");
         let before = d.render();
         assert!(
             set_state(&mut d, &[1], State::Done, &Others::default(), None)
@@ -656,14 +656,19 @@ mod tests {
 
     #[test]
     fn done_writes_the_session_and_any_other_state_takes_it_off() {
-        let mut d = Document::parse("## ⬜ a\n`1` `x`\\\n`/p`\n\nBody.\n\n## ⬜ b\n`2`\n");
+        let mut d = Document::parse("## [todo] a\n`1` `x`\\\n`/p`\n\nBody.\n\n## [todo] b\n`2`\n");
         let state = |d: &mut Document, id: u64, s: State, session: Option<&str>| {
             set_state(d, &[id], s, &Others::default(), session).unwrap();
         };
         state(&mut d, 1, State::Done, Some(SESSION));
         assert_eq!(
             lines(&d, 1)[..4],
-            ["## ✅ a", "`1` `x`\\", "`/p`\\", &format!("`{SESSION}`")]
+            [
+                "## [done] a",
+                "`1` `x`\\",
+                "`/p`\\",
+                &format!("`{SESSION}`")
+            ]
         );
         assert_eq!(
             d.tasks[d.find(1).unwrap()].session.as_deref(),
@@ -678,20 +683,20 @@ mod tests {
         );
         // outside Claude: no session, and a done task has none
         state(&mut d, 1, State::Done, None);
-        assert_eq!(lines(&d, 1)[..3], ["## ✅ a", "`1` `x`\\", "`/p`"]);
+        assert_eq!(lines(&d, 1)[..3], ["## [done] a", "`1` `x`\\", "`/p`"]);
         // a task with one header line
         state(&mut d, 2, State::Done, Some(SESSION));
         assert_eq!(
             lines(&d, 2)[..3],
-            ["## ✅ b", "`2`\\", &format!("`{SESSION}`")]
+            ["## [done] b", "`2`\\", &format!("`{SESSION}`")]
         );
         // reopened: the chip goes, and the line before it loses its `\`
         state(&mut d, 2, State::Todo, Some(SESSION));
-        assert_eq!(lines(&d, 2), ["## ⬜ b", "`2`"]);
+        assert_eq!(lines(&d, 2), ["## [todo] b", "`2`"]);
         assert!(d.tasks[d.find(2).unwrap()].session.is_none());
         state(&mut d, 1, State::Done, Some(SESSION));
         state(&mut d, 1, State::Rip, Some(SESSION));
-        assert_eq!(lines(&d, 1)[..3], ["## 🪦 ~~a~~", "`1` `x`\\", "`/p`"]);
+        assert_eq!(lines(&d, 1)[..3], ["## [rip] ~~a~~", "`1` `x`\\", "`/p`"]);
         assert!(Document::parse(&d.render()).diagnostics.is_empty());
         // a tag may not look like a session id
         assert!(check_tag(SESSION).is_err() && check_tag("session").is_ok());
@@ -720,7 +725,7 @@ mod tests {
         assert_eq!(
             lines(&d, 100),
             [
-                "## ⬜ linked",
+                "## [todo] linked",
                 "`100`\\",
                 "`<1` `>3`",
                 "",
@@ -748,8 +753,8 @@ mod tests {
             new_task(&mut d, "q", &q, 100, &Others::default()).unwrap(),
         );
         assert_eq!(order(&d), [1, 2, qid, 3, bid, 4, 5]);
-        assert_eq!(lines(&d, qid)[0], "## ❔ q");
-        assert_eq!(lines(&d, bid)[0], "## 💤 b");
+        assert_eq!(lines(&d, qid)[0], "## [question] q");
+        assert_eq!(lines(&d, bid)[0], "## [backlog] b");
         // `--first` is the first of the group of the task, not of the file
         let b = NewTask { first: true, ..b };
         let top = new_task(&mut d, "b2", &b, 200, &Others::default()).unwrap();
@@ -758,7 +763,7 @@ mod tests {
 
     #[test]
     fn new_refuses_unknown_ids_and_cycles() {
-        let mut d = Document::parse("## ⬜ a\n`1`\\\n`>2`\n\n## ⬜ b\n`2`\n");
+        let mut d = Document::parse("## [todo] a\n`1`\\\n`>2`\n\n## [todo] b\n`2`\n");
         let unknown = NewTask {
             after: vec![9],
             ..NewTask::default()
@@ -801,14 +806,14 @@ mod tests {
             &Others::default(),
         )
         .unwrap();
-        assert_eq!(lines(&d, id)[0], "## 🌱 mine");
+        assert_eq!(lines(&d, id)[0], "## [draft] mine");
         assert!(
             set_state(&mut d, &[id], State::Done, &Others::default(), None)
                 .unwrap_err()
                 .contains("draft")
         );
         set_state(&mut d, &[id], State::Todo, &Others::default(), None).unwrap();
-        assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## ⬜ mine");
+        assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## [todo] mine");
     }
 
     #[test]
@@ -828,7 +833,7 @@ mod tests {
             ..first()
         };
         let id = new_task(&mut d, "it breaks", &bug, 100, &Others::default()).unwrap();
-        assert_eq!(d.tasks[0].lines[0], "## 🐞 it breaks");
+        assert_eq!(d.tasks[0].lines[0], "## [bug] it breaks");
         assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
         // the file reads back as it was written
         let again = Document::parse(&d.render());
@@ -837,14 +842,14 @@ mod tests {
         // `bug` marks an open task where it stands, `todo` makes it a plain task again
         set_state(&mut d, &[1, 2], State::Bug, &Others::default(), None).unwrap();
         assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
-        assert_eq!(d.tasks[1].lines[0], "## 🐞 a");
-        assert_eq!(d.tasks[2].lines[0], "## 🐞 q");
+        assert_eq!(d.tasks[1].lines[0], "## [bug] a");
+        assert_eq!(d.tasks[2].lines[0], "## [bug] q");
         set_state(&mut d, &[1], State::Todo, &Others::default(), None).unwrap();
-        assert_eq!(d.tasks[1].lines[0], "## ⬜ a");
+        assert_eq!(d.tasks[1].lines[0], "## [todo] a");
         // a task of the backlog comes to the open ones; a closed one and a job are refused
         set_state(&mut d, &[3], State::Bug, &Others::default(), None).unwrap();
         assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
-        assert_eq!(d.tasks[3].lines[0], "## 🐞 b");
+        assert_eq!(d.tasks[3].lines[0], "## [bug] b");
         assert!(
             set_state(&mut d, &[4], State::Bug, &Others::default(), None)
                 .unwrap_err()
@@ -853,15 +858,16 @@ mod tests {
         assert!(set_state(&mut d, &[5], State::Bug, &Others::default(), None).is_err());
         // it closes as any task
         set_state(&mut d, &[id], State::Done, &Others::default(), None).unwrap();
-        assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## ✅ it breaks");
+        assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## [done] it breaks");
     }
 
     #[test]
     fn a_task_that_stays_in_its_group_keeps_its_place() {
-        let mut d = Document::parse("## 🌱 mine\n`1`\n\n## ⬜ a\n`2`\n\n## ⬜ b\n`3`\n");
+        let mut d =
+            Document::parse("## [draft] mine\n`1`\n\n## [todo] a\n`2`\n\n## [todo] b\n`3`\n");
         set_state(&mut d, &[1], State::Todo, &Others::default(), None).unwrap();
         assert_eq!(order(&d), [1, 2, 3]);
-        assert_eq!(d.tasks[0].lines[0], "## ⬜ mine");
+        assert_eq!(d.tasks[0].lines[0], "## [todo] mine");
         // to another group it goes: the backlog comes after the open tasks
         set_state(&mut d, &[1], State::Backlog, &Others::default(), None).unwrap();
         assert_eq!(order(&d), [2, 3, 1]);

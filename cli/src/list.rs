@@ -353,7 +353,7 @@ fn render(
                         .map_or(path, PathBuf::as_path)
                         .display(),
                     t.line,
-                    pic.glyph(),
+                    pic.mark(),
                     t.title
                 )
             }

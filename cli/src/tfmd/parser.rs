@@ -18,16 +18,16 @@ pub enum Pic {
 }
 
 impl Pic {
-    pub fn glyph(self) -> &'static str {
+    pub fn mark(self) -> &'static str {
         match self {
-            Pic::Draft => "🌱",
-            Pic::Todo => "⬜",
-            Pic::Bug => "🐞",
-            Pic::Question => "❔",
-            Pic::Done => "✅",
-            Pic::Rip => "🪦",
-            Pic::Backlog => "💤",
-            Pic::Job => "🔁",
+            Pic::Draft => "[draft]",
+            Pic::Todo => "[todo]",
+            Pic::Bug => "[bug]",
+            Pic::Question => "[question]",
+            Pic::Done => "[done]",
+            Pic::Rip => "[rip]",
+            Pic::Backlog => "[backlog]",
+            Pic::Job => "[job]",
         }
     }
 
@@ -45,7 +45,7 @@ impl Pic {
         }
     }
 
-    pub fn from_glyph(s: &str) -> Option<Pic> {
+    pub fn from_mark(s: &str) -> Option<Pic> {
         [
             Pic::Draft,
             Pic::Todo,
@@ -57,7 +57,7 @@ impl Pic {
             Pic::Job,
         ]
         .into_iter()
-        .find(|p| p.glyph() == s)
+        .find(|p| p.mark() == s)
     }
 
     /// The group of the file order: open, backlog, closed, jobs.
@@ -133,7 +133,7 @@ impl Task {
             .map(|l| l.trim_start_matches("## "))
             .unwrap_or("");
         let (glyph, rest) = heading.split_once(' ').unwrap_or((heading, ""));
-        let pic = Pic::from_glyph(glyph);
+        let pic = Pic::from_mark(glyph);
         if pic.is_none() {
             diags.push(Diagnostic {
                 line,
@@ -356,7 +356,7 @@ impl Document {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "## ⬜ deploy the new schema\n`1790000003` `db`\\\n`/backend`\\\n`<1790000002` `>1790000004`\n\nApply it.\n\n```\n## ⬜ not a task\n```\n\n## 🪦 ~~old~~\n`1790000001`\n\nx\n";
+    const SAMPLE: &str = "## [todo] deploy the new schema\n`1790000003` `db`\\\n`/backend`\\\n`<1790000002` `>1790000004`\n\nApply it.\n\n```\n## [todo] not a task\n```\n\n## [rip] ~~old~~\n`1790000001`\n\nx\n";
 
     #[test]
     fn parses_header_chips() {
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn the_session_chip_is_a_uuid_and_no_tag() {
         let u = "d746a8bc-01a1-4548-94b5-e74de1e25e00";
-        let src = format!("## ✅ t\n`1` `x`\\\n`<2`\\\n`{u}`\n\nBody.\n");
+        let src = format!("## [done] t\n`1` `x`\\\n`<2`\\\n`{u}`\n\nBody.\n");
         let d = Document::parse(&src);
         assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
         let t = &d.tasks[0];
@@ -393,14 +393,14 @@ mod tests {
 
     #[test]
     fn description_and_notes() {
-        let src = "## ⬜ t\n`1` `x`\\\n`<2`\n\nFirst *line*.\n\n```\n    code\n```\n\n<details><summary>C · A</summary>\n\nC: owner says\n   more\n\nA: agent\n\n   ```\n       cmd\n   ```\n\n</details>\n";
+        let src = "## [todo] t\n`1` `x`\\\n`<2`\n\nFirst *line*.\n\n```\n    code\n```\n\n<details><summary>C · A</summary>\n\nC: owner says\n   more\n\nA: agent\n\n   ```\n       cmd\n   ```\n\n</details>\n";
         let t = &Document::parse(src).tasks[0];
         assert_eq!(t.description(), "First *line*.\n\n```\ncode\n```");
         let n = t.notes();
         assert_eq!(n[0], ('C', "owner says\nmore".to_string()));
         assert_eq!(n[1].0, 'A');
         assert!(n[1].1.starts_with("agent\n\n```"));
-        let bare = &Document::parse("## ⬜ b\n`1`\n").tasks[0];
+        let bare = &Document::parse("## [todo] b\n`1`\n").tasks[0];
         assert_eq!((bare.description().as_str(), bare.notes().len()), ("", 0));
     }
 
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn reports_problems() {
-        let d = Document::parse("## ? a\n`1`\n\n## ⬜ b\n\n## ⬜ c\n`1`\n");
+        let d = Document::parse("## ? a\n`1`\n\n## [todo] b\n\n## [todo] c\n`1`\n");
         let msgs: Vec<&str> = d.diagnostics.iter().map(|x| x.message.as_str()).collect();
         assert!(msgs.iter().any(|m| m.contains("unknown pic")));
         assert!(msgs.iter().any(|m| m.contains("no id")));

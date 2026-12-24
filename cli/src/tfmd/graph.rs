@@ -169,13 +169,15 @@ mod tests {
 
     fn doc() -> Document {
         // 3 is blocked by 2 (written on 3), 2 is blocked by 1 (written on 1 as `>2`), 1 is done.
-        Document::parse("## ⬜ c\n`3`\\\n`<2`\n\n## ⬜ b\n`2`\n\n## ✅ a\n`1`\\\n`>2`\n")
+        Document::parse(
+            "## [todo] c\n`3`\\\n`<2`\n\n## [todo] b\n`2`\n\n## [done] a\n`1`\\\n`>2`\n",
+        )
     }
 
     fn diamond() -> Document {
         // 4 is blocked by 2 and 3, both blocked by 1.
         Document::parse(
-            "## ⬜ a\n`1`\n\n## ⬜ b\n`2`\\\n`<1`\n\n## ⬜ c\n`3`\\\n`<1`\n\n## ⬜ d\n`4`\\\n`<2` `<3`\n",
+            "## [todo] a\n`1`\n\n## [todo] b\n`2`\\\n`<1`\n\n## [todo] c\n`3`\\\n`<1`\n\n## [todo] d\n`4`\\\n`<2` `<3`\n",
         )
     }
 
@@ -199,8 +201,9 @@ mod tests {
     #[test]
     fn a_blocker_of_a_blocker_comes_first() {
         // 1 is blocked by 2 and 3 (in this order), and 3 is blocked by 2: the order is 2, 3, 1.
-        let d =
-            Document::parse("## ⬜ a\n`1`\\\n`<2` `<3`\n\n## ⬜ c\n`3`\\\n`<2`\n\n## ⬜ b\n`2`\n");
+        let d = Document::parse(
+            "## [todo] a\n`1`\\\n`<2` `<3`\n\n## [todo] c\n`3`\\\n`<2`\n\n## [todo] b\n`2`\n",
+        );
         let g = Graph::new(&d);
         assert_eq!(g.cone(1, Dir::BlockedBy, |_| true).0, [2, 3, 1]);
     }
@@ -243,7 +246,7 @@ mod tests {
 
     #[test]
     fn cycle_is_flagged() {
-        let d = Document::parse("## ⬜ a\n`1`\\\n`<2`\n\n## ⬜ b\n`2`\\\n`<1`\n");
+        let d = Document::parse("## [todo] a\n`1`\\\n`<2`\n\n## [todo] b\n`2`\\\n`<1`\n");
         let g = Graph::new(&d);
         let (c, cyc) = g.cone(1, Dir::BlockedBy, |_| true);
         assert_eq!(c, [2, 1]);

@@ -1,11 +1,11 @@
-## 🌱 plan mode refactor
+## [draft] plan mode refactor
 `1798036576`
 
 1. Dynamic live planning:
    While Claude is in plan mode and thinking on a task plan the live should already start getting updates. New blocking or follow up tasks should appear if some were derived during planning, questions asked to user should appear. As user gives answer - they are put into task comments. This means that orchestrator should not be limited by plan mode read only state, it should receive plan mode feedback from claude and change the corresponding tf.md, adding or modifying tasks on the fly. It should lock the file when it is beingg changed, queue changes from different agents. When change is persisted to tf.md - notify agents about it so they can reevaluate plan if needed. There should be explicit loop lifecycle in the orchestrator, which processed plan mode updates.
 2. Plan mode is highly dynamic and user can decline some new tasks are change answers to questions or do the whole new plan. to handle this lets do all the changes which are made during plan mode to be in draft state, but not draft state as in  tf.md but solely live mode draft state. We can also do not write changes to tf.md while in plan mode, only in session in sqlite. But we need to handle the concurrent writes as described above. to tf.md we write only when we cahnge from plan to auto and start implementation. also respecting concurrent writes with the same looped lifecycle handling
 
-## 💤 tf cli
+## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
 
@@ -25,7 +25,7 @@ and this one is closed when they are.
 The first three are in `# todo`, with the question whether the cli can replace the skills (task
 1796916243); the others wait here.
 
-## 💤 the cli creates a task and moves it between the states
+## [backlog] the cli creates a task and moves it between the states
 `1796916240` `cli`\
 `<1796901684` `>1796916239`
 
@@ -39,7 +39,7 @@ Left for the cli when the task ids were introduced: `tf new` and
 * `tf done` refuses while a `<` task is open, and names it (task 1796901675);
 * the editors call these commands instead of keeping their own copy of the rules.
 
-## 💤 the cli runs a job
+## [backlog] the cli runs a job
 `1796916241` `cli`\
 `<1796916238` `<1796901682` `>1796916239`
 
@@ -57,7 +57,7 @@ To decide in the plan:
 * the name of the command and the way the parameters are written; not urgent, the agent starts
   the script itself until then.
 
-## 💤 the cli updates tf and shows its version
+## [backlog] the cli updates tf and shows its version
 `1796916242` `cli`\
 `<1796916238` `>1796916239`
 
@@ -66,7 +66,7 @@ From the first description of the cli:
 * `tf update` runs `update.sh`, which can then leave the folder the user sees;
 * `tf version` shows the version.
 
-## 💤 a linter and a formatter for `tf.md`
+## [backlog] a linter and a formatter for `tf.md`
 `1796901683` `cli`\
 `<1796901684` `<1796932324` `>1796916239`
 
@@ -98,7 +98,7 @@ To decide in the plan:
 * when the linter runs; proposed: `tf` runs it before it picks a task and stops on a violation,
   and the editor runs it on save.
 
-## 💤 the cli records `C:` comments and agent follow-ups
+## [backlog] the cli records `C:` comments and agent follow-ups
 `1797336596` `cli`\
 `<1796993935`
 
@@ -106,7 +106,7 @@ Commands for the two fields of a task, so that every agent writes them the same 
 note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
 its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
-## 💤 `tf deps --live`: highlight the cone in the live page and bring the browser to front
+## [backlog] `tf deps --live`: highlight the cone in the live page and bring the browser to front
 `1797368580` `live` `graph`\
 `<1797368579` `<1797342879`
 
@@ -117,7 +117,7 @@ checks that the server answers, and posts the cone, with `-r` and `-f` as given,
   reliably focus itself;
 * with no server it says so, still prints the usual text and exits with a failure code.
 
-## 💤 `tf ship`: push the feature branch and print the merge request link
+## [backlog] `tf ship`: push the feature branch and print the merge request link
 `1797368581` `git` `cli`\
 `<1797368578`
 
@@ -129,7 +129,7 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 * the merge into the default branch happens only on the owner's choice, never by default;
 * a branch of a repository that is not the project of the task is refused, with the reason.
 
-## 💤 the live view freezes while git is in a transient state
+## [backlog] the live view freezes while git is in a transient state
 `1797368582` `git` `live`\
 `<1797368578`
 
@@ -137,7 +137,51 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
-## ✅ remove the `blocked by` and `unblocks` filters of the live page
+## [done] do not use emojis for task types
+`1798110404` `format` `cli` `skill` `docs`\
+`<1797952707`\
+`ce8655f0-ebd7-4073-93c8-e5f9b2ef44df`
+
+The pics of the headings of `tf.md` are words, not emojis: `[todo]`, `[draft]`, `[bug]`,
+`[question]`, `[done]`, `[rip]`, `[backlog]`, `[job]`.
+
+<details><summary>A</summary>
+
+A: Done on the branch `tree-redraw-and-no-emoji-pics`, merged into `main` and pushed by the
+   owner's choice.
+
+   The pic of a heading is a bracket word (`## [todo] title`, `[rip] ~~title~~`): parser, cli, tests,
+   skills and README. All 14 registered `tf.md` files were converted once by hand (no migration
+   code); each parses with the new cli.
+
+   Deploy: run `tf update`; the installed cli and the running live server are the old build and
+   cannot read the new headings.
+
+</details>
+
+## [done] single tree redraw and reorder in global context if needed
+`1798113799` `live` `graph`\
+`<1798020976` `<1798034365`\
+`ce8655f0-ebd7-4073-93c8-e5f9b2ef44df`
+
+Right now when we add new task - it is which looks like a random place and does not support tree structure of the owning tree. To respect the users current layout lets introduce partial redraw and to be more precise - a tree redraw: when new task arrives it is not placed at random place, instead we define to what tree it belongs and we redraw this tree including new task. this redraw should respect current selection and focus. we should not do fit to screen or layoyt rese while redraw.
+
+<details><summary>A</summary>
+
+A: Done on the branch `tree-redraw-and-no-emoji-pics`, merged into `main` and pushed by the
+   owner's choice.
+
+   A new card, or a link that came or went, redraws only the tree it belongs to (`live/src/tree.rs`,
+   `redraw()` in `live/src/app.rs`): levels from the tree's top-left corner, and the other trees
+   move across only as far as an overlap needs. Selection, focus, zoom and pan are not touched.
+
+   Note: not checked visually in a browser, only by unit tests.
+
+   Deploy: rebuild the live page.
+
+</details>
+
+## [done] remove the `blocked by` and `unblocks` filters of the live page
 `1798058165` `live`\
 `<1797511887` `<1798032174`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -153,7 +197,7 @@ A: Removed the chips `blocked by` and `unblocks` of the live page with `with_con
 
 </details>
 
-## ✅ session search toolbar
+## [done] session search toolbar
 `1798035614` `live`\
 `<1798035982` `<1797437626` `<1798032174`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -168,7 +212,7 @@ A: The left bar has a search box that hides the sessions that do not match: goal
 
 </details>
 
-## ✅ an `in progress` state, only in the live, with the session id
+## [done] an `in progress` state, only in the live, with the session id
 `1798035984` `live` `cli`\
 `<1798035981` `<1798035982` `<1797511887`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -186,7 +230,7 @@ A: Committed in c73b3bf and a test fix on the branch `only-claude-is-supported`.
 
 </details>
 
-## ✅ the live knows the Claude session of every session; a click on it in the session card copies the resume command
+## [done] the live knows the Claude session of every session; a click on it in the session card copies the resume command
 `1798035982` `live` `cli`\
 `<1798035977` `<1797843336` `<1798020751`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -206,7 +250,7 @@ A: Committed in 29b7fae on the branch `only-claude-is-supported`. Needs once, by
 
 </details>
 
-## ✅ the session id of the agent is a property of a done task
+## [done] the session id of the agent is a property of a done task
 `1798035981` `format` `cli` `skill` `docs`\
 `<1798035977` `<1796901673` `>1796901683`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -224,7 +268,7 @@ A: Committed in c6aab13 on the branch `only-claude-is-supported`. `tf done` writ
 
 </details>
 
-## ✅ only Claude is supported: Codex, the agent profiles and `tf agent` go
+## [done] only Claude is supported: Codex, the agent profiles and `tf agent` go
 `1798035977` `cli` `live` `skill` `install` `docs`\
 `<1797603623` `<1797498247` `<1797499521`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -246,7 +290,7 @@ A: Committed in 0d235ae on the branch `only-claude-is-supported`; the owner chos
 
 </details>
 
-## 🪦 ~~the live view shows how the tasks close and what gets unblocked~~
+## [rip] ~~the live view shows how the tasks close and what gets unblocked~~
 `1797368583` `live` `graph` `git`\
 `<1797368576` `<1797368578` `<1797368579`
 
@@ -258,7 +302,7 @@ is an overlay: only the default branch turns a task into ✅.
   never drawn;
 * a task that a close unblocks is highlighted for a moment.
 
-## ✅ do not save selection and focus if any filter changes
+## [done] do not save selection and focus if any filter changes
 `1798034365` `live`\
 `<1798032728` `<1798032174`
 
@@ -300,7 +344,7 @@ A: A change of any filter drops the selection and the focus.
 
 </details>
 
-## ✅ remove selected from the first row and the functionality
+## [done] remove selected from the first row and the functionality
 `1798034364` `live`\
 `<1798023786` `<1798032174`
 
@@ -325,7 +369,7 @@ A: The chip `selected` is removed: the first row of the filters is the switch `a
 
 </details>
 
-## ✅ highlight tags and paths in the task view the same way they are highlighted on task card (chips) in explorer
+## [done] highlight tags and paths in the task view the same way they are highlighted on task card (chips) in explorer
 `1798032728` `live`\
 `<1797432445` `<1797603641` `<1798032174`
 
@@ -373,7 +417,7 @@ A: Follow-up: a click on a chip of the details now drops the selection, and the 
 
 </details>
 
-## ✅ search fields should work as filters fading everything which is not matching them
+## [done] search fields should work as filters fading everything which is not matching them
 `1798032174` `live`\
 `<1798023786` `<1798023534`
 
@@ -439,7 +483,7 @@ A: Follow-up: a change of any filter drops the selection and the focus, and `sel
 
 </details>
 
-## ✅ force focus with middle mouse button
+## [done] force focus with middle mouse button
 `1798032175` `live` `graph`\
 `<1798023534`
 
@@ -464,7 +508,7 @@ A: A click of the middle button on a card of the graph focuses its task: it is s
 
 </details>
 
-## ✅ change focus animation steps
+## [done] change focus animation steps
 `1798030828` `live` `graph`\
 `<1798023534`
 
@@ -511,7 +555,7 @@ A: The flight of a focus has two steps of half a second each, in place of the th
 
 </details>
 
-## ✅ trigger focus on task by clicking the blocks and blocked by tasks in the task view on the right side bar
+## [done] trigger focus on task by clicking the blocks and blocked by tasks in the task view on the right side bar
 `1798030224` `live` `graph`\
 `<1798023534` `<1797502013`
 
@@ -545,7 +589,7 @@ A: A click on a task link of the right bar focuses the task: it is selected, its
 
 </details>
 
-## ✅ animated layout change for focusing the task from session card on click
+## [done] animated layout change for focusing the task from session card on click
 `1798023534` `live` `graph`\
 `<1798020976` `<1797437626` `<1798020620`
 
@@ -601,7 +645,7 @@ A: A click on a task of a session card focuses it: the task is selected, its car
 
 </details>
 
-## ✅ filter match refactor and selected
+## [done] filter match refactor and selected
 `1798023786` `live`\
 `<1797511887` `<1797448354` `<1797500702`
 
@@ -662,7 +706,7 @@ A: Follow-up: the chip `selected` and what it did are removed by `1798034364`.
 
 </details>
 
-## ✅ do not use fit and view reset on mode changes
+## [done] do not use fit and view reset on mode changes
 `1798020976` `live` `graph` `cli`\
 `<1798020751` `<1798020620` `<1797438620`
 
@@ -704,7 +748,7 @@ A: The layout of the live page is the owner's: for each tab the place of every c
 
 </details>
 
-## ✅ sqlite intergration for persistance layer
+## [done] sqlite intergration for persistance layer
 `1798020751` `cli` `live` `install`\
 `<1797437626` `<1797343881`
 
@@ -738,7 +782,7 @@ A: The state of the live view is kept in `~/.tf/.tf.db` (SQLite, `rusqlite` with
 
 </details>
 
-## ✅ remove pin/unpin functionality
+## [done] remove pin/unpin functionality
 `1798020620` `live` `graph`\
 `<1797948805`
 
@@ -759,7 +803,7 @@ A: The pin is removed from the live page.
 
 </details>
 
-## ✅ when tasks are removed from the explorer buffer, the arrows stays
+## [done] when tasks are removed from the explorer buffer, the arrows stays
 `1798020602` `live` `graph`\
 `<1797438620`
 
@@ -781,7 +825,7 @@ A: No arrow stays when the last card leaves the tree.
 
 </details>
 
-## ✅ `tf new` should behave like queue and not stack. it should put the new task at the end of the todo list. add optional param like --first to put the new task first
+## [done] `tf new` should behave like queue and not stack. it should put the new task at the end of the todo list. add optional param like --first to put the new task first
 `1798021182` `cli` `skill`\
 `<1797414389` `<1797500774`
 
@@ -804,7 +848,7 @@ A: `tf new` is a queue: a new task goes last of its group, and `--first` puts it
 
 </details>
 
-## ✅ if task is planned by session it is locked and can not be `played`
+## [done] if task is planned by session it is locked and can not be `played`
 `1797603750` `live` `cli` `skill`\
 `<1797607924` `<1797843336` `<1797502014`
 
@@ -839,7 +883,7 @@ A: A task of a running session, or of a play that waits to be taken, is locked: 
 
 </details>
 
-## ✅ done or rip tasks should not be playable
+## [done] done or rip tasks should not be playable
 `1797607924` `live` `cli`\
 `<1797502008` `<1797502013`
 
@@ -868,7 +912,7 @@ A: Only an open task is played: ⬜, 🐞, ❔ and 🌱, the set `tf -t` takes. 
 
 </details>
 
-## ✅ working in the agent session after copying it from the live ui, creates separate session in live ui and original one to stall
+## [done] working in the agent session after copying it from the live ui, creates separate session in live ui and original one to stall
 `1797843336` `live` `cli` `skill`\
 `<1797603623`
 
@@ -909,7 +953,7 @@ A: A session resumed with the line of the live page is now the session the live 
 
 </details>
 
-## ✅ bug task type
+## [done] bug task type
 `1797952707` `format` `cli` `skill` `live`\
 `<1797417985` `<1796901675`
 
@@ -951,7 +995,7 @@ A: A bug is the pic 🐞: an open task, picked by `tf <n>`, `tf list`, `--next` 
 
 </details>
 
-## ✅ live: the pin is a mode of its own, a `pinned` tab beside `tree` and `areas`
+## [done] live: the pin is a mode of its own, a `pinned` tab beside `tree` and `areas`
 `1797948805` `live` `graph`\
 `<1797850132`
 
@@ -1013,7 +1057,7 @@ A: The panel of the live page has three tabs, `tree`, `areas` and `pinned`: the 
 
 </details>
 
-## ✅ `pin` task functionality
+## [done] `pin` task functionality
 `1797850132` `live` `graph`\
 `<1797511887` `<1797368584` `<1797603641`
 
@@ -1063,7 +1107,7 @@ A: The live page pins one task: on top of every filter only its two cones and th
 
 </details>
 
-## ✅ the live starts its agent with the `PATH` of the owner's login shell, whoever started the server
+## [done] the live starts its agent with the `PATH` of the owner's login shell, whoever started the server
 `1797840340` `live` `cli`\
 `<1797603623`
 
@@ -1109,7 +1153,7 @@ A: The server of `tf live` now starts its agent with the `PATH` of the owner's l
 
 </details>
 
-## ✅ the live orchestrator starts a background agent in plan mode for a play no agent listens for, and gives the command to resume it
+## [done] the live orchestrator starts a background agent in plan mode for a play no agent listens for, and gives the command to resume it
 `1797603623` `live` `cli` `skill`\
 `<1797603642` `<1797502008`
 
@@ -1192,7 +1236,7 @@ A: The server of `tf live` now places every play by rule and starts an agent whe
 
 </details>
 
-## ✅ live: a project search and project halos in the area plot
+## [done] live: a project search and project halos in the area plot
 `1797603641` `live` `graph`\
 `<1797603642` `<1797427479` `<1797438833`
 
@@ -1240,7 +1284,7 @@ A: The filters have a project box under the tag box, and the areas view draws a 
 
 </details>
 
-## ✅ one detached `tf live` for every project and session, with a `project` property of the tasks
+## [done] one detached `tf live` for every project and session, with a `project` property of the tasks
 `1797603642` `live` `cli` `skill`\
 `<1797603643` `<1797510750` `<1797436173` `<1797436167`
 
@@ -1294,7 +1338,7 @@ A: One `tf live` now serves every registered `.tf` and every agent; the owner ch
 
 </details>
 
-## ✅ links join tasks of different projects: `tf deps`, `tf list`, `tf done` and `tf new` read every registered `.tf`
+## [done] links join tasks of different projects: `tf deps`, `tf list`, `tf done` and `tf new` read every registered `.tf`
 `1797603643` `cli` `format` `skill`\
 `<1797603644`
 
@@ -1335,7 +1379,7 @@ A: a `<id` or `>id` chip may name a task of any registered `.tf`; the cli builds
 
 </details>
 
-## ✅ `tf list --all` and `--root` read the tasks of other projects
+## [done] `tf list --all` and `--root` read the tasks of other projects
 `1797603644` `cli` `skill`\
 `<1797603645`
 
@@ -1366,7 +1410,7 @@ A: `tf list --all` and `tf list --root <path>` read the tasks of other registere
 
 </details>
 
-## ✅ `~/.tf` keeps an index of every `.tf`: `tf init` registers, `tf sync` finds the others, `tf roots` lists them, the cli picks the `.tf` from the index
+## [done] `~/.tf` keeps an index of every `.tf`: `tf init` registers, `tf sync` finds the others, `tf roots` lists them, the cli picks the `.tf` from the index
 `1797603645` `cli` `skill`
 
 The owner's words: "root `.tf` in other words `~/.tf` knows about other `.tf` in the file system. We
@@ -1422,7 +1466,7 @@ A: Follow-up: the owner chose "merge into `main` and push" for the six tasks of 
 
 </details>
 
-## ✅ live: remove the session mode (a click on a session shows only its tasks)
+## [done] live: remove the session mode (a click on a session shows only its tasks)
 `1797512757` `live`\
 `<1797436173` `<1797437626`
 
@@ -1446,7 +1490,7 @@ A: the session mode is removed from the live page.
 
 </details>
 
-## ✅ live: filter chips in groups: match / blocked by, unblocks / draft, todo, backlog, done, rip, job
+## [done] live: filter chips in groups: match / blocked by, unblocks / draft, todo, backlog, done, rip, job
 `1797511887` `live`\
 `<1797448354` `<1797438252`
 
@@ -1481,7 +1525,7 @@ A: The live panel has `all` above the search inputs and three groups of chips, o
 
 </details>
 
-## ✅ `tf live stop` stops the live server of the project, `--all` stops all of them
+## [done] `tf live stop` stops the live server of the project, `--all` stops all of them
 `1797510750` `cli` `live`\
 `<1797368579`
 
@@ -1500,7 +1544,7 @@ A: `tf live stop` stops the live of the project, `tf live stop --all` stops ever
 
 </details>
 
-## ✅ pressing r in live mode should reset the view, not do the replay animation
+## [done] pressing r in live mode should reset the view, not do the replay animation
 `1797506427` `live`\
 `<1797426917`
 
@@ -1516,7 +1560,7 @@ A: `r` resets the view: stops a replay, lays the cards out again and fits the vi
 
 </details>
 
-## ✅ pressing space multiple times makes task card blinking, while arrows are not blinking. can we make task cards not blink
+## [done] pressing space multiple times makes task card blinking, while arrows are not blinking. can we make task cards not blink
 `1797506428` `live`\
 `<1797497321`
 
@@ -1530,7 +1574,7 @@ A: Space fits the view without hiding the cards.
 
 </details>
 
-## ✅ `/tf` opens the live view (tab `tf <project path>`) and waits for the prompt or play; `tf <n>` works tasks and opens it too
+## [done] `/tf` opens the live view (tab `tf <project path>`) and waits for the prompt or play; `tf <n>` works tasks and opens it too
 `1797504406` `cli` `skill` `live`\
 `<1797501167` `<1797502008` `<1797502013`
 
@@ -1548,7 +1592,7 @@ A: Done on the branch `tf-opens-live-view-and-waits`, option 3 (close, commit, p
 
 </details>
 
-## ✅ remove the drop button from the session card
+## [done] remove the drop button from the session card
 `1797502014` `live`
 
 Remove the drop button from the session card. We do not need it: for now the live mode is read only,
@@ -1565,7 +1609,7 @@ A: Done: the drop button, `DROPS` and `take_drops` are gone from the page; the s
 
 </details>
 
-## ✅ the details of a multiselect: a play button plans all the picked tasks in the running session
+## [done] the details of a multiselect: a play button plans all the picked tasks in the running session
 `1797502013` `live` `skill`\
 `<1797502008` `<1797500702`
 
@@ -1583,7 +1627,7 @@ A: Done: with several tasks picked the details list them with one `▶ play`; on
 
 </details>
 
-## ✅ a play button in the details of the selected task: the running session picks it and plans its implementation
+## [done] a play button in the details of the selected task: the running session picks it and plans its implementation
 `1797502008` `live` `cli` `skill`\
 `<1797501167`
 
@@ -1601,7 +1645,7 @@ A: Done: `▶ play` in the details sends `POST /play`; `tf session wait [--timeo
 
 </details>
 
-## ✅ `tf new` should have --batch option which will accept several titles divided by spaces and no description
+## [done] `tf new` should have --batch option which will accept several titles divided by spaces and no description
 `1797500774` `cli`
 
 <details><summary>A</summary>
@@ -1615,7 +1659,7 @@ A: Done: `tf new --batch <title>...` makes one task of each quoted title, with n
 
 </details>
 
-## ✅ we should start session as the firs action in tf mode - even before enabling plan mode. it will allow us to select the task in live mode which will be touched by the session
+## [done] we should start session as the firs action in tf mode - even before enabling plan mode. it will allow us to select the task in live mode which will be touched by the session
 `1797501167` `skill` `cli` `live`\
 `<1797500702` `<1797436167` `<1797498943`
 
@@ -1630,7 +1674,7 @@ A: Done: rule 12 starts the session before plan mode; `tf session picked` prints
 
 </details>
 
-## ✅ allow multiselect of task
+## [done] allow multiselect of task
 `1797500702` `live` `graph`
 
 <details><summary>A</summary>
@@ -1644,7 +1688,7 @@ A: Done: ctrl, cmd or shift click multiselects; the union of the cones is highli
 
 </details>
 
-## ✅ tf update installs the Codex prompt as the installer does
+## [done] tf update installs the Codex prompt as the installer does
 `1797499521` `cli` `install`\
 `<1797498247`
 
@@ -1666,7 +1710,7 @@ A: `tf update` now installs the Codex prompt `~/.codex/prompts/tf.md`, as the in
 
 </details>
 
-## ✅ one branch per session: all the tasks of a session are worked on the same branch
+## [done] one branch per session: all the tasks of a session are worked on the same branch
 `1797498943` `skill` `git`\
 `<1797498153`
 
@@ -1686,7 +1730,7 @@ A: One branch per session: the session branch is made by the first task that cha
 
 </details>
 
-## ✅ not all tf.md will be on remote, some uthers would have it only locally
+## [done] not all tf.md will be on remote, some uthers would have it only locally
 `1797497223` `live` `git` `cli`\
 `<1797436167`
 
@@ -1713,7 +1757,7 @@ A: `tf live` works with a `tf.md` that is not in the ref: no base, no markers, o
 
 </details>
 
-## ✅ by default fit checkbox should be off
+## [done] by default fit checkbox should be off
 `1797497321` `live`
 
 The `fit` checkbox of the live view starts unchecked.
@@ -1729,7 +1773,7 @@ A: The `fit` checkbox of the live view starts unchecked; space still fits once.
 
 </details>
 
-## ✅ improve codex integration
+## [done] improve codex integration
 `1797498247` `skill` `install` `docs`\
 `<1797498153`
 
@@ -1750,7 +1794,7 @@ A: The installer writes the Codex prompt `~/.codex/prompts/tf.md` when `~/.codex
 
 </details>
 
-## ✅ /tf is not a one time command it is a mode
+## [done] /tf is not a one time command it is a mode
 `1797498153` `skill` `docs`\
 `<1797436173`
 
@@ -1786,7 +1830,7 @@ A: After the first `tf` the session is a tf session: the agent judges every late
 
 </details>
 
-## ✅ the cli lists, filters and orders the tasks of `tf.md`
+## [done] the cli lists, filters and orders the tasks of `tf.md`
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `<1796993935` `<1797342879` `<1796901675` `<1796916243` `<1794579957`
 `>1796901683` `>1796916239` `>1796916240`
@@ -1828,7 +1872,7 @@ A: `tf list` filters and orders tasks, shows editor locations and finds the firs
 
 </details>
 
-## ✅ live: a click on a card does not move it even while the button is down
+## [done] live: a click on a card does not move it even while the button is down
 `1797450683` `live`\
 `<1797448355`
 
@@ -1863,7 +1907,7 @@ A: Follow-up: the live panel now starts with the chips `todo` and `backlog` on, 
 
 </details>
 
-## ✅ live: the filter chip all shows every task and switches the other chips off
+## [done] live: the filter chip all shows every task and switches the other chips off
 `1797448354` `live`\
 `<1797438621` `<1797438252`
 
@@ -1880,7 +1924,7 @@ A: The panel has a first chip `all`, on by default, with the other chips off. It
 
 </details>
 
-## ✅ live: a click on a task node does not move it nor reset the pan and zoom
+## [done] live: a click on a task node does not move it nor reset the pan and zoom
 `1797448355` `live`
 
 1. clicking on a task node should not move it. because right now the click moves the task center to
@@ -1902,7 +1946,7 @@ A: A click on a card leaves it in place and keeps pan and zoom: the card now kee
 
 </details>
 
-## ✅ live: the areas view repels the tasks that lack the tag out of an area (alien push)
+## [done] live: the areas view repels the tasks that lack the tag out of an area (alien push)
 `1797438833` `live` `graph`\
 `<1797427479`
 
@@ -1930,7 +1974,7 @@ A: The areas view has a new force, the alien push: a card that lacks the tag of 
 
 </details>
 
-## ✅ live: a job filter chip
+## [done] live: a job filter chip
 `1797438621` `live`\
 `<1797438252`
 
@@ -1945,7 +1989,7 @@ A: A `job` chip after `rip`, on by default. Committed in 76927d0 on the branch
 
 </details>
 
-## ✅ live: a filter chip patches the graph in place, the layout is not reset
+## [done] live: a filter chip patches the graph in place, the layout is not reset
 `1797438620` `live`\
 `<1797438252`
 
@@ -1962,7 +2006,7 @@ A: A filter, search or tag change now patches the graph in place (`grow()`) when
 
 </details>
 
-## ✅ live: the closed and only-found checkboxes become filter chips: match, todo, backlog, done, rip
+## [done] live: the closed and only-found checkboxes become filter chips: match, todo, backlog, done, rip
 `1797438252` `live`\
 `<1797414517` `<1797436167`
 
@@ -1983,7 +2027,7 @@ A: The panel has five filter chips, `match`, `todo`, `backlog`, `done`, `rip`, i
 
 </details>
 
-## ✅ live: the ended sessions stay in a history, in a left sidebar; both bars hide
+## [done] live: the ended sessions stay in a history, in a left sidebar; both bars hide
 `1797437626` `live` `cli`\
 `<1797436173`
 
@@ -2011,7 +2055,7 @@ A: the ended sessions stay in a history, in a left sidebar; both bars hide.
 
 </details>
 
-## ✅ live: the title of a card gives its last line to the tag chips
+## [done] live: the title of a card gives its last line to the tag chips
 `1797437217` `live`\
 `<1797432445`
 
@@ -2037,7 +2081,7 @@ A: The title of a card now gets only the rows that fit above the chip row, and t
 
 </details>
 
-## ✅ a session: the agent hands the task list of its plan to the running tf live
+## [done] a session: the agent hands the task list of its plan to the running tf live
 `1797436173` `live` `cli` `skill`\
 `<1797436167` `<1797368579`
 
@@ -2095,7 +2139,7 @@ A: sessions connect the agent to the running `tf live`.
 
 </details>
 
-## ✅ tf live draws the tf.md on disk and marks a closed task merged only when it is on main
+## [done] tf live draws the tf.md on disk and marks a closed task merged only when it is on main
 `1797436167` `live` `cli` `git`\
 `<1797368578` `<1797368579`
 
@@ -2129,7 +2173,7 @@ A: `tf live` draws the `tf.md` on the disk; `merged` and `unmerged` are against 
 
 </details>
 
-## ✅ the agent links the done tasks a task directly depends on, one level only
+## [done] the agent links the done tasks a task directly depends on, one level only
 `1797433175` `skill` `graph`
 
 now the agent is not linking tasks blocked by if the candidate is done. I think we need to include
@@ -2148,7 +2192,7 @@ A: Rule 9 of `skill/SKILL.md` and `## links` of `skill/base.md` now say that a d
 
 </details>
 
-## ✅ live: `/` focuses the search input
+## [done] live: `/` focuses the search input
 `1797432834` `live`\
 `<1797414517`
 
@@ -2165,7 +2209,7 @@ A: `/` focuses the search box of the live page.
 
 </details>
 
-## ✅ live: tag chips on the task node
+## [done] live: tag chips on the task node
 `1797432445` `live`
 
 add tags chips to task node in live
@@ -2188,7 +2232,7 @@ A: Each card shows its tags as small chips in the tag colour, in a row at the bo
 
 </details>
 
-## ✅ live: the counters move from the logo line to the filter block
+## [done] live: the counters move from the logo line to the filter block
 `1797432240` `live`\
 `<1797414517`
 
@@ -2207,7 +2251,7 @@ A: The counters now stand on their own line under the `closed` / `only found` ch
 
 </details>
 
-## ✅ as every task's id is timestamp we can show animation of the tasks and links creation
+## [done] as every task's id is timestamp we can show animation of the tasks and links creation
 `1797426917` `live`\
 `<1797368579`
 
@@ -2287,7 +2331,7 @@ A: Follow-up: with `fit` on, the view is fitted whenever a card moves.
 
 </details>
 
-## ✅ live: rework of the header area of the side panel
+## [done] live: rework of the header area of the side panel
 `1797430363` `live`\
 `<1797417988`
 
@@ -2326,7 +2370,7 @@ A: Follow-up: the mark is redrawn in a formal pixel style and coloured gold.
 
 </details>
 
-## ✅ live: a tagged-areas view, a force layout with attraction by shared tag
+## [done] live: a tagged-areas view, a force layout with attraction by shared tag
 `1797427479` `live` `graph`\
 `<1797427477`
 
@@ -2390,7 +2434,7 @@ A: Follow-up: "show the areas" off also switches the pull by a shared tag off, l
 
 </details>
 
-## ✅ live: collapsible view settings for the dependency tree
+## [done] live: collapsible view settings for the dependency tree
 `1797427477` `live` `graph`
 
 Owner's words: now we have dependency tree view. lets add some collapsed visualization settings,
@@ -2413,7 +2457,7 @@ A: The side panel has a collapsed "view settings" section for the tree.
 
 </details>
 
-## ✅ the shaft of a live wire ends at the base of its arrowhead
+## [done] the shaft of a live wire ends at the base of its arrowhead
 `1797426428` `live` `graph`\
 `<1797426425`
 
@@ -2427,7 +2471,7 @@ A: The shaft ends at the base of the head, 1.6 head sizes back from the tip alon
 
 </details>
 
-## ✅ the arrowheads of the live graph scale with the zoom
+## [done] the arrowheads of the live graph scale with the zoom
 `1797426425` `live` `graph`
 
 The arrows of the links on the zoom-out go upper and upper; they are not scaled with the graph. They
@@ -2450,7 +2494,7 @@ A: Follow-up: the wires were offset from the cards by a fixed amount, not by a z
 
 </details>
 
-## ✅ the mouse wheel zooms the live graph without a modifier key
+## [done] the mouse wheel zooms the live graph without a modifier key
 `1797426131` `live`\
 `<1797368584`
 
@@ -2473,7 +2517,7 @@ A: The plain mouse wheel zooms the live graph around the pointer.
 
 </details>
 
-## ✅ live: a link whose route is not found is drawn as a straight line through the cards
+## [done] live: a link whose route is not found is drawn as a straight line through the cards
 `1797425424` `live`\
 `<1797417986`
 
@@ -2522,7 +2566,7 @@ A: Follow-up: the wires are built, not searched, so a drag does not lag; a "rese
 
 </details>
 
-## ✅ live: the title in the right bar is a header of the body
+## [done] live: the title in the right bar is a header of the body
 `1797425161` `live`\
 `<1797417988`
 
@@ -2541,7 +2585,7 @@ A: The title of the task leaves the meta of the right bar and is the `#` header 
 
 </details>
 
-## ✅ `tf new` marks a human task as a draft; the agent tags it in its plan
+## [done] `tf new` marks a human task as a draft; the agent tags it in its plan
 `1797417985` `cli` `skill`\
 `<1797368575`
 
@@ -2574,7 +2618,7 @@ A: `tf new` without `--agent` writes a 🌱 draft, with it a ⬜ task; `-t` only
 
 </details>
 
-## ✅ live: arrows go round the cards on a micro-scheme layout
+## [done] live: arrows go round the cards on a micro-scheme layout
 `1797417986` `live`
 
 Owner's words: can we use a custom drawing layer for arrows to make them avoid the task blocks and
@@ -2591,7 +2635,7 @@ A: The links are routed by `live/src/route.rs` and drawn in an own layer, round 
 
 </details>
 
-## ✅ live: search also looks in the task body
+## [done] live: search also looks in the task body
 `1797417987` `live`\
 `<1797417988`
 
@@ -2606,7 +2650,7 @@ A: Search also looks in the description (not in the notes). Committed in 3c521d9
 
 </details>
 
-## ✅ live: the details panel shows the description and the notes collapsed
+## [done] live: the details panel shows the description and the notes collapsed
 `1797417988` `live`
 
 Owner's words: show the task description and the collapsed follow-ups and comments in the right bar
@@ -2620,7 +2664,7 @@ A: The panel shows the description as markdown and the `C:`/`A:` notes collapsed
 
 </details>
 
-## ✅ `tf new` should create new task and put it as the FIRST in todo section, not last as it does now
+## [done] `tf new` should create new task and put it as the FIRST in todo section, not last as it does now
 `1797414389` `cli`\
 `<1797368575`
 
@@ -2688,7 +2732,7 @@ A: Follow-up: typing in the search box no longer flashes the screen.
 
 </details>
 
-## ✅ live mode search shoul have filter checkbox to hide the tasks which are not highlighted by the search
+## [done] live mode search shoul have filter checkbox to hide the tasks which are not highlighted by the search
 `1797414517` `live`\
 `<1797368584`
 
@@ -2708,7 +2752,7 @@ A: live search has a checkbox that hides the tasks the search does not find.
 
 </details>
 
-## ✅ `tf update` should check version before doing update. if version is the lates do not do the update
+## [done] `tf update` should check version before doing update. if version is the lates do not do the update
 `1797413707` `cli` `install`\
 `<1797246482` `<1797347620`
 
@@ -2734,7 +2778,7 @@ A: `tf update` checks the version first and does nothing when tf is the latest.
 
 </details>
 
-## ✅ live: controls in the page: pan to the cone, dim the rest, click a task to show it
+## [done] live: controls in the page: pan to the cone, dim the rest, click a task to show it
 `1797368584` `live` `graph`\
 `<1797368579`
 
@@ -2749,7 +2793,7 @@ A: done with the follow-up of task 1797368579: click a task to light its cone an
 
 </details>
 
-## ✅ `tf live`: a local server for the live graph of `tf.md`
+## [done] `tf live`: a local server for the live graph of `tf.md`
 `1797368579` `live` `graph`\
 `<1797368577` `<1797368578` `>1797368580` `>1797368583`
 
@@ -2798,7 +2842,7 @@ A: `tf live` serves the live graph of `tf.md` on `127.0.0.1`.
 
 </details>
 
-## ✅ `tf.md` is read from a git ref, not from the checkout
+## [done] `tf.md` is read from a git ref, not from the checkout
 `1797368578` `git` `cli`\
 `>1797368579` `>1797368581`
 
@@ -2834,7 +2878,7 @@ A: `tf deps --ref <ref>` reads `tf.md` from a git ref instead of the checkout.
 
 </details>
 
-## ✅ tf update and the installer show their progress
+## [done] tf update and the installer show their progress
 `1797372259` `cli` `install`\
 `<1797246482`
 
@@ -2870,7 +2914,7 @@ A: `tf update` and `install.sh` show their progress.
 
 </details>
 
-## ✅ rule 10 of tf lets the owner choose a merge to the default branch
+## [done] rule 10 of tf lets the owner choose a merge to the default branch
 `1797370162` `git` `skill`\
 `>1797368581`
 
@@ -2914,7 +2958,7 @@ A: rule 10 of `tf` no longer forbids a merge to the default branch: it is the ow
 
 </details>
 
-## ✅ build the live ui into the tf binary
+## [done] build the live ui into the tf binary
 `1797368577` `live` `graph`\
 `<1797368576` `>1797368579`
 
@@ -2947,7 +2991,7 @@ A: the live ui is built into the tf binary.
 
 </details>
 
-## ✅ the live ui crate: an egui app that draws the task graph with egui_graphs
+## [done] the live ui crate: an egui app that draws the task graph with egui_graphs
 `1797368576` `live` `graph`\
 `>1797368577`
 
@@ -2990,7 +3034,7 @@ A: the live ui crate `live/` draws the task graph with `egui_graphs`.
 
 </details>
 
-## ✅ `tf new` keeps the markdown of the description and sets the links and the state
+## [done] `tf new` keeps the markdown of the description and sets the links and the state
 `1797368575` `cli`\
 `<1796993935`
 
@@ -3031,7 +3075,7 @@ A: `tf new` keeps the markdown of a description and sets links and state.
 
 </details>
 
-## ✅ `tf version` command replaces VERSION file
+## [done] `tf version` command replaces VERSION file
 `1797347620` `cli`\
 `<1796916238`
 
@@ -3052,7 +3096,7 @@ A: `tf version` prints the version baked into the binary; the `VERSION` file is 
 
 </details>
 
-## ✅ tf deps: a human layout with -H, the arrow ->, no above/below markers
+## [done] tf deps: a human layout with -H, the arrow ->, no above/below markers
 `1797346422` `cli`\
 `<1797342879`
 
@@ -3108,7 +3152,7 @@ A: `tf deps` has the human layout `-H` (`--human`), the arrow `->` and `...` ins
 
 </details>
 
-## ✅ the agents of this project keep three values in mind: deterministic, approachable, local
+## [done] the agents of this project keep three values in mind: deterministic, approachable, local
 `1797343881` `docs`
 
 modify projects agents instructions.
@@ -3139,7 +3183,7 @@ A: The three values are in `AGENTS.md` (`## core values`), in the `README.md` (`
 
 </details>
 
-## ✅ tf deps replaces tf chain: the upper cone of a task
+## [done] tf deps replaces tf chain: the upper cone of a task
 `1797342879` `cli`\
 `<1797340778`
 
@@ -3168,7 +3212,7 @@ A: `tf deps <id> [-f] [-r] [-v] [-t]` replaces `tf chain`.
 
 </details>
 
-## ✅ tf chain: one line, states, current mark, flags -r and -v
+## [done] tf chain: one line, states, current mark, flags -r and -v
 `1797340778` `cli`\
 `<1797321893`
 
@@ -3193,7 +3237,7 @@ A: `tf chain <id> [-f] [-r] [-v]` prints both chains on one line in the order of
 
 </details>
 
-## ✅ `tf new <task title> -t <space separated list of tags> -d <optional task description>`
+## [done] `tf new <task title> -t <space separated list of tags> -d <optional task description>`
 `1796993935` `cli`\
 `<1796916238`
 
@@ -3254,7 +3298,7 @@ A: Follow-up: a worktree is now only for work that spans several repositories.
 
 </details>
 
-## ✅ `tf chain <task_id>` cli command, shows full dependency chain for task_id
+## [done] `tf chain <task_id>` cli command, shows full dependency chain for task_id
 `1797321893` `cli`
 
 By default shows chain for tasks in status todo or backlog (open tasks).
@@ -3301,7 +3345,7 @@ A: `tf chain <task_id> [-f]` is in, and a link needs to be written on one side o
 
 </details>
 
-## ✅ support for custom `/tf` skills
+## [done] support for custom `/tf` skills
 `1797258750` `skill`\
 `<1796373042`
 
@@ -3348,7 +3392,7 @@ A: Custom skills are in: a `.tf` may hold `skill/<name>/SKILL.md`, and `tf` find
 
 </details>
 
-## ✅ cleanup: pre-1.0 policy, migration scripts, agent setup compatibility
+## [done] cleanup: pre-1.0 policy, migration scripts, agent setup compatibility
 `1797251042` `docs` `skill`
 
 cleanup task:
@@ -3383,7 +3427,7 @@ A: Done on the branch `cleanup-pre-1-0-policy-migration-scripts-agent-setup-comp
 
 </details>
 
-## ✅ implement `tf update`, the built-in replacement of update.sh
+## [done] implement `tf update`, the built-in replacement of update.sh
 `1797246482` `cli`\
 `<1796916238`
 
@@ -3408,7 +3452,7 @@ A: Done: `tf update` is a cli command (`cli/src/update.rs`) that replaces `updat
 
 </details>
 
-## ✅ `tf init` starts the new `tf.md` with a completed task that explains tf
+## [done] `tf init` starts the new `tf.md` with a completed task that explains tf
 `1797245528` `cli`\
 `<1796916238`
 
@@ -3448,7 +3492,7 @@ A: Follow-up: the skills now give the merge request link after a push, and tie a
 
 </details>
 
-## ✅ the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
+## [done] the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
 `1796916238` `cli`\
 `>1796901684` `>1796916239` `>1796916241` `>1796916242`
 
@@ -3522,7 +3566,7 @@ A: Follow-up: `install.sh` always reports the shell startup file and its other e
 
 </details>
 
-## ✅ can the cli replace the skills, or how do the two live together
+## [done] can the cli replace the skills, or how do the two live together
 `1796916243` `cli` `skill`\
 `>1796916239`
 
@@ -3560,7 +3604,7 @@ A: The cli replaces the mechanical half of the skills, not the agent half.
 
 </details>
 
-## ✅ two kinds of job: a script job with its script in `.tf/.jobs`, and an agent job
+## [done] two kinds of job: a script job with its script in `.tf/.jobs`, and an agent job
 `1796901682` `jobs`\
 `<1796901678` `>1796901681` `>1796916241`
 
@@ -3627,7 +3671,7 @@ A: The rules of both kinds of job are in the skill `tf-job` (new section "Create
 
 </details>
 
-## ✅ a project path starts with `/` and stays inside the home folder of its `.tf`
+## [done] a project path starts with `/` and stays inside the home folder of its `.tf`
 `1796979494` `skill`
 
 Project path can start only from `/` and should represent relative path from current .tf to the
@@ -3652,7 +3696,7 @@ A: A project path now starts with `/` and stays inside the home folder of its `.
 
 </details>
 
-## ✅ the description of a task has no `D:` label: it is the body text outside the fold
+## [done] the description of a task has no `D:` label: it is the body text outside the fold
 `1796932324` `format`\
 `>1796901683`
 
@@ -3680,7 +3724,7 @@ A: The description has no label any more: it is the text under the header at col
 
 </details>
 
-## ✅ move the backlog group after the open tasks
+## [done] move the backlog group after the open tasks
 `1796930200` `format`\
 `<1796901673`
 
@@ -3698,7 +3742,7 @@ A: The order of the groups is now ⬜/❔, 💤, ✅/🪦, 🔁.
 
 </details>
 
-## ✅ migrate every `tf.md` under `~/` to the new format
+## [done] migrate every `tf.md` under `~/` to the new format
 `1796901680` `format`\
 `<1796901678` `>1796901681`
 
@@ -3749,7 +3793,7 @@ A: The migration is done: all 12 `tf.md` files under `~/` (221 tasks) are in the
 
 </details>
 
-## ✅ new `tf.md` format: state pics, header lines of chips and hanging body fields
+## [done] new `tf.md` format: state pics, header lines of chips and hanging body fields
 `1796901673` `format`\
 `<1796893624` `<1796901674` `>1796901684` `>1796901675` `>1796901676` `>1796901678`
 
@@ -3942,7 +3986,7 @@ A: The format is written down in `skill/base.md`, the template `tf.md` and `READ
 
 </details>
 
-## ✅ remove epics, types and the priority: the graph of links orders the work
+## [done] remove epics, types and the priority: the graph of links orders the work
 `1796901675` `format`\
 `<1796901673` `>1796901678` `>1796901685`
 
@@ -4004,7 +4048,7 @@ A: `skill/base.md` has no epics, types, `[<n>]`, priority or `L :` any more; the
 
 </details>
 
-## ✅ rename the state `cancelled` to `rip`
+## [done] rename the state `cancelled` to `rip`
 `1796901676` `format`\
 `<1796901673` `>1796901678`
 
@@ -4023,7 +4067,7 @@ A: `cancelled` is now `rip` (pic 🪦, `## 🪦 ~~<title>~~`) in `skill/base.md`
 
 </details>
 
-## ✅ the skills read and write the new format
+## [done] the skills read and write the new format
 `1796901678` `format`\
 `<1796901673` `<1796901675` `<1796901676` `>1796901680` `>1796901682`
 
@@ -4066,7 +4110,7 @@ A: `skill/SKILL.md`, `tf-task`, `tf-followup` and `tf-job` read and write the ne
 
 </details>
 
-## ✅ the meaning of `<` and `>` in `README.md`, with examples
+## [done] the meaning of `<` and `>` in `README.md`, with examples
 `1796901685` `format`\
 `<1796901675`
 
@@ -4113,7 +4157,7 @@ A: `README.md` has a new `## Links` section: the meaning of `<` and `>`, the rul
 
 </details>
 
-## 🪦 ~~does the 3-column hang of a body field render as plain markdown~~
+## [rip] ~~does the 3-column hang of a body field render as plain markdown~~
 `1796901674` `format`\
 `>1796901673`
 
@@ -4153,7 +4197,7 @@ A: Cancelled by the owner: the markdown-it check above is enough, the rest is no
 
 </details>
 
-## ✅ use markdown grammar and file extension for tasks instead of custom grammar and extension
+## [done] use markdown grammar and file extension for tasks instead of custom grammar and extension
 `1796893624` `format`\
 `>1796901673`
 
@@ -4211,7 +4255,7 @@ A: Follow-up: 12 task files are migrated to `tf.md`; the migration is applied.
 
 </details>
 
-## ✅ `/tf <task description in natural language>` should create task in `tasks.tfmd` and implement in 1 go
+## [done] `/tf <task description in natural language>` should create task in `tasks.tfmd` and implement in 1 go
 `1796826931` `skill`
 
 This new approach make the task creation process frictionless in fully agentic DX.
@@ -4238,7 +4282,7 @@ A: `tf <description>` now creates the task from your words and works it in one g
 
 </details>
 
-## ✅ return to local .tf files
+## [done] return to local .tf files
 `1796719998` `skill`
 
 Return to project local `.tf` approach. The domain of the `.tf` is the file tree under the
@@ -4283,7 +4327,7 @@ A: Project-local `.tf` is implemented in the tf repo; the migration of your task
 
 </details>
 
-## ✅ `tf-ts-mode-update` should also do `package-vc-upgrade tf-ts-mode`
+## [done] `tf-ts-mode-update` should also do `package-vc-upgrade tf-ts-mode`
 `1796721974` `emacs`
 
 <details><summary>A · A</summary>
@@ -4320,7 +4364,7 @@ A: Follow-up: running `C-c C-u` created `~/.emacs.d/`, which made Emacs ignore
 
 </details>
 
-## ✅ split large agent.md for tf skill into set of separate prefixed skills: `tf-task`, `tf-epic`, `tf-agentic-follow-up`, `tf-job`, `tf-update` etc ...
+## [done] split large agent.md for tf skill into set of separate prefixed skills: `tf-task`, `tf-epic`, `tf-agentic-follow-up`, `tf-job`, `tf-update` etc ...
 `1796373042` `skill`
 
 First we need to come to the aggreemenf on the list of skills.
@@ -4348,7 +4392,7 @@ A: The skill is split into `tf` and five sub-skills. Committed in 3e6676e and pu
 
 </details>
 
-## ✅ stop decrementing counter for epics, it should be static
+## [done] stop decrementing counter for epics, it should be static
 `1795819205` `epic` `format`
 
 <details><summary>A</summary>
@@ -4368,7 +4412,7 @@ A: `[<n>]` of a split epic is now the number of its tasks and never changes. Com
 
 </details>
 
-## ✅ reorder tasks sections: after `# todo` section should follow `# done` section
+## [done] reorder tasks sections: after `# todo` section should follow `# done` section
 `1796387139` `format`
 
 <details><summary>A</summary>
@@ -4384,7 +4428,7 @@ A: The section order is now `# todo`, `# done`, `# backlog`, `# jobs`. Committed
 
 </details>
 
-## ✅ emacs freezes on `M-.` while cursor over project path in `/` header property
+## [done] emacs freezes on `M-.` while cursor over project path in `/` header property
 `1795689778` `emacs`
 
 There is alos a permission request appers to allow emacs access other projects folder. But
@@ -4406,7 +4450,7 @@ A: `M-.` on a path of the `/ ` line no longer hangs: the `tf` xref backend now t
 
 </details>
 
-## ✅ worktrees reference rework
+## [done] worktrees reference rework
 `1795689902` `git` `skill`\
 `<1794912891`
 
@@ -4447,7 +4491,7 @@ A: Worktrees are named by task id and `R :` and `summary.tfmd` are gone. Committ
 
 </details>
 
-## ✅ pressing `M-.` over the project path should navigate to the project
+## [done] pressing `M-.` over the project path should navigate to the project
 `1795690107` `emacs`
 
 <details><summary>A</summary>
@@ -4461,7 +4505,7 @@ A: `M-.` on a path of the `/ ` line opens that project folder in dired (the path
 
 </details>
 
-## ✅ simplify the `.tf` tree work logic
+## [done] simplify the `.tf` tree work logic
 `1795685372` `skill`
 
 * The `/tf` command  should should stop searching the directory tree and work only with
@@ -4520,7 +4564,7 @@ A: tf now lives only in `~/.tf`: no tree search, one `tasks.tfmd`, one skill ori
 
 </details>
 
-## ✅ do not create `.tf-worktrees` in the project `.tf`
+## [done] do not create `.tf-worktrees` in the project `.tf`
 `1795450010` `git`\
 `<1794912891`
 
@@ -4549,7 +4593,7 @@ A: A project `.tf` (home folder is a git repository) no longer uses `.tf-worktre
 
 </details>
 
-## ✅ do explicit requirement to push the changes only to the feature branch
+## [done] do explicit requirement to push the changes only to the feature branch
 `1795435729` `git` `skill`
 
 No pushes to main are allowed except explicit task requirement.
@@ -4578,7 +4622,7 @@ A: `base.md` now forbids pushing to the default branch unless the task explicitl
 
 </details>
 
-## ✅ add body prop `L :` which for list of linked tasks by id
+## [done] add body prop `L :` which for list of linked tasks by id
 `1795012660` `format`\
 `<1794906029`
 
@@ -4616,7 +4660,7 @@ A: `L :` is a new body field holding the ids of linked tasks, and `C-c C-l` adds
 
 </details>
 
-## ✅ fix the invalid paths in R : body prop
+## [done] fix the invalid paths in R : body prop
 `1794997522` `format`\
 `<1794906029`
 
@@ -4647,7 +4691,7 @@ A: `R :` paths are now relative to the home folder of the `.tf`, like `/ :`.
 
 </details>
 
-## ✅ remove task types as they are not used
+## [done] remove task types as they are not used
 `1794997488` `format`
 
 <details><summary>A</summary>
@@ -4668,7 +4712,7 @@ A: Types `t` and `b` are removed; `q`, `e` and `j` stay. Committed in eb13609, p
 
 </details>
 
-## ✅ fix `summary.tfmd` layout
+## [done] fix `summary.tfmd` layout
 `1794922452` `format`
 
 Right now the layout of `summary.tfmd` is not supported by tf-ts-mode and i see invalid
@@ -4715,7 +4759,7 @@ A: Follow-up: copying `summary.tfmd` and `R :` is now part of closing a worktree
 
 </details>
 
-## ✅ agent should do ANY task ONLY in .tf-worktrees
+## [done] agent should do ANY task ONLY in .tf-worktrees
 `1794912891` `git` `skill`
 
 Enforce the rule for the agent when doing task with `/tf` it should do it not in
@@ -4740,7 +4784,7 @@ A: Code changes are now done only in `.tf-worktrees`, never in the project folde
 
 </details>
 
-## ✅ error on opening `tf-ts-mode`
+## [done] error on opening `tf-ts-mode`
 `1794909480` `emacs`
 
 Got the followin error when open `tf-ts-mode`:
@@ -4773,7 +4817,7 @@ A: The grammar installed in Emacs predates the `R :` task, so `tf-ts-mode` could
 
 </details>
 
-## ✅ fix the vertical limit visual for triple quote block
+## [done] fix the vertical limit visual for triple quote block
 `1794908780` `emacs`
 
 Check the current `tasks.tfmd` the task with id `1794834219` has 2 issues regarding
@@ -4805,7 +4849,7 @@ A: Both fixes are in `emacs/tf-ts-mode.el`; not committed (option 1).
 
 </details>
 
-## ✅ `R :` body property - task references
+## [done] `R :` body property - task references
 `1794906029` `format`
 
 Add new `R :` body propery which holds a list of references for the current task.
@@ -4840,7 +4884,7 @@ A: `R :` is a new last body field of a task: a list of `path:line` references, w
 
 </details>
 
-## 🪦 ~~install.sh copies extra files which it has not copied before~~
+## [rip] ~~install.sh copies extra files which it has not copied before~~
 `1794900072` `install`
 
 Check why the latest version of `install.sh` stopped removing directories like emacs or
@@ -4853,7 +4897,7 @@ A: Cancelled by the owner: no leftover files were found in `~/dev/.tf` or any in
 
 </details>
 
-## ✅ hide ``` block content not only horizontaly, but also vertically if it exceeds 10 lines
+## [done] hide ``` block content not only horizontaly, but also vertically if it exceeds 10 lines
 `1794835017` `emacs`
 
 When the cursor is not on the ``` block or its content, the content should be hidden in
@@ -4869,7 +4913,7 @@ A: Fenced blocks past `tf-ts-mode-max-block-lines` (default 10, nil disables) fo
 
 </details>
 
-## ✅ discard `root` in favor of `closest-root` approach; dynamic hierarchy tree
+## [done] discard `root` in favor of `closest-root` approach; dynamic hierarchy tree
 `1794834432` `skill`
 
 We should allow user to have `.tf` folder on any level.
@@ -4906,7 +4950,7 @@ A: Follow-up: `update.sh` and `install.sh` now know the tf tree, so its `.tf` fo
 
 </details>
 
-## ✅ fix write confirmation option
+## [done] fix write confirmation option
 `1794834219` `skill`
 
 Demonstration of the real conversation with current `base.md`:
@@ -5030,7 +5074,7 @@ A: `base.md` has a new rule 8: every choice point offers one numbered list built
 
 </details>
 
-## ✅ remove `migrate` sub-command from `/tf` command
+## [done] remove `migrate` sub-command from `/tf` command
 `1794833660` `skill`
 
 Lets later rethink the migration mechanism if needed, now it is overcomplication.
@@ -5042,7 +5086,7 @@ A: `tf migrate` removed from `base.md`, `SKILL.md` and `README.md`.
 
 </details>
 
-## ✅ multi-project source management
+## [done] multi-project source management
 `1794826815` `git` `skill`\
 `>1794820364`
 
@@ -5075,7 +5119,7 @@ A: Done: `## projects` in `base.md` describes the multi-project source managemen
 
 </details>
 
-## ✅ `tf migrate <dir>` merges nested `.tf` folders into the root `.tf`
+## [done] `tf migrate <dir>` merges nested `.tf` folders into the root `.tf`
 `1794826814` `skill`\
 `>1794820364`
 
@@ -5103,7 +5147,7 @@ A: Done: `tf migrate <dir>` merges old `.tf` folders into the root `.tf`.
 
 </details>
 
-## ✅ root `.tf` discovery in the agent flow
+## [done] root `.tf` discovery in the agent flow
 `1794826813` `skill`\
 `>1794820364`
 
@@ -5130,7 +5174,7 @@ A: Done: the agent finds the root `.tf` by walking up and scopes `tf` to the pro
 
 </details>
 
-## ✅ install and update for a projects-directory root
+## [done] install and update for a projects-directory root
 `1794826812` `install`\
 `>1794820364`
 
@@ -5159,7 +5203,7 @@ A: Done: install and update work with a projects directory as the root.
 
 </details>
 
-## ✅ create a task in 3 steps with `C-c C-t`
+## [done] create a task in 3 steps with `C-c C-t`
 `1794826811` `emacs`\
 `>1794820364`
 
@@ -5190,7 +5234,7 @@ A: Done: `C-c C-t` asks for the title, the project path and the tags.
 
 </details>
 
-## ✅ support the `/ :` property in the Emacs mode
+## [done] support the `/ :` property in the Emacs mode
 `1794826810` `emacs` `format`\
 `>1794820364`
 
@@ -5219,7 +5263,7 @@ A: Done: `tf-ts-mode` knows the `/ :` header line.
 
 </details>
 
-## ✅ add the `/ :` header property to `base.md` and the tree-sitter grammar
+## [done] add the `/ :` header property to `base.md` and the tree-sitter grammar
 `1794826809` `format` `emacs`\
 `>1794820364`
 
@@ -5250,7 +5294,7 @@ A: Done: `/ :` is a header property, between the id and the priority.
 
 </details>
 
-## ✅ unified `.tf` directory in user $HOME folder
+## [done] unified `.tf` directory in user $HOME folder
 `1794820364` `skill`\
 `<1794826815` `<1794826814` `<1794826813` `<1794826812` `<1794826811` `<1794826810` `<1794826809`
 
@@ -5346,7 +5390,7 @@ A: Split into 7 tasks, in dependency order, all tagged `e1794820364`:
 
 </details>
 
-## ✅ `/tf` command when the first item in todo was a job has not started in plan mode
+## [done] `/tf` command when the first item in todo was a job has not started in plan mode
 `1794581802` `skill` `jobs`\
 `<1794578833`
 
@@ -5372,7 +5416,7 @@ A: Done: every execution plan is now made in plan mode, auto mode included.
 
 </details>
 
-## ✅ hihglighting of task body section: replace stripe up to 100th line with stripe over the block type
+## [done] hihglighting of task body section: replace stripe up to 100th line with stripe over the block type
 `1794581362` `emacs`
 
 The highlight for `A :` and `C :` should only highlight from the beginigs of line up to
@@ -5397,7 +5441,7 @@ A: Done: the `C :`, `A :` and `J :` highlight covers only the label, from the li
 
 </details>
 
-## ✅ new `/tf` parameters `-t`, `-j` which accepts either id or natural language description of a task in `# todo` or job in `# jobs`
+## [done] new `/tf` parameters `-t`, `-j` which accepts either id or natural language description of a task in `# todo` or job in `# jobs`
 `1794580486` `skill`\
 `<1794579957`
 
@@ -5418,7 +5462,7 @@ A: Done: `tf` takes the flags `-t <ref>` and `-j <ref>`, rule 5 of `base.md`.
 
 </details>
 
-## ✅ rethink `-h` parameter approach
+## [done] rethink `-h` parameter approach
 `1794579957` `skill`
 
 On everyt `/tf` call agent should load all the `tasks.tfmd` file into context. It is
@@ -5441,7 +5485,7 @@ A: Done: `-h` is dropped, as the owner decided, instead of limiting the context.
 
 </details>
 
-## ✅ new task type: job `; j`
+## [done] new task type: job `; j`
 `1794578833` `jobs` `format`
 
 Introduce new task type: Job, with identificator `; j`.
@@ -5505,7 +5549,7 @@ A: Follow-up: `C-c C-j` in Emacs adds a `J : ` field from a template with `Param
 
 </details>
 
-## ✅ change bug type highlighting from red font to pastel red background highlight, for consistency with other highighting we have in the project
+## [done] change bug type highlighting from red font to pastel red background highlight, for consistency with other highighting we have in the project
 `1794561251` `emacs`
 
 <details><summary>A</summary>
@@ -5520,7 +5564,7 @@ A: Done: `tf-ts-bug-face` is a pastel red background on the `b` of a `; b` line.
 
 </details>
 
-## ✅ include in agents followups the instructions for deployment (where applicable) or important notes the user should be aware of
+## [done] include in agents followups the instructions for deployment (where applicable) or important notes the user should be aware of
 `1794560898` `skill`
 
 <details><summary>A · A</summary>
@@ -5541,7 +5585,7 @@ A: Follow-up: "deploy" is meant broadly, not just a release to prod or test.
 
 </details>
 
-## ✅ explicit ask to edit `tasks.tfmd` after agent thinks he finished the work on the task
+## [done] explicit ask to edit `tasks.tfmd` after agent thinks he finished the work on the task
 `1794560723` `skill`
 
 We need this to provide the promised opportunity to be able to plan agents next moves
@@ -5599,7 +5643,7 @@ A: Follow-up: an epic split asks with its own numbered options, "close" replaced
 
 </details>
 
-## ✅ background highlight `C :` and `A :` sections
+## [done] background highlight `C :` and `A :` sections
 `1794560427` `emacs`
 
 Do background highlight in emacs with pastel yellow and pastel blue `C :` and `A :`
@@ -5625,7 +5669,7 @@ A: Follow-up: committed and pushed to `main` in 014cd4c.
 
 </details>
 
-## ✅ epic subtasks id should be real and not just increment of parent id
+## [done] epic subtasks id should be real and not just increment of parent id
 `1794219793` `epic`
 
 Right now when epic is splitted into subtask each subtask gets id as increment of parent
@@ -5654,7 +5698,7 @@ A: Follow-up: step 4 of `tf` now points to `## task header` for ids instead of r
 
 </details>
 
-## ✅ agents follow ups improvements
+## [done] agents follow ups improvements
 `1794219111` `skill`
 
 Agent should create follow ups to be readable by humans. Meaning it could split the follow
@@ -5674,7 +5718,7 @@ A: Done: rule 6 of `base.md` now says how to write a follow-up for a human.
 
 </details>
 
-## ✅ session per task approach improvements
+## [done] session per task approach improvements
 `1794219004` `skill`
 
 Take into consideration that the last task could be epic split and we should not impose
@@ -5691,7 +5735,7 @@ A: Done: rule 7 of `base.md` has an exception to one `tf` per session.
 
 </details>
 
-## ✅ enhance agentic workflow
+## [done] enhance agentic workflow
 `1794215641` `skill`
 
 Session per task:
@@ -5713,7 +5757,7 @@ A: Done: `base.md` (`skill/` and `.tf/skill/`, copies in `.claude/skills/tf` and
 
 </details>
 
-## ✅ do not use symlink for referencing skills, copy the folder to destinations
+## [done] do not use symlink for referencing skills, copy the folder to destinations
 `1794212954` `install`
 
 <details><summary>A · A</summary>
@@ -5729,7 +5773,7 @@ A: Follow-up: `update.sh` prints a status line per destination (`created`, `upda
 
 </details>
 
-## ✅ agent comments and follow ups in task body should be `A :`
+## [done] agent comments and follow ups in task body should be `A :`
 `1793372522` `format`
 
 Right now agents uses plain `C :` body prop for leaving comments and follow ups. It should
@@ -5746,7 +5790,7 @@ A: Done: `A : ` is the agent's field. base.md (`skill/` and `.tf/skill/`, kept i
 
 </details>
 
-## ✅ `C-c v` for epic
+## [done] `C-c v` for epic
 `1793363948` `emacs` `epic`\
 `<1793363846`
 
@@ -5777,7 +5821,7 @@ C: Done: `C-c C-v` on an epic moves it with its subtasks (tagged `e<id>`): backl
 
 </details>
 
-## ✅ split epic with emacs interactive func
+## [done] split epic with emacs interactive func
 `1793363846` `epic` `emacs`
 
 Add a manual way to split epic.
@@ -5806,7 +5850,7 @@ C: Done: reshaped with the owner. A split epic is `- [<n>]`, <n> = open subtasks
 
 </details>
 
-## ✅ bug task type should be highlighted as red letter `b`
+## [done] bug task type should be highlighted as red letter `b`
 `1793356148` `emacs`
 
 <details><summary>C</summary>
@@ -5816,7 +5860,7 @@ C: Done: `tf-ts-bug-face` (error colour, bold) on the `b` of a `; b` line; the `
 
 </details>
 
-## ✅ background color should highlight full tripple quote block
+## [done] background color should highlight full tripple quote block
 `1793355894` `emacs`
 
 Right now highlight spreads only on text and stops after 100th column.
@@ -5833,7 +5877,7 @@ C: Done: `tf-ts-code-face` is `:extend`ed and a font-lock function paints each f
 
 </details>
 
-## ✅ fix tree-sitter err
+## [done] fix tree-sitter err
 `1793355115` `emacs`
 
 got error:
@@ -5856,7 +5900,7 @@ C: Root cause: the installed `~/.emacs.d/tree-sitter/libtree-sitter-tfmd.dylib` 
 
 </details>
 
-## ✅ hide any text after 100th column
+## [done] hide any text after 100th column
 `1793353280` `emacs`
 
 Usefull for hiding tripple quote block text, which will be used for raw abstracts, which
@@ -5876,7 +5920,7 @@ C: Done: in fenced blocks the text past column 100 is hidden behind an ellipsis 
 
 </details>
 
-## 🪦 ~~ref body property for storing bulk data~~
+## [rip] ~~ref body property for storing bulk data~~
 `1793352903` `format` `emacs`
 
 Add ref body prop: `R :` for storing bulk data references: links, logs, task definitions
@@ -5902,7 +5946,7 @@ When cursor in on the ref, show full line without hiding after 100th column.
 
 Same highlight as for tripple quotes block.
 
-## ✅ remove # tags and # commands section from the `tasks.tfmd` file
+## [done] remove # tags and # commands section from the `tasks.tfmd` file
 `1793289049` `format`
 
 We do not need these sections as they are no use:
@@ -5922,7 +5966,7 @@ C: Done: `# tags` and `# commands` removed from `.tf/tasks.tfmd` and the templat
 
 </details>
 
-## 🪦 ~~extensibility and customization~~
+## [rip] ~~extensibility and customization~~
 `1796929836` `skill`
 
 We need to allow user to create his own commands and extend the functionality of the tf
@@ -5934,7 +5978,7 @@ We need to allow user to create his own commands and extend the functionality of
   store its state in their dedicated folders inside .tf. In tf.md they can only create
   custom commands and tags
 
-## ✅ divide tags and task type
+## [done] divide tags and task type
 `1796929837` `format`
 
 We need to separate task tags from tasks type
@@ -5967,7 +6011,7 @@ C: Done: base.md has `## task type` (`t` default, `q`, `b`, `e`); the tags `?`, 
 
 </details>
 
-## ✅ epics format and splitted tasks
+## [done] epics format and splitted tasks
 `1796929838` `format`
 
 When epic is split into tasks by agent, the original epic should stay at todo with
@@ -5995,7 +6039,7 @@ C: Done: a split epic stays in `# todo` as `- [-] <title>` with its id and `; e`
 
 </details>
 
-## ✅ task id and title format
+## [done] task id and title format
 `1796929839` `format`
 
 We may also want to introduce some task ids. So we can use cli to move tasks across
@@ -6040,7 +6084,7 @@ C: Done: base.md documents the id (unix timestamp, UTC, unique; reads as RFC3339
 
 </details>
 
-## 🪦 ~~C-j is not making proper indent~~
+## [rip] ~~C-j is not making proper indent~~
 `1796929840` `emacs`
 
 <details><summary>C</summary>
@@ -6050,7 +6094,7 @@ C: Cancelled: C-j is Emacs's newline without indent when `electric-indent-mode` 
 
 </details>
 
-## ✅ run update.sh from emacs
+## [done] run update.sh from emacs
 `1796929841` `emacs` `install`\
 `<1796929843`
 
@@ -6067,7 +6111,7 @@ C: Done: `tf-ts-mode-update` on `C-c C-u` asks for confirmation, runs `.tf/updat
 
 </details>
 
-## ✅ advance task stage in emacs
+## [done] advance task stage in emacs
 `1796929842` `emacs`\
 `<1796929843`
 
@@ -6094,7 +6138,7 @@ C: Done: `tf-ts-mode-advance-task` on `C-c C-v` moves the task at point one stag
 
 </details>
 
-## ✅ emacs mode
+## [done] emacs mode
 `1796929843` `emacs`
 
 We need to create emacs-mode package for easier integration with emacs.
@@ -6124,7 +6168,7 @@ C: Split into `advance task stage in emacs` and `run update.sh from emacs`, both
 
 </details>
 
-## ✅ implement ts grammar and indentation and keybindings for emacs
+## [done] implement ts grammar and indentation and keybindings for emacs
 `1796929844` `emacs`\
 `<1796929846`
 
@@ -6175,7 +6219,7 @@ C: `tree-sitter-tfmd/`: `grammar.js` (line based, no extras; sections, tasks, st
 
 </details>
 
-## ✅ maybe still consider using own format, for example `.tfmd`: `tf.md` -> `tasks.tfmd`
+## [done] maybe still consider using own format, for example `.tfmd`: `tf.md` -> `tasks.tfmd`
 `1796929845` `format`
 
 `.tfmd` expresses the main name and markdown association as the grammar is simmilar
@@ -6188,7 +6232,7 @@ C: Decided to use custome tree-sitter grammar to support `.tfmd` extension
 
 </details>
 
-## ✅ how treesitter helps in tokens colorization and creating your own mode
+## [done] how treesitter helps in tokens colorization and creating your own mode
 `1796929846` `emacs`
 
 Can we implement our own treesitter grammar to add color-mode and indendation styles?
@@ -6206,7 +6250,7 @@ C: Yes. Write `grammar.js` (sections, task headers, separators, fields) and gene
 
 </details>
 
-## ✅ install should not add .tf to .gitignore, fix readme as well;
+## [done] install should not add .tf to .gitignore, fix readme as well;
 `1796929847` `install` `docs`
 
 <details><summary>C</summary>
@@ -6220,7 +6264,7 @@ C: install.sh no longer writes `.gitignore` (dropped `.tf/`, `.claude/skills/tf`
 
 </details>
 
-## ✅ update README.md
+## [done] update README.md
 `1796929848` `docs`
 
 We need to add some explicit examples, describe ideology more clearly
@@ -6236,7 +6280,7 @@ C: README: the feature bullets became `## Why` (code-first, you control the llm,
 
 </details>
 
-## ✅ document rendered-view conventions in base.md
+## [done] document rendered-view conventions in base.md
 `1796929849` `format`
 
 A short `## markdown` section: the raw view comes first; hard wraps join into
@@ -6255,7 +6299,7 @@ C: New `## markdown` section in base.md after `## tags`: raw view first, no raw-
 
 </details>
 
-## ✅ lists inside fields render as nested lists
+## [done] lists inside fields render as nested lists
 `1796929850` `format`
 
 Lists at the field's text column (6 spaces) render as a code block. Put list markers 2
@@ -6274,7 +6318,7 @@ C: base.md `## task body`: lists in a field start after a blank line, marker at 
 
 </details>
 
-## ✅ placeholders render in Markdown
+## [done] placeholders render in Markdown
 `1796929851` `format`
 
 Bare `<var>` is parsed as HTML and disappears in rendered view. Put base.md's templates
@@ -6292,7 +6336,7 @@ C: base.md: new format rule (angle brackets in titles and text go in backticks, 
 
 </details>
 
-## ✅ header lines: `! <priority>` and `: <tags>`
+## [done] header lines: `! <priority>` and `: <tags>`
 `1796929852` `format`
 
 Header becomes the title, then an optional `! <0-100>` line (default 50, higher is more
@@ -6315,7 +6359,7 @@ C: Header is the title, then optional `! <0-100>` (default 50, higher is more ur
 
 </details>
 
-## ✅ thought out better integration with markdown features
+## [done] thought out better integration with markdown features
 `1796929853` `format`
 
 Consider the following:
@@ -6346,7 +6390,7 @@ C: Split (tag `:md`) after questions in plan mode. Checked with markdown-it: bar
 
 </details>
 
-## ✅ change tags format from `<tag>` to `:<tag>`
+## [done] change tags format from `<tag>` to `:<tag>`
 `1796929854` `format`
 
 Multiple tags version: `:tag1 :tag2 :tag3`
@@ -6360,7 +6404,7 @@ C: Tags line is now `:tag1 :tag2` (each tag starts with `:`, separated by a spac
 
 </details>
 
-## ✅ restructure the .tf folder
+## [done] restructure the .tf folder
 `1796929855` `install`
 
 Leave tf.md file in the root, all other goes to some dir (need to create name for it)
@@ -6375,7 +6419,7 @@ C: `.tf/` now holds tf.md, update.sh, VERSION and `skill/` (SKILL.md, AGENTS.md,
 
 </details>
 
-## ✅ add file VERSION with explicit version of the tf
+## [done] add file VERSION with explicit version of the tf
 `1796929856` `install`
 
 <details><summary>C</summary>
@@ -6388,7 +6432,7 @@ C: `.tf/VERSION` is generated by install.sh and update.sh from the clone's git: 
 
 </details>
 
-## ✅ possibility for user-defined custom comands in section # commands
+## [done] possibility for user-defined custom comands in section # commands
 `1796929857` `skill`
 
 User may want to create custom commands, or some plugins (in the future)
@@ -6408,7 +6452,7 @@ C: New `# commands` section in tf.md: entries `- tf <name> <args>` + `D : `. for
 
 </details>
 
-## ✅ extract # info section to separate file, called format.md
+## [done] extract # info section to separate file, called format.md
 `1796929858` `format` `docs`
 
 This will easen the update process and will not litter in tf.md file
@@ -6424,7 +6468,7 @@ C: `# info` is now `.tf/format.md`; tf.md is flat: `# todo`, `# backlog`, `# don
 
 </details>
 
-## ✅ add command `tf <integer>` which allows to plan implementation of several tasks from the # todo section
+## [done] add command `tf <integer>` which allows to plan implementation of several tasks from the # todo section
 `1796929859` `skill`
 
 <details><summary>C</summary>
@@ -6436,7 +6480,7 @@ C: Added `tf <n>`: AGENTS.md section "Working several items" (first n open `## t
 
 </details>
 
-## ✅ add command `tf migrate` which accepts path and transforms user previous task tracker to .tf
+## [done] add command `tf migrate` which accepts path and transforms user previous task tracker to .tf
 `1796929860` `skill`
 
 If path is a we need to iterate through all files, infer the format and fill tf.md with
@@ -6457,7 +6501,7 @@ C: Added `tf migrate <path>`: AGENTS.md section "Migrating a tracker" (file or f
 
 </details>
 
-## ✅ lets be more markdown friednly and use `~[ ] <title>~` for cancelled tasks
+## [done] lets be more markdown friednly and use `~[ ] <title>~` for cancelled tasks
 `1796929861` `format`
 
 There are no install yet, so we can freely change # info section, making sure the
@@ -6472,7 +6516,7 @@ C: States are now `[ ]` not done, `[x]` done (was `[v]`), `~~[ ] <title>~~` canc
 
 </details>
 
-## ✅ remove command tf new, as it is not needed, as the ideology is user manages new tasks himself either in todod or backglog section being aware of context around
+## [done] remove command tf new, as it is not needed, as the ideology is user manages new tasks himself either in todod or backglog section being aware of context around
 `1796929862` `skill`
 
 Make sure the references to it are removed from other files
@@ -6485,7 +6529,7 @@ C: Removed `tf new` from AGENTS.md (its section), SKILL.md (description and bull
 
 </details>
 
-## ✅ user section name: # Tasks
+## [done] user section name: # Tasks
 `1796929863` `format`
 
 We have name for the # Info - a section which is managed externaly,
@@ -6500,7 +6544,7 @@ C: tf.md now has `# tasks` (owner's: `## todo`, `## backlog`, `## done`, `## cus
 
 </details>
 
-## ✅ use in the README.md: `Agents control plane`, `While agent works you plan next moves`
+## [done] use in the README.md: `Agents control plane`, `While agent works you plan next moves`
 `1796929864` `docs`
 
 <details><summary>C</summary>
@@ -6510,7 +6554,7 @@ C: Tagline now starts with "Agents control plane:"; added the line "While the ag
 
 </details>
 
-## 🔁 convert the task files of a folder tree to the format of `base.md`
+## [job] convert the task files of a folder tree to the format of `base.md`
 `1796901681` `jobs`\
 `<1796901680` `<1796901682`
 

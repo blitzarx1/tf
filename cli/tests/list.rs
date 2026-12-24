@@ -1,6 +1,6 @@
 use std::{fs, process::Command};
 
-const DATA: &str = r#"## ⬜ ship
+const DATA: &str = r#"## [todo] ship
 `10` `cli` `auth`\
 `/app`\
 `<3` `<2`
@@ -19,28 +19,28 @@ A: secret
 
 </details>
 
-## ❔ unrelated
+## [question] unrelated
 `9`
 
-## 🌱 prepare
+## [draft] prepare
 `2` `cli`\
 `<1`
 
-## 💤 build
+## [backlog] build
 `3`\
 `<1`
 
-## 💤 design
+## [backlog] design
 `1`\
 `<4` `<5` `<6`
 
-## ✅ done
+## [done] done
 `4`
 
-## 🪦 ~~rip~~
+## [rip] ~~rip~~
 `5`
 
-## 🔁 job
+## [job] job
 `6`
 "#;
 fn run(data: &str, args: &str, status: i32) -> String {
@@ -99,7 +99,8 @@ fn filters() {
 }
 #[test]
 fn a_bug_is_an_open_task() {
-    let data = "## ⬜ ship\n`3`\\\n`<2`\n\n## 🐞 it breaks\n`2` `cli`\n\n## ✅ old\n`1`\n";
+    let data =
+        "## [todo] ship\n`3`\\\n`<2`\n\n## [bug] it breaks\n`2` `cli`\n\n## [done] old\n`1`\n";
     let list = |args: &str| run(data, &format!("list {args}"), 0);
     // it is listed with the open tasks, by its own state, and it blocks as an open task does
     assert_eq!(list("-i"), "3\n2\n");
@@ -107,7 +108,7 @@ fn a_bug_is_an_open_task() {
     assert_eq!(list("-i --state todo"), "3\n");
     assert_eq!(list("--next -i"), "2\n");
     assert_eq!(run(data, "deps 3", 0), "2[bug]->*3[todo]*\n");
-    assert!(list("").contains("🐞 2 [cli] it breaks"));
+    assert!(list("").contains("[bug] 2 [cli] it breaks"));
     run(data, "list --state bugs", 2);
 }
 #[test]
@@ -127,15 +128,20 @@ fn graph() {
 fn output() {
     assert_eq!(
         list("--limit 1"),
-        "../.tf/tf.md:1: ⬜ 10 [cli auth /app] ship\n"
+        "../.tf/tf.md:1: [todo] 10 [cli auth /app] ship\n"
     );
     assert_eq!(
         list("--full --id 10"),
-        DATA.split("## ❔").next().unwrap().trim_end().to_owned() + "\n"
+        DATA.split("## [question]")
+            .next()
+            .unwrap()
+            .trim_end()
+            .to_owned()
+            + "\n"
     );
     assert_eq!(list("-h"), run(DATA, "help list", 0));
     assert_eq!(list("--sort graph"), list("--sort graph"));
-    assert_eq!(run("## 💤 wait\n`1`\n", "list --next", 0), "");
+    assert_eq!(run("## [backlog] wait\n`1`\n", "list --next", 0), "");
 }
 #[test]
 fn errors() {
@@ -152,7 +158,7 @@ fn errors() {
     ] {
         run(DATA, &format!("list {args}"), 2);
     }
-    run("## ⬜ missing id\n", "list", 1);
+    run("## [todo] missing id\n", "list", 1);
 }
 
 /// A fake `$HOME` with a `tf.md` of its own and two registered projects, `a` and `b`.
@@ -166,9 +172,9 @@ impl Homes {
         let home = fs::canonicalize(&dir).unwrap();
         let mut index = String::new();
         for (root, data) in [
-            ("", "## ⬜ home\n`100`\n"),
-            ("b", "## ⬜ b one\n`20` `x`\n\n## ✅ b done\n`21`\n"),
-            ("a", "## ⬜ a one\n`10` `x`\n\n## ⬜ a two\n`11`\n"),
+            ("", "## [todo] home\n`100`\n"),
+            ("b", "## [todo] b one\n`20` `x`\n\n## [done] b done\n`21`\n"),
+            ("a", "## [todo] a one\n`10` `x`\n\n## [todo] a two\n`11`\n"),
         ] {
             fs::create_dir_all(home.join(root).join(".tf")).unwrap();
             fs::write(home.join(root).join(".tf/tf.md"), data).unwrap();
@@ -220,7 +226,7 @@ fn all_and_root_read_the_other_projects() {
     assert_eq!(h.run("a", "list --all -t --id 21", 0).0, "b done\n");
     assert_eq!(h.run("a", "list --all -i --limit 2", 0).0, "100\n10\n");
     // a root, given as `tf roots` prints it or relative; a row names its file
-    let row = format!("{}/.tf/tf.md:1: ⬜ 20 [x] b one\n", b.display());
+    let row = format!("{}/.tf/tf.md:1: [todo] 20 [x] b one\n", b.display());
     assert_eq!(
         h.run("a", &format!("list --root {}", b.display()), 0).0,
         row
@@ -243,7 +249,7 @@ fn all_and_root_errors() {
         "{err}"
     );
     // a broken file of another project is reported and does not hide the rest
-    fs::write(h.0.join("b/.tf/tf.md"), "## ⬜ no id\n").unwrap();
+    fs::write(h.0.join("b/.tf/tf.md"), "## [todo] no id\n").unwrap();
     let (out, err) = h.run("a", "list --all -i", 1);
     assert_eq!(out, "100\n10\n11\n");
     assert!(

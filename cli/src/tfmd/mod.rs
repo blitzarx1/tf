@@ -325,11 +325,14 @@ mod tests {
         let file = |p: &str, text: &str| (PathBuf::from(p), Document::parse(text));
         let w = World {
             files: vec![
-                file("/a/.tf/tf.md", "## ⬜ a1\n`1`\n\n## ⬜ a2\n`2`\n"),
-                file("/b/.tf/tf.md", "## ⬜ b2\n`2`\n\n## ⬜ b3\n`3`\\\n`<1`\n"),
+                file("/a/.tf/tf.md", "## [todo] a1\n`1`\n\n## [todo] a2\n`2`\n"),
+                file(
+                    "/b/.tf/tf.md",
+                    "## [todo] b2\n`2`\n\n## [todo] b3\n`3`\\\n`<1`\n",
+                ),
                 file(
                     "/c/.tf/tf.md",
-                    "## ⬜ c3\n`3`\n\n## ⬜ c4\n`4`\n\n## ⬜ no id\n",
+                    "## [todo] c3\n`3`\n\n## [todo] c4\n`4`\n\n## [todo] no id\n",
                 ),
             ],
         };
@@ -359,10 +362,10 @@ mod tests {
         let d = scratch("ref");
         let f = d.join(".tf/tf.md");
         sh(&d, &["init", "-q", "-b", "main"]);
-        fs::write(&f, "## ⬜ committed\n`1`\n").unwrap();
+        fs::write(&f, "## [todo] committed\n`1`\n").unwrap();
         sh(&d, &["add", "."]);
         sh(&d, &["commit", "-q", "-m", "one"]);
-        fs::write(&f, "## ⬜ edited\n`2`\n").unwrap();
+        fs::write(&f, "## [todo] edited\n`2`\n").unwrap();
         assert!(read_at_ref(&f, "HEAD")
             .unwrap()
             .unwrap()
@@ -383,7 +386,7 @@ mod tests {
         sh(&d, &["init", "-q", "-b", "main"]);
         sh(&d, &["commit", "-q", "--allow-empty", "-m", "empty"]);
         let f = d.join(".tf/tf.md");
-        fs::write(&f, "## ⬜ a\n`1`\n").unwrap();
+        fs::write(&f, "## [todo] a\n`1`\n").unwrap();
         assert!(read_at_ref(&f, "HEAD").is_err());
         assert!(!tracked_at_ref(&f, "HEAD"));
         sh(&d, &["add", "."]);
@@ -392,7 +395,7 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
         let d = scratch("norepo");
         let f = d.join(".tf/tf.md");
-        fs::write(&f, "## ⬜ a\n`1`\n").unwrap();
+        fs::write(&f, "## [todo] a\n`1`\n").unwrap();
         assert_eq!(read_at_ref(&f, "main").unwrap(), None);
         assert!(!tracked_at_ref(&f, "main"));
         fs::remove_dir_all(d).unwrap();

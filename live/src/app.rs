@@ -29,6 +29,7 @@ use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::route;
+use crate::tree;
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{
@@ -340,6 +341,19 @@ fn same_set(a: &[u64], b: &[u64]) -> bool {
     a.len() == b.len() && a.iter().collect::<HashSet<_>>() == b.iter().collect::<HashSet<_>>()
 }
 
+/// The ends of the links that are in one list and not in the other.
+fn edge_ends(old: &[(u64, u64)], new: &[(u64, u64)]) -> Vec<u64> {
+    let mut ends: Vec<u64> = old
+        .iter()
+        .filter(|e| !new.contains(e))
+        .chain(new.iter().filter(|e| !old.contains(e)))
+        .flat_map(|(a, b)| [*a, *b])
+        .collect();
+    ends.sort_unstable();
+    ends.dedup();
+    ends
+}
+
 fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
     (i.nodes.iter().map(|t| t.id).collect(), i.edges.clone())
 }
@@ -430,8 +444,19 @@ impl App {
                 .filter(|(a, b)| kept(a) && kept(b))
                 .all(|e| old_edges.contains(e));
         self.input = input;
-        if first || !only_adds || self.replay.is_some() {
+        if first || self.replay.is_some() {
             self.rebuild();
+            return;
+        }
+        if !only_adds {
+            // a task or a link went: the cards stay where they were, and the trees the changed
+            // links touch are drawn again
+            let a = edge_ends(&old_edges, &new_edges);
+            self.rebuild();
+            let shown = self.shown();
+            self.redraw(&shown, &a, &[]);
+            let shown = self.shown();
+            model::relabel(&mut self.graph, &shown, self.settings.title_chars);
             return;
         }
         // the drawn set is the same, or the same plus new tasks: the filters decide what is drawn
@@ -537,8 +562,12 @@ impl App {
     fn add(&mut self, shown: &Input) {
         let have: HashSet<u64> = self.built_for.iter().copied().collect();
         let areas = self.view == View::Areas;
+        let mut fresh: Vec<u64> = Vec::new();
         for t in shown.nodes.iter().filter(|t| !have.contains(&t.id)) {
             let kept = self.layout.of(self.view).at.get(&t.id).copied();
+            if kept.is_none() {
+                fresh.push(t.id);
+            }
             let at = match kept {
                 Some((x, y)) => egui::pos2(x, y),
                 None => self.spot(shown, t.id),
@@ -554,6 +583,144 @@ impl App {
                 }
             }
             self.built_for.push(t.id);
+        }
+        self.wires_for = None;
+        // a card that was never drawn belongs to a tree: the tree is drawn again with it
+        if !areas {
+            self.redraw(shown, &fresh, &fresh);
+        }
+    }
+
+    /// The tree view draws again the trees that hold `touched` (a new card, an end of a link that
+    /// came or went): the cards of each are laid out in levels from the top-left corner they had,
+    /// and the other trees move across only as far as the grown one needs (`tree::clear`). The
+    /// selection, the focus, the zoom, the pan and the places of every other card stay: this
+    /// moves cards and nothing else. `fresh` are the cards with no place of their own yet.
+    fn redraw(&mut self, shown: &Input, touched: &[u64], fresh: &[u64]) {
+        if self.view != View::Tree || touched.is_empty() {
+            return;
+        }
+        let ids: Vec<u64> = shown.nodes.iter().map(|t| t.id).collect();
+        let s = &self.settings;
+        let (size_along, size_across) = if s.vertical {
+            (s.card_h, s.card_w)
+        } else {
+            (s.card_w, s.card_h)
+        };
+        let (step_along, step_across) = (size_along + s.level_gap, size_across + s.row_gap);
+        let (gap, vertical) = (s.row_gap, s.vertical);
+        // (along, across) of the centre of a card, and back
+        let axes = move |p: egui::Pos2| if vertical { (p.y, p.x) } else { (p.x, p.y) };
+        let point = move |a: f32, c: f32| {
+            if vertical {
+                egui::pos2(c, a)
+            } else {
+                egui::pos2(a, c)
+            }
+        };
+        let mut at: HashMap<u64, (f32, f32)> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| (n.payload().0, axes(n.location())))
+            .collect();
+        let mut done: HashSet<u64> = HashSet::new();
+        for &id in touched {
+            if done.contains(&id) || !at.contains_key(&id) {
+                continue;
+            }
+            let tree = tree::tree_of(&ids, &shown.edges, id);
+            done.extend(&tree);
+            let members: HashSet<u64> = tree.iter().copied().collect();
+            let kept: Vec<(f32, f32)> = tree
+                .iter()
+                .filter(|t| !fresh.contains(t))
+                .map(|t| at[t])
+                .collect();
+            let others: Vec<(f32, f32)> = at
+                .iter()
+                .filter(|(t, _)| !members.contains(t))
+                .map(|(_, p)| *p)
+                .collect();
+            let (a0, c0) = if kept.is_empty() {
+                // a tree of new cards only: under the rest, at the beginning of the levels
+                let a = others.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+                let c = others.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+                if others.is_empty() {
+                    (0.0, 0.0)
+                } else {
+                    (a, c + step_across)
+                }
+            } else {
+                (
+                    kept.iter().map(|p| p.0).fold(f32::MAX, f32::min),
+                    kept.iter().map(|p| p.1).fold(f32::MAX, f32::min),
+                )
+            };
+            let prior: HashMap<u64, f32> = tree
+                .iter()
+                .filter(|t| !fresh.contains(t))
+                .map(|t| (*t, at[t].1))
+                .collect();
+            let layers = tree::layers(&tree, &shown.edges, &prior);
+            for (t, (level, slot)) in &layers {
+                at.insert(
+                    *t,
+                    (a0 + *level as f32 * step_along, c0 + slot * step_across),
+                );
+            }
+            let extent = |ids: &[u64], at: &HashMap<u64, (f32, f32)>| tree::Extent {
+                along: (
+                    ids.iter().map(|t| at[t].0).fold(f32::MAX, f32::min) - size_along / 2.0,
+                    ids.iter().map(|t| at[t].0).fold(f32::MIN, f32::max) + size_along / 2.0,
+                ),
+                across: (
+                    ids.iter().map(|t| at[t].1).fold(f32::MAX, f32::min) - size_across / 2.0,
+                    ids.iter().map(|t| at[t].1).fold(f32::MIN, f32::max) + size_across / 2.0,
+                ),
+            };
+            // the other trees, each by its smallest id
+            let rest: Vec<u64> = ids
+                .iter()
+                .copied()
+                .filter(|t| !members.contains(t))
+                .collect();
+            let mut groups: Vec<(u64, Vec<u64>)> = Vec::new();
+            let mut seen: HashSet<u64> = HashSet::new();
+            for r in &rest {
+                if seen.insert(*r) {
+                    let g = tree::tree_of(&rest, &shown.edges, *r);
+                    seen.extend(&g);
+                    groups.push((g[0], g));
+                }
+            }
+            let boxes: Vec<(u64, tree::Extent)> = groups
+                .iter()
+                .filter(|(_, g)| g.iter().all(|t| at.contains_key(t)))
+                .map(|(k, g)| (*k, extent(g, &at)))
+                .collect();
+            let shifts = tree::clear(extent(&tree, &at), &boxes, gap);
+            for (k, g) in &groups {
+                if let Some(d) = shifts.get(k) {
+                    for t in g {
+                        if let Some(p) = at.get_mut(t) {
+                            p.1 += d;
+                        }
+                    }
+                }
+            }
+        }
+        let nodes: Vec<_> = self
+            .graph
+            .nodes_iter()
+            .map(|(i, n)| (i, n.payload().0))
+            .collect();
+        for (i, id) in nodes {
+            if let (Some(n), Some((a, c))) = (self.graph.node_mut(i), at.get(&id)) {
+                let to = point(*a, *c);
+                if n.location() != to {
+                    n.set_location(to);
+                }
+            }
         }
         self.wires_for = None;
     }
@@ -2742,14 +2909,58 @@ mod tests {
         app.filters.chips.bug = true;
         assert!(app.grow());
         assert_eq!(places(&app), BTreeMap::from([(1, (400, 0)), (2, (800, 0))]));
-        // a task that was never drawn comes with the data: one level right of its blocker
+        // a task that was never drawn comes with the data: its tree is drawn again from its
+        // top-left corner, in levels one step apart
         let more = TWO
             .replace("}],", r#"},{"id":3,"title":"c","state":"todo"}],"#)
             .replace("[[1,2]]", "[[1,2],[2,3]]");
         app.apply(serde_json::from_str(&more).unwrap());
         let at = places(&app);
-        assert_eq!((at[&1], at[&2]), ((400, 0), (800, 0)), "the others stay");
-        assert!(at[&3].0 > 800, "{at:?}");
+        let step = at[&2].0 - at[&1].0;
+        assert_eq!(at[&1], (400, 0), "the corner stays");
+        assert!(step > 0 && at[&3] == (at[&2].0 + step, 0), "{at:?}");
+    }
+
+    #[test]
+    fn a_new_tree_draws_under_the_rest_and_a_grown_one_pushes_only_what_it_meets() {
+        let mut app = app(FOUR);
+        keep(&mut app);
+        app.selected = Some(2);
+        app.multi = BTreeSet::from([2, 4]);
+        app.fit_once = 0;
+        let before = places(&app);
+        let frame = app.layout.of(app.view).frame;
+        // an unlinked task: under the lowest card, at the first level
+        let more = FOUR.replace("}],", r#"},{"id":5,"title":"e","state":"todo"}],"#);
+        app.apply(serde_json::from_str(&more).unwrap());
+        let at = places(&app);
+        assert!(
+            at[&5].1 > before.values().map(|p| p.1).max().unwrap(),
+            "{at:?}"
+        );
+        for id in [1, 2, 3, 4] {
+            assert_eq!(at[&id].1, before[&id].1, "{id} stays across");
+        }
+        // the owner's view is not touched
+        assert_eq!(app.selected, Some(2));
+        assert_eq!(app.multi, BTreeSet::from([2, 4]));
+        assert_eq!(app.fit_once, 0);
+        assert_eq!(app.layout.of(app.view).frame, frame);
+        // 5 now blocks 4 and a second child of 1 comes: the one tree has two cards in a level and
+        // the lone card 4 would sit in it: nothing overlaps
+        let joined = more
+            .replace("}],", r#"},{"id":6,"title":"f","state":"todo"}],"#)
+            .replace("[[1,2],[2,3]]", "[[1,2],[2,3],[1,6],[5,4]]");
+        app.apply(serde_json::from_str(&joined).unwrap());
+        let at = places(&app);
+        let cards: Vec<_> = at.values().collect();
+        for (i, a) in cards.iter().enumerate() {
+            for b in &cards[i + 1..] {
+                assert!(a != b, "two cards on one place: {at:?}");
+            }
+        }
+        assert_eq!(app.selected, Some(2));
+        assert_eq!(app.fit_once, 0);
     }
 
     #[test]

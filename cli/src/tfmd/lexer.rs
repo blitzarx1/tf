@@ -55,10 +55,10 @@ mod tests {
     #[test]
     fn heading_inside_a_fence_is_text() {
         let src = [
-            "## ⬜ a",
+            "## [todo] a",
             "",
             "```",
-            "## ⬜ b",
+            "## [todo] b",
             "```",
             "<details><summary>A</summary>",
             "</details>",

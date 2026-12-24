@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
 /// The first task of a new `tf.md`: already done, it explains how to use tf. `{id}` is the id.
-const TEMPLATE: &str = r##"## ✅ set up `tf` in this project
+const TEMPLATE: &str = r##"## [done] set up `tf` in this project
 `{id}` `tf`
 
 `tf init` made this `.tf` folder and this file. Tasks live here as plain markdown and your agent
@@ -21,16 +21,16 @@ A: Done: `tf init` wrote this file. Keep it in git: its log is your task history
 
 A: Follow-up: how to write a task.
 
-   Add a `##` heading with a pic (⬜ a task, ❔ a question), a line with its id in backticks (a
-   unix timestamp in seconds), a blank line and what you want. Or type `tf <what you want>` in
-   your agent and let it write the task after you approve its plan.
+   Add a `##` heading with a pic (`[todo]` a task, `[question]` a question), a line with its id in
+   backticks (a unix timestamp in seconds), a blank line and what you want. Or type
+   `tf <what you want>` in your agent and let it write the task after you approve its plan.
 
 A: Follow-up: how to work the tasks. Type in Claude Code:
 
    * `tf` works the first open task and offers to close it, commit, push the feature branch and
      merge it into the default one;
    * `tf <n>` works the first `n` open tasks in one plan;
-   * `tf -t <ref>` works the task with that id or description, `tf -j <ref>` runs a 🔁 job;
+   * `tf -t <ref>` works the task with that id or description, `tf -j <ref>` runs a job;
    * `tf update` updates tf itself.
 
    Note: one `tf` per session; start a fresh session for the next task. The format is in
@@ -210,7 +210,7 @@ mod tests {
     fn template_is_a_valid_done_task() {
         let t = template(1797245528);
         let mut lines = t.lines();
-        assert_eq!(lines.next(), Some("## ✅ set up `tf` in this project"));
+        assert_eq!(lines.next(), Some("## [done] set up `tf` in this project"));
         assert_eq!(lines.next(), Some("`1797245528` `tf`"));
         assert!(t.ends_with("</details>\n"));
         for (i, l) in t.lines().enumerate().skip(1) {
@@ -270,8 +270,8 @@ mod tests {
         };
         let world = World {
             files: vec![
-                doc("## ⬜ a\n`100`\n\n## ⬜ b\n`102`\n"),
-                doc("## ⬜ c\n`101`\n"),
+                doc("## [todo] a\n`100`\n\n## [todo] b\n`102`\n"),
+                doc("## [todo] c\n`101`\n"),
             ],
         };
         assert_eq!(free_id(&world, 100), 103);

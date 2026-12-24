@@ -1,6 +1,6 @@
 ---
 name: tf-followup
-description: Close a finished task of tf.md of the nearest .tf (pic ✅), offer the numbered options (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
+description: Close a finished task of tf.md of the nearest .tf (pic `[done]`), offer the numbered options (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
 ---
 
 # tf-followup
@@ -18,12 +18,12 @@ session (`tf skills`); if not, do it before the report.
    push, and their combinations), so the owner answers with digits. Run `tf deps -r <id>` first
    and name in the report the tasks that the close unblocks (`## deps` of `tf`).
 
-   Only after the answer (digits or the options' words), turn the pic of the task to ✅ (with `tf done <id>` when the cli is there, which also writes the id of this session as the session chip of the task; a task is
-   closed only when all its `<` tasks are ✅), add a short `A:` summary (commit hash if any, and
-   which option the owner chose) inside the fold, and move the task to the top of the ✅ group,
+   Only after the answer (digits or the options' words), turn the pic of the task to `[done]` (with `tf done <id>` when the cli is there, which also writes the id of this session as the session chip of the task; a task is
+   closed only when all its `<` tasks are `[done]`), add a short `A:` summary (commit hash if any, and
+   which option the owner chose) inside the fold, and move the task to the top of the `[done]` group,
    then commit, push and merge as chosen (rule 10). Right after every push give
    the link to create the merge request, in the same reply and in the `A:` note, as `tf-task`
-   says in `## After the push`; never cut the push output so that the link is lost. A 🔁 job is never closed: it
+   says in `## After the push`; never cut the push output so that the link is lost. A `[job]` job is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
    `#1`). Each task of the deps is closed on its own, with its own `A:`; when the deps were cut
    short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update
@@ -34,7 +34,7 @@ session (`tf skills`); if not, do it before the report.
 
 6. Session follow-ups: a later owner message that is about a task already worked in the session
    (rule 7 of `tf` decides what a message is) is a follow-up, and its outcome is appended as a new
-   `A: Follow-up: ...` note on that task (it stays ✅; never `C:`). With several tasks worked, the
+   `A: Follow-up: ...` note on that task (it stays `[done]`; never `C:`). With several tasks worked, the
    follow-up goes to the item it concerns; ask if it is unclear. Write it for a human reader:
 
    * the first line is the outcome in one sentence; details follow in short paragraphs, a blank

@@ -1,6 +1,6 @@
 ---
 name: tf-job
-description: Create and run a 🔁 job of tf.md of the nearest .tf (`tf -j <ref>`, or a task that has it as a `<` link). Loaded by the tf skill.
+description: Create and run a `[job]` job of tf.md of the nearest .tf (`tf -j <ref>`, or a task that has it as a `<` link). Loaded by the tf skill.
 ---
 
 # tf-job
@@ -13,7 +13,7 @@ Custom skills (rule 11 of `tf`) may add steps to creating and running a job. The
 first: if `tf skills` was not run in this session yet, run it now, before plan mode; the plan names
 the custom skills it applies, or says none was found.
 
-A job is written into the 🔁 group when the owner or the agent proposes it and the owner approves
+A job is written into the `[job]` group when the owner or the agent proposes it and the owner approves
 (`base.md`, `## jobs`, and rule 2). The plan that creates it says which kind it is; approving the
 plan approves the kind.
 
@@ -35,7 +35,7 @@ Prefer a script job for a mechanical, repeatable step: it is deterministic and s
 
 ## Run a job (`-j <ref>`)
 
-6. Run a job (`-j <ref>`): the job is a 🔁 task; read its description and the `A:` and `C:` notes.
+6. Run a job (`-j <ref>`): the job is a `[job]` task; read its description and the `A:` and `C:` notes.
    Take the values of its parameters from the text the owner gave after the job's reference, and
    ask the owner explicitly for every parameter that has no value and no default. Plan (plan mode,
    rule 3) the run, naming the kind of the job and the parameter values, ask about anything else
@@ -64,7 +64,7 @@ Prefer a script job for a mechanical, repeatable step: it is deterministic and s
    Only after the answer, raise the run counter `#<runs>` of the job by one (a job that has never
    run gets `#1`), put the refined instructions of an agent job in its description and a short `A:`
    note of the run (commit hash if any, and the option chosen) inside the fold, then commit and
-   push and merge as chosen (rule 10). The job stays 🔁 where it is. The session
+   push and merge as chosen (rule 10). The job stays `[job]` where it is. The session
    belongs to the job (rules 6 and 7).
 
 A task that has a job as a `<` link is worked by running that job (as above, in the plan of the

@@ -342,7 +342,7 @@ mod tests {
     /// 1 is done; 2 (backlog) and 3 are blocked by 1; 4 is blocked by 2 and 3.
     fn doc() -> Document {
         Document::parse(
-            "## ✅ a\n`1`\n\n## 💤 b\n`2`\\\n`<1`\n\n## ⬜ c\n`3`\\\n`<1`\n\n## ⬜ d\n`4`\\\n`<2` `<3`\n",
+            "## [done] a\n`1`\n\n## [backlog] b\n`2`\\\n`<1`\n\n## [todo] c\n`3`\\\n`<1`\n\n## [todo] d\n`4`\\\n`<2` `<3`\n",
         )
     }
 
@@ -424,7 +424,7 @@ mod tests {
     /// 1 is blocked by 2 and 3, both blocked by 4, which is blocked by 5.
     fn diamond() -> Document {
         Document::parse(
-            "## ⬜ pick the database\n`5`\n\n## ⬜ design the schema\n`4`\\\n`<5`\n\n## ⬜ ship the ui\n`3`\\\n`<4`\n\n## ⬜ ship the api\n`2`\\\n`<4`\n\n## 💤 release the new login\n`1`\\\n`<2` `<3`\n",
+            "## [todo] pick the database\n`5`\n\n## [todo] design the schema\n`4`\\\n`<5`\n\n## [todo] ship the ui\n`3`\\\n`<4`\n\n## [todo] ship the api\n`2`\\\n`<4`\n\n## [backlog] release the new login\n`1`\\\n`<2` `<3`\n",
         )
     }
 
@@ -442,7 +442,7 @@ mod tests {
             "5[todo] -> 4[todo]     -> 2[todo] -> *1[backlog]*\n           4[todo] ... -> 3[todo] ->"
         );
         // Blockers filtered out: the repeat looks like a leaf.
-        let d = Document::parse("## ✅ a\n`1`\n\n## ⬜ b\n`2`\\\n`<1`\n\n## ⬜ c\n`3`\\\n`<1`\n\n## ⬜ d\n`4`\\\n`<2` `<3`\n");
+        let d = Document::parse("## [done] a\n`1`\n\n## [todo] b\n`2`\\\n`<1`\n\n## [todo] c\n`3`\\\n`<1`\n\n## [todo] d\n`4`\\\n`<2` `<3`\n");
         assert_eq!(
             deps_text(&d, 4, &parse_args(&["-tv".into(), "4".into()]).unwrap().1)
                 .unwrap()
@@ -502,13 +502,13 @@ mod tests {
     #[test]
     fn unknown_id_and_cycle() {
         assert!(deps_text(&doc(), 9, &Opts::default()).is_err());
-        let d = Document::parse("## ⬜ a\n`1`\\\n`<2`\n\n## ⬜ b\n`2`\\\n`<1`\n");
+        let d = Document::parse("## [todo] a\n`1`\\\n`<2`\n\n## [todo] b\n`2`\\\n`<1`\n");
         assert!(deps_text(&d, 1, &Opts::default()).unwrap().1);
     }
 
     #[test]
     fn a_missing_state_is_a_question_mark() {
-        let d = Document::parse("## ⬜ a\n`1`\n");
+        let d = Document::parse("## [todo] a\n`1`\n");
         assert_eq!(deps_text(&d, 1, &Opts::default()).unwrap().0, "*1[todo]*");
     }
 }

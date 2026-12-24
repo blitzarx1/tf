@@ -6,8 +6,9 @@ use std::{fs, process::Command};
 /// `b`: 20 is open, 21 is done and 22 is blocked by 11 of `a`.
 struct Homes(PathBuf);
 
-const A: &str = "## ⬜ a ten\n`10`\\\n`<20`\n\n## ⬜ a eleven\n`11`\\\n`<10`\n";
-const B: &str = "## ⬜ b twenty\n`20`\n\n## ⬜ b later\n`22`\\\n`<11`\n\n## ✅ b done\n`21`\n";
+const A: &str = "## [todo] a ten\n`10`\\\n`<20`\n\n## [todo] a eleven\n`11`\\\n`<10`\n";
+const B: &str =
+    "## [todo] b twenty\n`20`\n\n## [todo] b later\n`22`\\\n`<11`\n\n## [done] b done\n`21`\n";
 
 impl Homes {
     fn new(name: &str) -> Homes {
@@ -83,7 +84,7 @@ fn list_counts_a_blocker_of_another_project() {
     let next = h.run("a", "list --next", 0).0;
     assert_eq!(
         next,
-        format!("{}/b/.tf/tf.md:1: ⬜ 20 b twenty\n", h.0.display())
+        format!("{}/b/.tf/tf.md:1: [todo] 20 b twenty\n", h.0.display())
     );
 }
 
@@ -135,7 +136,11 @@ fn new_links_to_another_project_on_its_own_side_only() {
 #[test]
 fn a_shared_id_is_reported_and_the_own_task_wins() {
     let h = Homes::new("shared");
-    fs::write(h.0.join("b/.tf/tf.md"), format!("{B}\n## ⬜ b ten\n`10`\n")).unwrap();
+    fs::write(
+        h.0.join("b/.tf/tf.md"),
+        format!("{B}\n## [todo] b ten\n`10`\n"),
+    )
+    .unwrap();
     let (out, err) = h.run("b", "list -t --id 10", 0);
     assert_eq!(out, "b ten\n");
     assert!(

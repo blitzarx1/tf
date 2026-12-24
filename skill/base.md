@@ -11,26 +11,26 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * The file is wrapped strictly at 100 columns, with spaces only and no trailing whitespace. The
   heading line is exempt: a `##` heading cannot continue on the next line, so a title is one line,
   however long.
-* The tasks are grouped by state, in this order: ⬜, 🐞, ❔ and 🌱 first, in the order of the owner's
-  priority (what stands first is done first); then 💤; then ✅ and 🪦, newest first; then 🔁.
+* The tasks are grouped by state, in this order: `[todo]`, `[bug]`, `[question]` and `[draft]` first, in the order of the owner's
+  priority (what stands first is done first); then `[backlog]`; then `[done]` and `[rip]`, newest first; then `[job]`.
 * Angle brackets in titles and text go in backticks (a bare `<var>` is HTML and disappears when
   rendered); templates go in code fences.
 
 ## task state
 
-The pic that starts the heading, then a space and the title:
+The pic that starts the heading, a word in square brackets, then a space and the title:
 
-* 🌱 draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
-  agent proposes its tags, links and project in the plan and turns it to ⬜ (`tf todo`);
-* ⬜ open;
-* 🐞 open bug: something that works wrong. It is picked and worked as ⬜, the root cause first, and
-  closes as ✅ (`tf new --bug`, or `tf bug <id>` on an open task; `tf todo <id>` makes it ⬜ again);
-* ❔ open question: it is answered, not implemented, and closes as ✅;
-* ✅ done;
-* 🪦 rip (was cancelled); its title is also struck through, with the `~~` around the title only:
-  `## 🪦 ~~<title>~~`;
-* 💤 backlog: it waits for the owner;
-* 🔁 job: a job has this pic from the moment it is created, and never another.
+* `[draft]` draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
+  agent proposes its tags, links and project in the plan and turns it to `[todo]` (`tf todo`);
+* `[todo]` open;
+* `[bug]` open bug: something that works wrong. It is picked and worked as `[todo]`, the root cause first, and
+  closes as `[done]` (`tf new --bug`, or `tf bug <id>` on an open task; `tf todo <id>` makes it `[todo]` again);
+* `[question]` open question: it is answered, not implemented, and closes as `[done]`;
+* `[done]` done;
+* `[rip]` rip (was cancelled); its title is also struck through, with the `~~` around the title only:
+  `## [rip] ~~<title>~~`;
+* `[backlog]` backlog: it waits for the owner;
+* `[job]` job: a job has this pic from the moment it is created, and never another.
 
 ## task header
 
@@ -38,7 +38,7 @@ Up to four lines under the heading. A chip is a value in backticks; a line holds
 property, and the lines go in this order:
 
 ```
-## ⬜ <title>
+## [todo] <title>
 `<id>` `<tag>` `<tag>`\
 `/<path>` `/<path>`\
 `<<id>` `<<id>` `><id>`\
@@ -55,7 +55,7 @@ property, and the lines go in this order:
    above it: no `..`, no `~`, no absolute path outside it. A project is a git repository, and its
    path is the root of that repository; a plain subfolder is not a project (see `## projects`).
 3. The links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`).
-4. The session, only on a done task (✅): the id of the Claude Code session that closed it, a UUID
+4. The session, only on a done task (`[done]`): the id of the Claude Code session that closed it, a UUID
    (`d746a8bc-01a1-4548-94b5-e74de1e25e00`), recognised by its shape, so a tag may not look like
    one. `tf done` writes it from `CLAUDE_CODE_SESSION_ID`, nothing outside Claude; any other state
    takes it off. `claude --resume <session>` opens that session.
@@ -91,26 +91,26 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 
 The graph of links orders the work:
 
-* `tf 1` takes the first ⬜, 🐞, ❔ or 🌱, or the task named by `tf -t <ref>`, and checks its `<` chips.
+* `tf 1` takes the first `[todo]`, `[bug]`, `[question]` or `[draft]`, or the task named by `tf -t <ref>`, and checks its `<` chips.
   When any of those tasks is open, the agent plans their work too, in the same plan: the deepest
   first, in the order of the `<` chips, then the task itself. The plan tells the owner so explicitly
   and names every task it covers.
-* A task is done only when all its `<` tasks are done: it is never ✅ while one of them is open.
+* A task is done only when all its `<` tasks are done: it is never `[done]` while one of them is open.
   Each task of the plan is closed on its own, with its own `A:` note.
 * The order of the file is the owner's priority among goals: what stands first is done first, with
   everything it is blocked by.
-* ✅ unblocks; 🪦 unblocks too, and the agent names it in the plan, because the task that was
+* `[done]` unblocks; `[rip]` unblocks too, and the agent names it in the plan, because the task that was
   blocked by it may make no sense any more.
-* A `<` to a 🔁 job means "run it as part of the work": a job is never done, so it never holds a task
+* A `<` to a `[job]` job means "run it as part of the work": a job is never done, so it never holds a task
   open. It is the same link as any other, and the job gets a `>` chip from every task that runs it.
-* A `<` task that is in the backlog (💤) is planned with the rest: the plan promotes it and tells
+* A `<` task that is in the backlog (`[backlog]`) is planned with the rest: the plan promotes it and tells
   the owner so explicitly.
 * When the deps are too much for one go, the plan still lists all of it and its order, and
   says where the agent proposes to stop; the tasks that get finished are closed and the goal stays
   open.
 * A cycle can never be worked.
 * The agent decides when to link tasks, in plan mode: when `tf <description>` turns into several
-  tasks it links them, and when it spots related tasks in `tf.md` it links those too, done (✅)
+  tasks it links them, and when it spots related tasks in `tf.md` it links those too, done (`[done]`)
   ones included, so that the dependency stays visible after the work; only the direct ones, never
   the blockers of a blocker (one level); approving the plan approves the links.
 * The weight of a task is the number of its `<` chips; it is counted, never written.
@@ -141,7 +141,7 @@ where the text starts (column 0 in the description, column 3 in a field).
 An example with every state:
 
 ```
-## ⬜ deploy the new schema
+## [todo] deploy the new schema
 `1790000003` `db`\
 `/backend`\
 `<1790000002` `>1790000004`
@@ -161,18 +161,18 @@ A: Planned for Sunday night.
 
 </details>
 
-## 🐞 the migration fails on an empty table
+## [bug] the migration fails on an empty table
 `1790000006` `db`\
 `/backend`
 
 `make migrate` ends with an error when the table has no rows.
 
-## ❔ does the migration lock the table
+## [question] does the migration lock the table
 `1790000005` `db`
 
 Check it for the size of the production table.
 
-## ✅ write the migration
+## [done] write the migration
 `1790000002` `db`\
 `/backend`\
 `>1790000003`\
@@ -186,7 +186,7 @@ A: Committed in 0a1b2c3 on the branch `write-the-migration`.
 
 </details>
 
-## 🪦 ~~keep both schemas in parallel~~
+## [rip] ~~keep both schemas in parallel~~
 `1790000001`
 
 Write to the old and to the new schema for a month.
@@ -197,13 +197,13 @@ A: Rip by the owner: one switch is enough.
 
 </details>
 
-## 💤 drop the old columns
+## [backlog] drop the old columns
 `1790000004`\
 `<1790000003`
 
 A month after the deploy.
 
-## 🔁 write the release notes for a version
+## [job] write the release notes for a version
 `1795000000` `#3` `release`
 
 Write the release notes for a version.
@@ -241,7 +241,7 @@ too). To decide, the agent:
 2. picks the areas the task is about (all of them, usually one to three), from its title and
    description, and looks at similar tasks (by words, or by tag) for the habit of the file;
 3. adds a new tag only when no area fits, and says in the plan that it is new;
-4. for a task of the owner (🌱, or a 🐞 with no tags) proposes the tags in the plan; when a task is
+4. for a task of the owner (`[draft]`, or a `[bug]` with no tags) proposes the tags in the plan; when a task is
    written by the agent (`tf new --agent -t ...`), the tags are in the task from the start.
 
 ## jobs
@@ -252,13 +252,13 @@ they are drafted and refined by the runs.
 
 * A job runs from the folder of its first `/` project (the home folder when it has none): its steps
   and scripts start there.
-* A job is created with the pic 🔁 and never changes it. `tf` never picks a 🔁 task; the owner runs
+* A job is created with the pic `[job]` and never changes it. `tf` never picks a `[job]` task; the owner runs
   a job with `tf -j <ref>`, or a task that has the job as a `<` link runs it as part of its work.
 * The run counter `#<runs>` stands after the id; every run adds one. A job that has never run has
   no counter.
-* Every `tf` reads the 🔁 jobs as the tools it can advise the owner to use on other tasks. When an
+* Every `tf` reads the `[job]` jobs as the tools it can advise the owner to use on other tasks. When an
   action the agent did for a task looks repeatable, it offers to make it a job; on yes it refines
-  the parameters with the owner and writes the job into the 🔁 group (rule 2 applies).
+  the parameters with the owner and writes the job into the `[job]` group (rule 2 applies).
 * A job may take parameters. Its description lists them in a paragraph that starts with the line
   `Parameters:`, followed after a blank line by one bullet per parameter:
   `` `name`: meaning, default: <value> ``, or `no default` when it has none. The steps of the job
@@ -354,7 +354,7 @@ does not exist stays in `$HOME/.tf`.
   (`git push -u origin <branch>`); a push or a merge to the default branch is the owner's choice
   (rule 10 of `tf`).
 * Not covered: edits of `tf.md` and the other files of `.tf` (bookkeeping), and work that
-  changes no project file (a question, ❔).
+  changes no project file (a question, `[question]`).
 
 ## custom skills
 
