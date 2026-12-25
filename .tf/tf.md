@@ -1,3 +1,18 @@
+## [draft] egui ligt/dark theme switcher. make sure the colors are good universally.
+`1798202457`
+
+## [draft] move task title on the first line of the task view (play button should be right under)
+`1798202493`
+
+## [draft] rename play button in task view to plan
+`1798202515`
+
+## [bug] log is not visible on the session view. maybe add scroll to the view?
+`1798202626`
+
+## [bug] due to log not visible or some late change i do not see options to finish the session in the session view
+`1798202746`
+
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -129,6 +144,44 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] `tf live restart` cli command as shortcut to tf live stop, tf live
+`1798202036` `cli` `live`\
+`<1797603642` `<1798020751`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@72def71`
+
+<details><summary>A</summary>
+
+A: `tf live restart [--port <n>] [--no-open]` stops the live and starts a new one; with none
+   running it only starts one.
+
+   * The new server takes the port of the old one, unless `--port` gives another.
+   * With a page open there the browser is not opened: the page connects again by itself (seen in
+     the browser, after about 3 seconds). When the version of tf changed the command says to reload
+     it.
+   * The hints of the cli, the README and rule 12 of `skill/SKILL.md` name the command; an agent
+     never restarts the live unless the owner asks.
+
+   Committed in 72def71 on the branch `live-cards-say-no-new-and-no-in-progress`; the owner
+   chose "close, commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: `tf update`, then `tf live stop` and `tf live` one last time; `tf live restart` after the
+   later updates.
+
+</details>
+
+## [rip] ~~cli command `tf --<help_me_with_the_name>` optional parameter which runs tf ignring metada. the effect like running tf on clea install~~
+`1798202113`
+
+<details><summary>A</summary>
+
+A: Cancelled by the owner while it was planned ("lets skip the tf --clean implementation and cancel
+   the task"). Nothing was implemented.
+
+</details>
 
 ## [done] by default details side bar should open on the 1/3 of the available screen
 `1798196485` `live`\
