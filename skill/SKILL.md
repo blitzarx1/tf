@@ -173,8 +173,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is one live view for the whole machine, with the tasks of every registered `.tf` and the
     sessions of every agent; `tf live` starts its server when none runs, opens the tab `tf live`
     when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
-    for a play of a project where no agent listens it starts Claude Code,
-    in the background and up to its plan. Never stop or restart it (`tf live stop`,
+    for a play of a project where no agent listens it starts Claude Code
+    in the background, in plan mode. Never stop or restart it (`tf live stop`,
     `tf live restart`) unless the owner asks: the agents of other sessions talk to it and wait on it
     (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). A
     bare `tf` stops there (`### tf`). The next
@@ -209,19 +209,19 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     session end <goal>`. With no live view running the commands print nothing and succeed: carry on. A
     session is the agent's word to the owner's screen; it changes nothing in `tf.md`.
 
-    An agent the live started (the environment has `TF_AGENT`): you run in the background, with no
-    terminal and nobody to answer, for a play of the page (`tf -t <ids>`). Work the command up to
-    the plan and no further: the plan is the last text of your turn, in full, and you change nothing
-    (rules 2 and 3 hold; there is no approval in this turn). Do not wait for a play: `tf session wait` returns at once for you, a
-    background wait would only hold your process. The owner sees `plan ready` on the live page,
-    copies the line that resumes this session into a terminal, reads the plan and answers there;
-    from that message on you work as any session does, `tf session wait` included. That line sets
-    `TF_AGENT_RUN` for the resumed session (never unset or change it): by it the live knows your
-    `tf session` commands as the ones of the agent it started, shows it as `resumed`, and the
-    session you start after the approval (`tf session start <id>...`, in the order of the plan)
-    takes the place of the one the live registered for the play, whatever its goal. Start it
-    then, even when the goal is another task than the one that was played: without it the page
-    keeps the registered session, which nobody ends.
+    An agent the live started (the environment has `TF_AGENT`): you run in the background, for a play
+    of the page (`tf -t <ids>`), with no terminal: what you write in chat waits for nobody, and the
+    owner answers on the page only. Work the command as in any session: ask with `AskUserQuestion`,
+    end the plan with `ExitPlanMode`, and wait there, however long the owner needs. After the
+    approval commit the plan (`tf plan commit`), start the session (`tf session start <id>...`, in
+    the order of the plan: it takes the place of the one the live registered for the play, whatever
+    its goal), implement, and ask how the session ends (`tf-followup`, the header `End session`).
+    You are in the auto mode then: an action that would still need a permission is denied, so go on
+    without it or ask the owner with `AskUserQuestion`. `tf session wait` returns at once for you:
+    another play starts another agent. When a tool says that the owner goes on in a terminal, end
+    the turn: they resume this session with the line of the page. That line sets `TF_AGENT_RUN`
+    (never unset or change it), by which the live knows the resumed session as the agent it started;
+    from then on you work as any session does, `tf session wait` included.
 
 13. Plan-time channel: while you are in plan mode nothing is written to a `tf.md` (rules 2 and 3);
     what you derive goes to the live page, in memory, through `tf plan <cmd> <goal> ...` (`<goal>`
@@ -237,12 +237,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     `tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]`. Propose the
     tasks before you ask about them: the card of a question hangs after the task its text names (the
     key, `p2`, or the id), else after the goal, else after the first proposal; with several tasks
-    name the one it is about. A question for
-    the owner that has options goes through `AskUserQuestion`: the hooks of tf (`tf hook`) bring it
-    to the page, and the owner's answer comes back as the result of the tool; do not repeat it with
-    `tf plan ask <goal> <text>`, which is for a question with no options. `ExitPlanMode` goes the
-    same way: the owner may approve the plan on the page, or refuse it with words that you get as
-    the reason; then change the plan and call it again. How a session ends is asked the same way, outside
+    name the one it is about. Every question for the owner goes through `AskUserQuestion`, with the
+    options you would choose from, the one you recommend first; the owner may always answer in their
+    own words. Never write a question in chat or only in the text of the plan. The hooks of tf (`tf
+    hook`) bring it to the page, and the owner's answer comes back as the result of the tool. A plan
+    is ended with `ExitPlanMode`, never with the plan as text: it goes the same way, and only it
+    gives the owner the option to start the implementation. The owner may approve the plan on the
+    page, or refuse it with words that you get as the reason; then change the plan and call it
+    again. A turn that ends in plan mode with neither is sent back to you once by the hook. How a session ends is asked the same way, outside
     plan mode (`tf-followup`, rule 8: the header `End session`). The owner declines, renames
     and answers on the page: read it with `tf plan answers <goal>` and `tf plan list <goal>` before
     you finish the plan, and plan with what stands. Run `tf plan changes <n>` (`n` is the number

@@ -100,8 +100,8 @@ pub struct Session {
     /// The agent the live started for it in the background, when it did.
     #[serde(default)]
     pub agent: Option<Started>,
-    /// The page may end it: the live says so for a session of an agent it started whose plan is
-    /// ready and that nobody resumed.
+    /// The page may end it: the live says so for a session of an agent it started whose plan
+    /// waits, or whose process ended and that nobody resumed.
     #[serde(default)]
     pub ends: bool,
     /// The Claude Code session the agent works in (a UUID); empty when the live does not know it.
@@ -168,14 +168,21 @@ pub fn transient(id: u64) -> bool {
     id >= TRANSIENT
 }
 
-/// How far an agent the live started is: it plans while its process runs; then its plan is ready
-/// for the owner, or it failed; it is resumed once the owner opened its session in a terminal.
+/// How far an agent the live started is. While its process runs: it plans, its plan waits for the
+/// owner, it implements. Then it is done, or stopped with no approved plan, or it failed; it is
+/// resumed once the owner opened its session in a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum AgentState {
     #[serde(rename = "planning")]
     Planning,
     #[serde(rename = "plan ready")]
     Ready,
+    #[serde(rename = "implementing")]
+    Implementing,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "stopped")]
+    Stopped,
     #[serde(rename = "resumed")]
     Resumed,
     #[serde(rename = "failed")]
@@ -187,6 +194,9 @@ impl AgentState {
         match self {
             AgentState::Planning => "planning",
             AgentState::Ready => "plan ready",
+            AgentState::Implementing => "implementing",
+            AgentState::Done => "done",
+            AgentState::Stopped => "stopped",
             AgentState::Resumed => "resumed",
             AgentState::Failed => "failed",
         }
@@ -196,9 +206,18 @@ impl AgentState {
         match self {
             AgentState::Planning => theme::colors().blue,
             AgentState::Ready => theme::colors().green,
-            AgentState::Resumed => theme::colors().muted,
-            AgentState::Failed => theme::colors().orange,
+            AgentState::Implementing => theme::colors().magenta,
+            AgentState::Done | AgentState::Resumed => theme::colors().muted,
+            AgentState::Stopped | AgentState::Failed => theme::colors().orange,
         }
+    }
+
+    /// Whether its process runs: it has no terminal, the page is the only place to answer it.
+    pub fn runs(self) -> bool {
+        matches!(
+            self,
+            AgentState::Planning | AgentState::Ready | AgentState::Implementing
+        )
     }
 }
 
@@ -389,7 +408,7 @@ pub struct PlanQuestion {
     /// A word or two on what it is about; may be empty.
     #[serde(default)]
     pub header: String,
-    /// The answers the model offers: none for a question of `tf plan ask`.
+    /// The answers the model offers.
     #[serde(default)]
     pub options: Vec<PlanOption>,
     /// Several of them may be chosen.

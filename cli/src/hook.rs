@@ -5,6 +5,9 @@
 //! hook. With nothing to say (no live view, no page open, `answer in terminal`, no answer in time)
 //! it prints nothing, and Claude Code asks in the terminal as it does without tf.
 //!
+//! When the model ends its turn in plan mode, the hook sends it back once (`sent_back`): a plan that
+//! is only text in the chat cannot be approved, on the page or in the terminal.
+//!
 //! `tf hook --install` writes the hooks into `~/.claude/settings.json`; the installer and `tf
 //! update` run it. Everything else in that file stays.
 
@@ -25,6 +28,7 @@ pub const USAGE: &str = "usage: tf hook
   gives the answer to Claude Code. With no live view, with no page open, after `answer in terminal`
   on the page and after 10 minutes with no answer it prints nothing: the question is asked in the
   terminal, as without tf. Questions outside plan mode go to the page only for a session it shows.
+  A turn that ends in plan mode with no approval asked is sent back to the model, once.
   --install  write the hooks into ~/.claude/settings.json; everything else in the file stays";
 
 /// How long the live waits for the owner, in seconds.
@@ -133,7 +137,7 @@ pub enum Reply {
 }
 
 impl Reply {
-    pub fn encode(&self) -> String {
+    pub fn json(&self) -> Value {
         match self {
             Reply::Terminal => Value::Null,
             Reply::Start => json!({"start": true}),
@@ -146,35 +150,77 @@ impl Reply {
                 json!({ "answers": map })
             }
         }
-        .to_string()
+    }
+
+    pub fn encode(&self) -> String {
+        self.json().to_string()
+    }
+
+    /// The reply `encode` wrote; anything else is no answer.
+    pub fn decode(text: &str) -> Reply {
+        let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        if v["start"] == true {
+            Reply::Start
+        } else if let Some(said) = v["keep"].as_str() {
+            Reply::Keep(said.into())
+        } else if let Some(map) = v["answers"].as_object() {
+            let said = map.iter();
+            let said = said.filter_map(|(q, a)| Some((q.clone(), a.as_str()?.to_string())));
+            Reply::Answers(said.collect())
+        } else {
+            Reply::Terminal
+        }
     }
 }
 
 /// What stands before the words of an owner who does not approve a plan; the log finds them by it.
 pub const KEEP_WORDS: &str = "Their words, from the tf live page:\n";
 
+/// What the model is told when the owner does not approve the plan and says `text`.
+pub fn keep(text: &str) -> String {
+    match text.trim() {
+        "" => "The owner does not approve the plan yet and keeps planning (said on the tf live page, with no words): ask what to change.".to_string(),
+        t => format!("The owner does not approve the plan yet and keeps planning. {KEEP_WORDS}{t}"),
+    }
+}
+
 /// The decision of the hook for the tool call `input`, from the reply of the live; None when the
 /// hook has nothing to say. The input goes back whole: Claude Code takes the decision only with it.
 fn decision(input: &Value, reply: &str) -> Option<Value> {
-    let reply: Value = serde_json::from_str(reply).ok()?;
     let allow = |input: Value| json!({"permissionDecision": "allow", "updatedInput": input});
-    let mut out = if reply["start"] == true {
-        allow(input.clone())
-    } else if let Some(said) = reply["keep"].as_str() {
-        let why = match said.trim() {
-            "" => "The owner does not approve the plan yet and keeps planning (said on the tf live page, with no words): ask what to change.".to_string(),
-            t => format!("The owner does not approve the plan yet and keeps planning. {KEEP_WORDS}{t}"),
-        };
-        json!({"permissionDecision": "deny", "permissionDecisionReason": why})
-    } else if reply["answers"].is_object() {
-        let mut input = input.clone();
-        input["answers"] = reply["answers"].clone();
-        allow(input)
-    } else {
-        return None;
+    let reply = Reply::decode(reply);
+    let mut out = match &reply {
+        Reply::Terminal => return None,
+        Reply::Start => allow(input.clone()),
+        Reply::Keep(said) => {
+            json!({"permissionDecision": "deny", "permissionDecisionReason": keep(said)})
+        }
+        Reply::Answers(_) => {
+            let mut input = input.clone();
+            input["answers"] = reply.json()["answers"].clone();
+            allow(input)
+        }
     };
     out["hookEventName"] = "PreToolUse".into();
     Some(json!({ "hookSpecificOutput": out }))
+}
+
+/// What the model is told when it ends its turn in plan mode.
+const ASK_FOR_IT: &str = "The turn ends in plan mode, and nothing waits for the owner's answer. If the plan is ready, call ExitPlanMode now: it gives the owner the plan with the option to start the implementation, and text in the chat does not. If you need an answer of the owner, ask with AskUserQuestion, with options. If you only answered the owner, or work in the background goes on and the plan waits for it, end the turn again.";
+
+/// The background command that waits for a play as long as a session lasts: no work of the plan.
+const WAITS_FOR_A_PLAY: &str = "tf session wait";
+
+/// Whether the end of the turn is sent back to the model: in plan mode, once a turn, and not while
+/// something it started in the background works for the plan.
+fn sent_back(v: &Value) -> bool {
+    let tasks = v["background_tasks"].as_array().into_iter().flatten();
+    let mut works = tasks.filter(|t| !text(t, "command").contains(WAITS_FOR_A_PLAY));
+    v["hook_event_name"] == "Stop"
+        && v["permission_mode"] == "plan"
+        && v["stop_hook_active"] != true
+        && !v["agent_id"].is_string()
+        && works.next().is_none()
 }
 
 /// What of the event the live gets: nothing of the prompt, of the transcript and of the paths.
@@ -199,7 +245,14 @@ fn sent(v: &Value) -> Value {
 /// One event: tells the live and returns what the hook prints. A hook never fails: what goes wrong
 /// is a hook with nothing to say.
 fn tell(v: &Value) -> Option<String> {
+    if sent_back(v) {
+        return Some(json!({"decision": "block", "reason": ASK_FOR_IT}).to_string());
+    }
     let event = Event::read(v)?;
+    // for an agent the live started `tf host` asks: it waits as long as the owner needs
+    if event.waits() && std::env::var_os("TF_AGENT").is_some() {
+        return None;
+    }
     let claude = v["session_id"].as_str().filter(|s| is_session_id(s))?;
     let port = session::port()?;
     let tf_md = tfmd::find_tf_md(Path::new(v["cwd"].as_str()?)).ok()?;
@@ -222,7 +275,7 @@ const COMMAND: &str = "\"$HOME/.tf/bin/tf\" hook";
 
 /// The hooks tf needs: the event, the matcher of the tools, the timeout and what the terminal says
 /// while the hook waits.
-const HOOKS: [(&str, &str, u64, &str); 4] = [
+const HOOKS: [(&str, &str, u64, &str); 5] = [
     ("UserPromptSubmit", "", 10, ""),
     (
         "PreToolUse",
@@ -231,6 +284,7 @@ const HOOKS: [(&str, &str, u64, &str); 4] = [
         "tf live: waits for you on the page (`answer in terminal` there asks here)",
     ),
     ("PostToolUse", "ExitPlanMode|AskUserQuestion", 10, ""),
+    ("Stop", "", 10, ""),
     ("SessionEnd", "", 1, ""),
 ];
 
@@ -384,6 +438,35 @@ mod tests {
         assert_eq!(of(done), Some(Event::Answered(said)));
         let other = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash"});
         assert_eq!(of(other), None);
+    }
+
+    #[test]
+    fn a_turn_that_ends_in_plan_mode_is_sent_back_once() {
+        let stop = json!({"hook_event_name": "Stop", "permission_mode": "plan",
+            "stop_hook_active": false, "background_tasks": []});
+        let with = |key: &str, value: Value| {
+            let mut v = stop.clone();
+            v[key] = value;
+            v
+        };
+        assert!(sent_back(&stop));
+        let said: Value = serde_json::from_str(&tell(&stop).unwrap()).unwrap();
+        assert_eq!(said["decision"], "block");
+        assert!(said["reason"].as_str().unwrap().contains("ExitPlanMode"));
+        assert!(!sent_back(&with("permission_mode", "auto".into())));
+        assert!(!sent_back(&with("stop_hook_active", true.into())));
+        assert!(!sent_back(&with("hook_event_name", "SessionEnd".into())));
+        // work in the background holds the plan; the wait for a play does not
+        let task = |command: &str| json!([{"type": "shell", "command": command}]);
+        assert!(!sent_back(&with("background_tasks", task("make test"))));
+        assert!(!sent_back(&with(
+            "background_tasks",
+            json!([{"type": "subagent"}])
+        )));
+        assert!(sent_back(&with(
+            "background_tasks",
+            task("tf session wait")
+        )));
     }
 
     #[test]

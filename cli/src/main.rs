@@ -1,6 +1,7 @@
 mod claude;
 mod deps;
 mod hook;
+mod host;
 mod index;
 mod init;
 mod list;
@@ -34,8 +35,9 @@ commands:
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   live    open the one live graph of every registered .tf: tf live [stop|restart] [--port <n>] [--no-open]
   session hand the tasks of a plan to the running tf live: tf session start|update|end ...
-  plan    propose tasks and ask questions while in plan mode, nothing written until the approval: tf plan add|ask|commit ...
+  plan    propose tasks while in plan mode, nothing written until the approval: tf plan add|prepare|commit ...
   hook    what Claude Code runs as a hook, so that the live follows a session in plan mode: tf hook [--install]
+  host    what Claude Code runs for an agent the live started, so that its questions and its plan wait on the page: tf host <session>
   skills  list the custom skills of the nearest .tf and of the ones above it: tf skills
   update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it
           is the latest: tf update [--force]
@@ -45,9 +47,9 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 19] = [
+const COMMANDS: [&str; 20] = [
     "init", "sync", "roots", "new", "prepare", "todo", "bug", "backlog", "done", "rip", "list",
-    "deps", "live", "session", "plan", "hook", "skills", "update", "version",
+    "deps", "live", "session", "plan", "hook", "host", "skills", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -68,6 +70,7 @@ fn help(cmd: &str) -> Option<String> {
         "session" => session::USAGE.to_string(),
         "plan" => plan::USAGE.to_string(),
         "hook" => hook::USAGE.to_string(),
+        "host" => host::USAGE.to_string(),
         "skills" => skills::USAGE.to_string(),
         "update" => "usage: tf update [--force]\n  updates tf in ~/.tf to the latest version and lists the files touched; does nothing when it\n  is the latest\n  --force, -f  update anyway".to_string(),
         "version" => "usage: tf version\n  prints the version of this tf: tag and commit".to_string(),
@@ -139,6 +142,7 @@ fn main() -> ExitCode {
         Some("session") => session::run(&args[1..]),
         Some("plan") => plan::run(&args[1..]),
         Some("hook") => hook::run(&args[1..]),
+        Some("host") => host::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
         Some(c @ ("todo" | "bug" | "backlog" | "done" | "rip")) => {
             let state = match c {

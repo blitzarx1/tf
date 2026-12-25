@@ -2332,10 +2332,24 @@ impl App {
         PLAN.with(|p| p.borrow_mut().push((goal, what, body)));
     }
 
-    /// `answer in terminal`: the hooks of the session wait no more, and Claude Code asks there.
-    fn terminal_button(ui: &mut egui::Ui, goal: u64) {
-        let hint = "stop waiting here: Claude Code asks in its terminal, as without tf";
-        let b = ui.small_button("answer in terminal").on_hover_text(hint);
+    /// `answer in terminal`: the hooks of the session wait no more, and Claude Code asks there. An
+    /// agent in the background has no terminal: it ends, and its session goes on in one.
+    fn terminal_button(&self, ui: &mut egui::Ui, goal: u64) {
+        let session = self.input.sessions.iter().find(|s| s.id == goal);
+        let agent = session.and_then(|s| s.agent.as_ref());
+        let (name, hint) = if agent.is_some_and(|a| a.state.runs()) {
+            (
+                "continue in terminal",
+                "the agent in the background ends: a click on the id of its session copies the \
+                 line that resumes it in a terminal",
+            )
+        } else {
+            (
+                "answer in terminal",
+                "stop waiting here: Claude Code asks in its terminal, as without tf",
+            )
+        };
+        let b = ui.small_button(name).on_hover_text(hint);
         if b.clicked() {
             Self::say(goal, "terminal", String::new());
         }
@@ -2345,7 +2359,8 @@ impl App {
     /// what the owner wants changed.
     fn approve_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
         if !s.approve {
-            if s.mode == Some(model::Mode::Ready) {
+            let stopped = |a: &model::Started| a.state == model::AgentState::Stopped;
+            if s.mode == Some(model::Mode::Ready) && !s.agent.as_ref().is_some_and(stopped) {
                 let text = "the plan is approved in the terminal";
                 ui.label(RichText::new(text).small());
             }
@@ -2367,7 +2382,7 @@ impl App {
                 Self::say(s.id, "keep", text.trim().to_string());
                 ui.data_mut(|d| d.remove_temp::<String>(id));
             }
-            Self::terminal_button(ui, s.id);
+            self.terminal_button(ui, s.id);
         });
         ui.add_space(4.0);
     }
@@ -2387,7 +2402,7 @@ impl App {
             return;
         }
         ui.add_space(4.0);
-        Self::answer_ui(ui, goal, q, place, "or say what to do");
+        self.answer_ui(ui, goal, q, place, "or say what to do");
         ui.add_space(4.0);
     }
 
@@ -2457,9 +2472,10 @@ impl App {
         ui.add_space(6.0);
         if let Some(q) = plan.questions.iter().find(|q| q.key == card.key) {
             // the questions of one call go to the model together
-            let others = plan.questions.iter().filter(|x| {
-                x.key != q.key && x.awaits == model::Awaits::Page && !x.options.is_empty()
-            });
+            let others = plan
+                .questions
+                .iter()
+                .filter(|x| x.key != q.key && x.awaits == model::Awaits::Page);
             self.question_ui(ui, goal, q, others.count());
             return;
         }
@@ -2508,19 +2524,17 @@ impl App {
         }
         CommonMarkViewer::new().show(ui, &mut self.markdown, &q.text);
         ui.add_space(6.0);
-        let of_model = !q.options.is_empty();
         if !q.answer.is_empty() {
             let text = format!("answered: {}", q.answer);
             let text = RichText::new(text).color(model::State::Done.color());
             ui.add(egui::Label::new(text).wrap());
-            if of_model && others > 0 {
+            if others > 0 {
                 let text = format!("sent to the model with the answers of the other {others}");
                 ui.label(RichText::new(text).small().color(muted));
             }
         }
-        // what the model asked and got is said; an answer of `tf plan ask` may change until the
-        // plan is written
-        if of_model && q.awaits != model::Awaits::Page {
+        // what the model asked and got is said
+        if q.awaits != model::Awaits::Page {
             if q.awaits == model::Awaits::Terminal {
                 ui.label("Claude Code asks it in its terminal: answer there");
             }
@@ -2531,14 +2545,20 @@ impl App {
             }
             return;
         }
-        Self::answer_ui(ui, goal, q, "bar", "your own answer");
+        self.answer_ui(ui, goal, q, "bar", "your own answer");
     }
 
     /// The options of a question and the field for an answer of the owner's own, which says `hint`
     /// while it is empty. `place` tells two of the same question on the page apart.
-    fn answer_ui(ui: &mut egui::Ui, goal: u64, q: &model::PlanQuestion, place: &str, hint: &str) {
+    fn answer_ui(
+        &self,
+        ui: &mut egui::Ui,
+        goal: u64,
+        q: &model::PlanQuestion,
+        place: &str,
+        hint: &str,
+    ) {
         let muted = colors().muted;
-        let of_model = !q.options.is_empty();
         let answer = |text: String| Self::say(goal, "answer", format!("{} {text}", q.key));
         let marked_id = egui::Id::unique(("plan marked", place, goal, &q.key));
         let mut marked: BTreeSet<usize> = ui.data(|d| d.get_temp(marked_id)).unwrap_or_default();
@@ -2584,9 +2604,7 @@ impl App {
                     d.remove_temp::<BTreeSet<usize>>(marked_id);
                 });
             }
-            if of_model {
-                Self::terminal_button(ui, goal);
-            }
+            self.terminal_button(ui, goal);
         });
     }
 

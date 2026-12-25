@@ -244,11 +244,11 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // An agent the live started in the background plans and ends its turn: it takes no play. A
-    // wait would hold its process (and wake it again) long after the plan is ready.
+    // An agent the live started in the background works for one play and takes no other. A wait
+    // would hold its process long after the work is done.
     if matches!(cmd, Cmd::Wait(_)) && std::env::var_os("TF_AGENT").is_some() {
         eprintln!(
-            "tf session wait: an agent the live started takes no play: end the turn with the plan, the owner resumes this session"
+            "tf session wait: an agent the live started takes no other play: the live starts another one for it"
         );
         return ExitCode::SUCCESS;
     }

@@ -139,15 +139,23 @@ lands in another file in silence. The agent uses them so that every agent does t
   (no tool calls, no output of them, no thinking). It goes with its session, and never leaves the
   machine. The file holds nothing about a task: deleting it loses the sessions, the layout and no
   task (the logs of sessions that are gone with it are not read again). An agent the server had started and that still planned when the server stopped is
-  shown as `failed` (nobody saw the end of its plan), with the line that resumes it.
+  shown as `failed` (its plan has nobody to approve it), and one that implemented as `stopped` (it
+  may still work), with the line that resumes it.
 * The agent the live starts by itself is Claude Code. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
   the page goes to the agent that waits in the project of the task; with none waiting it is queued
-  for the session that runs there; with no session the server starts `claude`, in the background
-  and up to its plan (plan mode: it changes nothing).
-  The page shows it on a session block: the agent, `planning`, then `plan ready` (or `failed`, with
-  the file of its output in `~/.tf/.agents`), and, on its own row, the id of the Claude Code session: a
-  click copies the line that resumes it. Paste it in a terminal, read the plan and answer there. The line sets `TF_AGENT_RUN` for
+  for the session that runs there; with no session the server starts `claude` in the background, in
+  plan mode (it changes nothing before you approve the plan).
+  The page shows it on a session block: the agent and how far it is. It is `planning`; its questions
+  wait on the page, with their options and a field for your own answer; it is `plan ready` when the
+  plan waits, with `start implementation` and `keep planning`; then `implementing`, and `done` when
+  it ended. It waits for you as long as you need, also with no page open, and spends no tokens
+  meanwhile. After `start implementation` it works in the auto mode of Claude Code, which reviews
+  each action by itself; what auto mode would still ask you is denied, because there is no terminal
+  to ask in. An agent that ended with no approved plan is `stopped`, and one that went wrong is
+  `failed`, with the file of its output in `~/.tf/.agents`. `continue in terminal` ends the agent
+  while it waits. On its own row the block has the id of the Claude Code session: once the agent
+  ended, a click copies the line that resumes it, to paste in a terminal. The line sets `TF_AGENT_RUN` for
   the session it opens, so the live knows the resumed session as the one it started: the block turns
   to `resumed`, and whatever goal that session starts with, it stays one session on the page. A
   session resumed another way (the picker of `claude --resume`) is not known as that one. The
@@ -162,9 +170,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   (`shadowed by <path>` ends the line of a skill that a nearer one replaces). The agent runs it
   before it plans, in every command, so a skill of a `.tf` above the project is never missed. It
   reads files and changes nothing.
-* `tf plan add|prepare|ask|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
-  agent plans it proposes the tasks it derives and asks questions; they show on the live page, in
-  the session, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
+* `tf plan add|prepare|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
+  agent plans it proposes the tasks it derives; they show on the live page, in
+  the session, with the questions of the plan, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
   proposals live in the memory of the live server, never in `.tf.db`). At the approval, `tf plan
   commit` writes the proposals that stand and the answers (a `C:` note of the goal task) in one batch
   under a lock of the file; every writer of a `tf.md` takes that lock, so two agents queue, and `tf
@@ -199,9 +207,12 @@ lands in another file in silence. The agent uses them so that every agent does t
 
   While the page has a question, the terminal waits. It asks by itself, as without tf, when no live
   runs, when no page is open, when you say so on the page, and after 10 minutes. Questions outside
-  plan mode come to the page only from a session it shows. An agent the live started in the
-  background has no such questions: Claude Code gives them to no `claude -p`, so its plan is resumed
-  by the copied line. The installer and `tf update` write the hooks into `~/.claude/settings.json`
+  plan mode come to the page only from a session it shows. For an agent the live started in the
+  background `tf host` does the same, with no terminal to go back to: Claude Code gives a `claude -p`
+  its questions and the approval of its plan only when a program answers for the owner.
+
+  A model sometimes ends its turn in plan mode with the plan as text, which nothing can approve. The
+  hook sends it back once, to ask for the approval, or for an answer with options. The installer and `tf update` write the hooks into `~/.claude/settings.json`
   (`tf hook --install` does it alone) and leave the rest of the file as it is.
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over

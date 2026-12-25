@@ -1,6 +1,7 @@
 //! The agent the live orchestrator starts for a play that no agent listens for: Claude Code. It is
-//! started in the background, up to its plan (plan mode: it changes nothing), and the owner resumes
-//! that session in a terminal.
+//! started in the background in plan mode. Its questions and its plan wait on the page (`tf host`,
+//! its permission host), and after `start implementation` it goes on with the work, in the auto mode
+//! of Claude Code. The owner may resume its session in a terminal once its process ended.
 //!
 //! The start line gets a session id the orchestrator makes (a UUID), so the resume line is known at
 //! once. The resume line sets `TF_AGENT_RUN={run}` for the session it opens: the `tf session`
@@ -12,7 +13,8 @@
 //! not the one of the process that started the server: `claude` is found the same from a terminal,
 //! from another agent and from an editor that never reads the startup files of the shell.
 
-use crate::live;
+use crate::{host, live};
+use serde_json::json;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -21,12 +23,19 @@ use std::thread;
 use std::time::Duration;
 
 /// The shell line that starts Claude Code on the tasks `ids`, as the session `session`; it is run
-/// in the home folder of the project.
-pub fn start_line(ids: &[u64], session: &str) -> String {
+/// in the home folder of the project. `tf` is the program that answers for the owner (`tf host`).
+pub fn start_line(ids: &[u64], session: &str, tf: &Path) -> String {
+    let host = json!({"mcpServers": {"tf": {
+        "command": tf.to_string_lossy(),
+        "args": ["host", session],
+        "timeout": host::LONGEST,
+    }}});
     let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
     format!(
-        "claude -p \"/tf -t {}\" --permission-mode plan --session-id {session}",
-        ids.join(" ")
+        "claude -p \"/tf -t {}\" --permission-mode plan --session-id {session} --mcp-config {} --permission-prompt-tool {}",
+        ids.join(" "),
+        quote(&host.to_string()),
+        host::TOOL,
     )
 }
 

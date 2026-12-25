@@ -15,17 +15,17 @@ use std::process::ExitCode;
 pub const USAGE: &str =
     "usage: tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]
        tf plan prepare <goal> <task_id> --title <title> [-d <text>|-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--bug|-q]
-       tf plan ask <goal> <text>
        tf plan list <goal>
        tf plan answers <goal>
        tf plan changes <since>
        tf plan commit <goal>
        tf plan discard <goal>
-  While the agent is in plan mode nothing is written to tf.md. add proposes a task and ask a
-  question: both show on the live page in the session of the goal, where the owner declines or
-  edits a proposal and answers a question. They return a key (`p1`, `q1`); --after may name a
-  proposal of the same plan by its key. <goal> is the first task of the session, or `-` before
-  there is one: the plan of the Claude Code session the command runs in.
+  While the agent is in plan mode nothing is written to tf.md. add proposes a task: it shows on the
+  live page in the session of the goal, where the owner declines or edits it. It returns a key
+  (`p1`); --after may name a proposal of the same plan by its key. The questions of the plan are
+  the ones the model asks with its own tool, with options (`tf hook`); they have the keys `q1`,
+  `q2`. <goal> is the first task of the session, or `-` before there is one: the plan of the Claude
+  Code session the command runs in.
   prepare   propose how a draft ([draft]) is reworked, with the options of `tf prepare`: the page draws
             it so at once, in the tree of its links; sent again for the same draft it replaces the
             proposal. tf.md has it after the commit only
@@ -93,8 +93,8 @@ pub struct Choice {
     pub desc: String,
 }
 
-/// A question the agent asks the owner. One with `options` is a question of the model's own tool
-/// (`AskUserQuestion`), which `tf hook` brought; one without is of `tf plan ask`.
+/// A question the agent asks the owner with the model's own tool (`AskUserQuestion`), which `tf
+/// hook` or `tf host` brought.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Question {
     pub key: String,
@@ -128,9 +128,8 @@ pub enum Event {
     },
     /// It replaces the earlier rework of the same draft.
     Prepare(Rework),
-    Ask(String),
     /// A question of the model's own tool; its key and its answer are not read.
-    Choose(Question),
+    Ask(Question),
     Answer(String, String),
     Decline(String),
     Restore(String),
@@ -171,9 +170,8 @@ impl Plan {
     /// Forgets the questions of the model's own tool among `keys` that have no answer: the tool
     /// call that asked them is over.
     pub fn withdraw(&mut self, keys: Option<&[String]>) {
-        self.questions.retain(|q| {
-            q.answer.is_some() || q.options.is_empty() || keys.is_some_and(|k| !k.contains(&q.key))
-        });
+        self.questions
+            .retain(|q| q.answer.is_some() || keys.is_some_and(|k| !k.contains(&q.key)));
     }
 
     /// Applies one event; returns the key it made, or empty. The plan changes here and nowhere else.
@@ -222,20 +220,7 @@ impl Plan {
                 }
                 Ok(id.to_string())
             }
-            Event::Ask(text) => {
-                if text.trim().is_empty() {
-                    return Err("the question is not empty");
-                }
-                self.last.1 += 1;
-                let key = format!("q{}", self.last.1);
-                self.questions.push(Question {
-                    key: key.clone(),
-                    text: text.trim().to_string(),
-                    ..Question::default()
-                });
-                Ok(key)
-            }
-            Event::Choose(q) => {
+            Event::Ask(q) => {
                 if q.text.trim().is_empty() {
                     return Err("the question is not empty");
                 }
@@ -619,11 +604,6 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                 prepare_body(&d),
             ))
         }
-        ["ask", g, text] => Ok(Cmd::Send(
-            "POST",
-            format!("/plan/{}/ask", goal(g)?),
-            text.to_string(),
-        )),
         ["list", g] | ["answers", g] => Ok(Cmd::Send(
             "GET",
             format!("/plan/{}", goal(g)?),
@@ -905,12 +885,20 @@ mod tests {
         .unwrap()
     }
 
+    /// The model asks `text`.
+    fn asked(text: &str) -> Event {
+        Event::Ask(Question {
+            text: text.into(),
+            ..Question::default()
+        })
+    }
+
     #[test]
     fn a_proposal_is_declined_edited_and_restored_in_place() {
         let mut p = Plan::default();
         assert_eq!(add(&mut p, "first", &[]), "p1");
         assert_eq!(add(&mut p, "second", &["p1"]), "p2");
-        assert_eq!(p.step(Event::Ask("which?".into())), Ok("q1".into()));
+        assert_eq!(p.step(asked("which?")), Ok("q1".into()));
         p.step(Event::Edit("p2".into(), "second, edited".into()))
             .unwrap();
         p.step(Event::Decline("p1".into())).unwrap();
@@ -962,7 +950,7 @@ mod tests {
     fn a_question_of_the_model_is_asked_once_and_withdrawn_unanswered() {
         let mut p = Plan::new(1);
         let q = |t: &str| {
-            Event::Choose(Question {
+            Event::Ask(Question {
                 text: t.into(),
                 options: vec![Choice {
                     label: "a".into(),
@@ -974,19 +962,18 @@ mod tests {
         assert_eq!(p.step(q("one?")), Ok("q1".into()));
         assert_eq!(p.step(q("one?")), Ok("q1".into()));
         assert_eq!(p.step(q("two?")), Ok("q2".into()));
-        assert_eq!(p.step(Event::Ask("three?".into())), Ok("q3".into()));
         p.step(Event::Answer("q1".into(), "a".into())).unwrap();
-        // the answered one and the one of `tf plan ask` stay
+        // the answered one stays
         p.withdraw(None);
         let keys: Vec<&str> = p.questions.iter().map(|q| q.key.as_str()).collect();
-        assert_eq!(keys, ["q1", "q3"]);
+        assert_eq!(keys, ["q1"]);
     }
 
     #[test]
     fn the_plan_goes_over_the_wire_and_back() {
         let mut p = Plan::default();
         add(&mut p, "tab\there", &["12"]);
-        p.step(Event::Ask("a\nb".into())).unwrap();
+        p.step(asked("a\nb")).unwrap();
         p.step(Event::Answer("q1".into(), "yes\\no".into()))
             .unwrap();
         p.step(Event::Decline("p1".into())).unwrap();
@@ -1030,8 +1017,8 @@ mod tests {
         add(&mut p, "two", &["p1"]);
         add(&mut p, "dropped", &[]);
         p.step(Event::Decline("p3".into())).unwrap();
-        p.step(Event::Ask("which db?".into())).unwrap();
-        p.step(Event::Ask("never answered".into())).unwrap();
+        p.step(asked("which db?")).unwrap();
+        p.step(asked("never answered")).unwrap();
         p.step(Event::Answer("q1".into(), "sqlite".into())).unwrap();
         let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
         assert_eq!(ids, [100, 101]);
@@ -1116,7 +1103,7 @@ mod tests {
         let mut doc = Document::parse("## [todo] other\n`1`\n");
         let mut p = Plan::default();
         add(&mut p, "new", &[]);
-        p.step(Event::Ask("q".into())).unwrap();
+        p.step(asked("q")).unwrap();
         p.step(Event::Answer("q1".into(), "a".into())).unwrap();
         let (_, ids) = write(&mut doc, &Others::default(), &p, 99, 200).unwrap();
         let t = doc.tasks.iter().find(|t| t.id == Some(ids[0])).unwrap();
@@ -1137,7 +1124,6 @@ mod tests {
         assert_eq!(c(&["commit", "5"]).unwrap(), Cmd::Commit("5".into()));
         // before there is a goal: the plan of the Claude Code session
         assert_eq!(c(&["commit", "-"]).unwrap(), Cmd::Commit("-".into()));
-        assert!(matches!(c(&["ask", "-", "why"]), Ok(Cmd::Send(_, p, _)) if p == "/plan/-/ask"));
         let Cmd::Send(_, path, body) = c(&[
             "prepare", "5", "7", "--title", "a b", "-t", "x", "y", "--before", "3", "--bug",
         ])
@@ -1156,7 +1142,7 @@ mod tests {
             &["add"][..],
             &["add", "x", "t"],
             &["add", "5", "a", "b"],
-            &["ask", "5"],
+            &["ask", "5", "a question with no options"],
             &["prepare", "5", "7"],
             &["prepare", "5", "x", "--title", "t"],
             &["prepare", "5", "7", "--title", "t", "--first"],

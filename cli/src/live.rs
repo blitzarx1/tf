@@ -7,7 +7,7 @@
 //! The server is the orchestrator of the plays, by rule and with no reasoning: a play of the page
 //! goes to the agent that waits in the project of its tasks; with none waiting it is queued for
 //! the session that runs there; with no session the server starts Claude Code
-//! in the background, up to its plan, and the page gives the line that resumes it.
+//! in the background: its questions and its plan wait on the page (`claude`).
 //!
 //! `tf live` is a client: it asks the server recorded in `$HOME/.tf/.live` (port and pid) and,
 //! when none answers, starts one as a detached process (`tf live --serve`, output in
@@ -366,7 +366,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let run = s.run.and_then(|n| runs.iter().find(|r| r.n == n));
         // the page may end it: see `State::ends_from_the_page`
         let ends = match run {
-            Some(r) if s.ended.is_none() && r.state == RunState::Ready => ",\"ends\":true",
+            Some(r) if s.ended.is_none() && r.state.ends() => ",\"ends\":true",
             _ if plan::transient(s.id) => ",\"ends\":true",
             _ => "",
         };
@@ -487,7 +487,7 @@ fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
             let card = p.card(&q.key);
             let awaits = match q.answer {
                 Some(_) => "",
-                None if q.options.is_empty() || asked.contains(&card) => "page",
+                None if asked.contains(&card) => "page",
                 None => "terminal",
             };
             let options: Vec<String> = q
@@ -662,13 +662,17 @@ impl Planner {
     }
 }
 
-/// How far an agent the server started is: it plans while its process runs; its plan is ready
-/// when the process ends well, else it failed; it is resumed when its session speaks again after
-/// that, which is the owner who opened it in a terminal.
+/// How far an agent the server started is. While its process runs: it plans, its plan waits for the
+/// approval on the page, it implements. When the process ended well: it is done, or it stopped with
+/// no approved plan; else it failed. It is resumed when its session speaks again after that, which
+/// is the owner who opened it in a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunState {
     Planning,
     Ready,
+    Implementing,
+    Done,
+    Stopped,
     Resumed,
     Failed,
 }
@@ -678,6 +682,9 @@ impl RunState {
         match self {
             RunState::Planning => "planning",
             RunState::Ready => "plan ready",
+            RunState::Implementing => "implementing",
+            RunState::Done => "done",
+            RunState::Stopped => "stopped",
             RunState::Resumed => "resumed",
             RunState::Failed => "failed",
         }
@@ -688,16 +695,44 @@ impl RunState {
         [
             RunState::Planning,
             RunState::Ready,
+            RunState::Implementing,
+            RunState::Done,
+            RunState::Stopped,
             RunState::Resumed,
             RunState::Failed,
         ]
         .into_iter()
         .find(|st| st.name() == s)
     }
+
+    /// Whether the page may end the session of the agent: its plan waits, or its process ended and
+    /// nobody resumed it.
+    fn ends(self) -> bool {
+        matches!(self, RunState::Ready | RunState::Done | RunState::Stopped)
+    }
+
+    /// Whether the process of the agent runs, as far as the server knows.
+    fn runs(self) -> bool {
+        matches!(
+            self,
+            RunState::Planning | RunState::Ready | RunState::Implementing
+        )
+    }
 }
 
 /// What a started agent says when the server stopped while it planned.
 const LOST: &str = "the live stopped while this agent planned, so the end of its plan was not seen: its output is in the log, and the line that resumes it works if it got that far";
+
+/// What an agent that implemented when the server stopped says: its process may still work.
+const UNSEEN: &str = "the live stopped while this agent implemented: it may still be working, and its end is not seen here";
+
+/// What an agent says that the owner ended to go on in a terminal.
+const IN_TERMINAL: &str =
+    "you go on with it in a terminal: the line that resumes it opens its session there";
+
+/// What an agent says whose process ended before a plan was approved.
+const NO_PLAN: &str =
+    "it ended with no approved plan: the line that resumes it goes on from there in a terminal";
 
 /// An agent the server started in the background for a play: which agent, how far it is, the
 /// file its output goes to and, for a failed one, what went wrong. The line that resumes its
@@ -847,7 +882,8 @@ impl State {
     /// Takes the sessions and the started agents of `store`, as an earlier server left them, and
     /// keeps them there from now on. A session that ran is running again: its agent finds this
     /// server as it found the other. An agent that planned was followed by the server that
-    /// started it, and nobody saw its end: it is failed, and its session ends into the history.
+    /// started it, and nobody saw its end: it is failed, and its session ends into the history. One
+    /// that implemented may still work: it is stopped for the server, and its session stays.
     fn keep_in(&mut self, store: Store) -> Result<(), String> {
         let (sessions, runs) = store.sessions()?;
         self.saved = (sessions.clone(), runs.clone());
@@ -858,11 +894,11 @@ impl State {
             store.keep_logs(&known)?;
         }
         let mut lost = Vec::new();
-        for r in self
-            .runs
-            .iter_mut()
-            .filter(|r| r.state == RunState::Planning)
-        {
+        for r in self.runs.iter_mut().filter(|r| r.state.runs()) {
+            if r.state == RunState::Implementing {
+                (r.state, r.note) = (RunState::Stopped, UNSEEN.into());
+                continue;
+            }
             r.state = RunState::Failed;
             r.note = LOST.into();
             lost.push(r.n);
@@ -1012,7 +1048,7 @@ impl State {
     }
 
     /// Whether the page may end the session of the goal: only the one of an agent the server
-    /// started whose plan is ready and that nobody resumed. Its process has ended, so the page
+    /// started whose plan waits, or whose process ended and that nobody resumed. So the page
     /// touches no agent that works; it frees the tasks the session locks. A session with no goal
     /// yet may go too: it holds no task, and comes back with the next word of its Claude Code.
     fn ends_from_the_page(&self, goal: u64) -> bool {
@@ -1022,7 +1058,7 @@ impl State {
         let running = |s: &&Session| s.id == goal && s.ended.is_none();
         let run = self.sessions.iter().find(running).and_then(|s| s.run);
         let run = run.and_then(|n| self.runs.iter().find(|r| r.n == n));
-        run.is_some_and(|r| r.state == RunState::Ready)
+        run.is_some_and(|r| r.state.ends())
     }
 
     /// Makes the graphs again; true when the picture changed.
@@ -1160,13 +1196,14 @@ impl State {
     }
 
     /// A request of the agent `run` of the server (the header `Tf-Run`). One that comes after its
-    /// process ended, with its plan ready, comes from the session the owner resumed in a terminal
+    /// process ended comes from the session the owner resumed in a terminal
     /// (the line that resumes it carries the number): the agent is resumed. True when it changed.
     fn heard(&mut self, run: u64) -> bool {
-        let ready = |r: &&mut Run| r.n == run && r.state == RunState::Ready;
-        match self.runs.iter_mut().find(ready) {
+        let over =
+            |r: &&mut Run| r.n == run && matches!(r.state, RunState::Done | RunState::Stopped);
+        match self.runs.iter_mut().find(over) {
             Some(r) => {
-                r.state = RunState::Resumed;
+                (r.state, r.note) = (RunState::Resumed, String::new());
                 true
             }
             None => false,
@@ -1336,6 +1373,18 @@ impl State {
         id
     }
 
+    /// The agent the server started that runs as the Claude Code session `claude` is `state` now;
+    /// nothing for any other session, and for an agent whose process ended.
+    fn run_is(&mut self, claude: &str, state: RunState) {
+        let of = self.session_of(claude);
+        let run = self.sessions.iter().find(|s| Some(s.id) == of);
+        let run = run.and_then(|s| s.run);
+        let mut runs = self.runs.iter_mut();
+        if let Some(r) = runs.find(|r| Some(r.n) == run && r.state.runs()) {
+            r.state = state;
+        }
+    }
+
     /// What a hook of the Claude Code session `claude` says. Some: the hook waits, under this
     /// number, for the owner (`settled`).
     fn hooked(&mut self, claude: &str, root: &Path, event: Event) -> Option<u64> {
@@ -1377,7 +1426,7 @@ impl State {
                 };
                 let mut asked = Vec::new();
                 for q in questions {
-                    let key = self.plan_event(session, plan::Event::Choose(q)).ok()?;
+                    let key = self.plan_event(session, plan::Event::Ask(q)).ok()?;
                     let of = self.plans.iter().find(|(g, _)| *g == session)?;
                     asked.push((key.clone(), of.1.card(&key)));
                 }
@@ -1387,6 +1436,7 @@ impl State {
                 self.plans_now(claude, root);
                 let p = self.planner(claude)?;
                 (p.mode, p.text) = (Mode::Ready, text);
+                self.run_is(claude, RunState::Ready);
                 return self.waits(claude, Asked::Plan);
             }
             Event::Answered(said) => {
@@ -1474,7 +1524,10 @@ impl State {
             return;
         }
         match asked {
-            Asked::Plan => (p.mode, p.text) = (Mode::Planning, String::new()),
+            Asked::Plan => {
+                (p.mode, p.text) = (Mode::Planning, String::new());
+                self.run_is(claude, RunState::Planning);
+            }
             Asked::Questions(keys) => {
                 let keys: Vec<String> = keys.into_iter().map(|(k, _)| k).collect();
                 if let Some((_, p)) = self.plans.iter_mut().find(|(g, _)| Some(*g) == session) {
@@ -1493,6 +1546,13 @@ impl State {
         let mut open = p.waits.iter_mut().filter(|w| w.2.is_none());
         if what == "terminal" {
             open.for_each(|w| w.2 = Some(Reply::Terminal));
+            // an agent in the background ends now: its note tells `watch` that the owner ended it.
+            // Its state stays until then, for its last words are not the ones of a resumed one
+            let run = self.running(session)?.run;
+            let mut runs = self.runs.iter_mut();
+            if let Some(r) = runs.find(|r| Some(r.n) == run && r.state.runs()) {
+                r.note = IN_TERMINAL.into();
+            }
             return Ok(());
         }
         let wait = open.find(|w| w.1 == Asked::Plan);
@@ -1500,9 +1560,11 @@ impl State {
         if what == "start" {
             wait.2 = Some(Reply::Start);
             p.mode = Mode::Implementing;
+            self.run_is(&claude, RunState::Implementing);
         } else {
             wait.2 = Some(Reply::Keep(body.trim().to_string()));
             (p.mode, p.text) = (Mode::Planning, String::new());
+            self.run_is(&claude, RunState::Planning);
         }
         Ok(())
     }
@@ -1551,7 +1613,8 @@ impl State {
         let n = now().max(self.runs.last().map_or(0, |r| r.n + 1));
         let log = logs.join(format!("{n}.log"));
         let session = claude::new_session();
-        let line = claude::start_line(ids, &session);
+        let tf = std::env::current_exe().unwrap_or_else(|_| "tf".into());
+        let line = claude::start_line(ids, &session, &tf);
         let spawned = std::fs::create_dir_all(&logs)
             .and_then(|_| std::fs::File::create(&log))
             .and_then(|out| {
@@ -1612,8 +1675,8 @@ impl State {
 /// How often the server looks at the agent it started.
 const WATCH: Duration = Duration::from_millis(200);
 
-/// Follows the agent the server started until its process ends: the end of the process says
-/// whether the plan is ready. `path_of` says whose `PATH` it was started with.
+/// Follows the agent the server started until its process ends, and says how it ended: done when
+/// its plan was approved, stopped when it was not. `path_of` says whose `PATH` it was started with.
 fn watch(shared: &Shared, mut child: std::process::Child, n: u64, path_of: &str) {
     let status = loop {
         match child.try_wait() {
@@ -1624,8 +1687,16 @@ fn watch(shared: &Shared, mut child: std::process::Child, n: u64, path_of: &str)
     };
     let mut st = shared.state.lock().unwrap();
     let hint = "install it or put it on that PATH, then `tf live restart`";
+    let run = st.runs.iter().find(|r| r.n == n);
+    let was = run.map(|r| r.state);
+    let ended = run.is_some_and(|r| r.note == IN_TERMINAL);
     let (state, note) = match status {
-        Ok(s) if s.success() => (RunState::Ready, String::new()),
+        // whatever the process says of it: Claude Code calls such an end an error
+        _ if ended => (RunState::Stopped, IN_TERMINAL.into()),
+        Ok(s) if s.success() && was == Some(RunState::Implementing) => {
+            (RunState::Done, String::new())
+        }
+        Ok(s) if s.success() => (RunState::Stopped, NO_PLAN.into()),
         Ok(s) if s.code() == Some(127) => (
             RunState::Failed,
             format!("`claude` is not on the PATH of {path_of}: {hint}"),
@@ -1705,7 +1776,7 @@ fn events(s: &mut TcpStream, shared: &Shared) -> std::io::Result<()> {
 }
 
 /// What the page is told when it asks to end a session it may not end.
-const PAGE_ENDS: &str = "the page ends only the session of an agent the live started, with its plan ready and not resumed: `tf session end <goal>` ends another";
+const PAGE_ENDS: &str = "the page ends only the session of an agent the live started, with its plan ready or its process ended, and not resumed: `tf session end <goal>` ends another";
 
 /// The largest body a request may carry: a list of ids, never more.
 const MAX_BODY: usize = 64 * 1024;
@@ -1828,10 +1899,9 @@ fn plan_request(
     let result: Result<String, &'static str> = {
         let mut st = shared.state.lock().unwrap();
         // `-` is the session of the Claude Code session that speaks, which may have no goal yet
-        // (an agent that proposes or asks plans, whether its hooks said so or not)
+        // (an agent that proposes plans, whether its hooks said so or not)
         let own = claude.and_then(|c| {
-            let says =
-                method == "POST" && matches!(parts.get(2), Some(&("add" | "ask" | "prepare")));
+            let says = method == "POST" && matches!(parts.get(2), Some(&("add" | "prepare")));
             let has = st.session_of(c);
             has.or_else(|| Some(st.plans_now(c, root.filter(|_| says)?)))
         });
@@ -1906,7 +1976,6 @@ fn plan_request(
                             }
                             plan::Event::Prepare(d)
                         }
-                        "ask" => plan::Event::Ask(body.to_string()),
                         "answer" => {
                             let (k, t) = key_text(body)?;
                             plan::Event::Answer(k, t)
@@ -1946,12 +2015,15 @@ const NO_PAGE: Duration = Duration::from_secs(5);
 /// the reply is what `hook::Reply` encodes. The terminal asks when no page is open, after
 /// `hook::WAIT` seconds, and when the owner says so on the page. A hook that is gone (the owner
 /// stopped it in the terminal) takes its questions with it.
+///
+/// `POST /host` is the same for an agent the server started (`tf host`): it has no terminal, so its
+/// question and its plan wait with no limit and with no page open (`patient`).
 fn hook_request(
     s: &mut TcpStream,
     shared: &Shared,
     body: &str,
-    root: Option<&Path>,
-    claude: Option<&str>,
+    (root, claude): (Option<&Path>, Option<&str>),
+    patient: bool,
 ) -> std::io::Result<()> {
     let event = serde_json::from_str(body)
         .ok()
@@ -1982,12 +2054,13 @@ fn hook_request(
         if open() {
             seen = Some(Instant::now());
         }
-        if gone || left.is_zero() || seen.is_none_or(|at| at.elapsed() >= NO_PAGE) {
+        let late = left.is_zero() || seen.is_none_or(|at| at.elapsed() >= NO_PAGE);
+        if gone || (late && !patient) {
             break Reply::Terminal;
         }
         st = shared
             .changed
-            .wait_timeout_while(st, left.min(SLICE), |st| st.settled(claude, n).is_none())
+            .wait_timeout_while(st, SLICE, |st| st.settled(claude, n).is_none())
             .unwrap()
             .0;
         gone = hung_up(s);
@@ -2281,14 +2354,16 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             Err(e) => respond(&mut s, "404 Not Found", "text/plain", e.as_bytes()),
         };
     }
-    let posts = ["/play", "/pick", "/session", "/opened", "/layout", "/hook"];
+    let posts = [
+        "/play", "/pick", "/session", "/opened", "/layout", "/hook", "/host",
+    ];
     if posts.contains(&path)
         || path.starts_with("/session/")
         || path.starts_with("/plan/")
         || path == "/changes"
     {
         // a hook carries the text of a plan
-        let most = if path == "/layout" || path == "/hook" {
+        let most = if ["/layout", "/hook", "/host"].contains(&path) {
             MAX_LAYOUT
         } else {
             MAX_BODY
@@ -2307,7 +2382,10 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 let who = (root, claude.as_deref());
                 plan_request(&mut s, shared, method, path, query, &body, who)
             }
-            "/hook" => hook_request(&mut s, shared, &body, root, claude.as_deref()),
+            "/hook" | "/host" => {
+                let who = (root, claude.as_deref());
+                hook_request(&mut s, shared, &body, who, path == "/host")
+            }
             "/opened" => {
                 shared.opened.store(now(), Ordering::SeqCst);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
@@ -3301,27 +3379,37 @@ mod tests {
         let p = Path::new(P);
         let mut st = state();
         st.runs.push(run(8, RunState::Planning));
-        st.runs.push(run(9, RunState::Ready));
+        st.runs.push(run(9, RunState::Stopped));
+        st.runs.push(run(10, RunState::Ready));
+        st.runs.push(run(11, RunState::Implementing));
         assert_eq!(st.start(&[2], Some(p), Some(8)), Ok(2));
         assert_eq!(st.start(&[4], Some(p), Some(9)), Ok(4));
+        assert_eq!(st.start(&[6], Some(p), Some(10)), Ok(6));
+        assert_eq!(st.start(&[7], Some(p), Some(11)), Ok(7));
         st.persist();
         drop(st);
         // the server that followed the agent 8 is gone: nobody sees the end of its plan
         let st = state();
         let of = |n: u64| st.runs.iter().find(|r| r.n == n).unwrap();
         assert_eq!((of(8).state, of(8).note.as_str()), (RunState::Failed, LOST));
-        assert_eq!((of(9).state, of(9).note.as_str()), (RunState::Ready, ""));
+        assert_eq!((of(9).state, of(9).note.as_str()), (RunState::Stopped, ""));
+        // a plan that waited has nobody to approve it; one that implements may still work
+        assert_eq!(of(10).state, RunState::Failed);
+        assert_eq!(
+            (of(11).state, of(11).note.as_str()),
+            (RunState::Stopped, UNSEEN)
+        );
         let running: Vec<u64> = st
             .sessions
             .iter()
             .filter(|s| s.ended.is_none())
             .map(|s| s.id)
             .collect();
-        assert_eq!(running, [4], "the session of the lost agent ended");
+        assert_eq!(running, [4, 7], "the sessions of the lost agents ended");
         assert!(st.noplay(2).is_none(), "its task is free to play again");
         assert!(
             st.ends_from_the_page(4),
-            "a ready plan is still ended from the page"
+            "a stopped one is still ended from the page"
         );
         // what the start changed is in the file: a third server finds the same
         let third = state();
@@ -3340,14 +3428,16 @@ mod tests {
     fn a_plan_is_proposed_answered_and_committed_through_the_server_and_never_stored() {
         let port = server(vec![src(P, DOC)]);
         let graph = |port| get(port, "/graph?all=1");
+        let add = "title: a proposal\ntag: live\nafter: 2\n\ndescribed";
         assert!(
-            call(port, "POST", "/plan/2/ask", "which?").starts_with("HTTP/1.1 404"),
+            call(port, "POST", "/plan/2/add", add).starts_with("HTTP/1.1 404"),
             "no session"
         );
-        assert!(call(port, "POST", "/session", "2").starts_with("HTTP/1.1 200"));
-        let add = "title: a proposal\ntag: live\nafter: 2\n\ndescribed";
+        assert!(call_as(port, "POST", "/session", "2", &me()).starts_with("HTTP/1.1 200"));
+        // with no page open the hook does not wait, and the question is there
+        let ask = || call_as(port, "POST", "/hook", ASK, &me());
         assert!(call(port, "POST", "/plan/2/add", add).ends_with("\r\n\r\np1"));
-        assert!(call(port, "POST", "/plan/2/ask", "which?").ends_with("\r\n\r\nq1"));
+        assert!(ask().ends_with("null"));
         assert!(call(port, "POST", "/plan/2/add", "no title: here").starts_with("HTTP/1.1 400"));
         let g = graph(port);
         assert!(g.contains("\"plans\":[{\"goal\":2,\"proposals\":[{\"key\":\"p1\",\"title\":\"a proposal\",\"declined\":false"), "{g}");
@@ -3378,9 +3468,9 @@ mod tests {
         assert!(call_as(port, "GET", "/changes?since=0", "", me).ends_with("\r\n\r\n1\n55 56\n"));
         assert!(call_as(port, "GET", "/changes?since=1", "", me).ends_with("\r\n\r\n1\n\n"));
         // a plan that is discarded, and one that dies with its session
-        call(port, "POST", "/plan/2/ask", "again?");
+        ask();
         assert!(call(port, "DELETE", "/plan/2", "").starts_with("HTTP/1.1 200"));
-        call(port, "POST", "/plan/2/ask", "once more?");
+        ask();
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         assert!(graph(port).contains("\"plans\":[]"));
     }
@@ -3787,7 +3877,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_ends_only_a_ready_plan_that_nobody_resumed() {
+    fn the_page_ends_only_an_agent_that_does_not_work_and_nobody_resumed() {
         let (home, port) = desk("end", FAKE);
         let page = |root: &str| format!("Tf-Root: {root}\r\nOrigin: http://127.0.0.1:{port}\r\n");
         let (a, b) = (
@@ -3806,8 +3896,8 @@ mod tests {
         let r = call_as(port, "DELETE", "/session/20", "", &page(&b));
         assert!(r.starts_with("HTTP/1.1 409"), "{r}");
         assert!(call_as(port, "DELETE", "/session/20", "", &b).starts_with("HTTP/1.1 200"));
-        // the plan is ready and nobody resumed it: the graph says the page may end it, and it does
-        let json = until(port, "\"state\":\"plan ready\"");
+        // it ended and nobody resumed it: the graph says the page may end it, and it does
+        let json = until(port, "\"state\":\"stopped\"");
         assert!(json.contains("{\"id\":10,\"root\":\"dev/a\"") && json.contains(",\"ends\":true,"));
         assert!(whole(&json, 10).contains("\"locked\":true"), "{json}");
         let r = call_as(port, "DELETE", "/session/10", "", &page(&a));
@@ -3821,7 +3911,7 @@ mod tests {
         assert!(whole(&json, 10).ends_with("\"noplay\":\"\",\"locked\":false}"));
         // a resumed one is the session of an agent that works: the page does not end it
         assert!(call(port, "POST", "/play", "7").ends_with("dev/a: started claude\n"));
-        let json = until(port, "\"state\":\"plan ready\"");
+        let json = until(port, "\"state\":\"stopped\"");
         let n = json.split("TF_AGENT_RUN=").last().unwrap();
         let n: u64 = n[..n.find(' ').unwrap()].parse().unwrap();
         let said = format!("Tf-Root: {a}\r\nTf-Run: {n}\r\n");
@@ -3941,8 +4031,9 @@ mod tests {
             r.ends_with("dev/a: queued for the running session\ndev/b: started claude\n"),
             "{r}"
         );
-        // the process ended well: the plan is ready, the session goes on for the owner to resume
-        let json = until(port, "\"name\":\"claude\",\"state\":\"plan ready\"");
+        // the process ended with no approved plan: the session is there for the owner to resume
+        let json = until(port, "\"name\":\"claude\",\"state\":\"stopped\"");
+        assert!(json.contains(NO_PLAN), "{json}");
         assert!(json.contains("\"log\":\"~/.tf/.agents/"), "{json}");
         let logs = home.join(".tf").join(".agents");
         let mut said: Vec<String> = std::fs::read_dir(&logs)
@@ -3989,6 +4080,90 @@ mod tests {
         let r = call(port, "POST", "/play", "7");
         assert!(r.ends_with("dev/a: goes to the waiting agent\n"), "{r}");
         assert!(waiter.join().unwrap().ends_with("\r\n\r\n7\n"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_agent_in_the_background_asks_and_waits_for_the_approval_on_the_page() {
+        // it works until its folder has the file `go`
+        let (home, port) = desk(
+            "host",
+            "while [ ! -f go ]; do sleep 0.02; done; sleep 0.1; exit $(cat go)",
+        );
+        let a = home.join("dev/a").to_string_lossy().into_owned();
+        let play = || {
+            let _ = std::fs::remove_file(home.join("dev/a/go"));
+            assert!(call(port, "POST", "/play", "10").ends_with("started claude\n"));
+            let json = until(port, "\"state\":\"planning\"");
+            let of = json.split("\"claude\":\"").nth(1).unwrap();
+            of.split('"').next().unwrap().to_string()
+        };
+        let host = |claude: &str, body: &'static str| {
+            let who = format!("Tf-Root: {a}\r\nTf-Claude: {claude}\r\n");
+            thread::spawn(move || {
+                let said = call_as(port, "POST", "/host", body, &who);
+                said.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
+            })
+        };
+        let say = |what: &str, body: &str| {
+            let said = call(port, "POST", &format!("/plan/10/{what}"), body);
+            assert!(said.starts_with("HTTP/1.1 200"), "{what}: {said}");
+        };
+        // no page is open: a hook would give up at once, the host waits
+        let claude = play();
+        let waits = host(&claude, ASK);
+        until(port, "\"awaits\":\"page\"");
+        thread::sleep(Duration::from_millis(1200));
+        assert!(!waits.is_finished());
+        say("answer", "q1 sqlite");
+        say("answer", "q2 my own");
+        assert!(waits.join().unwrap().contains("\"Now?\":\"my own\""));
+        // the plan waits, is refused, waits again and is approved
+        let waits = host(&claude, EXIT);
+        let json = until(port, "\"state\":\"plan ready\"");
+        assert!(
+            json.contains("\"approve\":true,\"plan\":\"do it\""),
+            "{json}"
+        );
+        say("keep", "smaller");
+        assert_eq!(waits.join().unwrap(), r#"{"keep":"smaller"}"#);
+        until(port, "\"state\":\"planning\"");
+        let waits = host(&claude, EXIT);
+        until(port, "\"state\":\"plan ready\"");
+        say("start", "");
+        assert_eq!(waits.join().unwrap(), r#"{"start":true}"#);
+        let json = until(port, "\"state\":\"implementing\"");
+        assert!(!json.contains("\"ends\":true"), "{json}");
+        std::fs::write(home.join("dev/a/go"), "").unwrap();
+        until(port, "\"state\":\"done\"");
+        assert!(call(port, "DELETE", "/session/10", "").starts_with("HTTP/1.1 200"));
+        // the owner goes on in a terminal instead: the agent is told to end
+        let claude = play();
+        let waits = host(&claude, EXIT);
+        until(port, "\"state\":\"plan ready\"");
+        say("terminal", "");
+        assert_eq!(waits.join().unwrap(), "null");
+        // its last hook is no word of a resumed session, and its error is no failure
+        let json = get(port, "/graph?all=1");
+        let n = json.split("TF_AGENT_RUN=").nth(1).unwrap();
+        let n = n.split(' ').next().unwrap();
+        let who = format!("Tf-Root: {a}\r\nTf-Claude: {claude}\r\nTf-Run: {n}\r\n");
+        call_as(
+            port,
+            "POST",
+            "/hook",
+            r#"{"hook_event_name":"SessionEnd"}"#,
+            &who,
+        );
+        std::fs::write(home.join("dev/a/go"), "1").unwrap();
+        let json = until(port, "\"state\":\"stopped\"");
+        assert!(
+            json.contains(IN_TERMINAL) && json.contains("\"ends\":true"),
+            "{json}"
+        );
+        // the owner resumed it
+        call_as(port, "POST", "/hook", PROMPT, &who);
+        until(port, "\"state\":\"resumed\"");
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -4044,11 +4219,11 @@ mod tests {
             port,
             "`claude` is not on the PATH of `/bin/zsh -l -i`: install it",
         );
-        // with the one the shell gave it is, and the plan is ready
+        // with the one the shell gave it is
         let path = format!("{}:/usr/bin:/bin", bin.display());
         let port = start(Some(path));
         call(port, "POST", "/play", "10");
-        until(port, "\"state\":\"plan ready\"");
+        until(port, "\"state\":\"stopped\"");
         let logs: Vec<String> = std::fs::read_dir(home.join(".tf").join(".agents"))
             .unwrap()
             .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
@@ -4086,10 +4261,10 @@ mod tests {
         // while the process runs its words are the ones of the planning agent
         assert!(!st.heard(5));
         assert_eq!(st.runs[0].state, RunState::Planning);
-        // the plan is ready and the owner resumes it in a terminal: the line gave the number, so
+        // it stopped and the owner resumes it in a terminal: the line gave the number, so
         // the first word of that session says the agent is resumed, and the session it starts
         // takes the place of the one that was there, whatever its goal: one session, not two
-        st.runs[0].state = RunState::Ready;
+        st.runs[0].state = RunState::Stopped;
         assert!(st.heard(5) && !st.heard(5));
         assert_eq!(st.runs[0].state, RunState::Resumed);
         assert_eq!(st.start(&[10, 7], Some(a), Some(5)), Ok(10));
