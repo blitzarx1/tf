@@ -179,7 +179,10 @@ lands in another file in silence. The agent uses them so that every agent does t
     asked together go to the model when the last one is given;
   * when the work is finished the agent asks how the session ends (a question with the header `End
     session`): the session card and the session view have a button for each option, a field to say
-    in your own words what to do, and `answer in terminal`. It is no card of the graph;
+    in your own words what to do, and `answer in terminal`. In the session view they stay on top
+    while the rest scrolls. It is no card of the graph;
+  * the session view shows the plan open while it waits for your approval and folded after it, with
+    the log of the session under it;
   * a plan that waits has `start implementation`, `keep planning` (with what to change) and `answer in
     terminal` in the session card. After `start implementation` Claude Code is in its manual mode:
     it asks for each edit in its terminal, unless your settings allow them.

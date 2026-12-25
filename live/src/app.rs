@@ -2407,13 +2407,23 @@ impl App {
     }
 
     /// The right bar for a session: what it is and its tasks by state, with no links; its plan when
-    /// one is ready.
+    /// one is ready, open until it is approved; its log. How the session ends is asked above all of
+    /// it, where no scroll moves it away.
     fn session_summary_ui(&mut self, ui: &mut egui::Ui, s: &model::Session) {
         let muted = Color32::from_rgb(150, 158, 170);
         let cards = model::session_cards(&self.input, s);
         let of = self.input.nodes.iter().filter(|t| cards.contains(&t.id));
         let tasks: Vec<model::Task> = of.cloned().collect();
+        if s.ended.is_none() && model::end_question(&self.input, s.id).is_some() {
+            egui::ScrollArea::vertical()
+                .id_salt(("session end", s.id))
+                .max_height(ui.available_height() * 0.5)
+                .auto_shrink([false, true])
+                .show(ui, |ui| self.end_ui(ui, s.id, "summary"));
+            ui.separator();
+        }
         egui::ScrollArea::vertical()
+            .id_salt(("session view", s.id))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let what = if s.ended.is_some() {
@@ -2428,9 +2438,6 @@ impl App {
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
                 self.session_id_ui(ui, &s.claude, &s.resume);
                 self.commits_ui(ui, &s.commits);
-                if s.ended.is_none() {
-                    self.end_ui(ui, s.id, "summary");
-                }
                 ui.add_space(6.0);
                 let count = |of: &dyn Fn(&&model::Task) -> bool| tasks.iter().filter(of).count();
                 let awaits = count(&|t| {
@@ -2463,7 +2470,14 @@ impl App {
                 }
                 if !s.plan.is_empty() {
                     ui.separator();
-                    CommonMarkViewer::new().show(ui, &mut self.markdown, &s.plan);
+                    // the approval folds it: before and after it are two headers
+                    let waits = s.mode == Some(model::Mode::Ready);
+                    egui::CollapsingHeader::new(RichText::new("plan").strong())
+                        .id_salt(("session plan", s.id, waits))
+                        .default_open(waits)
+                        .show(ui, |ui| {
+                            CommonMarkViewer::new().show(ui, &mut self.markdown, &s.plan);
+                        });
                 }
                 self.log_ui(ui, s.id);
             });
@@ -2486,6 +2500,9 @@ impl App {
         egui::ScrollArea::vertical()
             .id_salt(("session log", goal))
             .max_height(height)
+            // inside another scroll area only what is left of the screen is available, which is
+            // nothing under a long plan: the height is asked for
+            .min_scrolled_height(height)
             .auto_shrink([false, true])
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -3667,6 +3684,106 @@ mod tests {
         }
         assert!(!text.contains("steps"), "a plan is folded: {text}");
         assert_eq!(drawn_text(|ui| app.log_ui(ui, 2)), "");
+    }
+
+    /// A frame of the view of the first session on a page 500 wide and 800 high, with the pointer in
+    /// its middle: the texts that are on the screen, each with its place.
+    fn session_view(app: &mut App, ctx: &egui::Context, wheel: f32) -> Vec<(String, egui::Rect)> {
+        fn of(s: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
+            match s {
+                egui::Shape::Text(t) => {
+                    let at = t.visual_bounding_rect().intersect(clip);
+                    if at.height() > 1.0 {
+                        out.push((t.galley.text().to_string(), at));
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| of(s, clip, out)),
+                _ => {}
+            }
+        }
+        let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 800.0));
+        let input = egui::RawInput {
+            screen_rect: Some(page),
+            events: vec![
+                egui::Event::PointerMoved(page.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, wheel),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let s = app.input.sessions[0].clone();
+        let mut out = ctx.run_ui(input, |ui| app.session_summary_ui(ui, &s));
+        out.textures_delta.clear();
+        let mut seen = Vec::new();
+        for s in &out.shapes {
+            of(&s.shape, s.clip_rect.intersect(page), &mut seen);
+        }
+        seen
+    }
+
+    /// A session with a plan longer than the page and a log, whose agent asks how it ends.
+    fn long_session(mode: &str) -> App {
+        let plan: String = (0..100).map(|i| format!("step {i}\\n\\n")).collect();
+        let mut app = app(&format!(
+            r#"{{"nodes":[{{"id":1,"title":"a","state":"todo"}}],"edges":[],
+            "sessions":[{{"id":1,"mode":"{mode}","plan":"{plan}","tasks":[{{"id":1,"status":"working"}}]}}],
+            "plans":[{{"goal":1,"proposals":[],"questions":[{{"key":"q1","card":9007199254740001,
+            "text":"All done.","header":"End session","awaits":"page","ends":true,
+            "options":[{{"label":"close and commit"}},{{"label":"close only"}}]}}]}}]}}"#
+        ));
+        let entry = |pos| model::LogEntry {
+            pos,
+            at: 50_700,
+            kind: model::Said::Agent,
+            head: String::new(),
+            text: format!("entry {pos}"),
+        };
+        app.log = Some((1, (0..100).map(entry).collect()));
+        app
+    }
+
+    #[test]
+    fn the_log_and_the_end_of_a_session_are_in_reach_under_a_long_plan() {
+        for mode in ["implementing", "plan ready"] {
+            let mut app = long_session(mode);
+            let ctx = egui::Context::default();
+            // to the end of the view, and of the log in it
+            for _ in 0..200 {
+                session_view(&mut app, &ctx, -200.0);
+            }
+            let seen = session_view(&mut app, &ctx, 0.0);
+            let has = |t: &str| seen.iter().any(|(s, _)| s == t);
+            assert!(
+                has("close and commit") && has("close only"),
+                "{mode}: {seen:?}"
+            );
+            assert!(has("entry 99"), "{mode}: {seen:?}");
+            let entries = seen.iter().filter(|(s, _)| s.starts_with("entry "));
+            let log = entries.fold(egui::Rect::NOTHING, |all, (_, at)| all.union(*at));
+            assert!(
+                log.height() > 250.0,
+                "{mode}: the log is {} high",
+                log.height()
+            );
+        }
+    }
+
+    #[test]
+    fn the_plan_of_a_session_is_open_until_it_is_approved() {
+        let plan = |mode| {
+            let mut app = long_session(mode);
+            let ctx = egui::Context::default();
+            session_view(&mut app, &ctx, 0.0);
+            let seen = session_view(&mut app, &ctx, 0.0);
+            seen.iter().any(|(s, _)| s.starts_with("step "))
+        };
+        assert!(plan("plan ready"));
+        assert!(!plan("implementing"));
     }
 
     fn planning() -> App {
