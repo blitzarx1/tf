@@ -1,3 +1,6 @@
+## [draft] live: instead of fading the `plan` button where it can not be used, just do not show it
+`1798209308`
+
 ## [draft] `save as plan` as option as alternative to `start implementation`
 `1798204223`
 
@@ -5,7 +8,11 @@ Allows on the next iteration to select session and press start implementation ri
 
 New sessions section - planned.
 
-The constraint for now - only 1 session in implementation mode. Planning sessions are not limited in parallel run.
+Isolation levels:
+* plans allowed to parallel run without constraints
+* implementation is allowed to parallel run if the plans and session tasks are not intersecting and there blocked by cones are not intersecting, and they are not inside each others cones
+
+If any of the tasks in the saved plan were changed - the plan can not be implemented and needs replanning. 
 
 If any of the tasks in the saved plan were changed - the plan can not be implemented and needs replanning. 
 
@@ -171,6 +178,78 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a plan that ends with no approval asked is sent back to the model, and every question has options
+`1798209371` `cli` `skill` `dynamic-plan-mode`\
+`<1798191989`\
+`1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@f64f04d`
+
+The model sometimes ends its turn in plan mode with the plan in the chat. tf asks it by itself,
+once, to give the plan with the interactive approval. `tf plan ask`, a question with no options,
+goes.
+
+The owner's words: when i worked in terminal i saw sometimes such behavior from the model, what i
+did is i asked explicitly the model to provide the plan with interactive option to start
+implementation. i think the tf should handle such situation the same way
+
+<details><summary>A</summary>
+
+A: A turn that ends in plan mode with no approval asked is sent back to the model once, by a `Stop`
+   hook. `tf plan ask` is removed: every question goes through `AskUserQuestion`.
+
+   Committed in f64f04d; the owner chose: close, commit, push, merge into main and push. Merge
+   request: https://github.com/blitzarx1/tf/compare/background-agent-asks-with-options?expand=1
+
+   Deploy: as in 1798209370; `tf hook --install` writes the new hook.
+
+   Note: a real model got the reminder once, with no loop, but its prompt had forbidden tools, so it
+   was not seen to turn a plan in the chat into an approval.
+
+</details>
+
+## [done] an agent the live started asks with options and waits for `start implementation` on the page
+`1798209370` `live` `cli` `skill` `dynamic-plan-mode`\
+`<1798191989` `<1798191993` `<1797603623`\
+`1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@f64f04d`
+
+The live starts its agent with `claude -p` and no permission host, so Claude Code gives it neither
+`AskUserQuestion` nor `ExitPlanMode`: its questions have no options, and its plan is `plan ready`
+with no plan and no start button.
+
+The owner's words: questions: sometimes they are not shown options from model, just user input. what
+i expect: some otpions to chose from agent and the last option as user input. not just user input.
+
+<details><summary>C · A</summary>
+
+C: Q: p1: when you click `start implementation` for an agent the live started in the background, how
+   should it do the work? There is no terminal there to approve its edits and commands.
+   A: Background, auto mode (Recommended)
+
+   Q: p1: how long should a background agent wait for your answer or approval on the page? The
+   current limit is 10 minutes, after which the question goes to a terminal, which a background
+   agent does not have.
+   A: Until I answer (Recommended)
+
+A: A background agent asks with options, and its plan has `start implementation` on the page.
+
+   Root cause: Claude Code offers `AskUserQuestion` and `ExitPlanMode` to a `claude -p` only when a
+   permission host answers for the owner, and the live gave none. The new command `tf host` is that
+   host.
+
+   The agent waits until the owner answers, also with no page open. After the approval it works in
+   the auto mode and asks how the session ends. New states: `implementing`, `done`, `stopped`; `plan
+   ready` is said only of a plan that waits.
+
+   Checked with real agents on a scratch live: an answer in own words, a refused plan, an approved
+   one, the close, and `continue in terminal`.
+
+   Committed in f64f04d; the owner chose: close, commit, push, merge into main and push. Merge
+   request: https://github.com/blitzarx1/tf/compare/background-agent-asks-with-options?expand=1
+
+   Deploy: run `tf update`, `tf hook --install` and `tf live restart`, then open a new Claude Code
+   session. The restart ends a background agent that still plans.
+
+</details>
 
 ## [done] a switch from `or` to `and` makes the details bar grow without end
 `1798207713` `live`\
