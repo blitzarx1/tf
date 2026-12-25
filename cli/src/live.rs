@@ -2699,6 +2699,21 @@ fn own_host(host: &str, port: u16) -> bool {
     host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
 }
 
+/// Refuses a request. Its body, of `length` bytes, is read first and dropped: a socket that is closed
+/// with data nobody read resets the connection, and the client may never see the answer. No more is
+/// read than the server takes of any request.
+fn refuse(
+    s: &mut TcpStream,
+    reader: impl Read,
+    length: usize,
+    status: &str,
+    why: &[u8],
+) -> std::io::Result<()> {
+    let most = length.min(MAX_LAYOUT) as u64;
+    std::io::copy(&mut reader.take(most), &mut std::io::sink())?;
+    respond(s, status, "text/plain", why)
+}
+
 fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     let mut reader = BufReader::new(s.try_clone()?);
     let mut line = String::new();
@@ -2743,12 +2758,8 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             .is_some_and(|h| own_host(h, shared.port))
     };
     if !own_host(&host, shared.port) || (method != "GET" && origin.as_ref().is_some_and(foreign)) {
-        return respond(
-            &mut s,
-            "403 Forbidden",
-            "text/plain",
-            b"not for this server",
-        );
+        let why = b"not for this server";
+        return refuse(&mut s, reader, length, "403 Forbidden", why);
     }
     if let Some(n) = run {
         let mut st = shared.state.lock().unwrap();
@@ -2812,7 +2823,8 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         };
     }
     if method != "GET" {
-        return respond(&mut s, "405 Method Not Allowed", "text/plain", b"GET only");
+        let why = b"GET only";
+        return refuse(&mut s, reader, length, "405 Method Not Allowed", why);
     }
     match path {
         "/" | "/index.html" => respond(
@@ -4404,14 +4416,22 @@ mod tests {
 
     /// Waits until the graph holds `text`; the graph, or a panic after five seconds.
     fn until(port: u16, text: &str) -> String {
+        until_times(port, text, 1)
+    }
+
+    /// The graph, once it holds `text` at least `times` times.
+    fn until_times(port: u16, text: &str, times: usize) -> String {
         for _ in 0..250 {
             let json = get(port, "/graph?all=1");
-            if json.contains(text) {
+            if json.matches(text).count() >= times {
                 return json;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        panic!("the graph never held {text}: {}", get(port, "/graph?all=1"));
+        panic!(
+            "the graph never held {text} {times} times: {}",
+            get(port, "/graph?all=1")
+        );
     }
 
     const FAKE: &str = "echo \"args $*\"; echo \"as $TF_AGENT run $TF_AGENT_RUN in $(basename \"$PWD\")\"; sleep 0.4";
@@ -4456,7 +4476,8 @@ mod tests {
             "{r}"
         );
         // the process ended with no approved plan: the session is there for the owner to resume
-        let json = until(port, "\"name\":\"claude\",\"state\":\"stopped\"");
+        // (all three of them: only an agent that ended can be resumed)
+        let json = until_times(port, "\"name\":\"claude\",\"state\":\"stopped\"", 3);
         assert!(json.contains(NO_PLAN), "{json}");
         assert!(json.contains("\"log\":\"~/.tf/.agents/"), "{json}");
         let logs = home.join(".tf").join(".agents");
@@ -5060,6 +5081,20 @@ mod tests {
         s.read_to_string(&mut out).unwrap();
         assert!(out.starts_with("HTTP/1.1 403"), "{out}");
         assert!(own_host("localhost:7", 7) && !own_host("127.0.0.1", 7) && !own_host("", 7));
+    }
+
+    #[test]
+    fn a_refused_request_gets_its_answer_and_no_reset() {
+        let port = server(world());
+        // more than the buffers of a socket hold, so that a body nobody reads is left in it
+        let body = "x".repeat(2 * 1024 * 1024);
+        let evil = "Origin: http://evil.example\r\n";
+        for _ in 0..5 {
+            let r = call_as(port, "POST", "/play", &body, evil);
+            assert!(r.starts_with("HTTP/1.1 403"), "{r}");
+            let r = call(port, "POST", "/nothing", &body);
+            assert!(r.starts_with("HTTP/1.1 405"), "{r}");
+        }
     }
 
     #[test]
