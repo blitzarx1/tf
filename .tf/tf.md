@@ -7721,8 +7721,8 @@ C: Tagline now starts with "Agents control plane:"; added the line "While the ag
 
 </details>
 
-## [job] convert the task files of a folder tree to the format of `base.md`
-`1796901681` `jobs`\
+## [todo] convert the task files of a folder tree to the format of `base.md`
+`1796901681` `!job` `jobs`\
 `<1796901680` `<1796901682`
 
 The script of the migration (task 1796901680) becomes the first script job (task
