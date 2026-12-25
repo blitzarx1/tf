@@ -20,6 +20,7 @@ pub const USAGE: &str =
        tf plan changes <since>
        tf plan commit <goal>
        tf plan discard <goal>
+       tf plan show <goal>
   While the agent is in plan mode nothing is written to tf.md. add proposes a task: it shows on the
   live page in the session of the goal, where the owner declines or edits it. It returns a key
   (`p1`); --after may name a proposal of the same plan by its key. The questions of the plan are
@@ -38,8 +39,10 @@ pub const USAGE: &str =
             the lock of the file, in order, the drafts are prepared (`tf prepare`), and the owner's answers go to the goal task as a `C:`
             note (or to the first new task when the goal is not written); the plan is then gone
   discard   forget the plan without writing anything
-  With no live view running the commands print nothing and succeed; only commit says so and fails:
-  it writes nothing, and the agent writes the tasks with `tf new`.";
+  show      print a plan the owner saved (`save as plan` on the page): its tasks, then its text. When
+            a task was changed since, it says which and fails: the plan is outdated
+  With no live view running the commands print nothing and succeed; only commit and show say so and
+  fail: commit writes nothing, and the agent writes the tasks with `tf new`.";
 
 /// The first id of what is not a task: a session with no goal yet, a proposal, a question. A task
 /// id is a unix time, far below it, and every number up to twice this one is exact in the
@@ -517,6 +520,7 @@ enum Cmd {
     Send(&'static str, String, String),
     Commit(String),
     Changes(u64),
+    Show(u64),
 }
 
 /// The goal as it goes into the path: a task id, or `-` for the session the command runs in.
@@ -611,6 +615,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
             since.parse().map_err(|_| "`since` is a number")?,
         )),
         ["commit", g] => Ok(Cmd::Commit(goal(g)?)),
+        ["show", g] => Ok(Cmd::Show(g.parse().map_err(|_| "`goal` is a task id")?)),
         ["discard", g] => Ok(Cmd::Send(
             "DELETE",
             format!("/plan/{}", goal(g)?),
@@ -763,6 +768,12 @@ pub fn run(args: &[String]) -> ExitCode {
                 eprintln!("tf plan: {NO_LIVE}");
                 ExitCode::FAILURE
             }
+            Cmd::Show(_) => {
+                eprintln!(
+                    "tf plan: no live view is running, and the saved plans are there: `tf live`"
+                );
+                ExitCode::FAILURE
+            }
             _ => ExitCode::SUCCESS,
         };
     };
@@ -830,6 +841,23 @@ pub fn run(args: &[String]) -> ExitCode {
             Ok(Some((code, text))) => fail(format!("the live view answered {code}: {text}")),
             Err(e) => fail(e),
         },
+        Cmd::Show(g) => match ask("GET", format!("/plan/{g}/saved"), String::new()) {
+            Ok(Some((200, text))) => {
+                let (tasks, changed, plan) = shown(&text, &crate::tfmd::World::load("plan"));
+                println!("tasks: {}\n\n{plan}", tasks.join(" "));
+                if changed.is_empty() {
+                    return ExitCode::SUCCESS;
+                }
+                fail(format!(
+                    "the plan is outdated: changed since it was saved: {}",
+                    changed.join(" ")
+                ))
+            }
+            Ok(Some((404, _))) => fail(format!("no saved plan of the goal {g}")),
+            Ok(Some((code, text))) => fail(format!("the live view answered {code}: {text}")),
+            Ok(None) => fail("the live view does not answer".into()),
+            Err(e) => fail(e),
+        },
         Cmd::Commit(g) => {
             let cwd = std::env::current_dir().map_err(|e| e.to_string());
             let path = cwd.and_then(|d| crate::tfmd::find_tf_md(&d));
@@ -852,6 +880,27 @@ pub fn run(args: &[String]) -> ExitCode {
             }
         }
     }
+}
+
+/// A saved plan as the live gives it (`<task> <mark>` lines, an empty line, the text): its tasks,
+/// the ones that are not as they were or are gone, and the text.
+fn shown<'a>(text: &'a str, world: &crate::tfmd::World) -> (Vec<&'a str>, Vec<&'a str>, &'a str) {
+    let (marks, plan) = text.split_once("\n\n").unwrap_or((text, ""));
+    let marks = marks.lines().filter_map(|l| l.split_once(' '));
+    let same = |id: &str, mark: &str| {
+        let id = id.parse().ok();
+        let mut docs = world.files.iter().map(|(_, d)| d);
+        let task = id.and_then(|id| docs.find_map(|d| d.find(id).map(|i| &d.tasks[i])));
+        task.is_some_and(|t| t.mark() == mark)
+    };
+    let (mut tasks, mut changed) = (vec![], vec![]);
+    for (id, mark) in marks {
+        tasks.push(id);
+        if !same(id, mark) {
+            changed.push(id);
+        }
+    }
+    (tasks, changed, plan)
 }
 
 /// What the commit of a plan wrote: the message, the ids, and the id of each proposal by its key.
@@ -1163,6 +1212,18 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_plan_is_shown_with_the_tasks_that_were_changed() {
+        let doc = crate::tfmd::parser::Document::parse("## [todo] a\n`1`\n\n## [todo] b\n`2`\n");
+        let text = format!("1 {}\n2 0\n3 0\n\n# do\n\nit", doc.tasks[0].mark());
+        let files = vec![("x".into(), doc)];
+        let (tasks, changed, plan) = shown(&text, &crate::tfmd::World { files });
+        assert_eq!(tasks, ["1", "2", "3"]);
+        // 2 has other words now, 3 is gone
+        assert_eq!(changed, ["2", "3"]);
+        assert_eq!(plan, "# do\n\nit");
+    }
+
+    #[test]
     fn the_arguments_become_commands() {
         let no = || Ok(String::new());
         let c = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), no);
@@ -1190,6 +1251,7 @@ mod tests {
             (vec!["x".into(), "y".into()], vec!["3".into()])
         );
         assert_eq!(c(&["changes", "0"]).unwrap(), Cmd::Changes(0));
+        assert_eq!(c(&["show", "5"]).unwrap(), Cmd::Show(5));
         for bad in [
             &["add"][..],
             &["add", "x", "t"],

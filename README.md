@@ -212,7 +212,11 @@ lands in another file in silence. The agent uses them so that every agent does t
     approval, the agent ends its turn, and the plan stands in the section `planned` of the sessions
     bar with its text and its log; its open tasks have the state `planned` and no `▶ plan` button.
     A change of any of its tasks (or of their notes) makes the plan outdated, and the card names
-    them. `plan again` plans the tasks anew, `discard` forgets the plan and leaves the tasks. A
+    them. `start implementation` starts an agent
+    in the background, in the auto mode of Claude Code, with nothing but the plan (`tf -p <goal>`,
+    which reads it with `tf plan show <goal>`), so the conversation of the planning is not paid for
+    again; it is off, and refused by the server, for an outdated plan. When the agent fails the plan
+    waits again. `plan again` plans the tasks anew, `discard` forgets the plan and leaves the tasks. A
     session that works one of the tasks in another way ends the plan too.
 
   While the page has a question, the terminal waits. It asks by itself, as without tf, when no live
@@ -463,6 +467,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 | `tf` | opens the live view (`tf live`, one for every project, the browser tab is named `tf live`) and waits: for a message in the agent, or for a play on the live page (a task or a multiselect). It picks nothing by itself: this is the entry of the tf session mode. |
 | `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (`[todo]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the live page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
+| `tf -p <goal>` | implements the plan you saved for that goal, with no planning; the live runs it when you start a saved plan. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
 | `tf -j <ref>` | runs the job (`!job`) with that id or description, following its description (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |

@@ -1,7 +1,8 @@
 //! The agent the live orchestrator starts for a play that no agent listens for: Claude Code. It is
 //! started in the background in plan mode. Its questions and its plan wait on the page (`tf host`,
 //! its permission host), and after `start implementation` it goes on with the work, in the auto mode
-//! of Claude Code. The owner may resume its session in a terminal once its process ended.
+//! of Claude Code. For a plan the owner saved it is started in that mode at once, with nothing but
+//! the plan (`tf -p <goal>`). The owner may resume its session in a terminal once its process ended.
 //!
 //! The start line gets a session id the orchestrator makes (a UUID), so the resume line is known at
 //! once. The resume line sets `TF_AGENT_RUN={run}` for the session it opens: the `tf session`
@@ -22,18 +23,32 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-/// The shell line that starts Claude Code on the tasks `ids`, as the session `session`; it is run
+/// What an agent of the orchestrator is started for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Work<'a> {
+    /// To plan these tasks: a play.
+    Plan(&'a [u64]),
+    /// To implement the saved plan of this goal: it is approved already, so there is no plan mode.
+    Implement(u64),
+}
+
+/// The shell line that starts Claude Code for `work`, as the session `session`; it is run
 /// in the home folder of the project. `tf` is the program that answers for the owner (`tf host`).
-pub fn start_line(ids: &[u64], session: &str, tf: &Path) -> String {
+pub fn start_line(work: Work, session: &str, tf: &Path) -> String {
     let host = json!({"mcpServers": {"tf": {
         "command": tf.to_string_lossy(),
         "args": ["host", session],
         "timeout": host::LONGEST,
     }}});
-    let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+    let (command, mode) = match work {
+        Work::Plan(ids) => {
+            let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+            (format!("-t {}", ids.join(" ")), "plan")
+        }
+        Work::Implement(goal) => (format!("-p {goal}"), "auto"),
+    };
     format!(
-        "claude -p \"/tf -t {}\" --permission-mode plan --session-id {session} --mcp-config {} --permission-prompt-tool {}",
-        ids.join(" "),
+        "claude -p \"/tf {command}\" --permission-mode {mode} --session-id {session} --mcp-config {} --permission-prompt-tool {}",
         quote(&host.to_string()),
         host::TOOL,
     )

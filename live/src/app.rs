@@ -2418,6 +2418,13 @@ impl App {
             ui.add(egui::Label::new(RichText::new(text).color(colors().orange)).wrap());
         }
         ui.horizontal_wrapped(|ui| {
+            let start = RichText::new("▶ start implementation").color(colors().ink);
+            let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
+            let hint = "the live starts an agent on this plan: it implements it with no planning";
+            let start = ui.add_enabled(saved.changed.is_empty(), start);
+            if start.on_hover_text(hint).clicked() {
+                Self::say(s.id, "implement", String::new());
+            }
             let hint = "forget this plan and plan its tasks again, as `▶ plan` does";
             if ui.small_button("plan again").on_hover_text(hint).clicked() {
                 Self::say(s.id, "again", String::new());
@@ -4088,7 +4095,13 @@ mod tests {
             drawn_text(|ui| app.sessions_ui(ui))
         };
         let fresh = planned("");
-        for part in ["planned", "plan saved", "plan again", "discard"] {
+        for part in [
+            "planned",
+            "plan saved",
+            "start implementation",
+            "plan again",
+            "discard",
+        ] {
             assert!(fresh.contains(part), "no `{part}` in {fresh}");
         }
         assert!(!fresh.contains("outdated"));

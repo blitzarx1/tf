@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the job (`!job`) with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the job (`!job`) with that id or description), "tf -p <goal>" (implements the plan the owner saved for that goal, with no planning), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -82,9 +82,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    mode (Claude Code: `EnterPlanMode`), even if the session is in auto mode or another permission
    mode: enter it before investigating (the custom skills of rule 11 come first: reading them is
    not investigating), and leave it only when the owner approves the plan. Never
-   write the plan in chat instead.
+   write the plan in chat instead. The one exception is `tf -p`: its plan was approved when the owner
+   saved it.
 
-4. If the owner types `tf <something>` that is not `update`, a number `<n>`, or a `-t`/`-j` flag,
+4. If the owner types `tf <something>` that is not `update`, a number `<n>`, or a `-t`/`-j`/`-p` flag,
    it is the description of a new task: work it as `tf <description>` says. If nothing follows
    `tf` that makes sense as a description, say so and list the built-ins.
 
@@ -227,7 +228,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     session is the agent's word to the owner's screen; it changes nothing in `tf.md`.
 
     An agent the live started (the environment has `TF_AGENT`): you run in the background, for a play
-    of the page (`tf -t <ids>`), with no terminal: what you write in chat waits for nobody, and the
+    of the page (`tf -t <ids>`) or for a saved plan (`tf -p <goal>`), with no terminal: what you write in chat waits for nobody, and the
     owner answers on the page only. Work the command as in any session: ask with `AskUserQuestion`,
     end the plan with `ExitPlanMode`, and wait there, however long the owner needs. After the
     approval commit the plan (`tf plan commit`), start the session (`tf session start <id>...`, in
@@ -352,6 +353,22 @@ Then, by the type (`tf list` prints it as the first chip) and the status:
 * `-j <ref>`: load `tf-job`;
 * when the work is finished: load `tf-followup`, it closes the item and handles later messages.
 
+### `tf -p <goal>`
+
+Implement the plan the owner saved for the goal (`save as plan`), with no planning: the owner approved
+this text, and starting it is the word to implement it. It is the one command that works a task without
+plan mode (rule 3). The live starts it on `start implementation` of a saved plan; the owner may type it
+in a terminal too.
+
+1. Rule 11: the custom skills (`tf skills`), for the branch and the close. Then `tf plan show <goal>`
+   prints the tasks and the plan. When it fails the plan is outdated or gone: change nothing, say
+   which tasks were changed, and ask with `AskUserQuestion` whether to plan them again (`tf -t`).
+2. `tf session start <id>...` with the tasks of the plan, the goal first.
+3. Implement what the plan says, in its order. The plan is your context: do not investigate again what
+   it settles, and load more only by the levels of rule 1. The code may have moved since: when the
+   plan does not fit it any more in a way that changes what the owner approved, stop and ask.
+4. Close each task as `tf-followup` says, and ask how the session ends (rule 8).
+
 ### `tf <n>`
 
 Work the first `<n>` open tasks together (`tf 1` is the first one). Pick them in file order:
@@ -372,7 +389,7 @@ and are not counted. If fewer are open, take those and say so; if none, say so a
 ### `tf <description>`
 
 Create a task from the owner's words and work it in one go. The description is natural language
-(not a number, not `update`, not starting with `-t`/`-j`); rule 7 applies (it is worked in the session mode).
+(not a number, not `update`, not starting with `-t`/`-j`/`-p`); rule 7 applies (it is worked in the session mode).
 The new task is not picked from the file; it is made by this command.
 
 1. Read `base.md` and the nearest `tf.md` (rule 1), then discover the custom skills (rule 11:

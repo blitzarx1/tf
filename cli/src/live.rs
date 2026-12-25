@@ -18,7 +18,7 @@
 //! The picture is the files on the disk (the index is read again on every poll, so a new `.tf`
 //! shows up by itself), and an edit shows within a poll. Nothing is read from git.
 
-use crate::claude;
+use crate::claude::{self, Work};
 use crate::hook::{self, Event, Reply};
 use crate::index;
 use crate::live_assets;
@@ -415,7 +415,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                     escape(&saved.text)
                 )
             }
-            None => mode,
+            // the one that implements it has the text too, unless it made a plan of its own
+            None => match &s.saved {
+                Some(saved) if mode.is_empty() => format!(",\"plan\":\"{}\"", escape(&saved.text)),
+                _ => mode,
+            },
         };
         let agent = run.map_or(String::new(), |r| {
             format!(
@@ -1769,6 +1773,74 @@ impl State {
         Ok(self.sessions.remove(at.ok_or("no such session")?))
     }
 
+    /// Starts the agent that implements the saved plan of `goal`; an error, for the page, when a task
+    /// of it was changed since. The plan stays with the session, for the case that the agent fails.
+    fn implement(&mut self, shared: &Arc<Shared>, goal: u64) -> Result<String, String> {
+        self.refresh();
+        let of = |s: &&Session| s.id == goal && s.is_planned();
+        let s = self.sessions.iter().find(of).ok_or("no such session")?;
+        let changed = self.outdated(s);
+        if !changed.is_empty() {
+            let ids: Vec<String> = changed.iter().map(u64::to_string).collect();
+            return Err(format!(
+                "the plan is outdated: changed since it was saved: {}",
+                ids.join(" ")
+            ));
+        }
+        let old = self.take_saved(goal)?;
+        let ids: Vec<u64> = old.tasks.iter().map(|t| t.0).collect();
+        let said = self.start_agent(shared, &old.root, &ids, Work::Implement(goal));
+        // the session of the agent has the plan; one whose agent did not start has ended already
+        match self.sessions.iter_mut().find(|s| s.id == goal) {
+            Some(s) => s.saved = old.saved,
+            None => self.sessions.push(old),
+        }
+        self.count_logs();
+        Ok(said)
+    }
+
+    /// The tasks of the saved plan of `s` that were changed since it was saved.
+    fn outdated(&self, s: &Session) -> Vec<u64> {
+        let saved = s.saved.as_ref();
+        saved.map_or(Vec::new(), |p| p.changed(|id| self.task(*id)))
+    }
+
+    /// The session of the goal ends without its work: the saved plan it implements waits for its
+    /// start again, with the agent that did not do it; any other session just ends.
+    fn give_up(&mut self, goal: u64) -> Result<(), &'static str> {
+        let saved = self.running(goal)?.saved.clone();
+        self.end(goal)?;
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            s.saved = saved;
+            if s.saved.is_some() {
+                s.tasks.iter_mut().for_each(|t| t.1 = Status::Pending);
+            }
+        }
+        Ok(())
+    }
+
+    /// `end` from the page. A saved plan is over with it only when its agent ended well and touched
+    /// a task of it.
+    fn end_from_the_page(&mut self, goal: u64) -> Result<(), &'static str> {
+        let s = self.running(goal)?;
+        let run = self.runs.iter().find(|r| Some(r.n) == s.run);
+        let done = run.is_some_and(|r| r.state == RunState::Done);
+        match done && !self.outdated(s).is_empty() {
+            true => self.end(goal),
+            false => self.give_up(goal),
+        }
+    }
+
+    /// The saved plan of the goal for the agent that implements it (`tf plan show`): a line
+    /// `<task> <mark>` for each task, an empty line and the text.
+    fn saved_text(&self, goal: u64) -> Result<String, &'static str> {
+        let mut all = self.sessions.iter();
+        let saved = all.find_map(|s| s.saved.as_ref().filter(|_| s.id == goal));
+        let saved = saved.ok_or("no such session")?;
+        let marks = saved.marks.iter().map(|(id, m)| format!("{id} {m}\n"));
+        Ok(format!("{}\n{}", marks.collect::<String>(), saved.text))
+    }
+
     /// The last commit and the tasks the commits of `root` wrote after the number `since`.
     fn plan_changes(&self, root: &Path, since: u64) -> String {
         let last = self.changes.last().map_or(0, |c| c.0);
@@ -1821,7 +1893,7 @@ impl State {
                 self.plays.entry(r).or_default().push_back(ids);
                 "queued for the running session".to_string()
             } else {
-                self.start_agent(shared, &r, &ids)
+                self.start_agent(shared, &r, &ids, Work::Plan(&ids))
             };
             said.push_str(&format!("{label}: {did}\n"));
         }
@@ -1832,7 +1904,13 @@ impl State {
     /// Starts the agent of the server on the tasks `ids` of the home folder `root`, in the
     /// background, and registers its session. A start that fails is a failed run: it is on the
     /// page, in the history. Returns what was done, in a few words.
-    fn start_agent(&mut self, shared: &Arc<Shared>, root: &Path, ids: &[u64]) -> String {
+    fn start_agent(
+        &mut self,
+        shared: &Arc<Shared>,
+        root: &Path,
+        ids: &[u64],
+        work: Work,
+    ) -> String {
         let Start {
             logs,
             path,
@@ -1843,7 +1921,7 @@ impl State {
         let log = logs.join(format!("{n}.log"));
         let session = claude::new_session();
         let tf = std::env::current_exe().unwrap_or_else(|_| "tf".into());
-        let line = claude::start_line(ids, &session, &tf);
+        let line = claude::start_line(work, &session, &tf);
         let spawned = std::fs::create_dir_all(&logs)
             .and_then(|_| std::fs::File::create(&log))
             .and_then(|out| {
@@ -1870,7 +1948,10 @@ impl State {
         let mut run = Run {
             n,
             agent: "claude".into(),
-            state: RunState::Planning,
+            state: match work {
+                Work::Plan(_) => RunState::Planning,
+                Work::Implement(_) => RunState::Implementing,
+            },
             log: log.clone(),
             note: String::new(),
         };
@@ -1947,7 +2028,7 @@ fn watch(shared: &Shared, mut child: std::process::Child, n: u64, path_of: &str)
             .iter()
             .find(|s| s.run == Some(n) && s.ended.is_none());
         if let Some(goal) = goal.map(|s| s.id) {
-            let _ = st.end(goal);
+            let _ = st.give_up(goal);
         }
     }
     st.render_and_tell(shared);
@@ -2096,6 +2177,7 @@ fn session(
                 .map_err(|_| "bad session id")
                 .and_then(|g| match page && !st.ends_from_the_page(g) {
                     true => Err(PAGE_ENDS),
+                    false if page => st.end_from_the_page(g),
                     false => st.end(g),
                 })
                 .map(|_| "ok".to_string()),
@@ -2128,6 +2210,16 @@ fn plan_request(
     (root, claude): (Option<&Path>, Option<&str>),
 ) -> std::io::Result<()> {
     let mut parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    // the start of a saved plan says why it is refused in words of its own
+    if let ("POST", ["plan", goal, "implement"]) = (method, parts.as_slice()) {
+        let mut st = shared.state.lock().unwrap();
+        let said = st.implement(shared, goal.parse().unwrap_or(0));
+        st.render_and_tell(shared);
+        return match said {
+            Ok(said) => respond(s, "200 OK", "text/plain", said.as_bytes()),
+            Err(e) => respond(s, "409 Conflict", "text/plain", e.as_bytes()),
+        };
+    }
     let result: Result<String, &'static str> = {
         let mut st = shared.state.lock().unwrap();
         // `-` is the session of the Claude Code session that speaks, which may have no goal yet
@@ -2186,6 +2278,10 @@ fn plan_request(
                     "ok".to_string()
                 })
             }
+            ("GET", ["plan", goal, "saved"]) => goal
+                .parse::<u64>()
+                .map_err(|_| "bad session id")
+                .and_then(|g| st.saved_text(g)),
             ("POST", ["plan", goal, "saved"]) => goal
                 .parse::<u64>()
                 .map_err(|_| "bad session id")
@@ -4489,6 +4585,77 @@ mod tests {
         assert!(json.contains("\"history\":[],\"planned\":[]"), "{json}");
         assert!(node(&json, 7).contains("\"state\":\"todo\""));
         assert!(call(port, "POST", "/plan/10/discard", "").starts_with("HTTP/1.1 404"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_saved_plan_is_implemented_by_an_agent_unless_a_task_was_changed() {
+        // it says how it was started, and ends as the file `go` says
+        let script =
+            "echo \"$2 $4\" > ../said; while [ ! -f go ]; do sleep 0.02; done; exit $(cat go)";
+        let (home, port) = disk("implement", script);
+        let go = home.join("dev/a/go");
+        save_a_plan(&home, port);
+        let file = home.join("dev/a/.tf/tf.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        // the file is read again at the start: the poll need not have seen the change
+        std::fs::write(&file, text.replace("a seven", "a six")).unwrap();
+        let no = call(port, "POST", "/plan/10/implement", "");
+        assert!(
+            no.starts_with("HTTP/1.1 409") && no.ends_with("saved: 7"),
+            "{no}"
+        );
+        std::fs::write(&file, &text).unwrap();
+        let start = || {
+            let _ = std::fs::remove_file(&go);
+            let said = call(port, "POST", "/plan/10/implement", "");
+            assert!(said.ends_with("started claude"), "{said}");
+            until(port, "\"state\":\"implementing\"")
+        };
+        let json = start();
+        assert!(
+            json.contains("\"planned\":[]") && json.contains("\"plan\":\"do it"),
+            "{json}"
+        );
+        assert!(whole(&json, 7).contains("\"state\":\"inprogress\""));
+        assert!(call(port, "POST", "/plan/10/implement", "").starts_with("HTTP/1.1 409"));
+        // the agent reads the plan and says its session: the plan stays with it
+        let show = call(port, "GET", "/plan/10/saved", "");
+        assert!(
+            show.contains("\r\n\r\n10 ") && show.contains("\n\ndo it\n"),
+            "{show}"
+        );
+        let n = json.split("TF_AGENT_RUN=").nth(1).unwrap();
+        let n = n.split(' ').next().unwrap();
+        let root = home.join("dev/a").display().to_string();
+        let who = format!("Tf-Root: {root}\r\nTf-Run: {n}\r\n");
+        call_as(port, "POST", "/session", "10 7", &who);
+        assert!(call(port, "GET", "/plan/10/saved", "").starts_with("HTTP/1.1 200"));
+        // it fails: the plan waits again, with what went wrong
+        std::fs::write(&go, "3").unwrap();
+        let json = until(port, "\"state\":\"failed\"");
+        assert!(
+            json.contains("\"saved\":{\"changed\":[]}") && json.contains("\"sessions\":[]"),
+            "{json}"
+        );
+        let said = std::fs::read_to_string(home.join("dev/said")).unwrap();
+        assert_eq!(said, "/tf -p 10 auto\n");
+        // it ends well and touched nothing: the end from the page gives the plan back
+        start();
+        std::fs::write(&go, "0").unwrap();
+        until(port, "\"state\":\"done\"");
+        let page = format!("Origin: http://127.0.0.1:{port}\r\n");
+        assert!(call_as(port, "DELETE", "/session/10", "", &page).starts_with("HTTP/1.1 200"));
+        until(port, "\"saved\":{\"changed\":[]}");
+        // the agent ends its session: the plan is over
+        start();
+        call(port, "DELETE", "/session/10", "");
+        let json = get(port, "/graph?all=1");
+        assert!(
+            json.contains("\"planned\":[]") && json.contains("\"history\":[{\"id\":10"),
+            "{json}"
+        );
+        std::fs::write(&go, "0").unwrap();
         std::fs::remove_dir_all(home).unwrap();
     }
 
