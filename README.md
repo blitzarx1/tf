@@ -228,7 +228,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   the project of the task, the first that waits there; a multiselect over several projects is split,
   each agent gets the tasks of its project. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
-  that waits to be taken, is locked (`· locked` on its card). The button says why it is off, and of
+  that waits to be taken, is locked (`· locked` on its card). There is no
+  button where it can plan nothing, only the reason, and of
   a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
   to every `POST /play`. The lock ends with the session; a session whose plan is ready and that
   nobody resumed has an `end` button on its block for that, the only session the page ends. With

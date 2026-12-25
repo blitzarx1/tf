@@ -3152,11 +3152,13 @@ impl App {
     /// The play button (`▶ plan`): asks the agent of the project of the tasks to pick them and plan them (a
     /// click over several projects goes to the agent of each). It plays the tasks the live lets a
     /// play take: the open ones that no agent has. Of a multiselect it plays those and says how
-    /// many; it is off when none is taken, or when a project of the taken ones has no agent and
-    /// the live starts none. Returns the lines of the tasks it does not take, each with the
+    /// many. When it can play none there is no button. Returns the lines of the tasks it does not take, each with the
     /// reason: the caller writes them under the button (`no_play_ui`).
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) -> Vec<String> {
         let play = model::play_does(&self.input, ids);
+        if !play.can {
+            return play.skipped;
+        }
         let text = match (ids.len(), play.ids.len()) {
             (1, _) => "▶ plan".to_string(),
             (all, taken) if taken == all => format!("▶ plan {all} tasks"),
@@ -3164,12 +3166,7 @@ impl App {
         };
         // the hint says what the click does: who plans it, in each project, and what it leaves
         let hint = [play.lines, play.skipped.clone()].concat().join("\n");
-        if ui
-            .add_enabled(play.can, egui::Button::new(text))
-            .on_hover_text(&hint)
-            .on_disabled_hover_text(&hint)
-            .clicked()
-        {
+        if ui.button(text).on_hover_text(&hint).clicked() {
             PLAY.with(|p| *p.borrow_mut() = Some(play.ids));
         }
         play.skipped
@@ -3940,6 +3937,27 @@ mod tests {
         let mut text = String::new();
         out.shapes.iter().for_each(|s| of(&s.shape, &mut text));
         text
+    }
+
+    #[test]
+    fn the_plan_button_is_there_only_when_it_can_plan_and_the_reason_is_there_without_it() {
+        let mut app = app(FOUR);
+        app.input.nodes[2].noplay = "done: only an open task is played".into();
+        app.input.nodes[1].noplay = "locked: a task of the running session 7".into();
+        for (id, why) in [(3, "done: only"), (2, "locked: a task")] {
+            app.selected = Some(id);
+            let text = drawn_text(|ui| app.panel(ui));
+            assert!(!text.contains("▶ plan"), "{text}");
+            assert!(text.contains(why), "{text}");
+        }
+        // a multiselect: none of them, then one of two
+        app.multi = BTreeSet::from([2, 3]);
+        let text = drawn_text(|ui| app.panel(ui));
+        assert!(!text.contains("▶ plan") && text.contains("2 tasks picked"));
+        assert!(text.contains("done: only") && text.contains("locked: a task"));
+        app.multi = BTreeSet::from([1, 3]);
+        let text = drawn_text(|ui| app.panel(ui));
+        assert!(text.contains("▶ plan 1 of 2 tasks"), "{text}");
     }
 
     #[test]
