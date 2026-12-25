@@ -224,6 +224,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   * `save as plan` keeps the plan for later. Its tasks are written to `tf.md` at once, as at an
     approval, the agent ends its turn, and the plan stands in the section `planned` of the sessions
     bar with its text and its log; its open tasks have the state `planned` and no `▶ plan` button.
+    Its terminal shows the save as a refused call of `ExitPlanMode` (`hook error: The plan is
+    saved`): that is how Claude Code draws it, and nothing failed.
     A change of any of its tasks (or of their notes) makes the plan outdated, and the card names
     them. `start implementation` starts an agent
     in the background, in the auto mode of Claude Code, with nothing but the plan (`tf -p <goal>`,

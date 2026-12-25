@@ -186,8 +186,12 @@ impl Reply {
 pub const KEEP_WORDS: &str = "Their words, from the tf live page:\n";
 
 /// What the model is told when the owner saves the plan. The turn is stopped as well; a model that
-/// goes on all the same has nothing to do.
-pub const SAVED: &str = "The owner saves this plan for later (`save as plan` on the tf live page). Its tasks are written to tf.md and the plan is kept: another agent implements it when the owner starts it. Do nothing more for it, and end the turn.";
+/// goes on all the same has nothing to do. The owner reads it too: Claude Code shows the reason of a
+/// deny as an error of the hook, so it starts with the outcome.
+pub const SAVED: &str = "The plan is saved, nothing failed: its tasks are in tf.md. The owner starts and follows it on the tf live page, where another agent implements it in the background, not in this terminal. Do nothing more for it, and end the turn.";
+
+/// What the terminal of the owner shows as the reason of the stop.
+const SAVED_STOP: &str = "tf: the plan is saved. Start and follow it on the live page: it runs in the background, not in this terminal";
 
 /// What the model is told when the plan was not saved.
 pub fn unsaved(why: &str) -> String {
@@ -233,10 +237,12 @@ fn decision(input: &Value, reply: &Reply) -> Option<Value> {
     };
     out["hookEventName"] = "PreToolUse".into();
     let mut out = json!({ "hookSpecificOutput": out });
-    // a plan that is saved ends the turn here: the model has nothing left to say
+    // a plan that is saved ends the turn here: the model has nothing left to say. The deny has to
+    // stay, for `continue: false` alone does not hold the call back; a `PermissionRequest` hook shows
+    // no error, but Claude Code drops its words and calls the plan rejected
     if *reply == Reply::Save {
         out["continue"] = false.into();
-        out["stopReason"] = "tf: the plan is saved, start it on the live page".into();
+        out["stopReason"] = SAVED_STOP.into();
     }
     Some(out)
 }
@@ -522,6 +528,12 @@ mod tests {
         let saved = decision(&input, &Reply::Save).unwrap();
         assert_eq!(saved["continue"], false);
         assert_eq!(saved["hookSpecificOutput"]["permissionDecision"], "deny");
+        // the terminal shows both texts: each says that it is saved and where it goes on
+        let why = &saved["hookSpecificOutput"]["permissionDecisionReason"];
+        for said in [why, &saved["stopReason"]] {
+            let said = said.as_str().unwrap();
+            assert!(said.contains("plan is saved") && said.contains("live page"));
+        }
         let not = decision(&input, &Reply::Unsaved("no disk".into())).unwrap();
         assert_eq!(not["continue"], Value::Null);
         let why = not["hookSpecificOutput"]["permissionDecisionReason"].clone();
