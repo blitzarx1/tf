@@ -178,7 +178,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   per session in the left bar, with its project: the running ones, then the history of the ended
   ones (the last 50, kept in `~/.tf/.tf.db`); the search box on top of the bar hides the sessions
   that do not match its text: a part of the goal id, of the Claude session id or of the project, the
-  id, title or description of a task of the plan (not the notes); a click on a task of either focuses it, and so
+  id, title or description of a task of the plan (not the notes), and the project box under it
+  keeps only the sessions of the chosen projects; a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by` and `blocks`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
   selected, its card has a golden border, and the view flies to it in two steps (a zoom out until the task is on the screen, none when it is

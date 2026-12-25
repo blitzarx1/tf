@@ -293,6 +293,9 @@ pub struct App {
     /// The text of the search box of the left bar: only the sessions that match it are listed. Not
     /// a filter of the page, so it does not touch the selection or the focus.
     session_query: String,
+    /// The box of the projects of the left bar: only the sessions of the chosen projects are
+    /// listed (of any, when none is chosen).
+    session_projects: Pick,
     /// The task whose link (a task of a session, of the details, of a multiselect) the pointer is
     /// on in this frame: its card looks selected, with its cones lit, while the hover lasts. A look
     /// only: the selection, the details and the picks the server gets do not change.
@@ -391,6 +394,7 @@ impl App {
             gradient: true,
             filters: Filters::default(),
             session_query: String::new(),
+            session_projects: Pick::default(),
             link_hover: Cell::new(None),
             epoch: 0,
             sim: None,
@@ -1513,12 +1517,20 @@ impl App {
                 *projects.entry(g).or_default() += 1;
             }
         }
-        pick_ui(ui, &mut self.filters.tags, &tags, "tag", tag_color);
+        pick_ui(
+            ui,
+            &mut self.filters.tags,
+            &tags,
+            "tag",
+            "search",
+            tag_color,
+        );
         pick_ui(
             ui,
             &mut self.filters.projects,
             &projects,
             "project",
+            "search",
             project_color,
         );
     }
@@ -1753,6 +1765,15 @@ impl App {
             "search session id, task, text",
             egui::Id::new(SESSION_SEARCH_ID),
         );
+        let counts = session_counts(&self.input);
+        pick_ui(
+            ui,
+            &mut self.session_projects,
+            &counts,
+            "project",
+            "sessions",
+            project_color,
+        );
         let (running, history) = self.visible_sessions();
         if running.is_empty() && history.is_empty() {
             ui.add_space(4.0);
@@ -1782,11 +1803,16 @@ impl App {
         }
     }
 
-    /// The running sessions and the history that match the search box of the bar.
+    /// The running sessions and the history that match the search boxes of the bar: the text and
+    /// the chosen projects.
     fn visible_sessions(&self) -> (Vec<&model::Session>, Vec<&model::Session>) {
         fn pick<'a>(app: &App, all: &'a [model::Session]) -> Vec<&'a model::Session> {
             all.iter()
                 .filter(|s| model::session_matches(&app.input, s, &app.session_query))
+                .filter(|s| {
+                    let chosen = &app.session_projects.sel;
+                    chosen.is_empty() || chosen.contains(&s.root)
+                })
                 .collect()
         }
         (
@@ -2595,12 +2621,14 @@ fn project_color(project: &str) -> Color32 {
 }
 
 /// One box of the search by a group: the chosen names as chips, a box, and the five names that fit
-/// the text, as chips of their colour with the number of their tasks. `what` names the group.
+/// the text, as chips of their colour with the number of their tasks. `what` names the group, and
+/// `salt` tells apart two boxes of the same group.
 fn pick_ui(
     ui: &mut egui::Ui,
     pick: &mut Pick,
     count: &BTreeMap<&str, usize>,
     what: &str,
+    salt: &str,
     color: fn(&str) -> Color32,
 ) {
     let mut remove = None;
@@ -2618,7 +2646,7 @@ fn pick_ui(
         ui,
         &mut pick.query,
         &format!("search {what}"),
-        egui::Id::new((what, "search")),
+        egui::Id::new((what, salt)),
     );
     if resp.has_focus() {
         pick.open = true;
@@ -2671,6 +2699,18 @@ fn fit<'a>(
         .collect();
     fit.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.cmp(&a.2)).then(a.1.cmp(b.1)));
     fit.into_iter().map(|(_, g, n)| (g, n)).collect()
+}
+
+/// The number of sessions, running and ended, of each project (`Session::root`), for the project
+/// box of the left bar.
+fn session_counts(input: &Input) -> BTreeMap<&str, usize> {
+    let mut out = BTreeMap::new();
+    for s in input.sessions.iter().chain(&input.history) {
+        if !s.root.is_empty() {
+            *out.entry(s.root.as_str()).or_default() += 1;
+        }
+    }
+    out
 }
 
 /// A switch in the panel: filled when on, an outline when off; a click flips it. `hint` says what
@@ -2986,6 +3026,39 @@ mod tests {
             names("lv", &BTreeSet::from(["live".to_string()])),
             ["delivery"]
         );
+    }
+
+    #[test]
+    fn the_project_box_of_the_bar_lists_only_the_sessions_of_the_chosen_projects() {
+        let mut app = app(
+            r#"{"nodes":[{"id":1,"title":"alpha","state":"todo"},{"id":2,"title":"beta","state":"todo"},
+                {"id":3,"title":"gamma","state":"todo"}],
+                "edges":[],
+                "sessions":[{"id":1,"root":"dev/a","tasks":[{"id":1}]}],
+                "history":[{"id":2,"root":"dev/b","ended":5,"tasks":[{"id":2}]},
+                    {"id":3,"root":"dev/a","ended":6,"tasks":[{"id":3}]}]}"#,
+        );
+        let ids = |a: &App| {
+            let (r, h) = a.visible_sessions();
+            (
+                r.iter().map(|s| s.id).collect::<Vec<_>>(),
+                h.iter().map(|s| s.id).collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            session_counts(&app.input),
+            BTreeMap::from([("dev/a", 2), ("dev/b", 1)])
+        );
+        assert_eq!(ids(&app), (vec![1], vec![2, 3]));
+        app.session_projects.sel.insert("dev/a".into());
+        assert_eq!(ids(&app), (vec![1], vec![3]));
+        app.session_projects.sel.insert("dev/b".into());
+        assert_eq!(ids(&app), (vec![1], vec![2, 3]));
+        // the text and the projects narrow each other
+        app.session_query = "gamma".into();
+        assert_eq!(ids(&app), (vec![], vec![3]));
+        app.session_projects.sel.remove("dev/a");
+        assert_eq!(ids(&app), (vec![], vec![]));
     }
 
     #[test]

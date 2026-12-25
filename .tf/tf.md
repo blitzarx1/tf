@@ -130,6 +130,21 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] search by project in the sessions bar of the live page
+`1798189435` `live`\
+`<1798035614` `<1798032174`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The owner's words: "add search by project to sessions tab"
+
+<details><summary>A</summary>
+
+A: The sessions bar has a `search project` box under its text box (the picker of the right panel):
+   only the sessions of the chosen projects are listed, together with the text. Committed on the
+   branch `session-project-search` and merged into `main` (option 4).
+
+</details>
+
 ## [done] hovering over task link should select it in the explorer while the hover is active
 `1798188590` `live`\
 `<1798023534`\
