@@ -2723,25 +2723,25 @@ impl App {
             egui::Id::new(SEARCH_ID),
         );
         self.group_search_ui(ui);
-        // the groups: one line each; a task passes every group, and inside a group any chip
+        // one row says how far a task is, the other what it is. They are one filter: a task has one
+        // state, and passes when any chip that is on is of it
         let c = &mut self.filters.chips;
-        ui.horizontal_wrapped(|ui| {
-            let hint = "filter by this state; with no state on, every state passes";
-            for (on, state) in [
-                (&mut c.draft, model::State::Draft),
-                (&mut c.todo, model::State::Todo),
-                (&mut c.bug, model::State::Bug),
-                (&mut c.question, model::State::Question),
-                (&mut c.in_progress, model::State::InProgress),
-                (&mut c.backlog, model::State::Backlog),
-                (&mut c.done, model::State::Done),
-                (&mut c.rip, model::State::Rip),
-                (&mut c.job, model::State::Job),
-                (&mut c.planned, model::State::Planned),
-            ] {
-                filter_chip(ui, on, state.name(), state.color(), hint);
-            }
-        });
+        let status = [
+            (&mut c.draft, model::State::Draft),
+            (&mut c.todo, model::State::Todo),
+            (&mut c.in_progress, model::State::InProgress),
+            (&mut c.planned, model::State::Planned),
+            (&mut c.backlog, model::State::Backlog),
+            (&mut c.done, model::State::Done),
+            (&mut c.rip, model::State::Rip),
+        ];
+        let kind = [
+            (&mut c.bug, model::State::Bug),
+            (&mut c.question, model::State::Question),
+            (&mut c.job, model::State::Job),
+        ];
+        chip_row(ui, "status", status);
+        chip_row(ui, "type", kind);
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
             View::Tree => self.settings_ui(ui),
@@ -3321,6 +3321,17 @@ fn session_counts(input: &Input) -> BTreeMap<&str, usize> {
     out
 }
 
+/// A row of the chips of the states, after its name.
+fn chip_row<const N: usize>(ui: &mut egui::Ui, name: &str, chips: [(&mut bool, model::State); N]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(name).small().weak());
+        let hint = "show the tasks of any state that is on, of both rows; with none on, every task";
+        for (on, state) in chips {
+            filter_chip(ui, on, state.name(), state.color(), hint);
+        }
+    });
+}
+
 /// A switch in the panel: filled when on, an outline when off; a click flips it. `hint` says what
 /// it does.
 fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hint: &str) {
@@ -3562,6 +3573,24 @@ mod tests {
         let mut text = String::new();
         out.shapes.iter().for_each(|s| of(&s.shape, &mut text));
         text
+    }
+
+    #[test]
+    fn the_task_view_starts_with_the_title_and_the_plan_button() {
+        let mut app = app(TWO);
+        app.input.nodes[0].title = "the title".into();
+        app.input.nodes[0].body = "the body".into();
+        app.selected = Some(1);
+        let text = drawn_text(|ui| app.panel(ui));
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
+        assert!(at("the title") < at("▶ plan"));
+        assert!(at("▶ plan") < at("1  todo"));
+        assert!(at("1  todo") < at("the body"));
+        assert_eq!(text.matches("the title").count(), 1);
+        assert!(!text.contains("play"), "{text}");
+        // the chips: the types stand in a row after the ones of the status
+        assert!(at("status") < at("draft") && at("rip") < at("type"));
+        assert!(at("type") < at("bug") && at("bug") < at("question") && at("question") < at("job"));
     }
 
     #[test]
