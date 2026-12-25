@@ -130,6 +130,38 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] a plan saved with `save as plan` looks like a hook error in the terminal
+`1798229480` `!bug` `cli` `dynamic-plan-mode`\
+`<1798225694`\
+`ba92928d-3836-4207-bdb8-f31c929da8a3` `@cbf48b8`
+
+`save as plan` on the live page works, but the terminal of the planning agent shows it as a red
+`Error: PreToolUse:ExitPlanMode hook error`, and says nothing of where the work goes on. It reads as
+a failure and as a stalled implementation.
+
+The terminal should say that the plan is saved, and that its implementation is started and followed
+on the live page.
+
+<details><summary>A</summary>
+
+A: Done in cbf48b8 on the branch `saved-plan-is-no-hook-error`: both texts of the terminal say that
+   the plan is saved and that it goes on in the background, on the live page.
+
+   The implementation had not stalled: a background agent did it all the while.
+
+   Note: the red `Error:` stays, Claude Code draws it for every refused call. A `PermissionRequest`
+   hook was tried in an interactive terminal: no error, but it says `Rejected Claude's plan` and
+   drops the words of tf, so the log could not tell a saved plan from a refused one.
+
+   Note: `tf plan discard -` failed once with `bad session id`; not looked into.
+
+   Deploy: `tf update`.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/saved-plan-is-no-hook-error?expand=1
+
+</details>
+
 ## [done] live: a time range filter of the tasks, two sliders in one row
 `1798229089` `live`\
 `<1798023786` `<1798203506` `<1798034365`\
