@@ -102,6 +102,15 @@ pub struct Task {
     pub has_fold: bool,
     /// The session chip: the UUID of the agent session that closed the task, the last header line.
     pub session: Option<String>,
+    /// The commit chips beside it, without their `@`: the commits of the work of a done task.
+    pub commits: Vec<String>,
+}
+
+/// The hash of a commit chip: `@` and 4 to 40 hexadecimal digits, as git prints a hash.
+pub fn commit_of(chip: &str) -> Option<&str> {
+    let hash = chip.strip_prefix('@')?;
+    let ok = (4..=40).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    ok.then_some(hash)
 }
 
 /// Whether `s` is the shape of a session id: a UUID, `8-4-4-4-12` hexadecimal digits.
@@ -156,6 +165,7 @@ impl Task {
             blocking: vec![],
             has_fold: false,
             session: None,
+            commits: Vec::new(),
             lines: vec![],
         };
         // The header: the lines right under the heading that start with a backtick.
@@ -288,6 +298,13 @@ impl Task {
             }
         } else if is_session_id(chip) {
             self.session = Some(chip.to_string());
+        } else if let Some(hash) = commit_of(chip) {
+            self.commits.push(hash.to_string());
+        } else if chip.starts_with('@') {
+            diags.push(Diagnostic {
+                line,
+                message: format!("bad commit `{chip}`"),
+            });
         } else {
             self.tags.push(chip.to_string());
         }
@@ -372,6 +389,19 @@ mod tests {
         assert_eq!(t.blocked_by, [1790000002]);
         assert_eq!(t.blocking, [1790000004]);
         assert_eq!(d.tasks[1].pic, Some(Pic::Rip));
+    }
+
+    #[test]
+    fn the_commit_chips_are_hashes_and_no_tags_nor_ids() {
+        let d = Document::parse(
+            "## [done] a\n`1` `x`\\\n`d746a8bc-01a1-4548-94b5-e74de1e25e00` `@5fb9daf` `@1234567`\n",
+        );
+        let t = &d.tasks[0];
+        assert_eq!((t.id, t.tags.len()), (Some(1), 1));
+        assert_eq!(t.commits, ["5fb9daf", "1234567"]);
+        assert!(t.session.is_some() && d.diagnostics.is_empty());
+        let d = Document::parse("## [done] a\n`1` `@main`\n");
+        assert!(d.tasks[0].commits.is_empty() && d.diagnostics.len() == 1);
     }
 
     #[test]

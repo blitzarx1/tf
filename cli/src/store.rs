@@ -1,6 +1,6 @@
 //! The store of the live view: `$HOME/.tf/.tf.db`, a SQLite file. It holds the state of the live
-//! view only, which no `tf.md` has: the sessions and the agents the server started for them, and
-//! the layout the owner made on the page. It holds nothing about a task, so deleting it loses no
+//! view only, which no `tf.md` has: the sessions and the agents the server started for them, the logs
+//! of the sessions (`transcript`), and the layout the owner made on the page. It holds nothing about a task, so deleting it loses no
 //! task. The live server is its only writer.
 //!
 //! The layout goes in and out as lines of text, applied in order (the page has the same format in
@@ -11,7 +11,9 @@
 //! them, the file of the earlier version is deleted by hand.
 
 use crate::live::{Run, RunState, Session, Status};
+use crate::transcript::{Entry, Kind};
 use rusqlite::{params, Connection};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 const TABLES: &str = "
@@ -50,6 +52,15 @@ CREATE TABLE IF NOT EXISTS card (
     x    REAL NOT NULL,         -- the centre of the card, in the units of the canvas
     y    REAL NOT NULL,
     PRIMARY KEY (view, task)
+);
+CREATE TABLE IF NOT EXISTS log (
+    claude TEXT NOT NULL,       -- the Claude Code session
+    pos    INTEGER NOT NULL,    -- the place in its transcript
+    at     INTEGER NOT NULL,    -- the unix time it was said
+    kind   TEXT NOT NULL,       -- owner, agent, answer, plan
+    head   TEXT NOT NULL,       -- the question of an answer, the decision on a plan
+    text   TEXT NOT NULL,
+    PRIMARY KEY (claude, pos)
 );
 ";
 
@@ -96,6 +107,9 @@ fn change(line: &str) -> Result<Change<'_>, String> {
 pub fn file(home: &Path) -> PathBuf {
     home.join(".tf").join(".tf.db")
 }
+
+/// The end of every log: the biggest place the file can hold.
+pub const END: u64 = i64::MAX as u64;
 
 pub struct Store {
     db: Connection,
@@ -206,6 +220,87 @@ impl Store {
             )?;
         }
         tx.commit()
+    }
+
+    /// Keeps the entries of the log of the Claude Code session `claude`; one that is there already
+    /// is written again.
+    pub fn add_log(&mut self, claude: &str, entries: &[Entry]) -> Result<(), String> {
+        let said = |e: rusqlite::Error| format!("the store: {e}");
+        let tx = self.db.transaction().map_err(said)?;
+        for e in entries {
+            tx.execute(
+                "INSERT OR REPLACE INTO log (claude, pos, at, kind, head, text) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![claude, e.pos as i64, e.at as i64, e.kind.name(), e.head, e.text],
+            )
+            .map_err(said)?;
+        }
+        tx.commit().map_err(said)
+    }
+
+    /// The place of the last entry of the log of `claude`.
+    pub fn last_log(&self, claude: &str) -> Option<u64> {
+        let sql = "SELECT max(pos) FROM log WHERE claude = ?1";
+        let last = self.db.query_row(sql, [claude], |r| r.get(0));
+        last.ok().flatten().map(|p: i64| p as u64)
+    }
+
+    /// The place of the first message of the owner in the log of `claude` after the time `at`.
+    pub fn owner_after(&self, claude: &str, at: u64) -> Option<u64> {
+        let sql = "SELECT min(pos) FROM log WHERE claude = ?1 AND kind = 'owner' AND at > ?2";
+        let pos = self
+            .db
+            .query_row(sql, params![claude, at as i64], |r| r.get(0));
+        pos.ok().flatten().map(|p: i64| p as u64)
+    }
+
+    /// How many entries the log of `claude` has in the places `span`.
+    pub fn count_log(&self, claude: &str, span: &Range<u64>) -> usize {
+        let sql = "SELECT count(*) FROM log WHERE claude = ?1 AND pos >= ?2 AND pos < ?3";
+        let span = params![claude, span.start as i64, span.end as i64];
+        let n = self.db.query_row(sql, span, |r| r.get::<_, i64>(0));
+        n.map_or(0, |n| n as usize)
+    }
+
+    /// The log of `claude` in the places `span`, in order.
+    pub fn log(&self, claude: &str, span: &Range<u64>) -> Result<Vec<Entry>, String> {
+        let read = || {
+            let mut rows = self.db.prepare(
+                "SELECT pos, at, kind, head, text FROM log WHERE claude = ?1 AND pos >= ?2 AND pos < ?3 ORDER BY pos",
+            )?;
+            let span = params![claude, span.start as i64, span.end as i64];
+            let rows = rows.query_map(span, |r| {
+                Ok(Entry {
+                    pos: r.get::<_, i64>(0)? as u64,
+                    at: r.get::<_, i64>(1)? as u64,
+                    kind: Kind::named(&r.get::<_, String>(2)?).unwrap_or(Kind::Agent),
+                    head: r.get(3)?,
+                    text: r.get(4)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<Entry>>>()
+        };
+        read().map_err(|e| format!("the store: {e}"))
+    }
+
+    /// Forgets the log of `claude` before the place `end`.
+    pub fn drop_log(&mut self, claude: &str, end: u64) -> Result<(), String> {
+        let sql = "DELETE FROM log WHERE claude = ?1 AND pos < ?2";
+        let done = self.db.execute(sql, params![claude, end as i64]);
+        done.map(|_| ()).map_err(|e| format!("the store: {e}"))
+    }
+
+    /// Forgets the logs of the Claude Code sessions that are not in `keep`.
+    pub fn keep_logs(&mut self, keep: &[String]) -> Result<(), String> {
+        let read = || {
+            let mut rows = self.db.prepare("SELECT DISTINCT claude FROM log")?;
+            let rows = rows.query_map([], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()
+        };
+        let all = read().map_err(|e| format!("the store: {e}"))?;
+        for c in all.iter().filter(|c| !keep.contains(c)) {
+            self.drop_log(c, END)?;
+        }
+        Ok(())
     }
 
     /// The stored layout as lines: the views by name, then the cards by view and task.

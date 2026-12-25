@@ -197,6 +197,13 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// The short hash of the commit `git_ref` names in the repository of `dir`.
+pub fn commit(dir: &Path, git_ref: &str) -> Result<String, String> {
+    let of = format!("{git_ref}^{{commit}}");
+    git(dir, &["rev-parse", "--verify", "--short", &of])
+        .map_err(|e| format!("no commit `{git_ref}` in {}: {e}", dir.display()))
+}
+
 /// The root of the git repository that holds `dir`, if any.
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     git(dir, &["rev-parse", "--show-toplevel"])

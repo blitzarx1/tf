@@ -86,6 +86,17 @@ pub struct Question {
     pub multi: bool,
 }
 
+/// The header of the question that asks how a session ends (`skill/tf-followup`): it belongs to the
+/// session, not to a task, and the page shows it on the session card.
+pub const END_HEADER: &str = "End session";
+
+impl Question {
+    /// Whether it asks how the session ends.
+    pub fn ends(&self) -> bool {
+        self.header.trim().eq_ignore_ascii_case(END_HEADER)
+    }
+}
+
 /// What can happen to a plan: the only ways to change it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {

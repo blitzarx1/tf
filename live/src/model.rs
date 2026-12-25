@@ -122,6 +122,13 @@ pub struct Session {
     /// The text of the plan (markdown), once it is ready.
     #[serde(default)]
     pub plan: String,
+    /// The short hashes of the commits of its tasks, each once.
+    #[serde(default)]
+    pub commits: Vec<String>,
+    /// How many entries its log has: the page asks for the log of the session it shows when this
+    /// changes.
+    #[serde(default)]
+    pub log: usize,
     pub tasks: Vec<SessionTask>,
 }
 
@@ -249,6 +256,9 @@ pub struct Task {
     /// The shell line that resumes that session; empty with no `session`.
     #[serde(default)]
     pub resume: String,
+    /// The short hashes of its commits: the commit chips of a done task.
+    #[serde(default)]
+    pub commits: Vec<String>,
     /// It is a card of a plan, not a task: `with_plans` makes it.
     #[serde(skip)]
     pub plan: Option<PlanCard>,
@@ -364,6 +374,9 @@ pub struct PlanQuestion {
     /// Several of them may be chosen.
     #[serde(default)]
     pub multi: bool,
+    /// It asks how the session ends: it has no card, the session card shows it (`end_question`).
+    #[serde(default)]
+    pub ends: bool,
 }
 
 /// An answer a question offers.
@@ -412,6 +425,7 @@ pub fn with_plans(mut input: Input) -> Input {
             locked: false,
             session: String::new(),
             resume: String::new(),
+            commits: Vec::new(),
             plan: Some(PlanCard {
                 session: plan.goal,
                 key: key.to_string(),
@@ -431,7 +445,7 @@ pub fn with_plans(mut input: Input) -> Input {
                 edges.extend(from.map(|from| (from, p.card)));
             }
         }
-        for q in &plan.questions {
+        for q in plan.questions.iter().filter(|q| !q.ends) {
             // the title of a card is one line; the bar has the text as it was asked
             let line = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
             let mut t = card(q.card, &q.key, &line, State::Question);
@@ -464,6 +478,36 @@ fn asked_of(
         .find_map(named)
         .or_else(|| known.contains(&goal).then_some(goal))
         .or_else(|| standing.first().map(|p| p.card))
+}
+
+/// The question how the session `goal` ends, while it waits for the owner.
+pub fn end_question(input: &Input, goal: u64) -> Option<&PlanQuestion> {
+    let plan = input.plans.iter().find(|p| p.goal == goal)?;
+    let mut asked = plan.questions.iter().rev();
+    asked.find(|q| q.ends && q.awaits != Awaits::No)
+}
+
+/// Who said an entry of the log of a session, or what it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Said {
+    Owner,
+    Agent,
+    /// The answer of the owner to the question in `head`.
+    Answer,
+    /// A plan, with what the owner decided in `head`.
+    Plan,
+}
+
+/// An entry of the log of a session, as `GET /session/<goal>/log` gives it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LogEntry {
+    pub pos: u64,
+    pub at: u64,
+    pub kind: Said,
+    #[serde(default)]
+    pub head: String,
+    pub text: String,
 }
 
 /// The cards of a session: its tasks the graph has, and what its plan proposes and asks.

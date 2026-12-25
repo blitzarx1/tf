@@ -20,8 +20,8 @@ before you plan, naming the value; the owner decides. A higher value wins over a
 3. **Local.** The local filesystem; later maybe a sqlite cache baked into the cli. A cache is
    derived from `tf.md`, rebuildable at any time, never the source of truth, and has no interface
    for the user (at most for extensions). It gives security and speed. The result of a command is
-   the same with the cache and without it. The state of the live view (the sessions, the layout of
-   the page) is not in `tf.md`: it lives in `$HOME/.tf/.tf.db`, written by the live server only; it
+   the same with the cache and without it. The state of the live view (the sessions and their logs, the
+   layout of the page) is not in `tf.md`: it lives in `$HOME/.tf/.tf.db`, written by the live server only; it
    holds nothing about a task, and deleting it loses no task.
 
 ## before 1.0.0

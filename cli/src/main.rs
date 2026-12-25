@@ -13,6 +13,7 @@ mod store;
 mod sync;
 mod task;
 mod tfmd;
+mod transcript;
 mod update;
 mod version;
 

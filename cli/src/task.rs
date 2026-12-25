@@ -1,7 +1,7 @@
 //! `tf new` and the state commands `tf todo|bug|backlog|done|rip`: the deterministic edits of `tf.md`.
 
 use crate::tfmd::graph::{Dir, Graph};
-use crate::tfmd::parser::{is_session_id, Document, Pic, Task};
+use crate::tfmd::parser::{commit_of, is_session_id, Document, Pic, Task};
 use crate::tfmd::wrap::{markdown, wrap_words};
 use crate::tfmd::{self, Others};
 use std::process::ExitCode;
@@ -17,7 +17,7 @@ fn check_tag(tag: &str) -> Result<(), String> {
     let bad = tag.is_empty()
         || tag.chars().all(|c| c.is_ascii_digit())
         || is_session_id(tag)
-        || tag.starts_with(['#', '<', '>', '/'])
+        || tag.starts_with(['#', '<', '>', '/', '@'])
         || tag.contains(|c: char| c.is_whitespace() || c == '`');
     if bad {
         Err(format!("`{tag}` is not a valid tag"))
@@ -236,32 +236,43 @@ impl State {
     }
 }
 
-/// Makes `session` the session chip of the task: its own last header line, a bare UUID. The
-/// previous one goes; `None` leaves the task with none. Every header line but the last ends with
-/// `\`, which this keeps.
-fn set_session(task: &mut Task, session: Option<&str>) {
-    let header = task.header().len();
-    let own = |l: &String| {
-        let chips: Vec<&str> = l.split('`').skip(1).step_by(2).collect();
-        chips.len() == 1 && is_session_id(chips[0])
-    };
-    if let Some(i) = (1..header).find(|&i| own(&task.lines[i])) {
-        task.lines.remove(i);
-        if i == header - 1 {
-            if let Some(prev) = task.lines.get_mut(i - 1) {
-                *prev = prev.trim_end_matches('\\').to_string();
-            }
-        }
-    }
-    if let Some(id) = session {
-        let last = task.header().len() - 1;
-        task.lines[last].push('\\');
-        task.lines.insert(last + 1, format!("`{id}`"));
-    }
-    task.session = session.map(str::to_string);
+/// Who closes a task and with what: the id of the agent session and the commits of the work.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Closing<'a> {
+    pub session: Option<&'a str>,
+    pub commits: &'a [String],
 }
 
-fn set_heading(task: &mut Task, pic: Pic, session: Option<&str>) {
+/// Makes the last header line of the task the one of its close: the session as a bare UUID, then
+/// the commits as `@<hash>`. The previous one goes; with neither the task has none. Every header
+/// line but the last ends with `\`, which this keeps.
+fn set_closing(task: &mut Task, session: Option<&str>, commits: Vec<String>) {
+    let own = |l: &String| {
+        let mut chips = l.split('`').skip(1).step_by(2).peekable();
+        chips.peek().is_some() && chips.all(|c| is_session_id(c) || commit_of(c).is_some())
+    };
+    let header = task.header().len();
+    for i in (1..header).rev().filter(|&i| i > 1) {
+        if own(&task.lines[i]) {
+            task.lines.remove(i);
+        }
+    }
+    let last = task.header().len() - 1;
+    let line = task.lines[last].trim_end_matches('\\').to_string();
+    task.lines[last] = line;
+    let chips = session.map(|s| format!("`{s}`")).into_iter();
+    let chips: Vec<String> = chips
+        .chain(commits.iter().map(|c| format!("`@{c}`")))
+        .collect();
+    if !chips.is_empty() {
+        task.lines[last].push('\\');
+        task.lines.insert(last + 1, chips.join(" "));
+    }
+    task.session = session.map(str::to_string);
+    task.commits = commits;
+}
+
+fn set_heading(task: &mut Task, pic: Pic, by: Closing) {
     let title = task
         .title
         .trim_start_matches("~~")
@@ -275,22 +286,32 @@ fn set_heading(task: &mut Task, pic: Pic, session: Option<&str>) {
     task.title = title.clone();
     task.pic = Some(pic);
     task.lines[0] = format!("## {} {title}", pic.mark());
-    // only a done task has the session that closed it
-    set_session(task, session.filter(|_| pic == Pic::Done));
+    // only a done task has the session that closed it and its commits; done again, it gets more
+    if pic != Pic::Done {
+        return set_closing(task, None, Vec::new());
+    }
+    let mut commits = task.commits.clone();
+    for c in by.commits {
+        if !commits.contains(c) {
+            commits.push(c.clone());
+        }
+    }
+    set_closing(task, by.session, commits);
 }
 
 /// Moves the tasks `ids` to `state`, in the order given. Changes `doc` only when all succeed. A
 /// task that is already in the group of that state keeps its place, which is the priority the
 /// owner gave it; a closed one goes to the top of the closed tasks, the newest first. A
 /// task of another registered file (`others`) is not moved from here, but it blocks a `done` like
-/// a task of this file. A `done` writes `session`, the id of the agent session that closes the
-/// task, as its session chip (replacing one); every other state takes the chip off.
+/// a task of this file. A `done` writes `by`: the id of the agent session that closes the task, as
+/// its session chip (replacing one), and the commits, beside the ones it has; every other state
+/// takes these chips off.
 pub fn set_state(
     doc: &mut Document,
     ids: &[u64],
     state: State,
     others: &Others,
-    session: Option<&str>,
+    by: Closing,
 ) -> Result<(), String> {
     let mut work = doc.clone();
     for &id in ids {
@@ -342,11 +363,11 @@ pub fn set_state(
         };
         let closing = matches!(state, State::Done | State::Rip);
         if !closing && cur.group() == want.group() {
-            set_heading(&mut work.tasks[i], want, session);
+            set_heading(&mut work.tasks[i], want, by);
             continue;
         }
         let mut task = work.tasks.remove(i);
-        set_heading(&mut task, want, session);
+        set_heading(&mut task, want, by);
         let at = insert_at(&work, want.group(), closing);
         work.tasks.insert(at, task);
     }
@@ -532,25 +553,58 @@ pub fn run_new(args: &[String]) -> ExitCode {
     })
 }
 
-pub const STATE_USAGE: &str = "  `done` writes the id of the Claude Code session it runs in (the variable CLAUDE_CODE_SESSION_ID,\n  a UUID) as the session chip of the task, the last header line; outside Claude nothing is\n  written. Any other state takes the chip off";
+pub const STATE_USAGE: &str = "  `done` writes the id of the Claude Code session it runs in (the variable CLAUDE_CODE_SESSION_ID,\n  a UUID) as the session chip of the task, the last header line; outside Claude nothing is\n  written. `--commit <ref>` (repeatable) writes a commit of the work beside it, as the short hash git\n  gives in this folder; an unknown one is an error. Any other state takes these chips off";
+
+/// The ids and, for a `done`, the refs of `--commit`; None when they are not what a state command
+/// takes.
+fn state_args(args: &[String], state: State) -> Option<(Vec<u64>, Vec<&str>)> {
+    let (mut ids, mut refs) = (Vec::new(), Vec::new());
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        if a == "--commit" && state == State::Done {
+            refs.push(args.next().filter(|r| !r.starts_with('-'))?.as_str());
+        } else {
+            ids.push(a.parse().ok()?);
+        }
+    }
+    (!ids.is_empty()).then_some((ids, refs))
+}
 
 pub fn run_state(cmd: &str, state: State, args: &[String]) -> ExitCode {
-    let ids: Result<Vec<u64>, _> = args.iter().map(|a| a.parse::<u64>()).collect();
-    let ids = match ids {
-        Ok(v) if !v.is_empty() => v,
-        _ => return fail(&format!("usage: tf {cmd} <task_id>...")),
+    let flag = if state == State::Done {
+        " [--commit <ref>]..."
+    } else {
+        ""
+    };
+    let Some((ids, refs)) = state_args(args, state) else {
+        return fail(&format!("usage: tf {cmd} <task_id>...{flag}"));
+    };
+    let here = std::env::current_dir().unwrap_or_default();
+    let commits: Result<Vec<String>, String> =
+        refs.iter().map(|r| tfmd::commit(&here, r)).collect();
+    let commits = match commits {
+        Ok(c) => c,
+        Err(e) => return fail(&format!("tf {cmd}: {e}")),
     };
     // the session that closes a task is the one the agent runs in
     let var = std::env::var(SESSION_VAR).ok();
     let session = var.as_deref().filter(|s| is_session_id(s));
     edit_file(cmd, |doc, others| {
-        set_state(doc, &ids, state, others, session)?;
-        let note = match (state, session) {
+        let by = Closing {
+            session,
+            commits: &commits,
+        };
+        set_state(doc, &ids, state, others, by)?;
+        let mut note = match (state, session) {
             (State::Done, Some(s)) => format!("\nsession {s}"),
             (State::Done, None) => format!("\nno session id written: {SESSION_VAR} is not set"),
             _ => String::new(),
         };
-        Ok(format!("{cmd}: {}{note}", args.join(" ")))
+        for c in &commits {
+            note.push_str(&format!("\ncommit {c}"));
+        }
+        let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+        Ok(format!("{cmd}: {}{note}", ids.join(" ")))
     })
 }
 
@@ -677,12 +731,33 @@ mod tests {
     #[test]
     fn done_goes_to_the_top_of_closed_and_rip_strikes() {
         let mut d = Document::parse(DOC);
-        set_state(&mut d, &[1], State::Done, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[1],
+            State::Done,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
-        set_state(&mut d, &[3], State::Rip, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[3],
+            State::Rip,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
         assert_eq!(d.tasks[1].lines[0], "## [rip] ~~b~~");
-        set_state(&mut d, &[3], State::Backlog, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[3],
+            State::Backlog,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(d.tasks[0].lines[0], "## [question] q");
         assert_eq!(order(&d), [2, 3, 1, 4, 5]);
         assert_eq!(d.tasks[1].lines[0], "## [backlog] b");
@@ -692,14 +767,32 @@ mod tests {
     fn done_refuses_while_blocked_and_is_atomic() {
         let mut d = Document::parse("## [todo] a\n`1`\\\n`<2`\n\n## [todo] b\n`2`\n");
         let before = d.render();
-        assert!(
-            set_state(&mut d, &[1], State::Done, &Others::default(), None)
-                .unwrap_err()
-                .contains("blocked by the open task 2")
-        );
-        assert!(set_state(&mut d, &[2, 9], State::Done, &Others::default(), None).is_err());
+        assert!(set_state(
+            &mut d,
+            &[1],
+            State::Done,
+            &Others::default(),
+            Closing::default()
+        )
+        .unwrap_err()
+        .contains("blocked by the open task 2"));
+        assert!(set_state(
+            &mut d,
+            &[2, 9],
+            State::Done,
+            &Others::default(),
+            Closing::default()
+        )
+        .is_err());
         assert_eq!(d.render(), before);
-        set_state(&mut d, &[2, 1], State::Done, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[2, 1],
+            State::Done,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(order(&d), [1, 2]);
     }
 
@@ -742,7 +835,17 @@ mod tests {
     fn done_writes_the_session_and_any_other_state_takes_it_off() {
         let mut d = Document::parse("## [todo] a\n`1` `x`\\\n`/p`\n\nBody.\n\n## [todo] b\n`2`\n");
         let state = |d: &mut Document, id: u64, s: State, session: Option<&str>| {
-            set_state(d, &[id], s, &Others::default(), session).unwrap();
+            set_state(
+                d,
+                &[id],
+                s,
+                &Others::default(),
+                Closing {
+                    session,
+                    commits: &[],
+                },
+            )
+            .unwrap();
         };
         state(&mut d, 1, State::Done, Some(SESSION));
         assert_eq!(
@@ -789,7 +892,14 @@ mod tests {
     #[test]
     fn jobs_never_change() {
         let mut d = Document::parse(DOC);
-        assert!(set_state(&mut d, &[5], State::Done, &Others::default(), None).is_err());
+        assert!(set_state(
+            &mut d,
+            &[5],
+            State::Done,
+            &Others::default(),
+            Closing::default()
+        )
+        .is_err());
     }
 
     fn args(s: &str) -> Vec<String> {
@@ -891,12 +1001,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lines(&d, id)[0], "## [draft] mine");
-        assert!(
-            set_state(&mut d, &[id], State::Done, &Others::default(), None)
-                .unwrap_err()
-                .contains("draft")
-        );
-        set_state(&mut d, &[id], State::Todo, &Others::default(), None).unwrap();
+        assert!(set_state(
+            &mut d,
+            &[id],
+            State::Done,
+            &Others::default(),
+            Closing::default()
+        )
+        .unwrap_err()
+        .contains("draft"));
+        set_state(
+            &mut d,
+            &[id],
+            State::Todo,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## [todo] mine");
     }
 
@@ -924,24 +1045,63 @@ mod tests {
         assert_eq!(again.tasks[0].pic, Some(Pic::Bug));
         assert!(again.diagnostics.is_empty());
         // `bug` marks an open task where it stands, `todo` makes it a plain task again
-        set_state(&mut d, &[1, 2], State::Bug, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[1, 2],
+            State::Bug,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
         assert_eq!(d.tasks[1].lines[0], "## [bug] a");
         assert_eq!(d.tasks[2].lines[0], "## [bug] q");
-        set_state(&mut d, &[1], State::Todo, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[1],
+            State::Todo,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(d.tasks[1].lines[0], "## [todo] a");
         // a task of the backlog comes to the open ones; a closed one and a job are refused
-        set_state(&mut d, &[3], State::Bug, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[3],
+            State::Bug,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(order(&d), [id, 1, 2, 3, 4, 5]);
         assert_eq!(d.tasks[3].lines[0], "## [bug] b");
-        assert!(
-            set_state(&mut d, &[4], State::Bug, &Others::default(), None)
-                .unwrap_err()
-                .contains("closed")
-        );
-        assert!(set_state(&mut d, &[5], State::Bug, &Others::default(), None).is_err());
+        assert!(set_state(
+            &mut d,
+            &[4],
+            State::Bug,
+            &Others::default(),
+            Closing::default()
+        )
+        .unwrap_err()
+        .contains("closed"));
+        assert!(set_state(
+            &mut d,
+            &[5],
+            State::Bug,
+            &Others::default(),
+            Closing::default()
+        )
+        .is_err());
         // it closes as any task
-        set_state(&mut d, &[id], State::Done, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[id],
+            State::Done,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## [done] it breaks");
     }
 
@@ -949,11 +1109,25 @@ mod tests {
     fn a_task_that_stays_in_its_group_keeps_its_place() {
         let mut d =
             Document::parse("## [draft] mine\n`1`\n\n## [todo] a\n`2`\n\n## [todo] b\n`3`\n");
-        set_state(&mut d, &[1], State::Todo, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[1],
+            State::Todo,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(order(&d), [1, 2, 3]);
         assert_eq!(d.tasks[0].lines[0], "## [todo] mine");
         // to another group it goes: the backlog comes after the open tasks
-        set_state(&mut d, &[1], State::Backlog, &Others::default(), None).unwrap();
+        set_state(
+            &mut d,
+            &[1],
+            State::Backlog,
+            &Others::default(),
+            Closing::default(),
+        )
+        .unwrap();
         assert_eq!(order(&d), [2, 3, 1]);
     }
 

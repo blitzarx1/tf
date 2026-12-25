@@ -232,7 +232,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     to the page, and the owner's answer comes back as the result of the tool; do not repeat it with
     `tf plan ask <goal> <text>`, which is for a question with no options. `ExitPlanMode` goes the
     same way: the owner may approve the plan on the page, or refuse it with words that you get as
-    the reason; then change the plan and call it again. The owner declines, renames
+    the reason; then change the plan and call it again. How a session ends is asked the same way, outside
+    plan mode (`tf-followup`, rule 8: the header `End session`). The owner declines, renames
     and answers on the page: read it with `tf plan answers <goal>` and `tf plan list <goal>` before
     you finish the plan, and plan with what stands. Run `tf plan changes <n>` (`n` is the number
     it printed last, `0` the first time) before the plan is final and after the approval: it lists

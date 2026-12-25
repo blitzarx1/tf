@@ -42,7 +42,7 @@ property, and the lines go in this order:
 `<id>` `<tag>` `<tag>`\
 `/<path>` `/<path>`\
 `<<id>` `<<id>` `><id>`\
-`<session>`
+`<session>` `@<commit>` `@<commit>`
 ```
 
 1. The id, then the tags. The id is required: every task has one, in every state, from the moment it
@@ -58,7 +58,9 @@ property, and the lines go in this order:
 4. The session, only on a done task (`[done]`): the id of the Claude Code session that closed it, a UUID
    (`d746a8bc-01a1-4548-94b5-e74de1e25e00`), recognised by its shape, so a tag may not look like
    one. `tf done` writes it from `CLAUDE_CODE_SESSION_ID`, nothing outside Claude; any other state
-   takes it off. `claude --resume <session>` opens that session.
+   takes it off. `claude --resume <session>` opens that session. After it, on the same line, the
+   commits of the work, each a short hash with a leading `@` (`@5fb9daf`), so a tag may not start
+   with `@`; with no session they are the line. `tf done <id> --commit <ref>` writes them.
 
 A line that has nothing to say is left out; the first one always exists. Every header line but the
 last ends with `\`, so that a preview keeps them on separate lines. A links line that passes 100

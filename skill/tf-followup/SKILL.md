@@ -1,6 +1,6 @@
 ---
 name: tf-followup
-description: Close a finished task of tf.md of the nearest .tf (pic `[done]`), offer the numbered options (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
+description: Close a finished task of tf.md of the nearest .tf (pic `[done]`), ask how the session ends (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
 ---
 
 # tf-followup
@@ -14,14 +14,15 @@ request is made); the options of rule 8 and rule 10 stay. Check that they were d
 session (`tf skills`); if not, do it before the report.
 
 5. When the work is finished and verified, do not touch `tf.md` yet: the owner may be
-   writing in it. Report in chat and offer the options of rule 8 (close the task, commit,
-   push, and their combinations), so the owner answers with digits. Run `tf deps -r <id>` first
+   writing in it. Report in chat and ask with the options of rule 8 (close the task, commit,
+   push, and their combinations): on the live page or in the terminal, the owner picks one. Run `tf deps -r <id>` first
    and name in the report the tasks that the close unblocks (`## deps` of `tf`).
 
-   Only after the answer (digits or the options' words), turn the pic of the task to `[done]` (with `tf done <id>` when the cli is there, which also writes the id of this session as the session chip of the task; a task is
+   Only after the answer (an option or the owner's own words), commit the work when that is
+   chosen, then turn the pic of the task to `[done]` (with `tf done <id> --commit <ref>` when the cli is there, run in the repository of the commit, with a `--commit` for each commit of the task and none when nothing was committed: it also writes the id of this session as the session chip of the task, and the commits beside it; a task is
    closed only when all its `<` tasks are `[done]`), add a short `A:` summary (commit hash if any, and
    which option the owner chose) inside the fold, and move the task to the top of the `[done]` group,
-   then commit, push and merge as chosen (rule 10). Right after every push give
+   then commit the `tf.md`, push and merge as chosen (rule 10). Right after every push give
    the link to create the merge request, in the same reply and in the `A:` note, as `tf-task`
    says in `## After the push`; never cut the push output so that the link is lost. A `[job]` job is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
@@ -65,17 +66,23 @@ session (`tf skills`); if not, do it before the report.
    ```
 
 8. Options: whenever the owner has to choose what happens next (closing a task, recording a job
-   run, after a follow-up), build the numbered list from the context and
-   what was done, never from a fixed template, and present it once, in one message, so that one
-   answer with digits settles everything. Enumerate every sensible combination of the independent
-   actions that apply here: record the item in `tf.md` (close, run, follow-up note),
-   commit, push, each commit and push per repository when several changed, and doing nothing
-   more. Leave out what is impossible, and say in one line what was left out and why (not a git
-   repository, no changes, no remote, nothing to record). Several digits
-   may be answered (`1,3`). After the answer do all the chosen actions and nothing else; never
-   leave an action of the list for a later question. The three-way
-   `close` / `close and commit` / `close, commit and push` is only the minimal case. Every push
-   option names its branch (`push to <branch>`) and is followed by the merge request link. When a
-   branch is ready to land, offer `merge into <default> and push` too, naming the default branch
-   (rule 10): it is the owner's choice and never the agent's default. Say in the "left out" line
-   what was left out and why (a merge option: no remote, nothing to merge).
+   run, after a follow-up), report in chat first, then ask once with `AskUserQuestion`, so that one
+   answer settles everything. It is one question, with no `multiSelect` and with the header `End
+   session`, exactly: by it the live shows the question on the session card, where the owner picks an
+   option or writes what to do, as in the terminal. The text of the question says in a line or two
+   what is finished. Build the options from the context and what was done, never from a fixed
+   template: each is a whole combination of the independent actions that apply here (record the item in
+   `tf.md`: close, run, follow-up note; commit; push; each per repository when several changed). The
+   tool takes two to four: give the sensible ones, the smallest first (`close`, `close and commit`,
+   `close, commit and push to <branch>`), and name in the text of the question what else can be asked for in
+   the owner's own words (doing nothing more is always one). Say in one line of the report what was
+   left out as impossible and why (not a git repository, no changes, no remote, nothing to merge).
+   Every push option names its branch and is followed by the merge request link. When a branch is
+   ready to land, offer `close, commit, push, merge into <default> and push` too, naming the default
+   branch (rule 10): it is the owner's choice and never the agent's default.
+
+   After the answer do all the chosen actions and nothing else; never leave an action of an option
+   for a later question. Words of the owner's own are an instruction: do what they say; when they ask
+   for more work, do it, verify it, report and ask again. They choose a push or a merge to the default
+   branch only when they say so (rule 10). An answer that settles nothing (`later`) closes nothing.
+   Without the tool, give the same options as a numbered list in chat.

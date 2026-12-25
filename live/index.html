@@ -12,7 +12,7 @@
   <body>
     <canvas id="tf_live"></canvas>
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end, take_plan } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end, take_plan, wants_log, set_log } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -27,6 +27,21 @@
       new EventSource("events").addEventListener("graph", load);
       // the "show closed" box of the page changes the url of the graph
       setInterval(() => wants_all() !== all && load(), 200);
+      // the log of the session that is shown, again when it grew
+      let shown = "null";
+      setInterval(async () => {
+        const want = wants_log();
+        if (want === shown) return;
+        shown = want;
+        if (want === "null") return;
+        const goal = JSON.parse(want)[0];
+        try {
+          const log = await fetch(`session/${goal}/log`);
+          if (log.ok) set_log(goal, await log.text());
+        } catch {
+          shown = "null";
+        }
+      }, 200);
       // the picked tasks of the page go to the server, where the agent reads them
       setInterval(() => {
         const ids = JSON.parse(take_pick());

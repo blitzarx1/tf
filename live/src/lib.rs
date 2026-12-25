@@ -78,6 +78,21 @@ mod web {
         serde_json::to_string(&crate::app::take_plan()).unwrap_or_else(|_| "[]".into())
     }
 
+    /// The session whose log the page shows, as JSON `[goal, entries]`, else `null`: the page fetches
+    /// `session/<goal>/log` when it changes.
+    #[wasm_bindgen]
+    pub fn wants_log() -> String {
+        serde_json::to_string(&crate::app::wants_log()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// The log of the session `goal`.
+    #[wasm_bindgen]
+    pub fn set_log(goal: f64, json: &str) -> Result<(), JsValue> {
+        let log = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        send(Msg::Log(goal as u64, log));
+        Ok(())
+    }
+
     /// The stored layout, as the lines `GET /layout` gives: the page sets it before the first graph.
     #[wasm_bindgen]
     pub fn set_layout(text: &str) {

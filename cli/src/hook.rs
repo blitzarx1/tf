@@ -150,6 +150,9 @@ impl Reply {
     }
 }
 
+/// What stands before the words of an owner who does not approve a plan; the log finds them by it.
+pub const KEEP_WORDS: &str = "Their words, from the tf live page:\n";
+
 /// The decision of the hook for the tool call `input`, from the reply of the live; None when the
 /// hook has nothing to say. The input goes back whole: Claude Code takes the decision only with it.
 fn decision(input: &Value, reply: &str) -> Option<Value> {
@@ -160,7 +163,7 @@ fn decision(input: &Value, reply: &str) -> Option<Value> {
     } else if let Some(said) = reply["keep"].as_str() {
         let why = match said.trim() {
             "" => "The owner does not approve the plan yet and keeps planning (said on the tf live page, with no words): ask what to change.".to_string(),
-            t => format!("The owner does not approve the plan yet and keeps planning. Their words, from the tf live page:\n{t}"),
+            t => format!("The owner does not approve the plan yet and keeps planning. {KEEP_WORDS}{t}"),
         };
         json!({"permissionDecision": "deny", "permissionDecisionReason": why})
     } else if reply["answers"].is_object() {

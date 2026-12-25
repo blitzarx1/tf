@@ -125,8 +125,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server. The state of the
   live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
   their history are there again when a server starts, and a session that ran goes on, its agent
-  speaks to the new server; the layout of the page is kept there too. The file holds nothing
-  about a task: deleting it loses the sessions, the layout and no task. An agent the server had started and that still planned when the server stopped is
+  speaks to the new server; the layout of the page is kept there too, and the log of each session:
+  what you and the agent said, read from the transcript Claude Code keeps in `~/.claude/projects`
+  (no tool calls, no output of them, no thinking). It goes with its session, and never leaves the
+  machine. The file holds nothing about a task: deleting it loses the sessions, the layout and no
+  task (the logs of sessions that are gone with it are not read again). An agent the server had started and that still planned when the server stopped is
   shown as `failed` (nobody saw the end of its plan), with the line that resumes it.
 * The agent the live starts by itself is Claude Code. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
@@ -171,6 +174,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   * a question of the model waits on its card (`awaiting answer`, a breathing mark); its details have
     the options, a field for your own answer, and `answer in terminal`. The answers of the questions
     asked together go to the model when the last one is given;
+  * when the work is finished the agent asks how the session ends (a question with the header `End
+    session`): the session card and the session view have a button for each option, a field to say
+    in your own words what to do, and `answer in terminal`. It is no card of the graph;
   * a plan that waits has `start implementation`, `keep planning` (with what to change) and `answer in
     terminal` in the session card. After `start implementation` Claude Code is in its manual mode:
     it asks for each edit in its terminal, unless your settings allow them.
@@ -212,12 +218,16 @@ lands in another file in silence. The agent uses them so that every agent does t
   and pans so that they take the room of the screen; the slider `focus generations` of `visual`
   changes the 10). Taking the view in the hand ends the flight; another selection ends the
   focus. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
-  A hover acts only while ctrl is pressed (the ctrl key on a Mac too), so that the page is quiet when
-  the pointer moves. With ctrl the pointer on a card lights it and its cones as a selection does, and the right bar shows its
-  details while it stays there (so does a task link of a session card); then the details of the
+  The pointer on a card makes it look selected and the right bar shows its details while it stays
+  there (so does a task link of a session card); only with ctrl (the ctrl key on a Mac too) it also
+  lights the cones of the card and fades the rest, so that the graph does not flicker when the
+  pointer moves. Then the details of the
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
-  view flies to them with their cones. The details then have a summary of the session, with no links.
+  view flies to them with their cones. The details then have a summary of the session, with no
+  links, and its log: your messages, the ones of the agent, the questions with your answers and the
+  plans (folded), kept after the implementation starts and after the session ends. The session card,
+  the summary and the details of a done task name the commits of the work; a click copies the hash.
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
@@ -229,7 +239,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   only the filtered set. Among the drawn tasks the ones outside the filtered set are faded. A
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
   keeps the cones of its tasks lit and fades the rest, and the filters fade those cones too.
-  With ctrl the pointer on a task link (of a session, of the details, of a multiselect) adds that task to
+  The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
   selection and a focus are transient: a change of any filter (the search, a chip, the switch)
   drops them. In the details of a task its tags and its paths are chips, as on its card: a click
@@ -376,7 +386,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 | You type | The agent |
 |---|---|
 | `tf` | opens the live view (`tf live`, one for every project, the browser tab is named `tf live`) and waits: for a message in the agent, or for a play on the live page (a task or a multiselect). It picks nothing by itself: this is the entry of the tf session mode. |
-| `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (`[todo]`, `[bug]`, `[question]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it offers numbered options built from what was done (close, commit, push to the session branch, and their combinations; answer with digits; never a push to `main` unless the task says so), and turns the task to `[done]` with a summary. A `[job]` job is never closed: its run counter goes up. |
+| `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (`[todo]`, `[bug]`, `[question]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the live page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A `[job]` job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
@@ -424,7 +434,8 @@ The states are pics in the heading: `[draft]` draft (open, not prepared yet), `[
 id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the tags in backticks (areas of work, chosen by the agent);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
 A done task has a last line with the session: the UUID of the Claude Code session that closed it,
-which `tf done` writes by itself (`claude --resume <uuid>` opens it).
+which `tf done` writes by itself (`claude --resume <uuid>` opens it), and the commits of the work after
+it (`@5fb9daf`), which `tf done <id> --commit <ref>` writes when git knows them.
 Lines that have nothing to say are left out. A title is one sentence that starts in lowercase. The
 full format is in `skill/base.md`.
 
