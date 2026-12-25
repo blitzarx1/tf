@@ -126,6 +126,18 @@ pub(crate) fn port() -> Option<u16> {
 
 /// Sends the request in the name of the project `root`; Ok(None) when nothing answers on the port.
 pub(crate) fn send(port: u16, r: &Request, root: &Path) -> Result<Option<(u16, String)>, String> {
+    // the Claude Code session the agent runs in: the live gives its resume command
+    let claude = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
+    send_as(port, r, root, claude.as_deref())
+}
+
+/// `send`, in the name of the Claude Code session `claude`.
+pub(crate) fn send_as(
+    port: u16,
+    r: &Request,
+    root: &Path,
+    claude: Option<&str>,
+) -> Result<Option<(u16, String)>, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
         return Ok(None);
@@ -137,9 +149,7 @@ pub(crate) fn send(port: u16, r: &Request, root: &Path) -> Result<Option<(u16, S
         .ok()
         .and_then(|n| n.parse::<u64>().ok())
         .map_or(String::new(), |n| format!("Tf-Run: {n}\r\n"));
-    // the Claude Code session the agent runs in: the live gives its resume command
-    let claude = std::env::var("CLAUDE_CODE_SESSION_ID")
-        .ok()
+    let claude = claude
         .filter(|s| is_session_id(s))
         .map_or(String::new(), |s| format!("Tf-Claude: {s}\r\n"));
     write!(

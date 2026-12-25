@@ -4,7 +4,10 @@
 //! faded. A click on a task selects it, a click on the background clears the selection; a click
 //! on a task named in a bar (of a session card on the left; in the details on the right, a task
 //! it is linked to or a picked one), or a click of the middle button on a card, focuses the
-//! task: it is selected and the view flies to it (`focus`).
+//! task: it is selected and the view flies to it (`focus`). A click on a session card does it with
+//! all its tasks at once, and a hover of it gives them the look of a selection. What an agent
+//! proposes and asks in plan mode is a card with a dashed border among the others
+//! (`model::with_plans`): no task yet, but selected, focused and searched as one.
 //! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
 //! is not empty, else the tasks that are in the cones of the selection and in the filtered set
 //! (what the search and the chips let through). The filters have priority over the cones of a
@@ -58,7 +61,7 @@ thread_local! {
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
     /// What the owner did to a plan: the goal, the action (`answer`, `decline`, `restore`,
-    /// `edit`) and its body; the page sends each to the server.
+    /// `edit`; `start`, `keep` and `terminal` to a hook that waits) and its body; the page sends each to the server.
     static PLAN: RefCell<Vec<(u64, &'static str, String)>> = const { RefCell::new(Vec::new()) };
     /// The changes of the layout that the page has not sent to the server yet.
     static LAYOUT: RefCell<Outbox> = RefCell::new(Outbox::default());
@@ -311,6 +314,12 @@ pub struct App {
     /// The task whose card is under the pointer in the explorer, as of the last frame: it looks
     /// like a hovered link (`marked`) and the right bar previews it.
     card_hover: Option<u64>,
+    /// The session whose card the pointer is on in this frame: its tasks look selected, with their
+    /// cones lit, and the right bar previews its summary. A look only, as `link_hover`.
+    session_hover: Cell<Option<u64>>,
+    /// The session whose card was clicked: its tasks are the focus, and the right bar has its
+    /// summary, until the selection changes.
+    session_focus: Option<u64>,
     /// The filters the picks were last checked against (`drop_picks`).
     filtered_by: FilterKey,
     /// Counts the switches of the view: the collapsed settings start closed again.
@@ -323,10 +332,10 @@ pub struct App {
     selected: Option<u64>,
     /// The tasks of a multiselect (ctrl, cmd or shift click); empty while one task is selected.
     multi: BTreeSet<u64>,
-    /// The focused task: the one a click on a session card selected. It is focused while it is
-    /// the selection.
-    focus: Option<u64>,
-    /// The flight of the view to the focused task, while it runs.
+    /// The focused tasks: the one a link or a middle click named, or the ones of the session whose
+    /// card was clicked. They are focused while they are the selection.
+    focus: BTreeSet<u64>,
+    /// The flight of the view to the focused tasks, while it runs.
     flight: Option<Flight>,
     /// How many links away from the focused task the flight zooms in on.
     focus_gens: usize,
@@ -412,6 +421,8 @@ impl App {
             link_hover: Cell::new(None),
             link_preview: Cell::new(None),
             card_hover: None,
+            session_hover: Cell::new(None),
+            session_focus: None,
             epoch: 0,
             sim: None,
             settings: Settings::default(),
@@ -421,7 +432,7 @@ impl App {
             filtered_by: FilterKey::default(),
             selected: None,
             multi: BTreeSet::new(),
-            focus: None,
+            focus: BTreeSet::new(),
             flight: None,
             focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
@@ -464,6 +475,7 @@ impl App {
     /// rebuilt when a task or a link goes away or a link joins tasks that are drawn already; its
     /// cards are put where they were (`rebuild`).
     fn apply(&mut self, input: Input) {
+        let input = model::with_plans(input);
         let first = self.input.nodes.is_empty();
         let (old_nodes, old_edges) = shape(&self.input);
         let (new_nodes, new_edges) = shape(&input);
@@ -478,6 +490,7 @@ impl App {
                 .filter(|(a, b)| kept(a) && kept(b))
                 .all(|e| old_edges.contains(e));
         self.input = input;
+        self.follow_session();
         if first || self.replay.is_some() {
             self.rebuild();
             return;
@@ -956,17 +969,62 @@ impl App {
     fn focus_on(&mut self, id: u64, now: f64) {
         self.multi.clear();
         self.selected = Some(id);
-        self.focus = Some(id);
-        self.flight = Some(Flight::new(id, now));
+        self.focus = BTreeSet::from([id]);
+        self.session_focus = None;
+        self.flight = Some(Flight::new(now));
     }
 
-    /// A task is focused while it is the selection: when the selection changes, the focus and
-    /// its flight end.
-    fn hold_focus(&mut self) {
-        if self.focus.is_some() && self.picks() != self.focus.into_iter().collect() {
-            self.focus = None;
+    /// Focuses every task of the session `id`, with what its plan proposes and asks: they are the
+    /// selection, their cards are the focused ones, and the view flies to them all.
+    fn focus_session(&mut self, id: u64, now: f64) {
+        self.pick_session(id);
+        self.flight = (!self.focus.is_empty()).then(|| Flight::new(now));
+    }
+
+    /// The cards of the session `id` become the selection and the focus.
+    fn pick_session(&mut self, id: u64) {
+        let cards = self.session_cards(id);
+        // one task is the plain selection, as after a click
+        self.selected = cards.first().copied().filter(|_| cards.len() == 1);
+        self.multi = if cards.len() > 1 {
+            cards.clone()
+        } else {
+            BTreeSet::new()
+        };
+        self.focus = cards;
+        self.session_focus = Some(id);
+    }
+
+    /// The session of the card that was clicked goes on: what it adds joins the focus, with no
+    /// flight. One that is gone (or got its goal, and with it another id) ends the focus.
+    fn follow_session(&mut self) {
+        let Some(id) = self.session_focus else { return };
+        if self.session(id).is_some() {
+            self.pick_session(id);
+        } else {
+            self.session_focus = None;
         }
-        if self.focus.is_none() {
+    }
+
+    fn session(&self, id: u64) -> Option<&model::Session> {
+        let mut all = self.input.sessions.iter().chain(&self.input.history);
+        all.find(|s| s.id == id)
+    }
+
+    /// The cards of the session `id`; none for one the page does not know.
+    fn session_cards(&self, id: u64) -> BTreeSet<u64> {
+        self.session(id)
+            .map_or(BTreeSet::new(), |s| model::session_cards(&self.input, s))
+    }
+
+    /// The tasks are focused while they are the selection: when the selection changes, the focus
+    /// and its flight end.
+    fn hold_focus(&mut self) {
+        if self.picks() != self.focus {
+            self.focus.clear();
+            self.session_focus = None;
+        }
+        if self.focus.is_empty() {
             self.flight = None;
         }
     }
@@ -994,16 +1052,17 @@ impl App {
         }
     }
 
-    /// One frame of the flight to the focused task: the two frames it goes to are counted from
-    /// the view the flight started on and the places the cards have now (the card of the task;
-    /// the task and its cones up to `focus_gens` generations), and the view is put where the
+    /// One frame of the flight to the focused tasks: the two frames it goes to are counted from
+    /// the view the flight started on and the places the cards have now (the cards of the tasks;
+    /// the tasks and their cones up to `focus_gens` generations), and the view is put where the
     /// flight is at this time.
     fn step_flight(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         let Some(flight) = self.flight.as_mut() else {
             return;
         };
         let (w, h) = card::size();
-        let near = model::near(&self.input, flight.id, self.focus_gens);
+        let near = |id: &u64| model::near(&self.input, *id, self.focus_gens);
+        let near: HashSet<u64> = self.focus.iter().flat_map(near).collect();
         let (mut task, mut close) = (None::<egui::Rect>, None::<egui::Rect>);
         for (_, n) in self.graph.nodes_iter() {
             let id = n.payload().0;
@@ -1011,8 +1070,8 @@ impl App {
             if near.contains(&id) {
                 close = Some(close.map_or(card, |b| b.union(card)));
             }
-            if id == flight.id {
-                task = Some(card);
+            if self.focus.contains(&id) {
+                task = Some(task.map_or(card, |b| b.union(card)));
             }
         }
         // the task is not drawn: there is nowhere to fly
@@ -1225,7 +1284,8 @@ impl App {
     /// selected.
     fn click(&mut self, id: u64, add: bool) {
         // a click makes a plain selection, of the focused task too
-        self.focus = None;
+        self.focus.clear();
+        self.session_focus = None;
         if !add {
             self.multi.clear();
             self.selected = Some(id);
@@ -1268,12 +1328,15 @@ impl App {
         model::find(&self.input, &f.query, &f.tags.sel, &f.projects.sel)
     }
 
-    /// The picks and the task of a hovered link: the tasks that look selected and whose cones stay
+    /// The picks, the task of a hovered link and the ones of a hovered session card: the tasks that look selected and whose cones stay
     /// lit. Only the looks use it; everything else goes by `picks`.
     fn marked(&self) -> BTreeSet<u64> {
         let mut out = self.picks();
         out.extend(self.link_hover.get());
         out.extend(self.card_hover);
+        if let Some(id) = self.session_hover.get() {
+            out.extend(self.session_cards(id));
+        }
         out
     }
 
@@ -1308,6 +1371,13 @@ impl App {
     /// A hover borrows the right bar (`shown_details`).
     fn previewing(&self) -> bool {
         self.card_hover.is_some() || self.link_preview.get().is_some()
+    }
+
+    /// The session whose summary the right bar shows: the one of a hovered card, else the one of
+    /// the clicked card; none while the hover of a task has the bar.
+    fn shown_session(&self) -> Option<&model::Session> {
+        let id = self.session_hover.get().or(self.session_focus)?;
+        self.session(id).filter(|_| !self.previewing())
     }
 
     /// The tasks that stay lit while the rest is faded, None when nothing is faded: the highlight
@@ -1360,7 +1430,8 @@ impl App {
         self.filtered_by = key;
         self.selected = None;
         self.multi.clear();
-        self.focus = None;
+        self.focus.clear();
+        self.session_focus = None;
         self.flight = None;
     }
 
@@ -1394,11 +1465,17 @@ impl App {
         model::paint(
             &mut self.graph,
             &self.input,
-            self.focus,
+            &self.focus,
             &picks,
             lit.as_ref(),
         );
-        card::set_focused(self.focus);
+        card::set_focused(self.focus.clone());
+        let waits = |t: &&model::Task| {
+            let of = t.plan.as_ref();
+            of.is_some_and(|p| p.awaits != model::Awaits::No)
+        };
+        let waiting = self.input.nodes.iter().filter(waits).map(|t| t.id);
+        card::set_awaiting(waiting.collect());
     }
 
     /// Routes the links round the cards again when a card has moved.
@@ -1849,25 +1926,29 @@ impl App {
             return;
         }
         let mut select = None;
+        let mut whole = None;
         if !running.is_empty() {
             // the dot breathes while a session runs, so the bar needs frames
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
             ui.label(RichText::new("running").strong());
             for s in running {
-                self.session_block(ui, s, &mut select);
+                self.session_block(ui, s, &mut select, &mut whole);
             }
         }
         if !history.is_empty() {
             ui.add_space(10.0);
             ui.label(RichText::new("history").strong());
             for s in history {
-                self.session_block(ui, s, &mut select);
+                self.session_block(ui, s, &mut select, &mut whole);
             }
         }
-        // a click on a task of a session focuses it
+        // a click on a task of a session focuses it, a click elsewhere on its card all of them
+        let now = ui.input(|i| i.time);
         if let Some(id) = select {
-            self.focus_on(id, ui.input(|i| i.time));
+            self.focus_on(id, now);
+        } else if let Some(id) = whole {
+            self.focus_session(id, now);
         }
     }
 
@@ -1889,23 +1970,47 @@ impl App {
         )
     }
 
-    fn session_block(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>) {
+    /// The card of a session. The card itself is under what is on it: a click on a task of it or on
+    /// a button is theirs (`select`), any other click takes the whole session (`whole`), and a
+    /// hover that is on no task is a hover of the session.
+    fn session_block(
+        &self,
+        ui: &mut egui::Ui,
+        s: &model::Session,
+        select: &mut Option<u64>,
+        whole: &mut Option<u64>,
+    ) {
+        let card = egui::UiBuilder::new()
+            .id_salt(("session card", s.id))
+            .sense(egui::Sense::click());
+        ui.scope_builder(card, |ui| {
+            // a text that can be selected would take the click of the card
+            ui.style_mut().interaction.selectable_labels = false;
+            let card = ui.response();
+            let link = self.link_preview.get();
+            self.session_card(ui, s, select);
+            if card.contains_pointer() && self.link_preview.get() == link {
+                self.session_hover.set(Some(s.id));
+            }
+            if card.clicked() {
+                *whole = Some(s.id);
+            }
+        });
+    }
+
+    fn session_card(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>) {
         let live = Color32::from_rgb(94, 190, 120);
         let muted = Color32::from_rgb(150, 158, 170);
         let running = s.ended.is_none();
         let pulse = 0.55 + 0.45 * ((ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5);
-        let title = self
-            .input
-            .nodes
-            .iter()
-            .find(|t| t.id == s.id)
-            .map_or(String::new(), |t| t.title.clone());
+        let title = self.session_title(s);
         ui.add_space(4.0);
         // a plan that waits for the owner is seen at a glance: its block has the frame of its state
         let ready = running
             && s.agent
                 .as_ref()
-                .is_some_and(|a| a.state == model::AgentState::Ready);
+                .is_some_and(|a| a.state == model::AgentState::Ready)
+            || s.approve;
         let mut frame = egui::Frame::group(ui.style());
         if ready {
             frame = frame.stroke(egui::Stroke::new(1.5, model::AgentState::Ready.color()));
@@ -1938,9 +2043,11 @@ impl App {
             if let Some(started) = &s.agent {
                 self.started_ui(ui, started);
             }
+            Self::mode_ui(ui, s);
             self.session_id_ui(ui, &s.claude, &s.resume);
             if running {
-                self.plan_ui(ui, s.id);
+                self.approve_ui(ui, s);
+                self.plan_ui(ui, s.id, select);
             }
             // the live says which session the page may end: a plan that waits and nobody resumed
             if s.ends
@@ -1954,9 +2061,7 @@ impl App {
             {
                 END.with(|e| e.set(Some(s.id)));
             }
-            ui.add(
-                egui::Label::new(RichText::new(format!("{}  {title}", s.id)).color(muted)).wrap(),
-            );
+            ui.add(egui::Label::new(RichText::new(title).color(muted)).wrap());
             for st in &s.tasks {
                 let task = self.input.nodes.iter().find(|t| t.id == st.id);
                 let merged = task.is_some_and(|t| {
@@ -1982,88 +2087,306 @@ impl App {
         });
     }
 
-    /// The plan the agent of the session `goal` makes in plan mode: the tasks it proposes (the
-    /// owner declines, restores or renames them) and its questions (the owner answers). Nothing
-    /// of it is in `tf.md` before the approval of the plan, and each action goes to the server.
-    fn plan_ui(&self, ui: &mut egui::Ui, goal: u64) {
+    /// The goal of a session, with its id; a session that plans may have none yet.
+    fn session_title(&self, s: &model::Session) -> String {
+        if model::transient(s.id) {
+            return "no task yet: what it proposes and asks shows here".into();
+        }
+        let goal = self.input.nodes.iter().find(|t| t.id == s.id);
+        format!("{}  {}", s.id, goal.map_or("", |t| t.title.as_str()))
+    }
+
+    /// How far the plan of the session is, as its Claude Code says. An agent the live started says
+    /// it on a line of its own (`started_ui`) until the owner resumes it.
+    fn mode_ui(ui: &mut egui::Ui, s: &model::Session) {
+        let started = s.agent.as_ref();
+        if started.is_some_and(|a| a.state != model::AgentState::Resumed) {
+            return;
+        }
+        if let Some(mode) = s.mode {
+            ui.label(RichText::new(mode.name()).color(mode.color()).strong());
+        }
+    }
+
+    /// Sends what the owner did to the plan of the session `goal` to the server.
+    fn say(goal: u64, what: &'static str, body: String) {
+        PLAN.with(|p| p.borrow_mut().push((goal, what, body)));
+    }
+
+    /// `answer in terminal`: the hooks of the session wait no more, and Claude Code asks there.
+    fn terminal_button(ui: &mut egui::Ui, goal: u64) {
+        let hint = "stop waiting here: Claude Code asks in its terminal, as without tf";
+        let b = ui.small_button("answer in terminal").on_hover_text(hint);
+        if b.clicked() {
+            Self::say(goal, "terminal", String::new());
+        }
+    }
+
+    /// The approval of a plan that waits for it: `start implementation`, or `keep planning` with
+    /// what the owner wants changed.
+    fn approve_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+        if !s.approve {
+            if s.mode == Some(model::Mode::Ready) {
+                let text = "the plan is approved in the terminal";
+                ui.label(RichText::new(text).small());
+            }
+            return;
+        }
+        ui.add_space(4.0);
+        let start = RichText::new("▶ start implementation").color(Color32::from_rgb(20, 22, 26));
+        let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
+        let hint = "approve the plan: the agent leaves plan mode and starts the work";
+        if ui.add(start).on_hover_text(hint).clicked() {
+            Self::say(s.id, "start", String::new());
+        }
+        let id = egui::Id::unique(("keep planning", s.id));
+        let (text, _) = kept_input(ui, id, "what to change", "");
+        ui.horizontal_wrapped(|ui| {
+            let hint = "do not approve: the agent goes on planning, with your words";
+            let b = ui.small_button("keep planning").on_hover_text(hint);
+            if b.clicked() {
+                Self::say(s.id, "keep", text.trim().to_string());
+                ui.data_mut(|d| d.remove_temp::<String>(id));
+            }
+            Self::terminal_button(ui, s.id);
+        });
+        ui.add_space(4.0);
+    }
+
+    /// What the agent of the session `goal` proposes and asks in plan mode, a line for each: a click
+    /// focuses its card, and the right bar has the rest. A declined proposal has no card: it is
+    /// restored here. Nothing of it is in `tf.md` before the approval of the plan.
+    fn plan_ui(&self, ui: &mut egui::Ui, goal: u64, select: &mut Option<u64>) {
         let Some(plan) = self.input.plans.iter().find(|p| p.goal == goal) else {
             return;
         };
         let muted = Color32::from_rgb(150, 158, 170);
         ui.add_space(4.0);
         ui.label(RichText::new("plan, not written yet").strong().small());
-        ui.label(
-            RichText::new(
-                "tasks it proposes and questions it asks: written to tf.md at the approval",
-            )
-            .small()
-            .color(muted),
-        );
-        let said = |what: &'static str, body: String| {
-            PLAN.with(|p| p.borrow_mut().push((goal, what, body)))
-        };
         for p in &plan.proposals {
-            ui.horizontal_wrapped(|ui| {
-                let mut title = RichText::new(format!("{}  {}", p.key, p.title));
-                if p.declined {
-                    title = title.strikethrough().color(muted);
-                }
-                ui.label(title);
-                if !p.tags.is_empty() || !p.after.is_empty() {
-                    let after: Vec<String> = p.after.iter().map(|a| format!("<{a}")).collect();
-                    ui.label(
-                        RichText::new(format!("{} {}", p.tags.join(" "), after.join(" ")))
-                            .small()
-                            .monospace()
-                            .color(muted),
-                    );
-                }
-                let label = if p.declined { "restore" } else { "decline" };
-                if ui.small_button(label).clicked() {
-                    said(
-                        if p.declined { "restore" } else { "decline" },
-                        p.key.clone(),
-                    );
-                }
-            });
-            // the title can be changed: the box keeps what the owner types until it leaves it
-            let id = egui::Id::new(("plan title", goal, &p.key));
-            let mut text: String = ui.data_mut(|d| {
-                d.get_temp_mut_or_insert_with(id, || p.title.clone())
-                    .clone()
-            });
-            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY));
-            ui.data_mut(|d| d.insert_temp(id, text.clone()));
-            if r.lost_focus() && text.trim() != p.title && !text.trim().is_empty() {
-                said("edit", format!("{} {}", p.key, text.trim()));
+            let text = RichText::new(format!("{}  {}", p.key, p.title));
+            if p.declined {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(text.strikethrough().color(muted));
+                    if ui.small_button("restore").clicked() {
+                        Self::say(goal, "restore", p.key.clone());
+                    }
+                });
+                continue;
             }
-            if !r.has_focus() && text == p.title {
-                ui.data_mut(|d| d.remove_temp::<String>(id));
+            let text = text.color(model::State::Planned.color());
+            if self.task_link(ui, text, p.card, true).clicked() {
+                *select = Some(p.card);
             }
         }
         for q in &plan.questions {
-            ui.add(egui::Label::new(RichText::new(format!("{}  {}", q.key, q.text))).wrap());
-            let id = egui::Id::new(("plan answer", goal, &q.key));
-            let mut text: String = ui.data_mut(|d| {
-                d.get_temp_mut_or_insert_with(id, || q.answer.clone())
-                    .clone()
-            });
-            let r = ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .desired_rows(2)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("your answer"),
-            );
-            ui.data_mut(|d| d.insert_temp(id, text.clone()));
-            let changed = text.trim() != q.answer;
-            if ui
-                .add_enabled(changed, egui::Button::new("answer").small())
-                .clicked()
-            {
-                said("answer", format!("{} {}", q.key, text.trim()));
+            let (mark, color) = match q.awaits {
+                model::Awaits::No => ("answered", muted),
+                _ => ("awaiting answer", Color32::from_rgb(251, 146, 60)),
+            };
+            let text = RichText::new(format!("{}  {mark}: {}", q.key, q.text)).color(color);
+            if self.task_link(ui, text, q.card, true).clicked() {
+                *select = Some(q.card);
             }
-            let _ = r;
         }
+    }
+
+    /// The right bar for a card of a plan: a proposal, or a question with its answers.
+    fn plan_card_ui(&mut self, ui: &mut egui::Ui, task: &model::Task, card: &model::PlanCard) {
+        let goal = card.session;
+        let plan = self.input.plans.iter().find(|p| p.goal == goal).cloned();
+        let Some(plan) = plan else { return };
+        let muted = Color32::from_rgb(150, 158, 170);
+        ui.label(
+            RichText::new(format!("{}  {}", card.key, task.state.name()))
+                .color(task.color())
+                .monospace(),
+        );
+        let hint = "of a plan: it is in no tf.md before the plan is approved";
+        ui.add(egui::Label::new(RichText::new(hint).small().color(muted)).wrap());
+        ui.add_space(6.0);
+        if let Some(q) = plan.questions.iter().find(|q| q.key == card.key) {
+            // the questions of one call go to the model together
+            let others = plan.questions.iter().filter(|x| {
+                x.key != q.key && x.awaits == model::Awaits::Page && !x.options.is_empty()
+            });
+            self.question_ui(ui, goal, q, others.count());
+            return;
+        }
+        let Some(p) = plan.proposals.iter().find(|p| p.key == card.key) else {
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            for tag in &p.tags {
+                ui.label(RichText::new(tag).color(tag_color(tag)).monospace());
+            }
+            for a in &p.after {
+                ui.label(RichText::new(format!("<{a}")).color(muted).monospace());
+            }
+        });
+        ui.label("title");
+        let id = egui::Id::unique(("plan title", goal, &p.key));
+        let (text, r) = kept_input(ui, id, "", &p.title);
+        if r.lost_focus() && !text.trim().is_empty() && text.trim() != p.title {
+            Self::say(goal, "edit", format!("{} {}", p.key, text.trim()));
+        }
+        if !r.has_focus() {
+            ui.data_mut(|d| d.remove_temp::<String>(id));
+        }
+        let hint = "it is not written when the plan is approved; the session card restores it";
+        if ui.button("decline").on_hover_text(hint).clicked() {
+            Self::say(goal, "decline", p.key.clone());
+        }
+        ui.separator();
+        let text = format!("# {}\n\n{}", p.title, p.desc);
+        CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+    }
+
+    /// A question: its text, the options the model offers and, last, a field for an answer of the
+    /// owner's own. A click on an option answers; with `multi` the marked ones go with `send`.
+    /// `others` questions of the plan wait too.
+    fn question_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        goal: u64,
+        q: &model::PlanQuestion,
+        others: usize,
+    ) {
+        let muted = Color32::from_rgb(150, 158, 170);
+        if !q.header.is_empty() {
+            ui.label(RichText::new(&q.header).small().strong().color(muted));
+        }
+        CommonMarkViewer::new().show(ui, &mut self.markdown, &q.text);
+        ui.add_space(6.0);
+        let of_model = !q.options.is_empty();
+        if !q.answer.is_empty() {
+            let text = format!("answered: {}", q.answer);
+            let text = RichText::new(text).color(model::State::Done.color());
+            ui.add(egui::Label::new(text).wrap());
+            if of_model && others > 0 {
+                let text = format!("sent to the model with the answers of the other {others}");
+                ui.label(RichText::new(text).small().color(muted));
+            }
+        }
+        // what the model asked and got is said; an answer of `tf plan ask` may change until the
+        // plan is written
+        if of_model && q.awaits != model::Awaits::Page {
+            if q.awaits == model::Awaits::Terminal {
+                ui.label("Claude Code asks it in its terminal: answer there");
+            }
+            for o in &q.options {
+                ui.add(
+                    egui::Label::new(RichText::new(format!("· {}", o.label)).color(muted)).wrap(),
+                );
+            }
+            return;
+        }
+        let answer = |text: String| Self::say(goal, "answer", format!("{} {text}", q.key));
+        let marked_id = egui::Id::unique(("plan marked", goal, &q.key));
+        let mut marked: BTreeSet<usize> = ui.data(|d| d.get_temp(marked_id)).unwrap_or_default();
+        for (i, o) in q.options.iter().enumerate() {
+            if q.multi {
+                let mut on = marked.contains(&i);
+                if ui
+                    .checkbox(&mut on, RichText::new(&o.label).strong())
+                    .changed()
+                {
+                    if on {
+                        marked.insert(i);
+                    } else {
+                        marked.remove(&i);
+                    }
+                }
+            } else {
+                let b = egui::Button::new(RichText::new(&o.label).strong()).wrap();
+                let b = b.min_size(egui::vec2(ui.available_width(), 28.0));
+                if ui.add(b).clicked() {
+                    answer(o.label.clone());
+                }
+            }
+            if !o.desc.is_empty() {
+                let text = RichText::new(&o.desc).small().color(muted);
+                ui.add(egui::Label::new(text).wrap());
+            }
+            ui.add_space(4.0);
+        }
+        ui.data_mut(|d| d.insert_temp(marked_id, marked.clone()));
+        let id = egui::Id::unique(("plan answer", goal, &q.key));
+        let (text, r) = kept_input(ui, id, "your own answer", "");
+        let own = text.trim().to_string();
+        let mut all: Vec<String> = marked.iter().map(|i| q.options[*i].label.clone()).collect();
+        all.extend(Some(own).filter(|t| !t.is_empty()));
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.horizontal_wrapped(|ui| {
+            let send = ui.add_enabled(!all.is_empty(), egui::Button::new("send"));
+            if send.clicked() || (enter && !all.is_empty()) {
+                answer(all.join(", "));
+                ui.data_mut(|d| {
+                    d.remove_temp::<String>(id);
+                    d.remove_temp::<BTreeSet<usize>>(marked_id);
+                });
+            }
+            if of_model {
+                Self::terminal_button(ui, goal);
+            }
+        });
+    }
+
+    /// The right bar for a session: what it is and its tasks by state, with no links; its plan when
+    /// one is ready.
+    fn session_summary_ui(&mut self, ui: &mut egui::Ui, s: &model::Session) {
+        let muted = Color32::from_rgb(150, 158, 170);
+        let cards = model::session_cards(&self.input, s);
+        let of = self.input.nodes.iter().filter(|t| cards.contains(&t.id));
+        let tasks: Vec<model::Task> = of.cloned().collect();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let what = if s.ended.is_some() {
+                    "session ended"
+                } else {
+                    "session"
+                };
+                ui.label(RichText::new(what).strong());
+                Self::mode_ui(ui, s);
+                let title = RichText::new(self.session_title(s));
+                ui.add(egui::Label::new(title).wrap());
+                ui.label(RichText::new(&s.root).small().monospace().color(muted));
+                ui.add_space(6.0);
+                let count = |of: &dyn Fn(&&model::Task) -> bool| tasks.iter().filter(of).count();
+                let awaits = count(&|t| {
+                    let of = t.plan.as_ref();
+                    of.is_some_and(|p| p.awaits != model::Awaits::No)
+                });
+                let real = count(&|t| t.plan.is_none());
+                let mut line = format!("{real} tasks");
+                if real < tasks.len() {
+                    line.push_str(&format!(", {} of the plan", tasks.len() - real));
+                }
+                if awaits > 0 {
+                    line.push_str(&format!(", {awaits} await your answer"));
+                }
+                ui.label(line);
+                let mut states: BTreeMap<&str, (Color32, usize)> = BTreeMap::new();
+                for t in &tasks {
+                    let of = states.entry(t.state.name());
+                    of.or_insert((t.state.color(), 0)).1 += 1;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    for (name, (color, n)) in states {
+                        ui.label(RichText::new(format!("{name} {n}")).color(color));
+                    }
+                });
+                ui.add_space(6.0);
+                for t in &tasks {
+                    let text = RichText::new(format!("· {}", t.title)).color(t.color());
+                    ui.add(egui::Label::new(text).wrap());
+                }
+                if !s.plan.is_empty() {
+                    ui.separator();
+                    CommonMarkViewer::new().show(ui, &mut self.markdown, &s.plan);
+                }
+            });
     }
 
     /// An agent the live started in the background: its name and how far it is.
@@ -2240,6 +2563,7 @@ impl App {
                 (&mut c.done, model::State::Done),
                 (&mut c.rip, model::State::Rip),
                 (&mut c.job, model::State::Job),
+                (&mut c.planned, model::State::Planned),
             ] {
                 filter_chip(ui, on, state.name(), state.color(), hint);
             }
@@ -2264,6 +2588,10 @@ impl App {
         ui.add_space(4.0);
         self.filters_ui(ui);
         ui.separator();
+        if let Some(s) = self.shown_session().cloned() {
+            self.session_summary_ui(ui, &s);
+            return;
+        }
         if self.multi.len() > 1 && !self.previewing() {
             self.multi_ui(ui);
             return;
@@ -2275,6 +2603,13 @@ impl App {
             ui.label("click a task to see it, its blockers and what waits for it");
             return;
         };
+        if let Some(card) = task.plan.clone() {
+            let task = task.clone();
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| self.plan_card_ui(ui, &task, &card));
+            return;
+        }
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
         let projects = task.projects.clone();
         let (task_merge, task_color) = (task.merge, task.color());
@@ -2354,8 +2689,8 @@ impl App {
                     }
                     for other in ids {
                         if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
-                            let text =
-                                RichText::new(format!("{}  {}", t.id, t.title)).color(t.color());
+                            let text = RichText::new(format!("{}  {}", t.name(), t.title))
+                                .color(t.color());
                             if self.task_link(ui, text, other, false).clicked() {
                                 jump = Some(other);
                             }
@@ -2440,7 +2775,7 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for t in self.input.nodes.iter().filter(|t| ids.contains(&t.id)) {
-                    let text = RichText::new(format!("{}  {}", t.id, t.title)).color(t.color());
+                    let text = RichText::new(format!("{}  {}", t.name(), t.title)).color(t.color());
                     if self.task_link(ui, text, t.id, false).clicked() {
                         jump = Some(t.id);
                     }
@@ -2459,6 +2794,7 @@ impl eframe::App for App {
         // the bars name the hovered link again in this frame, before the cards are painted
         self.link_hover.set(None);
         self.link_preview.set(None);
+        self.session_hover.set(None);
         // `[` and `]` hide the bars, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(egui::Key::OpenBracket)) {
@@ -2611,7 +2947,8 @@ impl eframe::App for App {
             if !clicked && out.response.clicked() && self.graph.hovered_node().is_none() {
                 self.multi.clear();
                 self.selected = None;
-                self.focus = None;
+                self.focus.clear();
+                self.session_focus = None;
             }
             // a click of the middle button on a card focuses its task, also the focused one: the
             // view flies to it again
@@ -2683,6 +3020,22 @@ fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) ->
         )
     })
     .inner
+}
+
+/// A flat text box whose text is kept under `id` while the owner types; it starts with `first`.
+/// Returns the text and the box.
+fn kept_input(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    hint: &str,
+    first: &str,
+) -> (String, egui::Response) {
+    let mut text: String = ui
+        .data(|d| d.get_temp(id))
+        .unwrap_or_else(|| first.to_string());
+    let r = flat_input(ui, &mut text, hint, id.with("box"));
+    ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    (text, r)
 }
 
 /// The colour of a tag, from its name; the same in the chips and in the areas.
@@ -2830,6 +3183,12 @@ mod tests {
         {"id":2,"title":"b","state":"bug"},{"id":3,"title":"c","state":"done"},
         {"id":4,"title":"d","state":"todo"}],"edges":[[1,2],[2,3]]}"#;
 
+    /// The focused task, when there is one.
+    fn one(app: &App) -> Option<u64> {
+        assert!(app.focus.len() < 2);
+        app.focus.first().copied()
+    }
+
     /// The ids of the tasks the page draws.
     fn drawn(app: &App) -> BTreeSet<u64> {
         app.shown().nodes.iter().map(|t| t.id).collect()
@@ -2900,27 +3259,27 @@ mod tests {
         app.focus_on(2, 5.0);
         app.drop_picks();
         app.hold_focus();
-        assert_eq!((app.focus, app.selected), (Some(2), Some(2)));
-        assert_eq!(app.flight, Some(Flight::new(2, 5.0)));
+        assert_eq!((one(&app), app.selected), (Some(2), Some(2)));
+        assert_eq!(app.flight, Some(Flight::new(5.0)));
         // its cones are 1 and 3: 3 is done, the filter fades it
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
         // under `match` the cones the filters leave out are hidden, never the picked task
         app.filters.show = Show::Match;
         app.drop_picks();
-        assert_eq!(app.focus, None);
+        assert_eq!(one(&app), None);
         app.focus_on(2, 6.0);
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 4]));
         assert!(app.grow());
         app.drop_picks();
-        assert_eq!((app.focus, app.selected), (Some(2), Some(2)));
+        assert_eq!((one(&app), app.selected), (Some(2), Some(2)));
     }
 
     #[test]
     fn a_change_of_any_filter_drops_the_selection_the_multiselect_and_the_focus() {
         let mut app = app(FOUR);
         let none = (None, BTreeSet::new(), None, None);
-        let picked = |app: &App| (app.selected, app.picks(), app.focus, app.flight.clone());
+        let picked = |app: &App| (app.selected, app.picks(), one(app), app.flight.clone());
         // no filter changed: the picks stay
         app.click(2, false);
         app.click(4, true);
@@ -2998,27 +3357,136 @@ mod tests {
         assert_eq!(app.filters.tags.sel, BTreeSet::from(["live".to_string()]));
     }
 
+    /// A session of the goal 1 with the task 2 that plans: it proposes p1 (after 2), p2 (after p1)
+    /// and p3, which is declined, and asks q1.
+    fn planning() -> App {
+        let c = model::TRANSIENT;
+        let plan = format!(
+            r#""sessions":[{{"id":1,"root":"dev/p","mode":"planning","tasks":[{{"id":1}},{{"id":2}}]}}],
+            "plans":[{{"goal":1,"proposals":[
+                {{"key":"p1","card":{},"title":"first","after":["2"],"tags":["live"]}},
+                {{"key":"p2","card":{},"title":"second","after":["p1"]}},
+                {{"key":"p3","card":{},"title":"third","declined":true}}],
+              "questions":[{{"key":"q1","card":{},"text":"which\none?","awaits":"page",
+                "options":[{{"label":"a"}},{{"label":"b"}}]}}]}}]}}"#,
+            c + 2,
+            c + 4,
+            c + 6,
+            c + 3
+        );
+        app(&FOUR.replace(
+            r#""edges":[[1,2],[2,3]]}"#,
+            &format!(r#""edges":[[1,2],[2,3]],{plan}"#),
+        ))
+    }
+
+    #[test]
+    fn a_plan_is_cards_among_the_tasks() {
+        let mut app = planning();
+        let (p1, p2, q1) = (
+            model::TRANSIENT + 2,
+            model::TRANSIENT + 4,
+            model::TRANSIENT + 3,
+        );
+        // the declined proposal has none
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4, p1, p2, q1]));
+        for e in [(2, p1), (p1, p2), (q1, 1)] {
+            assert!(app.input.edges.contains(&e), "{e:?}");
+        }
+        let label = |id| {
+            let t = app.input.nodes.iter().find(|t| t.id == id).unwrap();
+            model::label(t, 64)
+        };
+        assert_eq!(label(p1), "p1  · planned\nfirst\nlive");
+        assert_eq!(label(q1), "q1  · awaiting answer\nwhich one?\n");
+        // no play takes one
+        assert!(!model::play_does(&app.input, &[p1, q1]).can);
+        // it is selected and focused like a task, with its cones
+        app.click(p2, false);
+        assert_eq!(lit(&app), Some(BTreeSet::from([q1, 1, 2, p1, p2])));
+        app.focus_on(p1, 1.0);
+        assert_eq!(one(&app), Some(p1));
+        // the search finds it by its title, never by the digits of its id
+        app.filters.query = "second".into();
+        assert_eq!(app.found(), HashSet::from([p2]));
+        app.filters.query = "4503".into();
+        assert!(app.found().is_empty());
+    }
+
+    #[test]
+    fn a_click_on_a_session_card_focuses_its_tasks_and_its_plan() {
+        let mut app = planning();
+        let c = model::TRANSIENT;
+        app.click(4, false);
+        // the hover: marked, with the cones lit; the selection stays
+        app.session_hover.set(Some(1));
+        assert_eq!(app.marked(), BTreeSet::from([1, 2, 4, c + 2, c + 3, c + 4]));
+        assert_eq!(app.shown_session().map(|s| s.id), Some(1));
+        assert_eq!(app.picks(), BTreeSet::from([4]));
+        assert!(app.focus.is_empty());
+        app.session_hover.set(None);
+        assert_eq!(app.marked(), BTreeSet::from([4]));
+        // the click: they are the selection and the focus, and the view flies
+        app.focus_session(1, 5.0);
+        app.hold_focus();
+        let all = BTreeSet::from([1, 2, c + 2, c + 3, c + 4]);
+        assert_eq!((&app.focus, app.picks()), (&all, all.clone()));
+        assert_eq!(app.flight, Some(Flight::new(5.0)));
+        assert_eq!(
+            lit(&app),
+            Some(BTreeSet::from([1, 2, 3, c + 2, c + 3, c + 4]))
+        );
+        assert_eq!(app.shown_session().map(|s| s.id), Some(1));
+        // the hover of a task has the bar for itself
+        app.card_hover = Some(4);
+        assert!(app.shown_session().is_none());
+        app.card_hover = None;
+        // a click on a task ends it
+        app.click(2, false);
+        app.hold_focus();
+        assert!(app.focus.is_empty() && app.shown_session().is_none());
+    }
+
+    #[test]
+    fn the_focus_of_a_session_follows_what_its_plan_adds() {
+        let mut app = planning();
+        app.focus_session(1, 5.0);
+        app.flight = None;
+        let mut next = serde_json::from_str::<Input>(TWO).unwrap();
+        next.sessions = app.input.sessions.clone();
+        next.plans = app.input.plans.clone();
+        next.plans[0].proposals[2].declined = false;
+        app.apply(next);
+        app.hold_focus();
+        assert!(app.focus.contains(&(model::TRANSIENT + 6)));
+        assert_eq!(app.flight, None);
+        // the session is gone: so is the focus
+        app.apply(serde_json::from_str(TWO).unwrap());
+        app.hold_focus();
+        assert!(app.session_focus.is_none() && app.focus.len() < 3);
+    }
+
     #[test]
     fn a_focus_selects_its_task_and_ends_when_the_selection_changes() {
         let mut app = app(FOUR);
         app.focus_on(2, 5.0);
         app.hold_focus();
-        assert_eq!((app.focus, app.selected), (Some(2), Some(2)));
-        assert_eq!(app.flight, Some(Flight::new(2, 5.0)));
+        assert_eq!((one(&app), app.selected), (Some(2), Some(2)));
+        assert_eq!(app.flight, Some(Flight::new(5.0)));
         // only the task is selected; its cones are lit and the rest is faded
         assert_eq!(app.picks(), BTreeSet::from([2]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
         // a click on its own card makes it a plain selection
         app.click(2, false);
         app.hold_focus();
-        assert_eq!((app.focus, app.flight, app.selected), (None, None, Some(2)));
+        assert_eq!((one(&app), app.flight, app.selected), (None, None, Some(2)));
         // a focus replaces a multiselect, and another selection ends it
         app.click(4, true);
         app.focus_on(1, 6.0);
         assert_eq!(app.picks(), BTreeSet::from([1]));
         app.selected = Some(4);
         app.hold_focus();
-        assert_eq!((app.focus, app.flight), (None, None));
+        assert_eq!((one(&app), app.flight), (None, None));
     }
 
     #[test]

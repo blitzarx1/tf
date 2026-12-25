@@ -23,6 +23,7 @@
 //! `changed` against it. A `.tf` outside git, or one that the ref does not have, has no markers.
 
 use crate::claude;
+use crate::hook::{self, Event, Reply};
 use crate::index;
 use crate::live_assets;
 use crate::plan::{self, Plan};
@@ -222,6 +223,7 @@ struct Desk<'a> {
     waiting: &'a [PathBuf],
     /// The plans of the running sessions, by goal: what the agents propose in plan mode.
     plans: &'a [(u64, Plan)],
+    planners: &'a [Planner],
 }
 
 /// Without a base every closed task is `merged` and every open one `open`. An unmerged blocker
@@ -239,6 +241,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         listening,
         waiting,
         plans,
+        planners,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -386,8 +389,21 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         // the page may end it: see `State::ends_from_the_page`
         let ends = match run {
             Some(r) if s.ended.is_none() && r.state == RunState::Ready => ",\"ends\":true",
+            _ if plan::transient(s.id) => ",\"ends\":true",
             _ => "",
         };
+        // what Claude Code said by itself: how far the plan is, and the plan that waits
+        let planner = planners
+            .iter()
+            .find(|p| s.ended.is_none() && Some(&p.claude) == s.claude.as_ref());
+        let mode = planner.map_or(String::new(), |p| {
+            format!(
+                ",\"mode\":\"{}\",\"approve\":{},\"plan\":\"{}\"",
+                p.mode.name(),
+                p.awaits_approval(),
+                escape(&p.text)
+            )
+        });
         let agent = run.map_or(String::new(), |r| {
             format!(
                 ",\"agent\":{{\"name\":\"{}\",\"state\":\"{}\",\"log\":\"{}\",\"note\":\"{}\"}}",
@@ -407,7 +423,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             )
         });
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{claude}{agent},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{claude}{agent}{mode},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -428,8 +444,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
     };
     let plans: Vec<String> = plans
         .iter()
-        .filter(|(g, _)| sessions.iter().any(|s| s.id == *g && s.ended.is_none()))
-        .map(|(g, p)| plan_json(*g, p))
+        .filter(|(g, p)| !p.is_empty() && sessions.iter().any(|s| s.id == *g && s.ended.is_none()))
+        .map(|(g, p)| {
+            let asked = planners.iter().flat_map(Planner::asked).collect::<Vec<_>>();
+            plan_json(*g, p, &asked)
+        })
         .collect();
     format!(
         "{{\"plans\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"waiting\":[{}],\"listening\":[{}]}}",
@@ -443,8 +462,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
     )
 }
 
-/// The plan of the session of the goal `g` as the page reads it: the proposals and the questions.
-fn plan_json(g: u64, p: &Plan) -> String {
+/// The plan of the session of the goal `g` as the page reads it: the proposals and the questions,
+/// each with the id of its card. `awaits` says where an unanswered question is answered: on the
+/// `page`, or in the `terminal` (a question of the model's own tool no hook waits for: its card is
+/// not in `asked`).
+fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
     let list = |v: &[String]| {
         let v: Vec<String> = v.iter().map(|x| format!("\"{}\"", escape(x))).collect();
         format!("[{}]", v.join(","))
@@ -454,10 +476,11 @@ fn plan_json(g: u64, p: &Plan) -> String {
         .iter()
         .map(|x| {
             format!(
-                "{{\"key\":\"{}\",\"title\":\"{}\",\"declined\":{},\"tags\":{},\"after\":{},\"desc\":\"{}\"}}",
+                "{{\"key\":\"{}\",\"title\":\"{}\",\"declined\":{},\"card\":{},\"tags\":{},\"after\":{},\"desc\":\"{}\"}}",
                 x.key,
                 escape(&x.title),
                 x.declined,
+                p.card(&x.key),
                 list(&x.tags),
                 list(&x.after),
                 escape(&x.desc)
@@ -468,11 +491,31 @@ fn plan_json(g: u64, p: &Plan) -> String {
         .questions
         .iter()
         .map(|q| {
+            let card = p.card(&q.key);
+            let awaits = match q.answer {
+                Some(_) => "",
+                None if q.options.is_empty() || asked.contains(&card) => "page",
+                None => "terminal",
+            };
+            let options: Vec<String> = q
+                .options
+                .iter()
+                .map(|o| {
+                    format!(
+                        "{{\"label\":\"{}\",\"desc\":\"{}\"}}",
+                        escape(&o.label),
+                        escape(&o.desc)
+                    )
+                })
+                .collect();
             format!(
-                "{{\"key\":\"{}\",\"text\":\"{}\",\"answer\":\"{}\"}}",
+                "{{\"key\":\"{}\",\"card\":{card},\"text\":\"{}\",\"answer\":\"{}\",\"awaits\":\"{awaits}\",\"header\":\"{}\",\"multi\":{},\"options\":[{}]}}",
                 q.key,
                 escape(&q.text),
-                escape(q.answer.as_deref().unwrap_or(""))
+                escape(q.answer.as_deref().unwrap_or("")),
+                escape(&q.header),
+                q.multi,
+                options.join(",")
             )
         })
         .collect();
@@ -592,6 +635,61 @@ pub(crate) struct Session {
     /// The Claude Code session the agent works in (a UUID), when it said (`Tf-Claude`) or the
     /// server named it: `claude --resume` opens it.
     pub(crate) claude: Option<String>,
+}
+
+/// How far the plan of a Claude Code session is, as its hooks say (`hook`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Planning,
+    Ready,
+    Implementing,
+}
+
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Mode::Planning => "planning",
+            Mode::Ready => "plan ready",
+            Mode::Implementing => "implementing",
+        }
+    }
+}
+
+/// What a hook of Claude Code waits for on the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    /// The approval of the plan.
+    Plan,
+    /// The answers of these questions of the plan: their keys and the ids of their cards.
+    Questions(Vec<(String, u64)>),
+}
+
+/// A Claude Code session that was in plan mode since its hooks speak, in memory only: how far its
+/// plan is, the text of the plan once it is ready, and what its hooks wait for, by number.
+#[derive(Debug, Clone, PartialEq)]
+struct Planner {
+    claude: String,
+    mode: Mode,
+    text: String,
+    waits: Vec<(u64, Asked, Option<Reply>)>,
+}
+
+impl Planner {
+    fn awaits_approval(&self) -> bool {
+        self.waits
+            .iter()
+            .any(|(_, asked, reply)| *asked == Asked::Plan && reply.is_none())
+    }
+
+    /// The cards of the questions its hooks wait for.
+    fn asked(&self) -> Vec<u64> {
+        let open = self.waits.iter().filter(|(_, _, reply)| reply.is_none());
+        open.flat_map(|(_, asked, _)| match asked {
+            Asked::Plan => Vec::new(),
+            Asked::Questions(q) => q.iter().map(|(_, card)| *card).collect(),
+        })
+        .collect()
+    }
 }
 
 /// How far an agent the server started is: it plans while its process runs; its plan is ready
@@ -737,6 +835,10 @@ struct State {
     saved: (Vec<Session>, Vec<Run>),
     /// The plans of the running sessions, by goal, in memory only (`plan`).
     plans: Vec<(u64, Plan)>,
+    /// What the hooks of Claude Code say of its sessions, in memory only.
+    planners: Vec<Planner>,
+    /// The last number given to a plan, to a session with no goal and to a wait of a hook.
+    numbers: u64,
     /// The commits of plans: the number, the home folder and the tasks they wrote, oldest first;
     /// an agent reads what others wrote (`tf plan changes`).
     changes: Vec<(u64, PathBuf, Vec<u64>)>,
@@ -759,6 +861,8 @@ impl State {
             store: None,
             saved: (Vec::new(), Vec::new()),
             plans: Vec::new(),
+            planners: Vec::new(),
+            numbers: 0,
             changes: Vec::new(),
             open: String::new(),
             all: String::new(),
@@ -799,17 +903,20 @@ impl State {
 
     /// Writes the sessions and the started agents to the store when they differ from what it has.
     /// A write that fails is said once per change and tried again with the next one.
+    /// A session with no goal yet is not stored: it holds no task, only a plan in memory.
     fn persist(&mut self) {
         let Some(store) = self.store.as_mut() else {
             return;
         };
-        if self.saved.0 == self.sessions && self.saved.1 == self.runs {
+        let real = self.sessions.iter().filter(|s| !plan::transient(s.id));
+        let real: Vec<Session> = real.cloned().collect();
+        if self.saved.0 == real && self.saved.1 == self.runs {
             return;
         }
-        if let Err(e) = store.save_sessions(&self.sessions, &self.runs) {
+        if let Err(e) = store.save_sessions(&real, &self.runs) {
             eprintln!("tf live: the sessions are not saved: {e}");
         }
-        self.saved = (self.sessions.clone(), self.runs.clone());
+        self.saved = (real, self.runs.clone());
     }
 
     /// The home folders where an agent waits for a play right now.
@@ -818,9 +925,11 @@ impl State {
         waiting.map(|(r, _)| r.clone()).collect()
     }
 
-    /// The home folders where a play is taken: an agent waits there, or a session runs there.
+    /// The home folders where a play is taken: an agent waits there, or a session runs there. A
+    /// session with no goal yet takes none: it may be no work of tf at all.
     fn listeners(&self) -> BTreeSet<PathBuf> {
-        let running = self.sessions.iter().filter(|s| s.ended.is_none());
+        let running = self.sessions.iter();
+        let running = running.filter(|s| s.ended.is_none() && !plan::transient(s.id));
         let mut all = self.waiters();
         all.extend(running.map(|s| s.root.clone()));
         all
@@ -840,8 +949,12 @@ impl State {
 
     /// Whether the page may end the session of the goal: only the one of an agent the server
     /// started whose plan is ready and that nobody resumed. Its process has ended, so the page
-    /// touches no agent that works; it frees the tasks the session locks.
+    /// touches no agent that works; it frees the tasks the session locks. A session with no goal
+    /// yet may go too: it holds no task, and comes back with the next word of its Claude Code.
     fn ends_from_the_page(&self, goal: u64) -> bool {
+        if plan::transient(goal) {
+            return true;
+        }
         let running = |s: &&Session| s.id == goal && s.ended.is_none();
         let run = self.sessions.iter().find(running).and_then(|s| s.run);
         let run = run.and_then(|n| self.runs.iter().find(|r| r.n == n));
@@ -861,6 +974,7 @@ impl State {
             listening: &listening,
             waiting: &waiting,
             plans: &self.plans,
+            planners: &self.planners,
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -897,7 +1011,7 @@ impl State {
     fn runs_in(&self, root: &Path) -> bool {
         self.sessions
             .iter()
-            .any(|s| s.ended.is_none() && s.root == root)
+            .any(|s| s.ended.is_none() && s.root == root && !plan::transient(s.id))
     }
 
     /// Registers a session over `ids` (unknown ids are skipped); the first known one is its goal.
@@ -956,6 +1070,17 @@ impl State {
         // a goal that starts again replaces its running session and its place in the history
         self.sessions
             .retain(|x| x.id != goal && !(run.is_some() && x.run == run && x.ended.is_none()));
+        // the session its Claude Code had while it planned with no goal is this one: the plan goes
+        // over with it
+        let before = |x: &&Session| plan::transient(x.id) && x.claude == s.claude;
+        if let Some(old) = self.sessions.iter().find(before).map(|x| x.id) {
+            self.sessions.retain(|x| x.id != old);
+            let has = self.plans.iter().any(|(g, _)| *g == goal);
+            self.plans.retain(|(g, _)| *g != old || !has);
+            for (g, _) in self.plans.iter_mut().filter(|(g, _)| *g == old) {
+                *g = goal;
+            }
+        }
         self.sessions.push(s);
         self.unpick(&root);
         Ok(goal)
@@ -1031,8 +1156,16 @@ impl State {
             .find(|s| s.id == goal && s.ended.is_none())
             .ok_or("no such session")?;
         s.ended = Some(now());
-        let root = s.root.clone();
+        let (root, claude) = (s.root.clone(), s.claude.clone());
         self.plans.retain(|(g, _)| *g != goal);
+        // a session that never had a goal leaves no history
+        self.sessions
+            .retain(|s| s.id != goal || !plan::transient(goal));
+        // with no session left there is nothing to show of its Claude Code; a hook that waits is
+        // told so (`settled`)
+        if let Some(c) = claude.filter(|c| self.session_of(c).is_none()) {
+            self.planners.retain(|p| p.claude != c);
+        }
         // the picks and the plays of a project are for its sessions: gone with the last of them
         if !self.runs_in(&root) {
             self.unpick(&root);
@@ -1065,15 +1198,234 @@ impl State {
         let at = match self.plans.iter().position(|(g, _)| *g == goal) {
             Some(i) => i,
             None => {
-                self.plans.push((goal, Plan::default()));
+                let n = self.number();
+                self.plans.push((goal, Plan::new(n)));
                 self.plans.len() - 1
             }
         };
         let r = self.plans[at].1.step(e);
-        if self.plans[at].1 == Plan::default() {
+        if self.plans[at].1.is_empty() {
             self.plans.remove(at);
         }
         r
+    }
+
+    fn number(&mut self) -> u64 {
+        self.numbers += 1;
+        self.numbers
+    }
+
+    /// The running session the Claude Code session `claude` works in, the last one it started.
+    fn session_of(&self, claude: &str) -> Option<u64> {
+        let mut all = self.sessions.iter().rev();
+        all.find(|s| s.ended.is_none() && s.claude.as_deref() == Some(claude))
+            .map(|s| s.id)
+    }
+
+    fn planner(&mut self, claude: &str) -> Option<&mut Planner> {
+        self.planners.iter_mut().find(|p| p.claude == claude)
+    }
+
+    /// The Claude Code session `claude` plans in the home folder `root`: its session shows it, a
+    /// new one with no goal when it has none. Returns the id of the session.
+    fn plans_now(&mut self, claude: &str, root: &Path) -> u64 {
+        match self.planner(claude) {
+            Some(p) => {
+                p.mode = Mode::Planning;
+                p.text.clear();
+            }
+            None => self.planners.push(Planner {
+                claude: claude.into(),
+                mode: Mode::Planning,
+                text: String::new(),
+                waits: Vec::new(),
+            }),
+        }
+        if let Some(id) = self.session_of(claude) {
+            return id;
+        }
+        let id = plan::session_id(self.number());
+        self.sessions.push(Session {
+            id,
+            root: root.to_path_buf(),
+            tasks: Vec::new(),
+            at: now(),
+            ended: None,
+            run: None,
+            claude: Some(claude.into()),
+        });
+        id
+    }
+
+    /// What a hook of the Claude Code session `claude` says. Some: the hook waits, under this
+    /// number, for the owner (`settled`).
+    fn hooked(&mut self, claude: &str, root: &Path, event: Event) -> Option<u64> {
+        let session = self.session_of(claude);
+        if let Some(s) = self.sessions.iter_mut().find(|s| Some(s.id) == session) {
+            s.at = now();
+        }
+        match event {
+            Event::Enter => {
+                self.plans_now(claude, root);
+            }
+            Event::Prompt { plan } => {
+                // a tool call that asked is over when the owner writes a prompt
+                let of = self.plans.iter_mut().find(|(g, _)| Some(*g) == session);
+                if let Some((_, p)) = of {
+                    p.withdraw(None);
+                }
+                if plan {
+                    self.plans_now(claude, root);
+                    return None;
+                }
+                let holds = |id: u64| {
+                    let mut plans = self.plans.iter();
+                    !plan::transient(id) || plans.any(|(g, p)| *g == id && !p.is_empty())
+                };
+                match session {
+                    // plan mode was left with nothing proposed: it was no work of tf
+                    Some(id) if !holds(id) => {
+                        let _ = self.end(id);
+                    }
+                    _ => self.approved(claude),
+                }
+            }
+            Event::Ask { plan, questions } => {
+                let session = match session {
+                    _ if plan => self.plans_now(claude, root),
+                    Some(id) => id,
+                    None => return None,
+                };
+                let mut asked = Vec::new();
+                for q in questions {
+                    let key = self.plan_event(session, plan::Event::Choose(q)).ok()?;
+                    let of = self.plans.iter().find(|(g, _)| *g == session)?;
+                    asked.push((key.clone(), of.1.card(&key)));
+                }
+                return self.waits(claude, Asked::Questions(asked));
+            }
+            Event::Exit { text } => {
+                self.plans_now(claude, root);
+                let p = self.planner(claude)?;
+                (p.mode, p.text) = (Mode::Ready, text);
+                return self.waits(claude, Asked::Plan);
+            }
+            Event::Answered(said) => {
+                for (text, answer) in said {
+                    let mut plans = self.plans.iter();
+                    let of = plans.find(|(g, _)| Some(*g) == session)?;
+                    let open = |q: &&plan::Question| q.text == text && q.answer.is_none();
+                    if let Some(q) = of.1.questions.iter().find(open) {
+                        let e = plan::Event::Answer(q.key.clone(), answer);
+                        let _ = self.plan_event(session?, e);
+                    }
+                }
+            }
+            Event::Approved => self.approved(claude),
+            Event::Over => match session {
+                Some(id) if plan::transient(id) => {
+                    let _ = self.end(id);
+                }
+                _ => self.planners.retain(|p| p.claude != claude),
+            },
+        }
+        None
+    }
+
+    /// The plan of the Claude Code session was approved, or it left plan mode.
+    fn approved(&mut self, claude: &str) {
+        if let Some(p) = self.planner(claude) {
+            p.mode = Mode::Implementing;
+        }
+    }
+
+    /// Notes that a hook waits; a session with no planner (it asks outside plan mode) gets one.
+    fn waits(&mut self, claude: &str, asked: Asked) -> Option<u64> {
+        let n = self.number();
+        if self.planner(claude).is_none() {
+            self.planners.push(Planner {
+                claude: claude.into(),
+                mode: Mode::Implementing,
+                text: String::new(),
+                waits: Vec::new(),
+            });
+        }
+        self.planner(claude)?.waits.push((n, asked, None));
+        Some(n)
+    }
+
+    /// The answer of the owner to the hook that waits under the number `n`; None while there is
+    /// none. The questions are answered when every one of them is. A wait nobody knows any more
+    /// (its session ended) is over: the terminal asks.
+    fn settled(&self, claude: &str, n: u64) -> Option<Reply> {
+        let of = self.planners.iter().find(|p| p.claude == claude);
+        let wait = of.and_then(|p| p.waits.iter().find(|w| w.0 == n));
+        let Some((_, asked, reply)) = wait else {
+            return Some(Reply::Terminal);
+        };
+        if reply.is_some() {
+            return reply.clone();
+        }
+        let Asked::Questions(keys) = asked else {
+            return None;
+        };
+        let session = self.session_of(claude);
+        let Some((_, p)) = self.plans.iter().find(|(g, _)| Some(*g) == session) else {
+            return Some(Reply::Terminal);
+        };
+        let said = keys.iter().map(|(key, _)| {
+            let q = p.questions.iter().find(|q| q.key == *key)?;
+            Some((q.text.clone(), q.answer.clone()?))
+        });
+        said.collect::<Option<Vec<_>>>().map(Reply::Answers)
+    }
+
+    /// The hook waits no more. With `withdrawn` the tool call is gone too (the owner stopped it in
+    /// the terminal): its questions go with it.
+    fn waited(&mut self, claude: &str, n: u64, withdrawn: bool) {
+        let session = self.session_of(claude);
+        let Some(p) = self.planner(claude) else {
+            return;
+        };
+        let Some(at) = p.waits.iter().position(|w| w.0 == n) else {
+            return;
+        };
+        let (_, asked, _) = p.waits.remove(at);
+        if !withdrawn {
+            return;
+        }
+        match asked {
+            Asked::Plan => (p.mode, p.text) = (Mode::Planning, String::new()),
+            Asked::Questions(keys) => {
+                let keys: Vec<String> = keys.into_iter().map(|(k, _)| k).collect();
+                if let Some((_, p)) = self.plans.iter_mut().find(|(g, _)| Some(*g) == session) {
+                    p.withdraw(Some(&keys));
+                }
+            }
+        }
+    }
+
+    /// What the owner says on the page to the hooks of a session that wait: `start`, `keep` (with
+    /// a text) for the plan, `terminal` for all of them.
+    fn replied(&mut self, session: u64, what: &str, body: &str) -> Result<(), &'static str> {
+        let claude = self.running(session)?.claude.clone();
+        let claude = claude.ok_or("nothing waits for an answer")?;
+        let p = self.planner(&claude).ok_or("nothing waits for an answer")?;
+        let mut open = p.waits.iter_mut().filter(|w| w.2.is_none());
+        if what == "terminal" {
+            open.for_each(|w| w.2 = Some(Reply::Terminal));
+            return Ok(());
+        }
+        let wait = open.find(|w| w.1 == Asked::Plan);
+        let wait = wait.ok_or("the plan does not wait for its approval")?;
+        if what == "start" {
+            wait.2 = Some(Reply::Start);
+            p.mode = Mode::Implementing;
+        } else {
+            wait.2 = Some(Reply::Keep(body.trim().to_string()));
+            (p.mode, p.text) = (Mode::Planning, String::new());
+        }
+        Ok(())
     }
 
     /// The plan is approved and written: it is gone, and the tasks it wrote are told to the agents
@@ -1085,6 +1437,10 @@ impl State {
             .find(|s| s.id == goal)
             .map(|s| s.root.clone());
         self.plans.retain(|(g, _)| *g != goal);
+        let claude = self.running(goal).ok().and_then(|s| s.claude.clone());
+        if let Some(claude) = claude {
+            self.approved(&claude);
+        }
         if let Some(root) = root.map(Path::to_path_buf).or(home) {
             let n = self.changes.last().map_or(1, |c| c.0 + 1);
             self.changes.push((n, root, ids));
@@ -1313,6 +1669,9 @@ fn ids_of(body: &str) -> Option<Vec<u64>> {
         .collect()
 }
 
+/// How long the start of a session waits for a task no file has yet.
+const FRESH: Duration = Duration::from_millis(2500);
+
 /// `POST /session` (body: the ids of the plan, the first is the goal; the `Tf-Root` header is the
 /// home folder the agent works in, `Tf-Run` the number of the agent when the server started it,
 /// `Tf-Claude` the Claude Code session it runs in),
@@ -1334,7 +1693,15 @@ fn session(
         let mut st = shared.state.lock().unwrap();
         let r = match (method, parts.as_slice()) {
             ("POST", ["session"]) => match ids_of(body) {
-                Some(ids) => st.begin(&ids, root, run, claude).map(|g| g.to_string()),
+                Some(ids) => {
+                    // a task written a moment ago is known with the next poll of the files
+                    st = shared
+                        .changed
+                        .wait_timeout_while(st, FRESH, |st| !ids.iter().any(|i| st.known(*i)))
+                        .unwrap()
+                        .0;
+                    st.begin(&ids, root, run, claude).map(|g| g.to_string())
+                }
                 None => Err("body is the ids of the plan"),
             },
             ("POST", ["session", goal, "update"]) => goal
@@ -1368,7 +1735,7 @@ fn session(
 }
 
 /// `/plan/<goal>/...` and `/changes`: what an agent proposes in plan mode and what the owner
-/// makes of it on the page (`plan`). Nothing here touches a `tf.md`.
+/// makes of it on the page (`plan`), the approval of the plan included. Nothing here touches a `tf.md`.
 fn plan_request(
     s: &mut TcpStream,
     shared: &Shared,
@@ -1376,11 +1743,22 @@ fn plan_request(
     path: &str,
     query: &str,
     body: &str,
-    root: Option<&Path>,
+    (root, claude): (Option<&Path>, Option<&str>),
 ) -> std::io::Result<()> {
-    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let mut parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let result: Result<String, &'static str> = {
         let mut st = shared.state.lock().unwrap();
+        // `-` is the session of the Claude Code session that speaks, which may have no goal yet
+        // (an agent that proposes or asks plans, whether its hooks said so or not)
+        let own = claude.and_then(|c| {
+            let says = method == "POST" && matches!(parts.get(2), Some(&("add" | "ask")));
+            let has = st.session_of(c);
+            has.or_else(|| Some(st.plans_now(c, root.filter(|_| says)?)))
+        });
+        let own = own.map(|g| g.to_string());
+        if let (Some(goal @ &mut "-"), Some(own)) = (parts.get_mut(1), &own) {
+            *goal = own;
+        }
         let key_text = |b: &str| -> Result<(String, String), &'static str> {
             let (k, t) = b
                 .trim()
@@ -1405,12 +1783,10 @@ fn plan_request(
                     .map_err(|_| "bad session id")
                     .and_then(|g| {
                         st.running(g)?;
-                        Ok(st
-                            .plans
-                            .iter()
-                            .find(|(x, _)| *x == g)
-                            .map(|(_, p)| p.encode())
-                            .unwrap_or_default())
+                        // the goal first: an agent that says `-` does not name it
+                        let of = st.plans.iter().find(|(x, _)| *x == g);
+                        let plan = of.map(|(_, p)| p.encode()).unwrap_or_default();
+                        Ok(format!("g\t{g}\n{plan}"))
                     })
             }
             ("DELETE", ["plan", goal]) => goal
@@ -1428,6 +1804,15 @@ fn plan_request(
                     "ok".to_string()
                 })
             }
+            ("POST", ["plan", goal, what @ ("start" | "keep" | "terminal")]) => goal
+                .parse::<u64>()
+                .map_err(|_| "bad session id")
+                .and_then(|g| st.replied(g, what, body))
+                .map(|_| {
+                    // the hook that waits is woken by it, also when the picture is the same
+                    shared.changed.notify_all();
+                    "ok".to_string()
+                }),
             ("POST", ["plan", goal, what]) => goal
                 .parse::<u64>()
                 .map_err(|_| "bad session id")
@@ -1463,6 +1848,70 @@ fn plan_request(
         }
         Err(e) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
     }
+}
+
+/// A hook goes back to the terminal when no page was open for this long: a page that is loaded
+/// again is away for a moment.
+const NO_PAGE: Duration = Duration::from_secs(5);
+
+/// `POST /hook` (body: the event of a hook of Claude Code, the `Tf-Claude` and `Tf-Root` headers
+/// say of which session). A question and a plan are held until the owner answers them on the page:
+/// the reply is what `hook::Reply` encodes. The terminal asks when no page is open, after
+/// `hook::WAIT` seconds, and when the owner says so on the page. A hook that is gone (the owner
+/// stopped it in the terminal) takes its questions with it.
+fn hook_request(
+    s: &mut TcpStream,
+    shared: &Shared,
+    body: &str,
+    root: Option<&Path>,
+    claude: Option<&str>,
+) -> std::io::Result<()> {
+    let event = serde_json::from_str(body)
+        .ok()
+        .and_then(|v| Event::read(&v));
+    let (Some(event), Some(root), Some(claude)) = (event, root, claude) else {
+        return respond(s, "400 Bad Request", "text/plain", b"not a hook");
+    };
+    let mut st = shared.state.lock().unwrap();
+    let wait = st.hooked(claude, root, event);
+    st.render_and_tell(shared);
+    let Some(n) = wait else {
+        return respond(
+            s,
+            "200 OK",
+            "text/plain",
+            Reply::Terminal.encode().as_bytes(),
+        );
+    };
+    let until = Instant::now() + Duration::from_secs(hook::WAIT);
+    let open = || shared.pages.load(Ordering::SeqCst) > 0;
+    let mut seen = open().then(Instant::now);
+    let mut gone = false;
+    let reply = loop {
+        if let Some(reply) = st.settled(claude, n) {
+            break reply;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if open() {
+            seen = Some(Instant::now());
+        }
+        if gone || left.is_zero() || seen.is_none_or(|at| at.elapsed() >= NO_PAGE) {
+            break Reply::Terminal;
+        }
+        st = shared
+            .changed
+            .wait_timeout_while(st, left.min(SLICE), |st| st.settled(claude, n).is_none())
+            .unwrap()
+            .0;
+        gone = hung_up(s);
+    };
+    st.waited(claude, n, gone);
+    st.render_and_tell(shared);
+    drop(st);
+    if gone {
+        return Ok(());
+    }
+    respond(s, "200 OK", "text/plain", reply.encode().as_bytes())
 }
 
 /// `POST /pick` (body: the ids the page has picked, empty for none) and `GET /pick` (the ids, one
@@ -1738,13 +2187,14 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let path = target.split('?').next().unwrap_or("");
     let query = target.split_once('?').map_or("", |(_, q)| q);
-    let posts = ["/play", "/pick", "/session", "/opened", "/layout"];
+    let posts = ["/play", "/pick", "/session", "/opened", "/layout", "/hook"];
     if posts.contains(&path)
         || path.starts_with("/session/")
         || path.starts_with("/plan/")
         || path == "/changes"
     {
-        let most = if path == "/layout" {
+        // a hook carries the text of a plan
+        let most = if path == "/layout" || path == "/hook" {
             MAX_LAYOUT
         } else {
             MAX_BODY
@@ -1760,8 +2210,10 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             "/pick" => pick(&mut s, shared, method, &body, root),
             "/layout" => layout(&mut s, shared, method, &body),
             p if p.starts_with("/plan/") || p == "/changes" => {
-                plan_request(&mut s, shared, method, path, query, &body, root)
+                let who = (root, claude.as_deref());
+                plan_request(&mut s, shared, method, path, query, &body, who)
             }
+            "/hook" => hook_request(&mut s, shared, &body, root, claude.as_deref()),
             "/opened" => {
                 shared.opened.store(now(), Ordering::SeqCst);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
@@ -2766,6 +3218,186 @@ mod tests {
         call(port, "POST", "/plan/2/ask", "once more?");
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         assert!(graph(port).contains("\"plans\":[]"));
+    }
+
+    const CLAUDE: &str = "d746a8bc-01a1-4548-94b5-e74de1e25e00";
+
+    /// The headers of the Claude Code session `CLAUDE` in the project of `DOC`.
+    fn me() -> String {
+        format!("Tf-Root: /h/dev/p\r\nTf-Claude: {CLAUDE}\r\n")
+    }
+
+    /// A request of a hook that waits, on a thread of its own: its reply.
+    fn hooked(port: u16, body: &'static str) -> thread::JoinHandle<String> {
+        thread::spawn(move || {
+            let said = call_as(port, "POST", "/hook", body, &me());
+            said.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
+        })
+    }
+
+    /// An open page: it is connected as long as the stream lives.
+    fn page(port: u16) -> TcpStream {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+        s.read_exact(&mut [0u8; 16]).unwrap();
+        s
+    }
+
+    const PROMPT: &str = r#"{"hook_event_name":"UserPromptSubmit","permission_mode":"plan"}"#;
+    const LEFT: &str = r#"{"hook_event_name":"UserPromptSubmit","permission_mode":"default"}"#;
+    const ASK: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"plan","tool_name":"AskUserQuestion",
+        "tool_input":{"questions":[{"question":"Which db?","header":"DB","options":[{"label":"sqlite","description":"a file"},{"label":"none"}]},
+        {"question":"Now?","options":[{"label":"yes"},{"label":"no"}]}]}}"#;
+    const EXIT: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"plan","tool_name":"ExitPlanMode","tool_input":{"plan":"do it"}}"#;
+
+    /// The id of the only session the page shows, and that session.
+    fn shown(port: u16) -> (String, String) {
+        let g = get(port, "/graph?all=1");
+        let s = g.split("\"sessions\":[").nth(1).unwrap();
+        let s = s.split("],\"history\"").next().unwrap().to_string();
+        let id = s.strip_prefix("{\"id\":").unwrap_or("");
+        let id = id.chars().take_while(char::is_ascii_digit).collect();
+        (id, s)
+    }
+
+    #[test]
+    fn a_session_in_plan_mode_shows_at_once_and_becomes_the_one_of_its_goal() {
+        let port = server(vec![src(P, DOC, None)]);
+        call_as(port, "POST", "/hook", PROMPT, &me());
+        let (id, s) = shown(port);
+        assert!(plan::transient(id.parse().unwrap()), "{s}");
+        assert!(
+            s.contains("\"mode\":\"planning\"") && s.contains(CLAUDE),
+            "{s}"
+        );
+        // it is no work of tf yet: it takes no play
+        assert!(get(port, "/graph").contains("\"listening\":[]"));
+        // the agent proposes with no goal; the card keeps its id when the goal comes
+        let add = "title: a proposal\n\n";
+        assert!(call_as(port, "POST", "/plan/-/add", add, &me()).ends_with("\r\n\r\np1"));
+        let card = |port| {
+            let g = get(port, "/graph?all=1");
+            let c = g.split("\"card\":").nth(1).unwrap().to_string();
+            c.split(',').next().unwrap().to_string()
+        };
+        let was = card(port);
+        assert!(call_as(port, "POST", "/session", "2 4", &me()).ends_with("\r\n\r\n2"));
+        let (id, s) = shown(port);
+        assert_eq!(id, "2");
+        assert!(s.contains("\"mode\":\"planning\""), "{s}");
+        assert_eq!(card(port), was);
+        // plan mode was left: the session of a goal works on
+        call_as(port, "POST", "/hook", LEFT, &me());
+        assert!(shown(port).1.contains("\"mode\":\"implementing\""));
+    }
+
+    #[test]
+    fn a_session_that_leaves_plan_mode_with_nothing_goes() {
+        let port = server(vec![src(P, DOC, None)]);
+        for over in [LEFT, r#"{"hook_event_name":"SessionEnd"}"#] {
+            call_as(port, "POST", "/hook", PROMPT, &me());
+            assert!(!shown(port).0.is_empty());
+            call_as(port, "POST", "/hook", over, &me());
+            assert_eq!(shown(port).1, "");
+        }
+        // a session that never planned shows nothing
+        call_as(port, "POST", "/hook", LEFT, &me());
+        assert_eq!(shown(port).1, "");
+        assert!(get(port, "/graph").contains("\"history\":[]"));
+        // the page ends one too
+        call_as(port, "POST", "/hook", PROMPT, &me());
+        let origin = format!("Origin: http://127.0.0.1:{port}\r\n");
+        let end = format!("/session/{}", shown(port).0);
+        assert!(call_as(port, "DELETE", &end, "", &origin).starts_with("HTTP/1.1 200"));
+        assert_eq!(shown(port).1, "");
+    }
+
+    #[test]
+    fn the_questions_of_the_model_are_answered_on_the_page() {
+        let port = server(vec![src(P, DOC, None)]);
+        let _page = page(port);
+        let hook = hooked(port, ASK);
+        let g = until(port, "\"awaits\":\"page\"");
+        assert!(
+            g.contains("{\"label\":\"sqlite\",\"desc\":\"a file\"}"),
+            "{g}"
+        );
+        let (id, _) = shown(port);
+        let say = |what: &str, body: &str| {
+            let said = call(port, "POST", &format!("/plan/{id}/{what}"), body);
+            assert!(said.starts_with("HTTP/1.1 200"), "{what}: {said}");
+        };
+        say("answer", "q1 a file of my own");
+        // the other question still waits, and so does the hook
+        thread::sleep(Duration::from_millis(100));
+        assert!(!hook.is_finished());
+        say("answer", "q2 yes");
+        let reply: serde_json::Value = serde_json::from_str(&hook.join().unwrap()).unwrap();
+        assert_eq!(reply["answers"]["Which db?"], "a file of my own");
+        assert_eq!(reply["answers"]["Now?"], "yes");
+        // answered in the terminal instead: the page shows it when the tool is done
+        let again: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"plan","tool_name":"AskUserQuestion",
+            "tool_input":{"questions":[{"question":"More?","options":[{"label":"yes"},{"label":"no"}]}]}}"#;
+        let hook = hooked(port, again);
+        until(port, "\"awaits\":\"page\"");
+        say("terminal", "");
+        assert_eq!(hook.join().unwrap(), "null");
+        until(port, "\"awaits\":\"terminal\"");
+        let done = r#"{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","tool_response":{"answers":{"More?":"no"}}}"#;
+        call_as(port, "POST", "/hook", done, &me());
+        assert!(!get(port, "/graph").contains("\"awaits\":\"terminal\""));
+    }
+
+    #[test]
+    fn the_plan_is_approved_or_kept_on_the_page() {
+        let port = server(vec![src(P, DOC, None)]);
+        let _page = page(port);
+        call_as(port, "POST", "/session", "2", &me());
+        assert!(call(port, "POST", "/plan/2/start", "").starts_with("HTTP/1.1 400"));
+        let hook = hooked(port, EXIT);
+        let g = until(port, "\"approve\":true");
+        assert!(
+            g.contains("\"mode\":\"plan ready\"") && g.contains("\"plan\":\"do it\""),
+            "{g}"
+        );
+        call(port, "POST", "/plan/2/keep", "make it smaller");
+        assert_eq!(hook.join().unwrap(), r#"{"keep":"make it smaller"}"#);
+        until(port, "\"mode\":\"planning\"");
+        let hook = hooked(port, EXIT);
+        until(port, "\"approve\":true");
+        // a page of another site approves nothing
+        let foreign = "Origin: http://evil.example\r\n";
+        assert!(call_as(port, "POST", "/plan/2/start", "", foreign).starts_with("HTTP/1.1 403"));
+        call(port, "POST", "/plan/2/start", "");
+        assert_eq!(hook.join().unwrap(), r#"{"start":true}"#);
+        assert!(shown(port).1.contains("\"mode\":\"implementing\""));
+    }
+
+    #[test]
+    fn with_no_page_or_no_session_the_terminal_asks() {
+        let port = server(vec![src(P, DOC, None)]);
+        // no page is open: at once
+        assert_eq!(hooked(port, EXIT).join().unwrap(), "null");
+        assert!(shown(port).1.contains("\"mode\":\"plan ready\""));
+        assert!(shown(port).1.contains("\"approve\":false"));
+        call_as(port, "POST", "/hook", LEFT, &me());
+        // a page is open, but the session is neither in plan mode nor on it
+        let _page = page(port);
+        let ask = r#"{"hook_event_name":"PreToolUse","permission_mode":"default","tool_name":"AskUserQuestion",
+            "tool_input":{"questions":[{"question":"More?","options":[{"label":"yes"}]}]}}"#;
+        assert_eq!(hooked(port, ask).join().unwrap(), "null");
+        assert_eq!(shown(port).1, "");
+        // the owner stopped the tool call in the terminal: its questions go
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let head = format!(
+            "Host: 127.0.0.1:{port}\r\n{}Content-Length: {}",
+            me(),
+            ASK.len()
+        );
+        write!(s, "POST /hook HTTP/1.1\r\n{head}\r\n\r\n{ASK}").unwrap();
+        until(port, "\"awaits\":\"page\"");
+        drop(s);
+        until(port, "\"plans\":[]");
     }
 
     #[test]

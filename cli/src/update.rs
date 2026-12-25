@@ -319,6 +319,10 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
         println!("  {}: {what}", path.display());
     }
     println!("  {} files and links unchanged", r.unchanged);
+    // the new cli knows its hooks; settings it cannot read are the owner's to repair: it says so
+    let _ = Command::new(tf.join("bin/tf"))
+        .args(["hook", "--install"])
+        .status();
     if r.touched.is_empty() {
         println!("tf {new} in {} (already up to date)", tf.display());
     } else if old == new {

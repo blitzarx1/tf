@@ -23,7 +23,8 @@ pub const USAGE: &str =
   While the agent is in plan mode nothing is written to tf.md. add proposes a task and ask a
   question: both show on the live page in the session of the goal, where the owner declines or
   edits a proposal and answers a question. They return a key (`p1`, `q1`); --after may name a
-  proposal of the same plan by its key.
+  proposal of the same plan by its key. <goal> is the first task of the session, or `-` before
+  there is one: the plan of the Claude Code session the command runs in.
   list      the proposals and the questions of the plan
   answers   the questions, one per line: key, question, answer (empty while unanswered)
   changes   print the number of the last commit of any project and, in the next line, the ids of
@@ -34,6 +35,23 @@ pub const USAGE: &str =
             note (or to the first new task when the goal is not written); the plan is then gone
   discard   forget the plan without writing anything
   With no live view running the commands say so and succeed; commit then writes nothing.";
+
+/// The first id of what is not a task: a session with no goal yet, a proposal, a question. A task
+/// id is a unix time, far below it, and every number up to twice this one is exact in the
+/// JavaScript of the page.
+pub const TRANSIENT: u64 = 1 << 52;
+/// The ids one plan has: its session, its proposals and its questions.
+const SPAN: u64 = 1 << 12;
+
+/// Whether `id` names what lives in the memory of the live only, and no task.
+pub fn transient(id: u64) -> bool {
+    id >= TRANSIENT
+}
+
+/// The id of the `n`th session with no goal yet.
+pub fn session_id(n: u64) -> u64 {
+    TRANSIENT + n * SPAN
+}
 
 /// A task the agent proposes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,12 +65,24 @@ pub struct Proposal {
     pub declined: bool,
 }
 
-/// A question the agent asks the owner.
+/// An answer a question offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub label: String,
+    pub desc: String,
+}
+
+/// A question the agent asks the owner. One with `options` is a question of the model's own tool
+/// (`AskUserQuestion`), which `tf hook` brought; one without is of `tf plan ask`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Question {
     pub key: String,
     pub text: String,
     pub answer: Option<String>,
+    pub header: String,
+    pub options: Vec<Choice>,
+    /// Several of the options may be chosen.
+    pub multi: bool,
 }
 
 /// What can happen to a plan: the only ways to change it.
@@ -65,6 +95,8 @@ pub enum Event {
         desc: String,
     },
     Ask(String),
+    /// A question of the model's own tool; its key and its answer are not read.
+    Choose(Question),
     Answer(String, String),
     Decline(String),
     Restore(String),
@@ -76,9 +108,38 @@ pub struct Plan {
     pub proposals: Vec<Proposal>,
     pub questions: Vec<Question>,
     last: (usize, usize),
+    /// The number of the plan among the ones of the server: it makes the ids of its cards.
+    n: u64,
 }
 
 impl Plan {
+    pub fn new(n: u64) -> Plan {
+        Plan {
+            n,
+            ..Plan::default()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.proposals.is_empty() && self.questions.is_empty()
+    }
+
+    /// The id of the card of the proposal or the question `key` (`p1`, `q1`): the same as long as
+    /// the plan lives, whatever goal its session gets, and never the id of a task.
+    pub fn card(&self, key: &str) -> u64 {
+        let of = u64::from(key.starts_with('q'));
+        let i = key[1..].parse::<u64>().unwrap_or(0);
+        session_id(self.n) + (2 * i + of) % SPAN
+    }
+
+    /// Forgets the questions of the model's own tool among `keys` that have no answer: the tool
+    /// call that asked them is over.
+    pub fn withdraw(&mut self, keys: Option<&[String]>) {
+        self.questions.retain(|q| {
+            q.answer.is_some() || q.options.is_empty() || keys.is_some_and(|k| !k.contains(&q.key))
+        });
+    }
+
     /// Applies one event; returns the key it made, or empty. The plan changes here and nowhere else.
     pub fn step(&mut self, e: Event) -> Result<String, &'static str> {
         match e {
@@ -127,7 +188,25 @@ impl Plan {
                 self.questions.push(Question {
                     key: key.clone(),
                     text: text.trim().to_string(),
+                    ..Question::default()
+                });
+                Ok(key)
+            }
+            Event::Choose(q) => {
+                if q.text.trim().is_empty() {
+                    return Err("the question is not empty");
+                }
+                // the same question asked again is the same card
+                let again = |x: &&Question| x.text == q.text && x.answer.is_none();
+                if let Some(x) = self.questions.iter().find(again) {
+                    return Ok(x.key.clone());
+                }
+                self.last.1 += 1;
+                let key = format!("q{}", self.last.1);
+                self.questions.push(Question {
+                    key: key.clone(),
                     answer: None,
+                    ..q
                 });
                 Ok(key)
             }
@@ -232,6 +311,7 @@ impl Plan {
                     key: key.to_string(),
                     text: unesc(text),
                     answer: Some(unesc(answer)).filter(|a| !a.is_empty()),
+                    ..Question::default()
                 }),
                 _ => {}
             }
@@ -263,6 +343,12 @@ fn unesc(s: &str) -> String {
         }
     }
     out
+}
+
+/// The session a plan is of, from the text the server sends: its goal, or an id that is no task.
+fn goal_of(text: &str) -> u64 {
+    let line = text.lines().find_map(|l| l.strip_prefix("g\t"));
+    line.and_then(|g| g.parse().ok()).unwrap_or(TRANSIENT)
 }
 
 /// A request body of `add`: header lines `title:`, `tag:`, `after:`, a blank line, the description.
@@ -307,13 +393,19 @@ pub fn parse_add(body: &str) -> Result<Event, &'static str> {
 enum Cmd {
     /// A request to the server: method, path, body.
     Send(&'static str, String, String),
-    Commit(u64),
+    Commit(String),
     Changes(u64),
 }
 
-fn goal(s: &str) -> Result<u64, String> {
-    s.parse()
-        .map_err(|_| format!("`{s}` is not a goal id (the first task of the session)"))
+/// The goal as it goes into the path: a task id, or `-` for the session the command runs in.
+fn goal(s: &str) -> Result<String, String> {
+    match s.parse::<u64>() {
+        Ok(id) => Ok(id.to_string()),
+        Err(_) if s == "-" => Ok(s.to_string()),
+        Err(_) => Err(format!(
+            "`{s}` is not a goal id (the first task of the session, or `-`)"
+        )),
+    }
 }
 
 fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<Cmd, String> {
@@ -415,6 +507,10 @@ pub fn write(
         .filter(|q| q.answer.is_some())
         .collect();
     let mut msg = format!("created {}", ids.len());
+    if !ids.is_empty() {
+        let list: Vec<String> = ids.iter().map(u64::to_string).collect();
+        msg.push_str(&format!(": {}", list.join(" ")));
+    }
     if !answered.is_empty() {
         let target = if doc.find(goal).is_some() {
             Some(goal)
@@ -536,8 +632,8 @@ pub fn run(args: &[String]) -> ExitCode {
             let mut written = vec![];
             let mut sent: Result<(), String> = Ok(());
             let code = task::edit_file("plan commit", |doc, others| {
-                let plan = match ask("GET", format!("/plan/{g}"), String::new())? {
-                    Some((200, text)) => Plan::decode(&text),
+                let (goal, plan) = match ask("GET", format!("/plan/{g}"), String::new())? {
+                    Some((200, text)) => (goal_of(&text), Plan::decode(&text)),
                     Some((code, text)) => {
                         return Err(format!("the live view answered {code}: {text}"))
                     }
@@ -546,7 +642,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs());
-                let (msg, ids) = write(doc, others, &plan, g, now)?;
+                let (msg, ids) = write(doc, others, &plan, goal, now)?;
                 written = ids;
                 Ok(msg)
             });
@@ -623,6 +719,46 @@ mod tests {
     }
 
     #[test]
+    fn a_card_of_a_plan_has_an_id_of_its_own_that_is_no_task() {
+        let (a, b) = (Plan::new(1), Plan::new(2));
+        let mut ids: Vec<u64> = [&a, &b]
+            .iter()
+            .flat_map(|p| ["p1", "p2", "q1", "q2"].map(|k| p.card(k)))
+            .chain([session_id(1), session_id(2)])
+            .collect();
+        assert!(ids.iter().all(|i| transient(*i) && *i < 1 << 53));
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 10);
+        // a unix time stays far below, for longer than anyone needs
+        assert!(!transient(99_999_999_999));
+    }
+
+    #[test]
+    fn a_question_of_the_model_is_asked_once_and_withdrawn_unanswered() {
+        let mut p = Plan::new(1);
+        let q = |t: &str| {
+            Event::Choose(Question {
+                text: t.into(),
+                options: vec![Choice {
+                    label: "a".into(),
+                    desc: String::new(),
+                }],
+                ..Question::default()
+            })
+        };
+        assert_eq!(p.step(q("one?")), Ok("q1".into()));
+        assert_eq!(p.step(q("one?")), Ok("q1".into()));
+        assert_eq!(p.step(q("two?")), Ok("q2".into()));
+        assert_eq!(p.step(Event::Ask("three?".into())), Ok("q3".into()));
+        p.step(Event::Answer("q1".into(), "a".into())).unwrap();
+        // the answered one and the one of `tf plan ask` stay
+        p.withdraw(None);
+        let keys: Vec<&str> = p.questions.iter().map(|q| q.key.as_str()).collect();
+        assert_eq!(keys, ["q1", "q3"]);
+    }
+
+    #[test]
     fn the_plan_goes_over_the_wire_and_back() {
         let mut p = Plan::default();
         add(&mut p, "tab\there", &["12"]);
@@ -630,7 +766,10 @@ mod tests {
         p.step(Event::Answer("q1".into(), "yes\\no".into()))
             .unwrap();
         p.step(Event::Decline("p1".into())).unwrap();
-        let q = Plan::decode(&p.encode());
+        let sent = format!("g\t10\n{}", p.encode());
+        assert_eq!(goal_of(&sent), 10);
+        assert!(transient(goal_of("")));
+        let q = Plan::decode(&sent);
         assert_eq!(q.proposals, p.proposals);
         assert_eq!(q.questions, p.questions);
     }
@@ -711,7 +850,10 @@ mod tests {
         };
         assert_eq!((m, path.as_str()), ("POST", "/plan/5/add"));
         assert_eq!(body, "title: a title\ntag: live\nafter: p1\n\n");
-        assert_eq!(c(&["commit", "5"]).unwrap(), Cmd::Commit(5));
+        assert_eq!(c(&["commit", "5"]).unwrap(), Cmd::Commit("5".into()));
+        // before there is a goal: the plan of the Claude Code session
+        assert_eq!(c(&["commit", "-"]).unwrap(), Cmd::Commit("-".into()));
+        assert!(matches!(c(&["ask", "-", "why"]), Ok(Cmd::Send(_, p, _)) if p == "/plan/-/ask"));
         assert_eq!(c(&["changes", "0"]).unwrap(), Cmd::Changes(0));
         for bad in [
             &["add"][..],

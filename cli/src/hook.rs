@@ -1,0 +1,452 @@
+//! `tf hook`: what Claude Code tells the live by itself. Claude Code runs it as a hook, with the
+//! event as JSON on stdin; the command tells the live that a session plans, hands it the questions
+//! of the model (`AskUserQuestion`) and the plan that waits for its approval (`ExitPlanMode`), and
+//! for those two waits for what the owner does on the page. What it prints is the decision of the
+//! hook. With nothing to say (no live view, no page open, `answer in terminal`, no answer in time)
+//! it prints nothing, and Claude Code asks in the terminal as it does without tf.
+//!
+//! `tf hook --install` writes the hooks into `~/.claude/settings.json`; the installer and `tf
+//! update` run it. Everything else in that file stays.
+
+use crate::index;
+use crate::plan::{Choice, Question};
+use crate::session::{self, Request};
+use crate::tfmd::{self, parser::is_session_id};
+use serde_json::{json, Map, Value};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+pub const USAGE: &str = "usage: tf hook
+       tf hook --install
+  Claude Code runs `tf hook` by itself, with the event as JSON on stdin. It tells the running tf
+  live that a session is in plan mode (its card shows at once), and hands it the questions of the
+  model and the plan that waits for its approval: the owner answers on the page, and the command
+  gives the answer to Claude Code. With no live view, with no page open, after `answer in terminal`
+  on the page and after 10 minutes with no answer it prints nothing: the question is asked in the
+  terminal, as without tf. Questions outside plan mode go to the page only for a session it shows.
+  --install  write the hooks into ~/.claude/settings.json; everything else in the file stays";
+
+/// How long the live waits for the owner, in seconds.
+pub const WAIT: u64 = 600;
+/// The time Claude Code gives the hook: longer than the wait, so that the wait ends by itself.
+const TIMEOUT: u64 = WAIT + 20;
+
+/// What happened in a Claude Code session.
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    /// The owner sent a prompt, in plan mode or not.
+    Prompt { plan: bool },
+    /// The model enters plan mode.
+    Enter,
+    /// The model asks: the live may answer.
+    Ask {
+        plan: bool,
+        questions: Vec<Question>,
+    },
+    /// The plan is ready and waits for its approval: the live may give it.
+    Exit { text: String },
+    /// Questions were answered, wherever: the text of each and its answer.
+    Answered(Vec<(String, String)>),
+    /// The plan was approved, wherever.
+    Approved,
+    /// The session ended.
+    Over,
+}
+
+fn text(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().to_string()
+}
+
+impl Event {
+    /// The event of the JSON of a hook; None for one the live has no use for, and for the events of
+    /// a subagent, which carry the session of the agent that started it.
+    pub fn read(v: &Value) -> Option<Event> {
+        if v["agent_id"].is_string() {
+            return None;
+        }
+        let plan = v["permission_mode"] == "plan";
+        let input = &v["tool_input"];
+        let event = v["hook_event_name"].as_str()?;
+        Some(match (event, v["tool_name"].as_str().unwrap_or("")) {
+            ("UserPromptSubmit", _) => Event::Prompt { plan },
+            ("SessionEnd", _) => Event::Over,
+            ("PreToolUse", "EnterPlanMode") => Event::Enter,
+            ("PreToolUse", "ExitPlanMode") => Event::Exit {
+                text: text(input, "plan"),
+            },
+            ("PreToolUse", "AskUserQuestion") => Event::Ask {
+                plan,
+                questions: input["questions"]
+                    .as_array()?
+                    .iter()
+                    .map(question)
+                    .collect(),
+            },
+            ("PostToolUse", "ExitPlanMode") => Event::Approved,
+            ("PostToolUse", "AskUserQuestion") => {
+                let said = [&v["tool_response"]["answers"], &input["answers"]];
+                let said = said.into_iter().find_map(Value::as_object)?;
+                Event::Answered(
+                    said.iter()
+                        .filter_map(|(q, a)| Some((q.clone(), a.as_str()?.to_string())))
+                        .collect(),
+                )
+            }
+            _ => return None,
+        })
+    }
+
+    /// Whether the hook waits for the owner.
+    fn waits(&self) -> bool {
+        matches!(self, Event::Ask { .. } | Event::Exit { .. })
+    }
+}
+
+fn question(q: &Value) -> Question {
+    let options = q["options"].as_array().into_iter().flatten();
+    Question {
+        text: text(q, "question"),
+        header: text(q, "header"),
+        multi: q["multiSelect"] == true,
+        options: options
+            .map(|o| Choice {
+                label: text(o, "label"),
+                desc: text(o, "description"),
+            })
+            .collect(),
+        ..Question::default()
+    }
+}
+
+/// What the live says to a hook that waited.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reply {
+    /// Nothing: Claude Code asks in the terminal.
+    Terminal,
+    /// The plan is approved.
+    Start,
+    /// The plan is not approved, with what the owner says.
+    Keep(String),
+    /// The text of each question and its answer.
+    Answers(Vec<(String, String)>),
+}
+
+impl Reply {
+    pub fn encode(&self) -> String {
+        match self {
+            Reply::Terminal => Value::Null,
+            Reply::Start => json!({"start": true}),
+            Reply::Keep(text) => json!({ "keep": text }),
+            Reply::Answers(list) => {
+                let map: Map<String, Value> = list
+                    .iter()
+                    .map(|(q, a)| (q.clone(), a.clone().into()))
+                    .collect();
+                json!({ "answers": map })
+            }
+        }
+        .to_string()
+    }
+}
+
+/// The decision of the hook for the tool call `input`, from the reply of the live; None when the
+/// hook has nothing to say. The input goes back whole: Claude Code takes the decision only with it.
+fn decision(input: &Value, reply: &str) -> Option<Value> {
+    let reply: Value = serde_json::from_str(reply).ok()?;
+    let allow = |input: Value| json!({"permissionDecision": "allow", "updatedInput": input});
+    let mut out = if reply["start"] == true {
+        allow(input.clone())
+    } else if let Some(said) = reply["keep"].as_str() {
+        let why = match said.trim() {
+            "" => "The owner does not approve the plan yet and keeps planning (said on the tf live page, with no words): ask what to change.".to_string(),
+            t => format!("The owner does not approve the plan yet and keeps planning. Their words, from the tf live page:\n{t}"),
+        };
+        json!({"permissionDecision": "deny", "permissionDecisionReason": why})
+    } else if reply["answers"].is_object() {
+        let mut input = input.clone();
+        input["answers"] = reply["answers"].clone();
+        allow(input)
+    } else {
+        return None;
+    };
+    out["hookEventName"] = "PreToolUse".into();
+    Some(json!({ "hookSpecificOutput": out }))
+}
+
+/// What of the event the live gets: nothing of the prompt, of the transcript and of the paths.
+fn sent(v: &Value) -> Value {
+    let mut out = json!({});
+    for key in [
+        "hook_event_name",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+    ] {
+        if !v[key].is_null() {
+            out[key] = v[key].clone();
+        }
+    }
+    if v["tool_response"]["answers"].is_object() {
+        out["tool_response"] = json!({"answers": v["tool_response"]["answers"]});
+    }
+    out
+}
+
+/// One event: tells the live and returns what the hook prints. A hook never fails: what goes wrong
+/// is a hook with nothing to say.
+fn tell(v: &Value) -> Option<String> {
+    let event = Event::read(v)?;
+    let claude = v["session_id"].as_str().filter(|s| is_session_id(s))?;
+    let port = session::port()?;
+    let tf_md = tfmd::find_tf_md(Path::new(v["cwd"].as_str()?)).ok()?;
+    let request = Request {
+        method: "POST",
+        path: "/hook".into(),
+        body: sent(v).to_string(),
+        wait: if event.waits() { WAIT } else { 0 },
+    };
+    let root = tf_md.parent()?.parent()?;
+    let (code, reply) = session::send_as(port, &request, root, Some(claude)).ok()??;
+    if code != 200 {
+        return None;
+    }
+    decision(&v["tool_input"], &reply).map(|d| d.to_string())
+}
+
+/// The command of the hooks, as the shell of Claude Code runs it.
+const COMMAND: &str = "\"$HOME/.tf/bin/tf\" hook";
+
+/// The hooks tf needs: the event, the matcher of the tools, the timeout and what the terminal says
+/// while the hook waits.
+const HOOKS: [(&str, &str, u64, &str); 4] = [
+    ("UserPromptSubmit", "", 10, ""),
+    (
+        "PreToolUse",
+        "EnterPlanMode|ExitPlanMode|AskUserQuestion",
+        TIMEOUT,
+        "tf live: waits for you on the page (`answer in terminal` there asks here)",
+    ),
+    ("PostToolUse", "ExitPlanMode|AskUserQuestion", 10, ""),
+    ("SessionEnd", "", 1, ""),
+];
+
+/// The settings with the hooks of tf in them, whatever else they hold; the ones of tf that are
+/// there already are replaced. An error when the file is not what Claude Code reads.
+fn with_hooks(settings: &Value) -> Result<Value, &'static str> {
+    let mut out = settings.clone();
+    let top = out.as_object_mut().ok_or("it is not a JSON object")?;
+    let hooks = top.entry("hooks").or_insert_with(|| json!({}));
+    let hooks = hooks.as_object_mut().ok_or("`hooks` is not an object")?;
+    for (event, matcher, timeout, status) in HOOKS {
+        let mut hook = json!({"type": "command", "command": COMMAND, "timeout": timeout});
+        if !status.is_empty() {
+            hook["statusMessage"] = status.into();
+        }
+        let mut entry = json!({});
+        if !matcher.is_empty() {
+            entry["matcher"] = matcher.into();
+        }
+        entry["hooks"] = json!([hook]);
+        let list = hooks.entry(event).or_insert_with(|| json!([]));
+        let list = list.as_array_mut().ok_or("an event is not a list")?;
+        let ours = |e: &Value| {
+            let mut of = e["hooks"].as_array().into_iter().flatten();
+            of.any(|h| h["command"] == COMMAND)
+        };
+        if list.iter().filter(|e| ours(e)).eq([&entry]) {
+            continue;
+        }
+        list.retain(|e| !ours(e));
+        list.push(entry);
+    }
+    Ok(out)
+}
+
+/// The settings file of Claude Code of the home `home`.
+fn settings(home: &Path) -> PathBuf {
+    home.join(".claude/settings.json")
+}
+
+/// Writes the hooks into the settings of `home`; whether the file changed. It is replaced by a
+/// rename, with its permissions; a link is followed.
+pub fn install(home: &Path) -> Result<bool, String> {
+    let path = settings(home);
+    let path = std::fs::canonicalize(&path).unwrap_or(path);
+    let said = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let old = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(said(&e)),
+    };
+    let before: Value = if old.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str(&old).map_err(|e| said(&e))?
+    };
+    let after = with_hooks(&before).map_err(|e| said(&e))?;
+    if after == before {
+        return Ok(false);
+    }
+    let mut text = serde_json::to_string_pretty(&after).map_err(|e| said(&e))?;
+    text.push('\n');
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| said(&e))?;
+    }
+    let new = path.with_extension("json.tf-new");
+    std::fs::write(&new, text).map_err(|e| said(&e))?;
+    if let Ok(m) = std::fs::metadata(&path) {
+        std::fs::set_permissions(&new, m.permissions()).map_err(|e| said(&e))?;
+    }
+    std::fs::rename(&new, &path).map_err(|e| said(&e))?;
+    Ok(true)
+}
+
+pub fn run(args: &[String]) -> ExitCode {
+    match args {
+        [] => {
+            let mut text = String::new();
+            let read = std::io::stdin().read_to_string(&mut text);
+            let event = read.ok().and_then(|_| serde_json::from_str(&text).ok());
+            if let Some(out) = event.and_then(|v| tell(&v)) {
+                println!("{out}");
+            }
+            ExitCode::SUCCESS
+        }
+        [a] if a == "--install" => {
+            let Some(home) = index::home() else {
+                eprintln!("tf hook: $HOME is not set");
+                return ExitCode::FAILURE;
+            };
+            match install(&home) {
+                Ok(changed) => {
+                    let what = if changed {
+                        "hooks written"
+                    } else {
+                        "unchanged"
+                    };
+                    println!("  {}: {what}", settings(&home).display());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("tf hook: the hooks are not installed: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        _ => {
+            eprintln!("tf hook: bad arguments\n{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask() -> Value {
+        json!({"session_id": "s", "prompt": "secret", "permission_mode": "plan",
+            "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+            "tool_input": {"questions": [{"question": "Which?", "header": "Pick",
+                "options": [{"label": "A", "description": "first"}, {"label": "B"}],
+                "multiSelect": true}]}})
+    }
+
+    #[test]
+    fn the_events_of_claude_code_are_read() {
+        let of = |v: Value| Event::read(&v);
+        let prompt = json!({"hook_event_name": "UserPromptSubmit", "permission_mode": "plan"});
+        assert_eq!(of(prompt), Some(Event::Prompt { plan: true }));
+        let prompt = json!({"hook_event_name": "UserPromptSubmit", "permission_mode": "default"});
+        assert_eq!(of(prompt), Some(Event::Prompt { plan: false }));
+        let Some(Event::Ask { plan, questions }) = of(ask()) else {
+            panic!()
+        };
+        assert!(plan && questions[0].multi);
+        assert_eq!(questions[0].text, "Which?");
+        assert_eq!(questions[0].options[0].desc, "first");
+        assert_eq!(questions[0].options[1].label, "B");
+        // a subagent speaks with the session of the agent that started it
+        let mut sub = ask();
+        sub["agent_id"] = "a1".into();
+        assert_eq!(of(sub), None);
+        let exit = json!({"hook_event_name": "PreToolUse", "tool_name": "ExitPlanMode",
+            "tool_input": {"plan": "do it"}});
+        let text = "do it".to_string();
+        assert_eq!(of(exit), Some(Event::Exit { text }));
+        let done = json!({"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion",
+            "tool_input": {}, "tool_response": {"answers": {"Which?": "A"}}});
+        let said = vec![("Which?".to_string(), "A".to_string())];
+        assert_eq!(of(done), Some(Event::Answered(said)));
+        let other = json!({"hook_event_name": "PreToolUse", "tool_name": "Bash"});
+        assert_eq!(of(other), None);
+    }
+
+    #[test]
+    fn the_live_gets_no_prompt() {
+        let v = sent(&ask());
+        assert!(v.get("prompt").is_none() && v.get("session_id").is_none());
+        assert_eq!(Event::read(&v), Event::read(&ask()));
+    }
+
+    #[test]
+    fn a_reply_becomes_the_decision_of_the_hook() {
+        let input = ask()["tool_input"].clone();
+        let of = |r: Reply| decision(&input, &r.encode()).map(|v| v["hookSpecificOutput"].clone());
+        assert_eq!(of(Reply::Terminal), None);
+        assert_eq!(decision(&input, ""), None);
+        let start = of(Reply::Start).unwrap();
+        assert_eq!(start["permissionDecision"], "allow");
+        assert_eq!(start["hookEventName"], "PreToolUse");
+        assert_eq!(start["updatedInput"], input);
+        let keep = of(Reply::Keep("smaller".into())).unwrap();
+        assert_eq!(keep["permissionDecision"], "deny");
+        let why = keep["permissionDecisionReason"].as_str().unwrap();
+        assert!(why.ends_with("\nsmaller"), "{why}");
+        let said = of(Reply::Answers(vec![("Which?".into(), "A, my own".into())])).unwrap();
+        assert_eq!(said["permissionDecision"], "allow");
+        assert_eq!(said["updatedInput"]["questions"], input["questions"]);
+        assert_eq!(said["updatedInput"]["answers"]["Which?"], "A, my own");
+    }
+
+    #[test]
+    fn the_hooks_join_the_settings_and_nothing_else_changes() {
+        let dir = std::env::temp_dir().join(format!("tf-hook-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // no file: it is made
+        assert_eq!(install(&dir), Ok(true));
+        assert_eq!(install(&dir), Ok(false));
+        let mine = r#"{
+  "theme": "dark",
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "mine"}]}],
+    "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard"}]}]
+  },
+  "model": "x"
+}"#;
+        std::fs::write(settings(&dir), mine).unwrap();
+        assert_eq!(install(&dir), Ok(true));
+        let text = std::fs::read_to_string(settings(&dir)).unwrap();
+        let v: Value = serde_json::from_str(&text).unwrap();
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["theme", "hooks", "model"]);
+        assert_eq!(v["hooks"]["SessionStart"][0]["hooks"][0]["command"], "mine");
+        let pre = v["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 2);
+        assert_eq!(pre[0]["matcher"], "Bash");
+        assert_eq!(pre[1]["hooks"][0]["command"], COMMAND);
+        assert_eq!(install(&dir), Ok(false));
+        // an older entry of tf is replaced, not doubled
+        let old = text.replace("ExitPlanMode|AskUserQuestion", "ExitPlanMode");
+        std::fs::write(settings(&dir), old).unwrap();
+        assert_eq!(install(&dir), Ok(true));
+        assert_eq!(std::fs::read_to_string(settings(&dir)).unwrap(), text);
+        // a file that cannot be read as settings is left alone
+        std::fs::write(settings(&dir), "{ // mine").unwrap();
+        assert!(install(&dir).is_err());
+        let left = std::fs::read_to_string(settings(&dir)).unwrap();
+        assert_eq!(left, "{ // mine");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

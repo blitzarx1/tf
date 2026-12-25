@@ -179,8 +179,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     the picked tasks and the open tasks behind them in the order of `tf deps` (the task the plan is
     for last, or all the tasks of `tf <n>` in file order); the first id names the session. It
     changes nothing in `tf.md`, so plan mode does not stop it. For `tf <description>` the task does
-    not exist yet: the session starts right after the owner approves the plan, with the id of the
-    task, before it is written. A session belongs to the project of the folder the command is run
+    not exist yet: the page shows the session without it as soon as plan mode begins (rule 13), and
+    `tf session start` names the task right after `tf plan commit` wrote it. A session belongs to the project of the folder the command is run
     from (the nearest `.tf`), and other sessions, of other agents and projects, may run beside it:
     run the `tf session` commands from the folder of the project, and touch only your own session.
     The owner may pick more tasks on the live page (multiselect): before the plan is final run `tf
@@ -217,10 +217,16 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
 13. Plan-time channel: while you are in plan mode nothing is written to a `tf.md` (rules 2 and 3);
     what you derive goes to the live page, in memory, through `tf plan <cmd> <goal> ...` (`<goal>`
-    is the first task of your session; the commands change no `tf.md`, so plan mode allows them).
+    is the first task of your session, or `-` when it has none yet, as in `tf <description>`; the
+    commands change no `tf.md`, so plan mode allows them). Do it as soon as you know of a task, not
+    at the end of the plan: the owner sees it in the graph, as a card with a dashed border.
     A task that the work needs and that is not written (a blocker, a follow-up) is proposed with
-    `tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]`; a question for
-    the owner with `tf plan ask <goal> <text>`, besides the plan itself. The owner declines, renames
+    `tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]`. A question for
+    the owner that has options goes through `AskUserQuestion`: the hooks of tf (`tf hook`) bring it
+    to the page, and the owner's answer comes back as the result of the tool; do not repeat it with
+    `tf plan ask <goal> <text>`, which is for a question with no options. `ExitPlanMode` goes the
+    same way: the owner may approve the plan on the page, or refuse it with words that you get as
+    the reason; then change the plan and call it again. The owner declines, renames
     and answers on the page: read it with `tf plan answers <goal>` and `tf plan list <goal>` before
     you finish the plan, and plan with what stands. Run `tf plan changes <n>` (`n` is the number
     it printed last, `0` the first time) before the plan is final and after the approval: it lists
@@ -329,7 +335,8 @@ The new task is not picked from the file; it is made by this command.
 
 1. Read `base.md` and the nearest `tf.md` (rule 1), then discover the custom skills (rule 11:
    `tf skills`). Read the tasks that look connected, and propose links in the plan (rule 9).
-2. Enter plan mode (rule 3) and investigate. The first item of the plan is always "create the
+2. Enter plan mode (rule 3) and investigate. Propose the task with `tf plan add - ...` (rule 13)
+   as soon as its title is clear. The first item of the plan is always "create the
    task": the heading with `[todo]` (or `[bug]` for a bug, `[question]` for a question), the title, the tags it picks (`base.md`, `## tags`) (one sentence, lowercase start), the
    id (a unix timestamp, unique in the file), the header lines that differ from the default and the
    description with the owner's words kept as they are; a job is not created this way. It also names the `.tf`
@@ -337,9 +344,11 @@ The new task is not picked from the file; it is made by this command.
    --first`: it is the work of this session, not a task that waits in the queue). When the
    words are several pieces of work, the plan makes several tasks and links them (rule 9). The next
    items are the plan of `tf-task`.
-3. Right after the approval, start the live session (rule 12) with the id of the new task, which
-   is written next. The owner's approval of the plan is the approval to write that task (the
-   exception to rule 2: the plan holds the exact text). After it, write the task first, then work it as `tf-task` says.
+3. Right after the approval write the task with `tf plan commit -` (it prints the ids it wrote; put
+   the task first of the open ones when others are open), then start the live session (rule 12)
+   with them. The owner's approval of the plan is the approval to write that task (the exception to
+   rule 2: the plan holds the exact text). With no live view, or for a bug or a question, write it
+   with `tf new`, and `tf plan discard -` the proposal. Then work it as `tf-task` says.
 4. Close it as `tf-followup` says; until then it stays open.
 
 ### `tf update`

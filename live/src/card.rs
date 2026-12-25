@@ -1,15 +1,17 @@
 //! The node of the page: a card with the id and the title of a task, in the colour of its state.
 //! A faded card comes with a colour of low alpha, a selected one with the mark of the library,
-//! see `model::paint`; the focused one is named by `set_focused`.
+//! see `model::paint`; the focused ones are named by `set_focused`. A card of a plan has a dashed
+//! border: it is no task yet; a question that waits for its answer has a mark that breathes.
 
-use crate::model::Payload;
+use crate::model::{transient, Payload};
 use eframe::egui::{
     epaint::{text::LayoutJob, RectShape, TextShape},
     Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
 };
 use egui_graphs::{DisplayNode, DrawContext, NodeProps};
 use petgraph::{stable_graph::IndexType, EdgeType};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 
 /// The default size of a card in the canvas units; the layout spaces the nodes by it.
 pub const W: f32 = 240.0;
@@ -17,12 +19,45 @@ pub const H: f32 = 96.0;
 
 thread_local! {
     static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
-    static FOCUSED: Cell<Option<u64>> = const { Cell::new(None) };
+    static FOCUSED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
+    static AWAITING: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
 }
 
-/// Names the focused task, if any: its card has the golden border.
-pub fn set_focused(id: Option<u64>) {
-    FOCUSED.with(|f| f.set(id));
+/// Names the focused tasks: their cards have the golden border.
+pub fn set_focused(ids: BTreeSet<u64>) {
+    FOCUSED.with(|f| *f.borrow_mut() = ids);
+}
+
+/// Names the questions that wait for an answer.
+pub fn set_awaiting(ids: BTreeSet<u64>) {
+    AWAITING.with(|f| *f.borrow_mut() = ids);
+}
+
+/// How bright a mark that breathes is at the time `t` of the page, 0.4 to 1.
+pub fn pulse(t: f64) -> f32 {
+    0.7 + 0.3 * (t * 3.0).sin() as f32
+}
+
+/// The outline of `rect` with corners of the radius `round`, as a closed line.
+fn outline(rect: Rect, round: f32) -> Vec<Pos2> {
+    const STEPS: usize = 4;
+    let r = round.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let inner = rect.shrink(r);
+    let corners = [
+        inner.right_top(),
+        inner.right_bottom(),
+        inner.left_bottom(),
+        inner.left_top(),
+    ];
+    let mut line = Vec::new();
+    for (i, c) in corners.iter().enumerate() {
+        for k in 0..=STEPS {
+            let a = (i as f32 - 1.0 + k as f32 / STEPS as f32) * std::f32::consts::FRAC_PI_2;
+            line.push(*c + Vec2::angled(a) * r);
+        }
+    }
+    line.push(line[0]);
+    line
 }
 
 /// Sets the size of the cards; the settings of the page change it live.
@@ -39,6 +74,8 @@ const PAPER: Color32 = Color32::from_rgb(38, 43, 51);
 const PAPER_HOT: Color32 = Color32::from_rgb(52, 59, 70);
 const TEXT: Color32 = Color32::from_rgb(232, 235, 240);
 const MUTED: Color32 = Color32::from_rgb(150, 158, 170);
+/// The mark of a question that waits for its answer.
+const AWAITS: Color32 = Color32::from_rgb(251, 146, 60);
 /// The border of the focused card.
 const GOLD: Color32 = Color32::from_rgb(250, 204, 21);
 
@@ -168,7 +205,7 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
                 c
             }
         };
-        let (width, edge) = if FOCUSED.with(Cell::get) == Some(self.id) {
+        let (width, edge) = if FOCUSED.with(|f| f.borrow().contains(&self.id)) {
             (3.0, GOLD)
         } else if self.selected {
             (3.0, Color32::WHITE)
@@ -183,15 +220,30 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         } else {
             PAPER
         });
-        let mut shapes: Vec<Shape> = vec![RectShape::new(
-            rect,
-            round,
-            fill,
-            Stroke::new((width * z).max(1.0), edge),
-            StrokeKind::Inside,
-        )
-        .into()];
-        let bar = Rect::from_min_size(rect.min, Vec2::new(7.0 * z, rect.height()));
+        let stroke = Stroke::new((width * z).max(1.0), edge);
+        // no task yet: the border is dashed, in whatever look the card is
+        let dashed = transient(self.id);
+        let solid = if dashed { Stroke::NONE } else { stroke };
+        let mut shapes: Vec<Shape> =
+            vec![RectShape::new(rect, round, fill, solid, StrokeKind::Inside).into()];
+        if dashed {
+            // a thin dashed line in a faint colour is lost: the plain look has a stronger one
+            let stroke = Stroke::new(
+                stroke.width.max(1.5 * z),
+                if width > 1.0 { edge } else { accent },
+            );
+            let line = outline(rect.shrink(stroke.width / 2.0), 6.0 * z);
+            shapes.extend(Shape::dashed_line(&line, stroke, 9.0 * z, 6.0 * z));
+        }
+        if AWAITING.with(|a| a.borrow().contains(&self.id)) {
+            let at = rect.right_top() + Vec2::new(-14.0, 14.0) * z;
+            let color = AWAITS.gamma_multiply(pulse(ctx.ctx.input(|i| i.time)));
+            shapes.push(Shape::circle_filled(at, 5.0 * z, fade(color)));
+        }
+        let inset = if dashed { 4.0 * z } else { 0.0 };
+        let bar = Rect::from_min_size(rect.min, Vec2::new(7.0 * z, rect.height()))
+            .shrink2(Vec2::new(0.0, inset));
+        let bar = bar.translate(Vec2::new(inset, 0.0));
         shapes.push(RectShape::filled(bar, round, accent).into());
 
         let mut lines = self.label.splitn(3, '\n');

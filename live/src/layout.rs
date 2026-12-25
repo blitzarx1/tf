@@ -15,7 +15,7 @@
 //! of a card in the units of the canvas; the pan is where the zero of the canvas is on the page,
 //! in points from the corner of the page, so a bar that is open or closed does not move it.
 
-use crate::model::View;
+use crate::model::{transient, View};
 use std::collections::{BTreeMap, HashMap};
 
 /// A change is sent when no other came for this long: a drag, a zoom or the force layout in
@@ -120,6 +120,10 @@ impl Layout {
         for (id, at) in cards {
             if kept.at.get(&id) != Some(&at) {
                 kept.at.insert(id, at);
+                // a card of a plan has a place as long as the page is open, and is not stored
+                if transient(id) {
+                    continue;
+                }
                 out.of_mut(view).cards.insert(id, at);
                 out.changed_at = now;
             }

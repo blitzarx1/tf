@@ -59,6 +59,8 @@ that holds the folder it was started in (`~/.tf/projects` is the index of them a
   each sub-skill (`tf-task`, `tf-job`, `tf-followup`, `tf-update`) to `~/.tf/skill/<name>`;
 - adds `@.tf/skill/AGENTS.md` to `~/CLAUDE.md`; Claude Code started in a project below reads that
   parent file too (`tf update` does the same as the installer);
+- writes the hooks of Claude Code into `~/.claude/settings.json` (`tf hook`), so that the page follows
+  plan mode; everything else in that file stays;
 - creates `~/.tf/tf.md` if there is none; an existing `tf.md` is never touched.
 
 The installer adds `export PATH="$HOME/.tf/bin:$PATH"` to the startup file of your shell
@@ -157,6 +159,28 @@ lands in another file in silence. The agent uses them so that every agent does t
   commit` writes the proposals that stand and the answers (a `C:` note of the goal task) in one batch
   under a lock of the file; every writer of a `tf.md` takes that lock, so two agents queue, and `tf
   plan changes <n>` tells an agent what the others wrote meanwhile.
+  Before the session has a goal, `-` stands for it: the plan of the Claude Code session that asks.
+* `tf hook` is what Claude Code runs by itself, so that the page follows plan mode by rule and not by
+  the memory of an agent:
+  * a session in plan mode has its card at once, before it has a task (`plan mode · planning`, then
+    `plan ready`, `implementing`). A session with no task leaves the page when it leaves plan mode
+    with nothing proposed, or ends; it is never stored;
+  * what the plan proposes and asks is a card with a dashed border in the graph, selected, focused
+    and searched like a task, and in no `tf.md`. The details of a proposal rename or decline it; the
+    session card restores a declined one;
+  * a question of the model waits on its card (`awaiting answer`, a breathing mark); its details have
+    the options, a field for your own answer, and `answer in terminal`. The answers of the questions
+    asked together go to the model when the last one is given;
+  * a plan that waits has `start implementation`, `keep planning` (with what to change) and `answer in
+    terminal` in the session card. After `start implementation` Claude Code is in its manual mode:
+    it asks for each edit in its terminal, unless your settings allow them.
+
+  While the page has a question, the terminal waits. It asks by itself, as without tf, when no live
+  runs, when no page is open, when you say so on the page, and after 10 minutes. Questions outside
+  plan mode come to the page only from a session it shows. An agent the live started in the
+  background has no such questions: Claude Code gives them to no `claude -p`, so its plan is resumed
+  by the copied line. The installer and `tf update` write the hooks into `~/.claude/settings.json`
+  (`tf hook --install` does it alone) and leave the rest of the file as it is.
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
@@ -189,7 +213,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   focus. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
   The pointer on a card lights it and its cones as a selection does, and the right bar shows its
   details while it stays there (so does a task link of a session card); then the details of the
-  selection or the focus come back, which the hover never changes.
+  selection or the focus come back, which the hover never changes. A hover of a session card does
+  it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
+  view flies to them with their cones. The details then have a summary of the session, with no links.
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the

@@ -89,6 +89,10 @@ add_line() {
 }
 add_line "$HOME/CLAUDE.md" "@.tf/skill/AGENTS.md"                             # Claude Code imports it
 
+# The hooks of Claude Code: the live follows a session in plan mode. Settings that cannot be read are
+# left alone, and the cli says so.
+"$tf/bin/tf" hook --install || true
+
 # The task file is the owner's: created only when there is none.
 [ -e "$tf/tf.md" ] || { : > "$tf/tf.md"; echo "  $tf/tf.md: created"; }
 

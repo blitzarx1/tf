@@ -28,6 +28,8 @@ pub enum State {
     Job,
     /// An open task a running session holds: a state of the live only, never in `tf.md`.
     InProgress,
+    /// A task an agent proposes in plan mode: a state of the live only, never in `tf.md`.
+    Planned,
 }
 
 impl State {
@@ -42,6 +44,7 @@ impl State {
             State::Backlog => "backlog",
             State::Job => "job",
             State::InProgress => "in progress",
+            State::Planned => "planned",
         }
     }
 
@@ -56,6 +59,7 @@ impl State {
             State::Backlog => Color32::from_rgb(167, 139, 250),
             State::Job => Color32::from_rgb(45, 212, 191),
             State::InProgress => Color32::from_rgb(250, 204, 21),
+            State::Planned => Color32::from_rgb(125, 211, 252),
         }
     }
 }
@@ -132,7 +136,55 @@ pub struct Session {
     /// The shell line that resumes that session in a terminal; empty with no `claude`.
     #[serde(default)]
     pub resume: String,
+    /// How far its plan is, as the hooks of Claude Code say; None for a session they said nothing
+    /// of.
+    #[serde(default)]
+    pub mode: Option<Mode>,
+    /// The plan waits for the owner: the page may approve it.
+    #[serde(default)]
+    pub approve: bool,
+    /// The text of the plan (markdown), once it is ready.
+    #[serde(default)]
+    pub plan: String,
     pub tasks: Vec<SessionTask>,
+}
+
+/// How far the plan of a Claude Code session is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum Mode {
+    #[serde(rename = "planning")]
+    Planning,
+    #[serde(rename = "plan ready")]
+    Ready,
+    #[serde(rename = "implementing")]
+    Implementing,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Planning => "plan mode · planning",
+            Mode::Ready => "plan mode · plan ready",
+            Mode::Implementing => "implementing",
+        }
+    }
+
+    pub fn color(self) -> Color32 {
+        match self {
+            Mode::Planning => Color32::from_rgb(96, 165, 250),
+            Mode::Ready => Color32::from_rgb(94, 190, 120),
+            Mode::Implementing => Color32::from_rgb(250, 204, 21),
+        }
+    }
+}
+
+/// The first id that names no task (`plan::TRANSIENT` of the cli): a session with no goal yet, and
+/// the cards of a plan.
+pub const TRANSIENT: u64 = 1 << 52;
+
+/// Whether `id` names what only the live knows, and no task.
+pub fn transient(id: u64) -> bool {
+    id >= TRANSIENT
 }
 
 /// How far an agent the live started is: it plans while its process runs; then its plan is ready
@@ -226,9 +278,44 @@ pub struct Task {
     /// The shell line that resumes that session; empty with no `session`.
     #[serde(default)]
     pub resume: String,
+    /// It is a card of a plan, not a task: `with_plans` makes it.
+    #[serde(skip)]
+    pub plan: Option<PlanCard>,
+}
+
+/// What a card of a plan stands for: a proposal or a question of the session `session`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanCard {
+    pub session: u64,
+    /// Its key in the plan: `p1`, `q1`.
+    pub key: String,
+    /// The question waits for the owner, here or in the terminal.
+    pub awaits: Awaits,
+}
+
+/// Where an unanswered question is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+pub enum Awaits {
+    /// It does not wait: it is answered, or no question.
+    #[default]
+    #[serde(rename = "")]
+    No,
+    #[serde(rename = "page")]
+    Page,
+    /// The terminal asks it; the page only shows it.
+    #[serde(rename = "terminal")]
+    Terminal,
 }
 
 impl Task {
+    /// How the page names it: the id of a task, the key of a card of a plan.
+    pub fn name(&self) -> String {
+        match &self.plan {
+            Some(p) => p.key.clone(),
+            None => self.id.to_string(),
+        }
+    }
+
     /// The colour of the card: the state, except a closed task that is not merged yet.
     pub fn color(&self) -> Color32 {
         if self.merge == Merge::Unmerged {
@@ -275,6 +362,9 @@ pub struct Input {
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlanProposal {
     pub key: String,
+    /// The id of its card.
+    #[serde(default)]
+    pub card: u64,
     pub title: String,
     #[serde(default)]
     pub declined: bool,
@@ -290,9 +380,31 @@ pub struct PlanProposal {
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlanQuestion {
     pub key: String,
+    /// The id of its card.
+    #[serde(default)]
+    pub card: u64,
     pub text: String,
     #[serde(default)]
     pub answer: String,
+    #[serde(default)]
+    pub awaits: Awaits,
+    /// A word or two on what it is about; may be empty.
+    #[serde(default)]
+    pub header: String,
+    /// The answers the model offers: none for a question of `tf plan ask`.
+    #[serde(default)]
+    pub options: Vec<PlanOption>,
+    /// Several of them may be chosen.
+    #[serde(default)]
+    pub multi: bool,
+}
+
+/// An answer a question offers.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PlanOption {
+    pub label: String,
+    #[serde(default)]
+    pub desc: String,
 }
 
 /// The plan of the session of the goal `goal`.
@@ -303,6 +415,80 @@ pub struct PlanView {
     pub proposals: Vec<PlanProposal>,
     #[serde(default)]
     pub questions: Vec<PlanQuestion>,
+}
+
+/// `input` with a card for every proposal that is not declined and for every question of its plans.
+/// A proposal is linked to what it waits for; a question blocks the goal of its session.
+pub fn with_plans(mut input: Input) -> Input {
+    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    for plan in &input.plans {
+        let session = input.sessions.iter().find(|s| s.id == plan.goal);
+        let root = session.map_or(String::new(), |s| s.root.clone());
+        let card = |id: u64, key: &str, title: &str, state: State| Task {
+            id,
+            title: title.to_string(),
+            state,
+            tags: Vec::new(),
+            root: root.clone(),
+            projects: Some(root.clone())
+                .filter(|r| !r.is_empty())
+                .into_iter()
+                .collect(),
+            size: 1,
+            body: String::new(),
+            notes: Vec::new(),
+            merge: Merge::Open,
+            blocked: false,
+            noplay: "planned: it is no task before the plan is approved".into(),
+            locked: false,
+            session: String::new(),
+            resume: String::new(),
+            plan: Some(PlanCard {
+                session: plan.goal,
+                key: key.to_string(),
+                awaits: Awaits::No,
+            }),
+        };
+        let standing: Vec<&PlanProposal> = plan.proposals.iter().filter(|p| !p.declined).collect();
+        for p in &standing {
+            let mut t = card(p.card, &p.key, &p.title, State::Planned);
+            (t.tags, t.body) = (p.tags.clone(), p.desc.clone());
+            nodes.push(t);
+            for a in &p.after {
+                let from = match a.parse::<u64>() {
+                    Ok(id) => known.contains(&id).then_some(id),
+                    Err(_) => standing.iter().find(|x| x.key == *a).map(|x| x.card),
+                };
+                edges.extend(from.map(|from| (from, p.card)));
+            }
+        }
+        for q in &plan.questions {
+            // the title of a card is one line; the bar has the text as it was asked
+            let line = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut t = card(q.card, &q.key, &line, State::Question);
+            if let Some(p) = t.plan.as_mut() {
+                p.awaits = q.awaits;
+            }
+            nodes.push(t);
+            if known.contains(&plan.goal) {
+                edges.push((q.card, plan.goal));
+            }
+        }
+    }
+    input.nodes.extend(nodes);
+    input.edges.extend(edges);
+    input
+}
+
+/// The cards of a session: its tasks the graph has, and what its plan proposes and asks.
+pub fn session_cards(input: &Input, session: &Session) -> BTreeSet<u64> {
+    let of = |t: &&Task| match &t.plan {
+        Some(p) => p.session == session.id && session.ended.is_none(),
+        None => session.tasks.iter().any(|st| st.id == t.id),
+    };
+    input.nodes.iter().filter(of).map(|t| t.id).collect()
 }
 
 /// The payload of a node: the id of its task.
@@ -319,6 +505,15 @@ pub fn label(t: &Task, title_chars: usize) -> String {
     let mut title: String = chars.by_ref().take(title_chars).collect();
     if chars.next().is_some() {
         title.push('…');
+    }
+    if let Some(p) = &t.plan {
+        let what = match (t.state, p.awaits) {
+            (State::Planned, _) => "planned",
+            (_, Awaits::Page) => "awaiting answer",
+            (_, Awaits::Terminal) => "answer in the terminal",
+            (_, Awaits::No) => "answered question",
+        };
+        return format!("{}  · {what}\n{title}\n{}", p.key, t.tags.join(" "));
     }
     // the id line of the card says what a draft and a bug are: the card has no icon font
     let mut marks = String::new();
@@ -501,7 +696,7 @@ pub fn find(
             (q.is_empty()
                 || fuzzy(&q, &t.title).is_some()
                 || t.body.to_lowercase().contains(&q)
-                || t.id.to_string().contains(&q))
+                || t.name().contains(&q))
                 && tags.iter().all(|g| t.tags.contains(g))
                 && (projects.is_empty() || t.projects.iter().any(|p| projects.contains(p)))
         })
@@ -521,6 +716,9 @@ pub fn session_matches(input: &Input, s: &Session, query: &str) -> bool {
     s.id.to_string().contains(&q)
         || s.claude.to_lowercase().contains(&q)
         || s.root.to_lowercase().contains(&q)
+        || input.nodes.iter().any(|t| {
+            t.plan.as_ref().is_some_and(|p| p.session == s.id) && fuzzy(&q, &t.title).is_some()
+        })
         || s.tasks.iter().any(|st| {
             st.id.to_string().contains(&q)
                 || input.nodes.iter().any(|t| {
@@ -565,6 +763,8 @@ pub struct Chips {
     pub job: bool,
     /// Only the live knows it: an open task a running session holds.
     pub in_progress: bool,
+    /// Only the live knows it: a task an agent proposes in plan mode.
+    pub planned: bool,
 }
 
 impl Chips {
@@ -580,6 +780,7 @@ impl Chips {
             self.rip,
             self.job,
             self.in_progress,
+            self.planned,
         ]
         .contains(&true)
     }
@@ -598,6 +799,7 @@ impl Chips {
             State::Rip => self.rip,
             State::Job => self.job,
             State::InProgress => self.in_progress,
+            State::Planned => self.planned,
         }
     }
 
@@ -610,7 +812,7 @@ impl Chips {
 /// The state of a card on the page, exactly one at a time. `Lit` is the normal one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    /// The task a session card flew the view to; it is selected too.
+    /// A task the view flew to, or one of the session whose card was clicked; it is selected too.
     Focused,
     /// A task the owner picked: the details, the picks of the session, the play.
     Selected,
@@ -620,16 +822,16 @@ pub enum Look {
     Faded,
 }
 
-/// The state of the card of the task `id`. `focus` is the focused task, `picks` the selection and
+/// The state of the card of the task `id`. `focus` are the focused tasks, `picks` the selection and
 /// `lit` the tasks that stay lit while the rest is faded: None fades nothing, an empty set fades
 /// every task that is not picked.
 pub fn look(
     id: u64,
-    focus: Option<u64>,
+    focus: &BTreeSet<u64>,
     picks: &BTreeSet<u64>,
     lit: Option<&HashSet<u64>>,
 ) -> Look {
-    if focus == Some(id) {
+    if focus.contains(&id) {
         Look::Focused
     } else if picks.contains(&id) {
         Look::Selected
@@ -747,7 +949,7 @@ pub fn build(input: &Input, title_chars: usize) -> TaskGraph {
             g.add_edge_with_label(*a, *b, (), String::new());
         }
     }
-    paint(&mut g, input, None, &BTreeSet::new(), None);
+    paint(&mut g, input, &BTreeSet::new(), &BTreeSet::new(), None);
     g
 }
 
@@ -774,7 +976,7 @@ pub fn add_task(g: &mut TaskGraph, input: &Input, t: &Task, title_chars: usize) 
 pub fn paint(
     g: &mut TaskGraph,
     input: &Input,
-    focus: Option<u64>,
+    focus: &BTreeSet<u64>,
     picks: &BTreeSet<u64>,
     lit: Option<&HashSet<u64>>,
 ) {
@@ -1411,16 +1613,28 @@ mod tests {
         let picks = BTreeSet::from([2]);
         let lit = HashSet::from([2, 3]);
         // the focused task is the selection too: focused wins
-        assert_eq!(look(2, Some(2), &picks, Some(&lit)), Look::Focused);
-        assert_eq!(look(2, None, &picks, Some(&lit)), Look::Selected);
-        assert_eq!(look(3, Some(2), &picks, Some(&lit)), Look::Lit);
-        assert_eq!(look(4, Some(2), &picks, Some(&lit)), Look::Faded);
-        // a picked task is never faded, whatever is lit
-        assert_eq!(look(2, None, &picks, Some(&HashSet::new())), Look::Selected);
-        // nothing asks for a fade: every task is lit; an empty lit set fades all
-        assert_eq!(look(4, None, &BTreeSet::new(), None), Look::Lit);
         assert_eq!(
-            look(4, None, &BTreeSet::new(), Some(&HashSet::new())),
+            look(2, &BTreeSet::from([2]), &picks, Some(&lit)),
+            Look::Focused
+        );
+        assert_eq!(
+            look(2, &BTreeSet::new(), &picks, Some(&lit)),
+            Look::Selected
+        );
+        assert_eq!(look(3, &BTreeSet::from([2]), &picks, Some(&lit)), Look::Lit);
+        assert_eq!(
+            look(4, &BTreeSet::from([2]), &picks, Some(&lit)),
+            Look::Faded
+        );
+        // a picked task is never faded, whatever is lit
+        assert_eq!(
+            look(2, &BTreeSet::new(), &picks, Some(&HashSet::new())),
+            Look::Selected
+        );
+        // nothing asks for a fade: every task is lit; an empty lit set fades all
+        assert_eq!(look(4, &BTreeSet::new(), &BTreeSet::new(), None), Look::Lit);
+        assert_eq!(
+            look(4, &BTreeSet::new(), &BTreeSet::new(), Some(&HashSet::new())),
             Look::Faded
         );
     }
@@ -1434,13 +1648,19 @@ mod tests {
         let i = input();
         let mut g = build(&i, TITLE_CHARS);
         let lit = HashSet::from([2]);
-        paint(&mut g, &i, None, &BTreeSet::from([3]), Some(&lit));
+        paint(
+            &mut g,
+            &i,
+            &BTreeSet::new(),
+            &BTreeSet::from([3]),
+            Some(&lit),
+        );
         assert_eq!(node(&g, 2), (State::Todo.color(), false));
         assert_ne!(node(&g, 1).0, State::Done.color());
         // the picked task keeps its colour and has the mark
         assert_eq!(node(&g, 3), (i.nodes[2].color(), true));
         // with nothing to fade every card has its colour
-        paint(&mut g, &i, None, &BTreeSet::new(), None);
+        paint(&mut g, &i, &BTreeSet::new(), &BTreeSet::new(), None);
         assert_eq!(node(&g, 1), (State::Done.color(), false));
     }
 }

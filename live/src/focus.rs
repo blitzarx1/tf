@@ -81,8 +81,8 @@ fn zoom_around(on: Pos2, bounds: Rect, size: Vec2) -> f32 {
 }
 
 /// The frames the two phases of a flight go to, in their order, in a graph of `size`: `start` is
-/// the frame the flight started on, `task` the card of the task and `close` the bounds of the
-/// task with its cones up to the generations asked for. The first keeps the middle of `start`
+/// the frame the flight started on, `task` the card of the task (the bounds of them all, for the
+/// tasks of a session) and `close` the bounds of the task with its cones up to the generations asked for. The first keeps the middle of `start`
 /// and zooms out as far as the card asks, not at all when it is on the screen, so it only zooms;
 /// the second is the fit of `close`, zoomed in at most to `max_zoom`.
 pub fn targets(start: Frame, task: Rect, close: Rect, size: Vec2, max_zoom: f32) -> [Frame; 2] {
@@ -112,10 +112,9 @@ impl Phase {
     }
 }
 
-/// A running flight to the task `id`.
+/// A running flight to the focused tasks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
-    pub id: u64,
     phase: Phase,
     /// The frame the flight started on; None until the page gives its view.
     start: Option<Frame>,
@@ -126,10 +125,9 @@ pub struct Flight {
 }
 
 impl Flight {
-    /// A flight to the task `id` that starts at the time `now` of the page.
-    pub fn new(id: u64, now: f64) -> Self {
+    /// A flight that starts at the time `now` of the page.
+    pub fn new(now: f64) -> Self {
         Flight {
-            id,
             phase: Phase::Out,
             start: None,
             from: None,
@@ -305,7 +303,7 @@ mod tests {
     fn a_flight_keeps_the_frame_it_started_on() {
         let view = centred(pos2(900.0, 900.0), 1.0, SIZE);
         let later = centred(pos2(0.0, 0.0), 0.1, SIZE);
-        let mut flight = Flight::new(7, 10.0);
+        let mut flight = Flight::new(10.0);
         assert_eq!(flight.start(view), view);
         assert_eq!(flight.start(later), view);
     }
@@ -316,7 +314,7 @@ mod tests {
         let out = centred(pos2(900.0, 900.0), 0.1, SIZE);
         let cones = centred(pos2(450.0, 30.0), 0.8, SIZE);
         let targets = [out, cones];
-        let mut flight = Flight::new(7, 10.0);
+        let mut flight = Flight::new(10.0);
         // the first step is the view the page has
         let (at, done) = flight.step(10.0, view, targets, SIZE);
         assert!(!done && close(at, view));
@@ -339,12 +337,12 @@ mod tests {
         // the task is on the screen already: the fit starts at once
         let out = centred(pos2(0.0, 0.0), 0.1, SIZE);
         let cones = centred(pos2(40.0, 0.0), 0.8, SIZE);
-        let mut flight = Flight::new(7, 3.0);
+        let mut flight = Flight::new(3.0);
         let (at, done) = flight.step(3.25, out, [out, cones], SIZE);
         assert!(!done && close(at, blend(out, cones, 0.5, SIZE)));
         assert_eq!(flight.step(3.5, out, [out, cones], SIZE), (cones, true));
         // nothing to do at all: over in its first step
-        let mut flight = Flight::new(7, 3.0);
+        let mut flight = Flight::new(3.0);
         assert_eq!(flight.step(3.0, cones, [cones, cones], SIZE), (cones, true));
     }
 
@@ -354,11 +352,11 @@ mod tests {
         let out = centred(pos2(900.0, 900.0), 0.1, SIZE);
         let cones = centred(pos2(450.0, 30.0), 0.8, SIZE);
         // the page slept through the first phase and half of the second
-        let mut flight = Flight::new(7, 0.0);
+        let mut flight = Flight::new(0.0);
         let (at, done) = flight.step(0.75, view, [out, cones], SIZE);
         assert!(!done && close(at, blend(out, cones, 0.5, SIZE)));
         // and through all of it
-        let mut flight = Flight::new(7, 0.0);
+        let mut flight = Flight::new(0.0);
         assert_eq!(flight.step(60.0, view, [out, cones], SIZE), (cones, true));
     }
 }
