@@ -26,7 +26,7 @@ commands:
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
   new     create a task, last of its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
-  prepare rewrite a draft as an open task and keep its original words in a note: tf prepare <task_id> [--title <title>] [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
+  prepare rewrite a draft as an open task and keep its original words in a note: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
   todo|bug|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open; bug marks an open
           task as a bug, todo makes it a plain task again)

@@ -134,7 +134,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    the cli writes a `[draft]` draft, which is what a task typed by the owner is. `-t` writes the tags it is
    given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
    owner who knows what they are doing may pass `-t` too. Rule 2 still holds: ask before running
-   them on `tf.md`. A draft is prepared with `tf prepare <id> [--title <title>] [-d -] [-t <tag>...]
+   them on `tf.md`. A draft is prepared with `tf prepare <id> --title <title> [-d -] [-t <tag>...]
    [--after <id>...] [--before <id>...] [--bug|-q]` (`tf-task`, `## Draft`).
 
 10. Pushes: the work goes on the session branch (`## projects`, Branches) and is pushed there. A

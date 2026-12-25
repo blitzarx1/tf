@@ -103,9 +103,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   as a bug (`[bug]`);
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
   same options and no description, the first title first of them;
-* `tf prepare <id> [--title <title>] [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]`
-  turns a draft into an open task: the agent gives a reworked title and description (it makes the
-  one you left out from the other), the first tags and the first links both ways (what blocks it, what
+* `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]`
+  turns a draft into an open task: the agent gives a reworked title (required) and description
+  (each made from the other when the draft has only one of them), the first tags and the first links both ways (what blocks it, what
   it blocks), and the cli keeps your original words in an `A:` note. The plan may change or extend that mapping later. The id, the projects, the
   notes and the place in the file stay; a task that is not a draft is refused;
 * `tf todo|bug|backlog|done|rip <id>...` moves tasks to a state and to its group (a task that is in
