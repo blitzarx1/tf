@@ -111,7 +111,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
   instead of the checkout, so the same commit gives the same picture whatever is checked out; a
   `.tf` outside a git repository ignores it, with a note on stderr.
-* `tf live [--port <n>] [--ref <ref>] [--no-open]` opens the live picture of the task graph: one
+* `tf live [--port <n>] [--no-open]` opens the live picture of the task graph: one
   view for the whole machine, with the tasks of every registered `.tf` (`tf roots`) and the sessions
   of every agent side by side. The first call starts the server, detached from its caller, on
   `127.0.0.1` (default port 7878, any free one when it is taken), prints the url and returns; a
@@ -119,11 +119,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   opened only when no page is connected yet; the tab is named `tf live`. The server reads the index
   again as it goes, so a `tf init` or a `tf sync` shows up by itself, and it follows every `tf.md`
   as it changes. A task shows its project: the home folder of its `.tf`, joined with its project
-  chip when it has one, relative to `~` (`dev/app`). The completion of a task is its merge: against
-  the tip of the default branch of its repository (or `--ref`, in the repositories that have it) a
-  closed task is `merged` or `unmerged`, an open one `new` or `changed`; an unmerged task keeps the
-  tasks it blocks blocked. A `.tf` outside git, or one that is not in the ref (only local), has no
-  ref and no markers. It never writes a `tf.md`; the port and the pid are in `~/.tf/.live`, the
+  chip when it has one, relative to `~` (`dev/app`). The picture is the `tf.md` on the disk,
+  whatever branch is checked out: nothing is compared with git, and a closed task unblocks the next
+  ones at once. It never writes a `tf.md`; the port and the pid are in `~/.tf/.live`, the
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server. The state of the
   live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
   their history are there again when a server starts, and a session that ran goes on, its agent
@@ -232,8 +230,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   selection and a focus are transient: a change of any filter (the search, a chip, the switch)
   drops them. In the details of a task its tags and its paths are chips, as on its card: a click
   on one makes it the only tag, or the only project, of the search, and so closes the details.
-  The page applies the updates in place (the filters and the layout stay), and a blocked task
-  that a session plans is not held by an unmerged blocker.
+  The page applies the updates in place (the filters and the layout stay).
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
   opens or closes do not move them, and they are the same after a reload of the page and after

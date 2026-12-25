@@ -76,8 +76,8 @@ const TEXT: Color32 = Color32::from_rgb(232, 235, 240);
 const MUTED: Color32 = Color32::from_rgb(150, 158, 170);
 /// The mark of a question that waits for its answer.
 const AWAITS: Color32 = Color32::from_rgb(251, 146, 60);
-/// The border of the focused card.
-const GOLD: Color32 = Color32::from_rgb(250, 204, 21);
+/// The border of the focused card; no state and no mode has it.
+pub const GOLD: Color32 = Color32::from_rgb(250, 204, 21);
 
 #[derive(Clone, Debug)]
 pub struct Card {

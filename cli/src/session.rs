@@ -1,10 +1,10 @@
-//! `tf session start|update|end`: the agent talks to the running `tf live`. A session is the list of
-//! tasks of the plan of the agent; the live view marks them, keeps their status and lets an unmerged
-//! blocker not block them. The one server of the machine is found by `$HOME/.tf/.live` (port and
-//! pid). Every request carries the home folder of the nearest `.tf` (the `Tf-Root` header): the
-//! session is of that project, and the picks and the plays the agent gets are the ones of the
-//! tasks that live there. Several sessions run side by side. With no server running the command
-//! says so and succeeds: a missing live view never blocks the work. It sends nothing to `tf.md`.
+//! `tf session start|update|end`: the agent talks to the running `tf live`. A session is the list
+//! of tasks of the plan of the agent; the live view marks them and keeps their status. The one
+//! server of the machine is found by `$HOME/.tf/.live` (port and pid). Every request carries the
+//! home folder of the nearest `.tf` (the `Tf-Root` header): the session is of that project, and the
+//! picks and the plays the agent gets are the ones of the tasks that live there. Several sessions
+//! run side by side. With no server running the command says so and succeeds: a missing live view
+//! never blocks the work. It sends nothing to `tf.md`.
 
 use crate::index;
 use crate::live;

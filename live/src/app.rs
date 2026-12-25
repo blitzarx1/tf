@@ -2064,11 +2064,9 @@ impl App {
             ui.add(egui::Label::new(RichText::new(title).color(muted)).wrap());
             for st in &s.tasks {
                 let task = self.input.nodes.iter().find(|t| t.id == st.id);
-                let merged = task.is_some_and(|t| {
-                    t.merge == model::Merge::Merged && t.state == model::State::Done
-                });
-                let (mark, color) = match (merged, st.status) {
-                    (true, _) => ("✔ merged", live),
+                let closed = task.is_some_and(|t| t.state == model::State::Done);
+                let (mark, color) = match (closed, st.status) {
+                    (true, _) => ("✔ done", live),
                     (_, model::Status::Done) => ("done", muted),
                     (_, model::Status::Working) => ("▶ working", Color32::from_rgb(96, 165, 250)),
                     (_, model::Status::Blocked) => ("■ blocked", Color32::from_rgb(251, 146, 60)),
@@ -2573,11 +2571,6 @@ impl App {
             View::Tree => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
         }
-        ui.label(
-            RichText::new("on a card: unmerged = closed, not on the default branch yet; new, changed = open, against it")
-                .small()
-                .color(Color32::from_rgb(150, 158, 170)),
-        );
     }
 
     fn panel(&mut self, ui: &mut egui::Ui) {
@@ -2612,7 +2605,7 @@ impl App {
         }
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
         let projects = task.projects.clone();
-        let (task_merge, task_color) = (task.merge, task.color());
+        let color = task.color();
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let task_session = (task.session.clone(), task.resume.clone());
         let (mut jump, mut by_tag, mut by_project) = (None, None, None);
@@ -2635,10 +2628,8 @@ impl App {
                     }
                     self.session_id_ui(ui, &s.claude, &s.resume);
                 }
-                let (merge, color) = (task_merge, task_color);
-                let word = merge.mark().map_or(String::new(), |m| format!("  {m}"));
                 ui.label(
-                    RichText::new(format!("{id}  {}{word}", state.name()))
+                    RichText::new(format!("{id}  {}", state.name()))
                         .color(color)
                         .monospace(),
                 );

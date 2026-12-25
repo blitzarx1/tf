@@ -32,6 +32,10 @@ pub enum State {
     Planned,
 }
 
+/// The colour of the work that runs: far from the gold of the focus (`card::GOLD`), which is a
+/// border of the same card.
+const IN_PROGRESS: Color32 = Color32::from_rgb(232, 70, 239);
+
 impl State {
     pub fn name(self) -> &'static str {
         match self {
@@ -58,36 +62,8 @@ impl State {
             State::Rip => Color32::from_rgb(128, 128, 128),
             State::Backlog => Color32::from_rgb(167, 139, 250),
             State::Job => Color32::from_rgb(45, 212, 191),
-            State::InProgress => Color32::from_rgb(250, 204, 21),
+            State::InProgress => IN_PROGRESS,
             State::Planned => Color32::from_rgb(125, 211, 252),
-        }
-    }
-}
-
-/// Where a task stands against the default branch: the completion of a task is its merge there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Merge {
-    /// Closed on the default branch too (or no branch to compare with).
-    #[default]
-    Merged,
-    /// Closed on the disk, not yet on the default branch.
-    Unmerged,
-    /// Open, and not on the default branch at all.
-    New,
-    /// Open, and its text differs from the default branch.
-    Changed,
-    Open,
-}
-
-impl Merge {
-    /// The word on the id line of the card; none for the usual states.
-    pub fn mark(self) -> Option<&'static str> {
-        match self {
-            Merge::Unmerged => Some("unmerged"),
-            Merge::New => Some("new"),
-            Merge::Changed => Some("changed"),
-            Merge::Merged | Merge::Open => None,
         }
     }
 }
@@ -173,7 +149,7 @@ impl Mode {
         match self {
             Mode::Planning => Color32::from_rgb(96, 165, 250),
             Mode::Ready => Color32::from_rgb(94, 190, 120),
-            Mode::Implementing => Color32::from_rgb(250, 204, 21),
+            Mode::Implementing => IN_PROGRESS,
         }
     }
 }
@@ -233,9 +209,6 @@ pub struct Started {
     pub note: String,
 }
 
-/// The colour of a closed task that waits for its merge.
-const UNMERGED: Color32 = Color32::from_rgb(251, 146, 60);
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct Task {
     pub id: u64,
@@ -260,9 +233,7 @@ pub struct Task {
     /// The `C:` and `A:` fields of the fold, in order.
     #[serde(default)]
     pub notes: Vec<Note>,
-    #[serde(default)]
-    pub merge: Merge,
-    /// It has an open or an unmerged blocker.
+    /// It has an open blocker.
     #[serde(default)]
     pub blocked: bool,
     /// Why a play does not take it, as the live says it; empty when it does.
@@ -316,13 +287,9 @@ impl Task {
         }
     }
 
-    /// The colour of the card: the state, except a closed task that is not merged yet.
+    /// The colour of the card: the one of the state.
     pub fn color(&self) -> Color32 {
-        if self.merge == Merge::Unmerged {
-            UNMERGED
-        } else {
-            self.state.color()
-        }
+        self.state.color()
     }
 }
 
@@ -439,7 +406,6 @@ pub fn with_plans(mut input: Input) -> Input {
             size: 1,
             body: String::new(),
             notes: Vec::new(),
-            merge: Merge::Open,
             blocked: false,
             noplay: "planned: it is no task before the plan is approved".into(),
             locked: false,
@@ -523,15 +489,11 @@ pub fn label(t: &Task, title_chars: usize) -> String {
     if t.state == State::Bug {
         marks.push_str("  · bug");
     }
-    if let Some(m) = t.merge.mark() {
-        marks.push_str(&format!("  · {m}"));
-    }
     if t.blocked && t.state != State::Done && t.state != State::Rip {
         marks.push_str("  · blocked");
     }
-    if t.state == State::InProgress {
-        marks.push_str("  · in progress");
-    } else if t.locked {
+    // a task in progress is locked too: its colour says it
+    if t.locked && t.state != State::InProgress {
         marks.push_str("  · locked");
     }
     let mut out = format!("{}{marks}\n{title}", t.id);
@@ -1012,19 +974,15 @@ mod tests {
     }
 
     #[test]
-    fn the_merge_state_marks_the_card_and_colours_an_unmerged_one() {
+    fn a_blocked_open_task_says_so_on_its_card() {
         let input: Input = serde_json::from_str(
             r#"{"nodes":[
-                {"id":1,"title":"a","state":"done","merge":"unmerged"},
-                {"id":2,"title":"b","state":"todo","merge":"new","blocked":true},
-                {"id":3,"title":"c","state":"done"}]}"#,
+                {"id":2,"title":"b","state":"todo","blocked":true},
+                {"id":3,"title":"c","state":"done","blocked":true}]}"#,
         )
         .unwrap();
-        assert_eq!(label(&input.nodes[0], 64), "1  · unmerged\na");
-        assert_eq!(label(&input.nodes[1], 64), "2  · new  · blocked\nb");
-        assert_eq!(label(&input.nodes[2], 64), "3\nc");
-        assert_ne!(input.nodes[0].color(), State::Done.color());
-        assert_eq!(input.nodes[2].color(), State::Done.color());
+        assert_eq!(label(&input.nodes[0], 64), "2  · blocked\nb");
+        assert_eq!(label(&input.nodes[1], 64), "3\nc");
     }
 
     #[test]
@@ -1502,8 +1460,8 @@ mod tests {
         );
         assert_ne!(State::InProgress.color(), State::Todo.color());
         assert!(
-            label(held, 40).starts_with("1  · in progress\n")
-                && !label(held, 40).contains("locked")
+            label(held, 40).starts_with("1\n"),
+            "the colour says it, no word does"
         );
         // its chip lets it through, and only it; with no state chip every state passes
         let chips = Chips {
@@ -1539,11 +1497,18 @@ mod tests {
             State::Done,
             State::Rip,
             State::Job,
+            State::InProgress,
+            State::Planned,
         ];
         for (n, a) in states.iter().enumerate() {
             for b in &states[n + 1..] {
                 assert_ne!(a.color(), b.color(), "{a:?} {b:?}");
             }
+            // gold is the border of the focus only
+            assert_ne!(a.color(), crate::card::GOLD, "{a:?}");
+        }
+        for m in [Mode::Planning, Mode::Ready, Mode::Implementing] {
+            assert_ne!(m.color(), crate::card::GOLD, "{m:?}");
         }
         let mut i = input();
         i.nodes[0].state = State::Question;

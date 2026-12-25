@@ -204,33 +204,6 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The default branch of the repository, as a local ref: what `origin/HEAD` points to, else
-/// `main`, else `master`. It reads local refs only, never the network.
-pub fn default_branch_ref(root: &Path) -> Result<String, String> {
-    if let Ok(r) = git(
-        root,
-        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-    ) {
-        return Ok(r);
-    }
-    for b in ["main", "master"] {
-        if git(
-            root,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{b}"),
-            ],
-        )
-        .is_ok()
-        {
-            return Ok(b.to_string());
-        }
-    }
-    Err("no default branch: origin/HEAD, main and master are not there".to_string())
-}
-
 /// The text of `path` at `git_ref`: `Ok(None)` when `path` is not in a git repository.
 pub fn read_at_ref(path: &Path, git_ref: &str) -> Result<Option<String>, String> {
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -250,44 +223,6 @@ pub fn read_at_ref(path: &Path, git_ref: &str) -> Result<Option<String>, String>
     git(&root, &["show", &spec])
         .map(Some)
         .map_err(|e| format!("cannot read {} at {git_ref}: {e}", rel.display()))
-}
-
-/// Whether `path` is in the tree of `git_ref`: false for a file that is only local (untracked, or
-/// not yet on that ref), and for a path outside any repository.
-pub fn tracked_at_ref(path: &Path, git_ref: &str) -> bool {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let Some(root) = repo_root(dir) else {
-        return false;
-    };
-    let rel = path.canonicalize().ok().and_then(|p| {
-        p.strip_prefix(root.canonicalize().ok()?)
-            .ok()
-            .map(Path::to_path_buf)
-    });
-    rel.is_some_and(|rel| {
-        git(
-            &root,
-            &["cat-file", "-e", &format!("{git_ref}:{}", rel.display())],
-        )
-        .is_ok()
-    })
-}
-
-/// Whether `git_ref` names a commit of the repository that holds `path`.
-pub fn ref_exists(path: &Path, git_ref: &str) -> bool {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    repo_root(dir).is_some_and(|root| {
-        git(
-            &root,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{git_ref}^{{commit}}"),
-            ],
-        )
-        .is_ok()
-    })
 }
 
 /// Takes the lock of the `tf.md` at `path`, for as long as the returned file lives: every writer
@@ -445,39 +380,13 @@ mod tests {
         let f = d.join(".tf/tf.md");
         fs::write(&f, "## [todo] a\n`1`\n").unwrap();
         assert!(read_at_ref(&f, "HEAD").is_err());
-        assert!(!tracked_at_ref(&f, "HEAD"));
         sh(&d, &["add", "."]);
         sh(&d, &["commit", "-q", "-m", "tf"]);
-        assert!(tracked_at_ref(&f, "HEAD"));
         fs::remove_dir_all(&d).unwrap();
         let d = scratch("norepo");
         let f = d.join(".tf/tf.md");
         fs::write(&f, "## [todo] a\n`1`\n").unwrap();
         assert_eq!(read_at_ref(&f, "main").unwrap(), None);
-        assert!(!tracked_at_ref(&f, "main"));
-        fs::remove_dir_all(d).unwrap();
-    }
-
-    #[test]
-    fn the_default_branch_is_origin_head_then_main_then_master() {
-        let d = scratch("default");
-        sh(&d, &["init", "-q", "-b", "trunk"]);
-        sh(&d, &["commit", "-q", "--allow-empty", "-m", "x"]);
-        assert!(default_branch_ref(&d).is_err());
-        sh(&d, &["branch", "master"]);
-        assert_eq!(default_branch_ref(&d).unwrap(), "master");
-        sh(&d, &["branch", "main"]);
-        assert_eq!(default_branch_ref(&d).unwrap(), "main");
-        sh(&d, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
-        sh(
-            &d,
-            &[
-                "symbolic-ref",
-                "refs/remotes/origin/HEAD",
-                "refs/remotes/origin/trunk",
-            ],
-        );
-        assert_eq!(default_branch_ref(&d).unwrap(), "origin/trunk");
         fs::remove_dir_all(d).unwrap();
     }
 }
