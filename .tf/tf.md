@@ -130,6 +130,43 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] live: a time range filter of the tasks, two sliders in one row
+`1798229089` `live`\
+`<1798023786` `<1798203506` `<1798034365`\
+`c9155fc1-13ec-4831-9214-7bff409f1e40` `@e38d928`
+
+Time range filter for tasks in the form of 2 sliders in one row. It should be in the filters block
+on the right side. The left slider is the start of the interval, the right slider the end of it. As
+the left and the right border of the axis the first and the last task should be taken. The task id
+is a timestamp in UTC.
+
+Decided in the plan:
+
+* it is one more filter: it fades with `all`, hides with `match`, narrows the search and the chips,
+  and a change of it drops the selection;
+* a slider at its border sets no limit there, so a new task is never left out by an untouched
+  slider;
+* the proposals of a plan have no time yet: they count as newer than every task.
+
+<details><summary>A</summary>
+
+A: Done in e38d928 on the branch `live-time-range-filter`: the row `time` with the two sliders and
+   the interval in UTC under them.
+
+   The hint is on the name `time` and not on the sliders: there it covered the interval while a
+   slider was dragged.
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: two tests of the live server in `cli/`, which this work did not change, fail now and then:
+   `only_this_server_and_its_own_page_are_answered` and
+   `a_play_nobody_takes_starts_the_agent_and_gives_the_line_that_resumes_it`.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/live-time-range-filter?expand=1
+
+</details>
+
 ## [done] a plan can be saved and implemented later, as an alternative to `start implementation`
 `1798204223` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798225696` `<1798225697`\
