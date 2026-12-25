@@ -170,9 +170,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     sessions of every agent; `tf live` starts its server when none runs, opens the tab `tf live`
     when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
     for a play of a project where no agent listens it starts Claude Code,
-    in the background and up to its plan. Never stop it (`tf live stop`) unless the
-    owner asks: the agents of other sessions talk to it and wait on it (the sessions themselves
-    are kept in `$HOME/.tf/.tf.db` and are there again when it starts). A bare `tf` stops there (`### tf`). The next
+    in the background and up to its plan. Never stop or restart it (`tf live stop`,
+    `tf live restart`) unless the owner asks: the agents of other sessions talk to it and wait on it
+    (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). A
+    bare `tf` stops there (`### tf`). The next
     action of `tf <n>`, `-t`, `-j` and `<description>` is the discovery of the custom skills, `tf
     skills` (rule 11); then, for `tf <n>`, `-t` and `-j`, to hand the tasks it picked to the running
     `tf live`, before plan mode (rule 3) and before anything else: `tf session start <id>...` with

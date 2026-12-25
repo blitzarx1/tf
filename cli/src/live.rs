@@ -12,7 +12,7 @@
 //! `tf live` is a client: it asks the server recorded in `$HOME/.tf/.live` (port and pid) and,
 //! when none answers, starts one as a detached process (`tf live --serve`, output in
 //! `$HOME/.tf/.live.log`) under a lock, so that two callers never start two. The server outlives
-//! its caller; `tf live stop` stops it. The sessions outlive the server too: they are kept in the
+//! its caller; `tf live stop` stops it and `tf live restart` puts a new one in its place. The sessions outlive the server too: they are kept in the
 //! store, `$HOME/.tf/.tf.db` (`store`), and the next server starts with them.
 //!
 //! The picture is the files on the disk (the index is read again on every poll, so a new `.tf`
@@ -41,6 +41,7 @@ use std::time::{Duration, Instant};
 
 pub const USAGE: &str = "usage: tf live [--port <n>] [--no-open]
        tf live stop
+       tf live restart [--port <n>] [--no-open]
   One live serves every registered .tf (`tf roots`) and every agent. `tf live` asks the server
   recorded in ~/.tf/.live; when none answers it starts one, detached (its output is in
   ~/.tf/.live.log), prints the url and returns. The browser is opened only when no page is
@@ -50,6 +51,8 @@ pub const USAGE: &str = "usage: tf live [--port <n>] [--no-open]
   task, else to the session that runs there, else it starts Claude Code in the background, up to
   its plan, and the page gives the line that resumes it.
   stop      stop the server
+  restart   stop the server and start a new one, on the same port when --port gives no other; an
+            open page finds it by itself, so the browser is opened only when there is none
   --port    the port on 127.0.0.1 of a server that is started (default 7878, else a free one)
   --no-open do not open the browser";
 const DEFAULT_PORT: u16 = 7878;
@@ -61,6 +64,7 @@ struct Opts {
     port: Option<u16>,
     no_open: bool,
     stop: bool,
+    restart: bool,
     /// Be the server, in the foreground: what `tf live` starts detached.
     serve: bool,
 }
@@ -71,11 +75,12 @@ fn parse_args(args: &[String]) -> Result<Opts, ()> {
         o.stop = true;
         return if args.len() == 1 { Ok(o) } else { Err(()) };
     }
-    let mut it = args.iter();
+    o.restart = args.first().map(String::as_str) == Some("restart");
+    let mut it = args.iter().skip(o.restart as usize);
     while let Some(a) = it.next() {
         if a == "--no-open" {
             o.no_open = true;
-        } else if a == "--serve" {
+        } else if a == "--serve" && !o.restart {
             o.serve = true;
         } else if a == "--port" {
             o.port = Some(it.next().ok_or(())?.parse().map_err(|_| ())?);
@@ -1595,7 +1600,7 @@ fn watch(shared: &Shared, mut child: std::process::Child, n: u64, path_of: &str)
         }
     };
     let mut st = shared.state.lock().unwrap();
-    let hint = "install it or put it on that PATH, then `tf live stop` and `tf live`";
+    let hint = "install it or put it on that PATH, then `tf live restart`";
     let (state, note) = match status {
         Ok(s) if s.success() => (RunState::Ready, String::new()),
         Ok(s) if s.code() == Some(127) => (
@@ -2484,6 +2489,8 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let result = if opts.stop {
         stop()
+    } else if opts.restart {
+        restart(opts)
     } else if opts.serve {
         run_server(&opts)
     } else {
@@ -2574,7 +2581,7 @@ fn announce(port: u16, p: &Ping, opts: &Opts) {
     println!("tf live: {url}");
     if p.version != version::text() {
         eprintln!(
-            "tf live: the server is tf {}, this is tf {}: `tf live stop` and `tf live` start the new one (the sessions are kept in ~/.tf/.tf.db)",
+            "tf live: the server is tf {}, this is tf {}: `tf live restart` starts the new one (the sessions are kept in ~/.tf/.tf.db)",
             p.version,
             version::text()
         );
@@ -2735,6 +2742,33 @@ fn stop() -> Result<(), String> {
         "tf live: pid {} still answers on port {port}",
         p.pid
     ))
+}
+
+/// How the new server of a restart is started, from the `port` of the old one and what it said: on
+/// the same port when no other is asked for, and with no browser when a page is open there, as the
+/// page connects again by itself.
+fn replacing(opts: Opts, port: u16, old: &Ping) -> Opts {
+    let same = opts.port.is_none_or(|p| p == port);
+    Opts {
+        port: opts.port.or(Some(port)),
+        no_open: opts.no_open || (same && old.pages > 0),
+        ..opts
+    }
+}
+
+/// `tf live restart`: `tf live stop`, then `tf live`. With no server running it only starts one.
+fn restart(opts: Opts) -> Result<(), String> {
+    let home = index::home().ok_or("tf live: $HOME is not set")?;
+    let Some((port, old)) = running(&home) else {
+        return connect(&opts);
+    };
+    stop()?;
+    let opts = replacing(opts, port, &old);
+    connect(&opts)?;
+    if opts.port == Some(port) && old.pages > 0 && old.version != version::text() {
+        println!("tf live: reload the open page to get the new version of it");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -4159,6 +4193,36 @@ mod tests {
         );
         assert!(a(&["stop"]).unwrap().stop);
         assert!(a(&["stop", "--all"]).is_err() && a(&["stop", "x"]).is_err());
+        let o = a(&["restart", "--port", "9", "--no-open"]).unwrap();
+        assert_eq!((o.restart, o.port, o.no_open), (true, Some(9), true));
+        assert!(a(&["restart"]).unwrap().restart && !a(&[]).unwrap().restart);
+        assert!(a(&["restart", "--serve"]).is_err() && a(&["restart", "x"]).is_err());
+        assert!(a(&["--no-open", "restart"]).is_err());
+    }
+
+    #[test]
+    fn a_restart_keeps_the_port_and_opens_no_second_page() {
+        let old = |pages| Ping {
+            version: "1".into(),
+            pid: 1,
+            pages,
+            opened: None,
+        };
+        let new = |port, no_open, pages| {
+            let opts = Opts {
+                port,
+                no_open,
+                ..Opts::default()
+            };
+            let o = replacing(opts, 7000, &old(pages));
+            (o.port, o.no_open)
+        };
+        assert_eq!(new(None, false, 1), (Some(7000), true));
+        assert_eq!(new(Some(7000), false, 1), (Some(7000), true));
+        assert_eq!(new(None, false, 0), (Some(7000), false));
+        assert_eq!(new(None, true, 0), (Some(7000), true));
+        // the page does not follow to another port
+        assert_eq!(new(Some(8000), false, 1), (Some(8000), false));
     }
 
     #[test]

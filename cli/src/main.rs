@@ -31,7 +31,7 @@ commands:
           task as a bug, todo makes it a plain task again)
   list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
-  live    open the one live graph of every registered .tf: tf live [--port <n>] [--ref <ref>] [--no-open]
+  live    open the one live graph of every registered .tf: tf live [stop|restart] [--port <n>] [--no-open]
   session hand the tasks of a plan to the running tf live: tf session start|update|end ...
   plan    propose tasks and ask questions while in plan mode, nothing written until the approval: tf plan add|ask|commit ...
   hook    what Claude Code runs as a hook, so that the live follows a session in plan mode: tf hook [--install]
