@@ -1,20 +1,44 @@
-## [draft] egui ligt/dark theme switcher. make sure the colors are good universally.
-`1798202457`
+## [draft] `save as plan` as option as alternative to `start implementation`
+`1798204223`
 
-## [draft] move task title on the first line of the task view (play button should be right under)
-`1798202493`
+Allows on the next iteration to select session and press start implementation right away - meaning that the plan would be taken from .sqlite store for the predefined set of tasks. this is a big feature. maybe need to decompose.
 
-## [draft] rename play button in task view to plan
-`1798202515`
+New sessions section - planned.
 
-## [draft] order of tree view: order trees by project first, so draft tasks are not going to the bottom of the whole explorer screen, but going to the bottom of the last tree from the same project
-`1798203301`
+The constraint for now - only 1 session in implementation mode. Planning sessions are not limited in parallel run.
 
-## [draft] separate row for bug, job, question in filters; to divide the task statuses and task type
-`1798203506`
+If any of the tasks in the saved plan were changed - the plan can not be implemented and needs replanning. 
 
-## [draft] all input filters with multiselect now work like OR among selections; add the same multiselect functionality for text search fitlers (session and task), allowing do multiple search chips, and treating them with OR among them
-`1798203607`
+Planned task status is for ready to implement and saved plans.
+New status planning which replaces the usage of planned status now.
+
+This should be documented and be in tf-core-values so agents are aware what benefits they get using tf. and use them properly not just blindly uploading everything ton context and burning tokens
+
+## [draft] agent uses `tf` cli inspecting tasks cones for additional context
+`1798206057` `context`
+
+lets define terms. session in the context of tf is the session from tf live. on multiple tf session
+can have the same session id due to being run in the same agent session.
+
+agent should start tf session with empty context. first it loads only headers from task\'s both
+cones, using them as index in the future. If it needs more info on some implemenation decisions
+which were made it use loaded task headers to loaded other info on the task (description, comments,
+agent follow ups).
+
+the next level, if more context is needed, step - headers of the tasks of the tags from the session
+tasks. same mechanic if needed more info - description, etc
+
+next level - project headers.
+
+next level - the whole .tf index.
+
+all info loadingg should be done with tf cli.
+
+the goal of this is to optimize context usage and leverage cli functionality.
+
+I think we need to add fuzzy search for task headers for aggent to be able to do it as some
+intermediate step before uploading all tf index. and we need to reuse search code in cli and live
+mode to guarantee the same speed and results.
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -147,6 +171,252 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a light and a dark theme of the live page, with a switch
+`1798202457` `live`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@d8dea73` `@672b57a`
+
+A button of the page switches between a light and a dark theme, and the choice is kept. Every colour
+(states, tags, projects, links, text) is easy to read in both.
+
+<details><summary>A</summary>
+
+A: Original wording: egui ligt/dark theme switcher. make sure the colors are good universally.
+
+A: The page has a light and a dark theme, with a button in the logo row; dark is the default.
+
+   * The theme is the one of egui: both looks are registered at the start and the button switches them.
+   * The colours egui has no place for (states, tags, projects) are in `live/src/theme.rs`; a test holds
+     them to the contrast of WCAG AA in both themes.
+   * The choice is kept in `$HOME/.tf/.tf.db` and is there after a reload.
+
+   Committed in d8dea73 and 672b57a on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] a draft is reworked on the live page as soon as the planning starts, and written at the approval
+`1798205358` `live` `cli` `skill` `dynamic-plan-mode`\
+`<1798203871` `<1798191988`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@75e31b3`
+
+A draft lies at the bottom of the picture until its plan is approved. The first step of the planning
+reworks it: the agent sends the new title and description, the tags and the links to the live page
+before it investigates, and the card moves into its tree at once.
+
+* It is kept as a proposal of the plan, in the memory of the live server: `tf.md` changes only at
+  the approval, with `tf plan commit`, which writes it as `tf prepare` does.
+* The agent may change or extend the proposal while it plans.
+* A plan that is discarded leaves the draft as the owner typed it.
+
+<details><summary>A</summary>
+
+A: `tf plan prepare` shows the reworked draft in its tree while the planning goes on.
+
+   `tf plan commit` writes it to `tf.md` after the approval, and `tf plan discard` forgets it.
+
+   Committed in 75e31b3 on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the tree view shows an area behind the trees of each project
+`1798203764` `live` `graph`\
+`<1798203301` `<1797603641`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@35780d3`
+
+The trees of a project have a coloured background with the name of the project, as in the areas
+view, so that the projects are told apart at a glance.
+
+<details><summary>A</summary>
+
+A: Original wording: divide trees by highlighting areas as background for projects, like it is done
+   in area view
+
+A: Every project has an area with its name behind its trees; `project areas` in `visual` hides it.
+
+   Note: a small project is hard to see when the view is zoomed far out.
+
+   Committed in 35780d3 on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the tree view orders the trees by project first
+`1798203301` `live` `graph`\
+`<1798113799`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@7e043ac`
+
+A new task with no links, such as a draft, goes to the bottom of the whole picture now. It must go
+under the last tree of its own project: the trees of one project stand together.
+
+<details><summary>A</summary>
+
+A: Original wording: order of tree view: order trees by project first, so draft tasks are not going
+   to the bottom of the whole explorer screen, but going to the bottom of the last tree from the
+   same project
+
+A: The trees are ordered by project, and a new tree goes under the last one of its project.
+
+   Note: the stored places stay; press `r` in the tree view to regroup the old trees.
+
+   Committed in 7e043ac on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] every search box takes several values, with a switch between OR and AND
+`1798203607` `live`\
+`<1798032174` `<1798035614`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@4aa6413`
+
+The text searches of the tasks and of the sessions take several values as chips, as the boxes of the
+tags and of the projects do. Every box has a switch at its right side: OR by default, for the tags
+too, or AND. Between the boxes it stays AND.
+
+<details><summary>A</summary>
+
+A: Original wording: all input filters with multiselect now work like OR among selections; add the
+   same multiselect functionality for text search fitlers (session and task), allowing do multiple
+   search chips, and treating them with OR among them
+
+A: Every search box takes several values and has a switch between `or` and `and`.
+
+   Enter turns the text into a chip. `or` is the default in every box, also for the tags, which were
+   `and` before.
+
+   Committed in 4aa6413 on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the filter chips have one row for the status and one for the type
+`1798203506` `live`\
+`<1797511887`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@5436642`
+
+`bug`, `question` and `job` say what a task is, the other chips say how far it is: they stand in two
+rows. The filtering does not change: a task passes when any chip that is on matches it.
+
+<details><summary>A</summary>
+
+A: Original wording: separate row for bug, job, question in filters; to divide the task statuses and
+   task type
+
+A: The filter chips have a row for the status and a row for the type; the filtering is the same.
+
+   Committed in 5436642 on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the play button of the task view says `plan`
+`1798202515` `live`\
+`<1797502008`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@304e8d8`
+
+A click asks an agent to plan the task, so the button says `plan`, also for a multiselect. Only the
+label changes, not the commands and the messages of a play.
+
+<details><summary>A</summary>
+
+A: Original wording: rename play button in task view to plan
+
+A: The button of the task view says `plan`, also for several tasks (`plan 3 of 5 tasks`).
+
+   Committed in 304e8d8 on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the title is the first line of the task view, with the button right under it
+`1798202493` `live`\
+`<1798032728`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@a3176c3`
+
+In the details of a task the title comes first and the play button stands right under it; the
+session, the state, the chips, the links and the text follow. The text does not repeat the title.
+
+<details><summary>A</summary>
+
+A: Original wording: move task title on the first line of the task view (play button should be right
+   under)
+
+A: The title is the first line of the task view, with the button right under it.
+
+   Committed in a3176c3 on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] `tf prepare` reworks the title and the description of a draft and keeps the original wording in a note
+`1798203871` `cli` `skill`\
+`<1797417985`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@4450973` `@fda3f2a` `@d8e1e59`
+
+A draft is typed in a hurry. When the agent prepares it, it rewrites the title and the description
+so that they are clear, and the original wording stays in an `A:` note of the task. The cli keeps
+the original by itself, so that it does not depend on the agent.
+
+<details><summary>A</summary>
+
+A: Original wording: draft task should have description and title reworked by agent, keeping the
+   original wording in agent follow up
+
+A: `tf prepare` rewrites a draft and keeps the original wording in an `A:` note.
+
+   It takes the title (required), the description, the tags and the links, writes them in one save and
+   turns the draft to `[todo]`, `[bug]` or `[question]`. The skills say when the agent runs it.
+
+   Committed in 4450973, fda3f2a and d8e1e59 on the branch
+   `live-theme-filters-and-tf-prepare`; the owner chose to push to `main`.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-theme-filters-and-tf-prepare?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
 
 ## [done] due to log not visible or some late change i do not see options to finish the session in the session view
 `1798202746` `live`\
