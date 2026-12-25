@@ -39,6 +39,7 @@ use egui_graphs::{
     set_layout_state, GraphChange, GraphView, LayoutHierarchicalOrientation, LayoutLayered,
     LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation, SettingsStyle,
 };
+use model::Values;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -247,15 +248,9 @@ struct Replay {
 /// tasks (None: every card).
 type FitKey = (Vec<(u64, i32, i32)>, Option<Vec<u64>>);
 
-/// The filters, to tell when one of them changes: the text of the search, the tags, the
+/// The filters, to tell when one of them changes: the texts of the search, the tags, the
 /// projects, the switch of `all` and `match`, and the chips of the states.
-type FilterKey = (
-    String,
-    BTreeSet<String>,
-    BTreeSet<String>,
-    Show,
-    model::Chips,
-);
+type FilterKey = (Values, Values, Values, Show, model::Chips);
 
 /// Which tasks the page draws: the switch of the chips `all` and `match`, exactly one of them
 /// on. Among the drawn tasks the filters fade the ones they leave out.
@@ -268,23 +263,48 @@ enum Show {
     Match,
 }
 
-/// A box of the search by a group (the tags, the projects).
+/// A box of a search: the values chosen in it and the text that is typed. The values of a group
+/// (the tags, the projects) are names of a list; the ones of a text box are any text.
 #[derive(Default)]
 struct Pick {
-    /// The chosen names.
+    /// The chosen values.
     sel: BTreeSet<String>,
+    /// The switch of the box: every value must match (AND), not any of them (OR).
+    all: bool,
     query: String,
     /// The list of names under the box is open.
     open: bool,
 }
 
+impl Pick {
+    /// The chosen names of a group; what is typed is no value before it is chosen.
+    fn names(&self) -> Values {
+        Values::new(self.sel.clone(), self.all)
+    }
+
+    /// The texts of a text box: the chosen ones and the one that is being typed.
+    fn texts(&self) -> Values {
+        let typed = std::iter::once(self.query.as_str());
+        Values::texts(self.sel.iter().map(String::as_str).chain(typed), self.all)
+    }
+
+    /// The typed text becomes a value.
+    fn take_text(&mut self) {
+        let text = std::mem::take(&mut self.query).trim().to_lowercase();
+        if !text.is_empty() {
+            self.sel.insert(text);
+        }
+    }
+}
+
 /// The filters: the search and the chips. The tabs `tree` and `areas` share them.
 #[derive(Default)]
 struct Filters {
-    query: String,
-    /// The tags a task must carry to match the search: all of them.
+    /// The texts of the search.
+    text: Pick,
+    /// The tags of the search.
     tags: Pick,
-    /// The projects a task must be of to match the search: any of them.
+    /// The projects of the search.
     projects: Pick,
     /// The chips `all` and `match`: which tasks are drawn. The page opens with `all`.
     show: Show,
@@ -297,9 +317,9 @@ impl Filters {
     /// another way (spaces around it, another case) is no change.
     fn key(&self) -> FilterKey {
         (
-            self.query.trim().to_lowercase(),
-            self.tags.sel.clone(),
-            self.projects.sel.clone(),
+            self.text.texts(),
+            self.tags.names(),
+            self.projects.names(),
             self.show,
             self.chips,
         )
@@ -325,11 +345,11 @@ pub struct App {
     gradient: bool,
     /// The filters of what is drawn.
     filters: Filters,
-    /// The text of the search box of the left bar: only the sessions that match it are listed. Not
+    /// The search box of the left bar: only the sessions that match its texts are listed. Not
     /// a filter of the page, so it does not touch the selection or the focus.
-    session_query: String,
+    session_text: Pick,
     /// The box of the projects of the left bar: only the sessions of the chosen projects are
-    /// listed (of any, when none is chosen).
+    /// listed (of every project when none is chosen).
     session_projects: Pick,
     /// Ctrl is pressed in this frame: only then a hover lights the cones of its tasks and fades the
     /// rest (`lit`). Without it the whole graph would flicker at every move of the pointer; the
@@ -450,7 +470,7 @@ impl App {
             areas: areas::Params::default(),
             gradient: true,
             filters: Filters::default(),
-            session_query: String::new(),
+            session_text: Pick::default(),
             session_projects: Pick::default(),
             ctrl: false,
             log: None,
@@ -1356,13 +1376,18 @@ impl App {
     /// Is there a search, by text, by tags or by projects?
     fn searching(&self) -> bool {
         let f = &self.filters;
-        !f.query.trim().is_empty() || !f.tags.sel.is_empty() || !f.projects.sel.is_empty()
+        !f.text.texts().is_empty() || !f.tags.sel.is_empty() || !f.projects.sel.is_empty()
     }
 
-    /// The tasks the search finds: the text, the tags and the projects together.
+    /// The tasks the search finds: the texts, the tags and the projects together.
     fn found(&self) -> HashSet<u64> {
         let f = &self.filters;
-        model::find(&self.input, &f.query, &f.tags.sel, &f.projects.sel)
+        model::find(
+            &self.input,
+            &f.text.texts(),
+            &f.tags.names(),
+            &f.projects.names(),
+        )
     }
 
     /// The picks, the task of a hovered link and the ones of a hovered session card: the tasks that
@@ -1688,8 +1713,7 @@ impl App {
         }
     }
 
-    /// The tag box and the project box of the search. A task must carry all the chosen tags and be
-    /// of any of the chosen projects.
+    /// The tag box and the project box of the search.
     fn group_search_ui(&mut self, ui: &mut egui::Ui) {
         let mut tags: BTreeMap<&str, usize> = BTreeMap::new();
         let mut projects: BTreeMap<&str, usize> = BTreeMap::new();
@@ -1944,9 +1968,9 @@ impl App {
             );
             return;
         }
-        flat_input(
+        text_ui(
             ui,
-            &mut self.session_query,
+            &mut self.session_text,
             "search session id, task, text",
             egui::Id::new(SESSION_SEARCH_ID),
         );
@@ -1996,12 +2020,11 @@ impl App {
     /// the chosen projects.
     fn visible_sessions(&self) -> (Vec<&model::Session>, Vec<&model::Session>) {
         fn pick<'a>(app: &App, all: &'a [model::Session]) -> Vec<&'a model::Session> {
+            let texts = app.session_text.texts();
+            let projects = app.session_projects.names();
             all.iter()
-                .filter(|s| model::session_matches(&app.input, s, &app.session_query))
-                .filter(|s| {
-                    let chosen = &app.session_projects.sel;
-                    chosen.is_empty() || chosen.contains(&s.root)
-                })
+                .filter(|s| model::session_matches(&app.input, s, &texts))
+                .filter(|s| projects.pass(|p| *p == s.root))
                 .collect()
         }
         (
@@ -2716,9 +2739,9 @@ impl App {
                 }
             }
         });
-        flat_input(
+        text_ui(
             ui,
-            &mut f.query,
+            &mut f.text,
             "search id, title, text",
             egui::Id::new(SEARCH_ID),
         );
@@ -3182,6 +3205,17 @@ const SESSION_SEARCH_ID: &str = "session-search";
 
 /// A search box: flat, tall, full width, with its hint inside; both search boxes look like this.
 fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) -> egui::Response {
+    flat_input_to(ui, f32::INFINITY, text, hint, id)
+}
+
+/// `flat_input` of a given width.
+fn flat_input_to(
+    ui: &mut egui::Ui,
+    width: f32,
+    text: &mut String,
+    hint: &str,
+    id: egui::Id,
+) -> egui::Response {
     ui.scope(|ui| {
         let v = ui.visuals_mut();
         v.extreme_bg_color = Color32::from_rgb(34, 36, 40);
@@ -3195,7 +3229,7 @@ fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) ->
                 .id(id)
                 .hint_text(hint)
                 .margin(egui::vec2(8.0, 7.0))
-                .desired_width(f32::INFINITY),
+                .desired_width(width),
         )
     })
     .inner
@@ -3228,6 +3262,70 @@ fn project_color(project: &str) -> Color32 {
     egui::ecolor::Hsva::new(areas::hue(project), 0.35, 0.9, 1.0).into()
 }
 
+/// The width of the switch of a search box.
+const MODE_W: f32 = 34.0;
+
+/// The box of a search with its switch at the right: `or` finds what matches any of the values,
+/// `and` what matches all of them. The chosen values are chips over it; a click takes one out.
+fn box_ui(
+    ui: &mut egui::Ui,
+    pick: &mut Pick,
+    hint: &str,
+    id: egui::Id,
+    color: impl Fn(&str) -> Color32,
+) -> egui::Response {
+    let mut remove = None;
+    if !pick.sel.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for name in &pick.sel {
+                if ui.add(chip(&format!("{name} ×"), color(name))).clicked() {
+                    remove = Some(name.clone());
+                }
+            }
+        });
+    }
+    if let Some(name) = remove {
+        pick.sel.remove(&name);
+    }
+    ui.horizontal(|ui| {
+        let width = ui.available_width() - MODE_W - ui.spacing().item_spacing.x;
+        let r = flat_input_to(ui, width, &mut pick.query, hint, id);
+        let (name, says) = if pick.all {
+            (
+                "and",
+                "every value of this box must match; a click makes it any of them",
+            )
+        } else {
+            (
+                "or",
+                "any value of this box is enough; a click asks for all of them",
+            )
+        };
+        let mode = egui::Button::new(RichText::new(name).size(12.0)).selected(pick.all);
+        if ui
+            .add_sized([MODE_W, r.rect.height()], mode)
+            .on_hover_text(says)
+            .clicked()
+        {
+            pick.all = !pick.all;
+        }
+        r
+    })
+    .inner
+}
+
+/// A search box for texts: enter makes a value of what is typed, and the box waits for the next.
+/// What is typed counts as a value before that too.
+fn text_ui(ui: &mut egui::Ui, pick: &mut Pick, hint: &str, id: egui::Id) {
+    let grey = Color32::from_rgb(190, 190, 200);
+    let r = box_ui(ui, pick, hint, id, |_| grey)
+        .on_hover_text("enter keeps the text as a value, so that you can add another");
+    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        pick.take_text();
+        r.request_focus();
+    }
+}
+
 /// One box of the search by a group: the chosen names as chips, a box, and the five names that fit
 /// the text, as chips of their colour with the number of their tasks. `what` names the group, and
 /// `salt` tells apart two boxes of the same group.
@@ -3239,23 +3337,8 @@ fn pick_ui(
     salt: &str,
     color: fn(&str) -> Color32,
 ) {
-    let mut remove = None;
-    ui.horizontal_wrapped(|ui| {
-        for name in &pick.sel {
-            if ui.add(chip(&format!("{name} ×"), color(name))).clicked() {
-                remove = Some(name.clone());
-            }
-        }
-    });
-    if let Some(name) = remove {
-        pick.sel.remove(&name);
-    }
-    let resp = flat_input(
-        ui,
-        &mut pick.query,
-        &format!("search {what}"),
-        egui::Id::new((what, salt)),
-    );
+    let id = egui::Id::new((what, salt));
+    let resp = box_ui(ui, pick, &format!("search {what}"), id, color);
     if resp.has_focus() {
         pick.open = true;
     }
@@ -3413,15 +3496,15 @@ mod tests {
         // no closed task can pass: the page stops asking for them
         assert!(!app.asks_all());
         // the search is a filter like the chips, and narrows them
-        app.filters.query = "d".into();
+        app.filters.text.query = "d".into();
         assert_eq!(drawn(&app), BTreeSet::from([4]));
         app.filters.show = Show::All;
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
         assert_eq!(lit(&app), Some(BTreeSet::from([4])));
         // a search that finds nothing fades every task
-        app.filters.query = "nothing has this".into();
+        app.filters.text.query = "nothing has this".into();
         assert_eq!(lit(&app), Some(BTreeSet::new()));
-        app.filters.query.clear();
+        app.filters.text.query.clear();
         app.filters.chips.todo = false;
         app.filters.chips.bug = true;
         assert_eq!(lit(&app), Some(BTreeSet::from([2])));
@@ -3436,7 +3519,7 @@ mod tests {
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
         // a search narrows what is lit like a chip does
         app.filters.chips.todo = false;
-        app.filters.query = "c".into();
+        app.filters.text.query = "c".into();
         assert_eq!(lit(&app), Some(BTreeSet::from([3])));
     }
 
@@ -3476,14 +3559,28 @@ mod tests {
         app.drop_picks();
         assert_eq!(app.picks(), BTreeSet::from([2, 4]));
         // the text of the search drops a multiselect
-        app.filters.query = "a".into();
+        app.filters.text.query = "a".into();
         app.drop_picks();
         assert_eq!(picked(&app), none);
         // the same search typed another way is no change
         app.click(1, false);
-        app.filters.query = " A ".into();
+        app.filters.text.query = " A ".into();
         app.drop_picks();
         assert_eq!(app.selected, Some(1));
+        // nor is the text kept as a value, nor the mode of one value; a second one is a change,
+        // and then its mode too
+        app.filters.text.take_text();
+        app.filters.text.all = true;
+        app.drop_picks();
+        assert_eq!(app.selected, Some(1));
+        app.filters.text.query = "b".into();
+        app.drop_picks();
+        assert_eq!(picked(&app), none);
+        app.click(1, false);
+        app.filters.text.all = false;
+        app.drop_picks();
+        assert_eq!(picked(&app), none);
+        app.click(1, false);
         // a chip of a state drops a selection
         app.filters.chips.done = true;
         app.drop_picks();
@@ -3519,10 +3616,41 @@ mod tests {
     }
 
     #[test]
+    fn enter_makes_a_value_of_the_typed_text_and_keeps_the_box() {
+        let ctx = egui::Context::default();
+        let mut pick = Pick::default();
+        let id = egui::Id::new(SEARCH_ID);
+        let mut frame = |pick: &mut Pick, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| text_ui(ui, pick, "hint", id));
+            out.textures_delta.clear();
+            ctx.memory(|m| m.has_focus(id))
+        };
+        frame(&mut pick, vec![]);
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(&mut pick, vec![egui::Event::Text("One".into())]);
+        assert_eq!((pick.query.as_str(), pick.sel.len()), ("One", 0));
+        let enter = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut pick, vec![enter]);
+        assert!(frame(&mut pick, vec![]), "the box waits for the next value");
+        assert_eq!(pick.sel, BTreeSet::from(["one".to_string()]));
+        assert!(pick.query.is_empty());
+    }
+
+    #[test]
     fn a_click_on_a_chip_of_the_details_makes_it_the_only_one_of_its_search() {
         let mut app = app(FOUR);
         app.click(2, false);
-        app.filters.query = "b".into();
+        app.filters.text.query = "b".into();
         app.filters.chips.bug = true;
         app.filters.tags.sel = BTreeSet::from(["cli".to_string(), "docs".to_string()]);
         app.filters.tags.query = "li".into();
@@ -3532,7 +3660,7 @@ mod tests {
         assert_eq!(app.filters.tags.sel, BTreeSet::from(["live".to_string()]));
         assert!(app.filters.tags.query.is_empty() && !app.filters.tags.open);
         // the rest of the filters stays
-        assert_eq!(app.filters.query, "b");
+        assert_eq!(app.filters.text.query, "b");
         assert!(app.filters.chips.bug && app.filters.projects.sel.is_empty());
         // it is a change of a filter: the selection is dropped, and the details close
         app.drop_picks();
@@ -3864,9 +3992,9 @@ mod tests {
         app.focus_on(p1, 1.0);
         assert_eq!(one(&app), Some(p1));
         // the search finds it by its title, never by the digits of its id
-        app.filters.query = "second".into();
+        app.filters.text.query = "second".into();
         assert_eq!(app.found(), HashSet::from([p2]));
-        app.filters.query = "4503".into();
+        app.filters.text.query = "4503".into();
         assert!(app.found().is_empty());
     }
 
@@ -3950,12 +4078,12 @@ mod tests {
     fn all_is_only_a_position_of_the_switch_and_leaves_the_chips_and_the_search() {
         let mut app = app(FOUR);
         app.filters.chips.done = true;
-        app.filters.query = "c".into();
+        app.filters.text.query = "c".into();
         app.filters.show = Show::Match;
         assert_eq!(drawn(&app), BTreeSet::from([3]));
         app.filters.show = Show::All;
         assert!(app.filters.chips.done);
-        assert_eq!(app.filters.query, "c");
+        assert_eq!(app.filters.text.query, "c");
         // they still fade what they leave out
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
         assert_eq!(lit(&app), Some(BTreeSet::from([3])));
@@ -4181,8 +4309,12 @@ mod tests {
         assert_eq!(ids(&app), (vec![1], vec![3]));
         app.session_projects.sel.insert("dev/b".into());
         assert_eq!(ids(&app), (vec![1], vec![2, 3]));
+        // a session is of one project: none is of both
+        app.session_projects.all = true;
+        assert_eq!(ids(&app), (vec![], vec![]));
+        app.session_projects.all = false;
         // the text and the projects narrow each other
-        app.session_query = "gamma".into();
+        app.session_text.query = "gamma".into();
         assert_eq!(ids(&app), (vec![], vec![3]));
         app.session_projects.sel.remove("dev/a");
         assert_eq!(ids(&app), (vec![], vec![]));
@@ -4205,11 +4337,17 @@ mod tests {
         };
         assert_eq!(ids(&app), (vec![1], vec![2]));
         let before = lit(&app);
-        app.session_query = "BETA".into();
+        app.session_text.query = "BETA".into();
         assert_eq!(ids(&app), (vec![], vec![2]));
-        app.session_query = "alpha".into();
+        app.session_text.query = "alpha".into();
         assert_eq!(ids(&app), (vec![1], vec![]));
-        app.session_query = "nothing like it".into();
+        app.session_text.take_text();
+        app.session_text.query = "beta".into();
+        assert_eq!(ids(&app), (vec![1], vec![2]), "any of the two texts");
+        app.session_text.all = true;
+        assert_eq!(ids(&app), (vec![], vec![]), "both texts");
+        app.session_text = Pick::default();
+        app.session_text.query = "nothing like it".into();
         assert_eq!(ids(&app), (vec![], vec![]));
         // the page does not notice it
         assert_eq!(lit(&app), before);

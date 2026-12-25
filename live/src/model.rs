@@ -699,55 +699,86 @@ pub fn fuzzy(query: &str, text: &str) -> Option<u32> {
     Some(total)
 }
 
-/// The tasks that match the search: the text is in the id or the description (ignoring case) or
-/// fuzzy-matches the title, and the task has every tag of `tags` and is of one of `projects` (of any, when none is chosen).
-/// An empty text, no tags and no projects is no search: none match. The notes (`C:`, `A:`) are not
-/// searched.
-pub fn find(
-    input: &Input,
-    query: &str,
-    tags: &BTreeSet<String>,
-    projects: &BTreeSet<String>,
-) -> HashSet<u64> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() && tags.is_empty() && projects.is_empty() {
+/// The values of a search box and how they go together: any of them is enough (OR), or, with
+/// `all`, every one must match (AND). No value lets everything through.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Values {
+    of: BTreeSet<String>,
+    all: bool,
+}
+
+impl Values {
+    /// With less than two values the mode says nothing: it is dropped, so that two boxes that let
+    /// the same through are equal.
+    pub fn new(of: BTreeSet<String>, all: bool) -> Values {
+        let all = all && of.len() > 1;
+        Values { of, all }
+    }
+
+    /// The values of a text box: the case and the spaces around do not matter, an empty text is
+    /// no value.
+    pub fn texts<'a>(of: impl Iterator<Item = &'a str>, all: bool) -> Values {
+        let of = of
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty());
+        Values::new(of.collect(), all)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.of.is_empty()
+    }
+
+    /// Whether what `is` says of each value lets it through.
+    pub fn pass(&self, is: impl Fn(&String) -> bool) -> bool {
+        if self.all {
+            self.of.iter().all(is)
+        } else {
+            self.of.is_empty() || self.of.iter().any(is)
+        }
+    }
+}
+
+/// The tasks that match the search: the texts, the tags and the projects narrow each other, and
+/// the values of each go together as it says (`Values`). A text matches a task when it is in the
+/// id or the description (ignoring case) or fuzzy-matches the title. No text, no tags and no
+/// projects is no search: none match. The notes (`C:`, `A:`) are not searched.
+pub fn find(input: &Input, texts: &Values, tags: &Values, projects: &Values) -> HashSet<u64> {
+    if texts.is_empty() && tags.is_empty() && projects.is_empty() {
         return HashSet::new();
     }
     input
         .nodes
         .iter()
         .filter(|t| {
-            (q.is_empty()
-                || fuzzy(&q, &t.title).is_some()
-                || t.body.to_lowercase().contains(&q)
-                || t.name().contains(&q))
-                && tags.iter().all(|g| t.tags.contains(g))
-                && (projects.is_empty() || t.projects.iter().any(|p| projects.contains(p)))
+            let body = t.body.to_lowercase();
+            texts.pass(|q| fuzzy(q, &t.title).is_some() || body.contains(q) || t.name().contains(q))
+                && tags.pass(|g| t.tags.contains(g))
+                && projects.pass(|p| t.projects.contains(p))
         })
         .map(|t| t.id)
         .collect()
 }
 
-/// Whether a session matches the text of the search box of the left bar: the text (ignoring case)
-/// is in the id of its goal, in its Claude session id (any part), in its project, or in the id,
-/// title or description of a task of its plan the graph has. An empty text matches every session.
-/// The notes (`C:`, `A:`) are not searched, as in `find`.
-pub fn session_matches(input: &Input, s: &Session, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return true;
-    }
-    s.id.to_string().contains(&q)
-        || s.claude.to_lowercase().contains(&q)
-        || s.root.to_lowercase().contains(&q)
+/// Whether a session matches the texts of the search box of the left bar. A text (ignoring case)
+/// matches when it is in the id of its goal, in its Claude session id (any part), in its project,
+/// or in the id, title or description of a task of its plan the graph has. No text matches every
+/// session. The notes (`C:`, `A:`) are not searched, as in `find`.
+pub fn session_matches(input: &Input, s: &Session, texts: &Values) -> bool {
+    texts.pass(|q| session_has(input, s, q))
+}
+
+fn session_has(input: &Input, s: &Session, q: &str) -> bool {
+    s.id.to_string().contains(q)
+        || s.claude.to_lowercase().contains(q)
+        || s.root.to_lowercase().contains(q)
         || input.nodes.iter().any(|t| {
-            t.plan.as_ref().is_some_and(|p| p.session == s.id) && fuzzy(&q, &t.title).is_some()
+            t.plan.as_ref().is_some_and(|p| p.session == s.id) && fuzzy(q, &t.title).is_some()
         })
         || s.tasks.iter().any(|st| {
-            st.id.to_string().contains(&q)
+            st.id.to_string().contains(q)
                 || input.nodes.iter().any(|t| {
                     t.id == st.id
-                        && (fuzzy(&q, &t.title).is_some() || t.body.to_lowercase().contains(&q))
+                        && (fuzzy(q, &t.title).is_some() || t.body.to_lowercase().contains(q))
                 })
         })
 }
@@ -755,7 +786,13 @@ pub fn session_matches(input: &Input, s: &Session, query: &str) -> bool {
 /// The tasks whose id or description holds `query`, or whose title matches it (`fuzzy`); none for
 /// an empty query.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
-    find(input, query, &BTreeSet::new(), &BTreeSet::new())
+    let none = Values::default();
+    find(
+        input,
+        &Values::texts([query].into_iter(), false),
+        &none,
+        &none,
+    )
 }
 
 /// The seconds of the replay per second of project time (ids are unix seconds): one per day.
@@ -1144,6 +1181,14 @@ mod tests {
         assert_eq!(crate::app::ago(7300), "2h");
     }
 
+    fn text(q: &str) -> Values {
+        Values::texts([q].into_iter(), false)
+    }
+
+    fn any(of: &[&str]) -> Values {
+        Values::new(of.iter().map(|s| s.to_string()).collect(), false)
+    }
+
     fn input() -> Input {
         serde_json::from_str(
             r#"{"nodes":[
@@ -1176,11 +1221,11 @@ mod tests {
             "hidden word",
             "SECOND",
         ] {
-            assert!(session_matches(&i, &s, q), "{q}");
+            assert!(session_matches(&i, &s, &text(q)), "{q}");
         }
         // the title of a task that is not of the plan, the note of a task and a word nobody has
         for q in ["first", "only in a note", "zzz", "999"] {
-            assert!(!session_matches(&i, &s, q), "{q}");
+            assert!(!session_matches(&i, &s, &text(q)), "{q}");
         }
     }
 
@@ -1222,8 +1267,8 @@ mod tests {
     fn a_session_is_found_by_the_fuzzy_title_of_a_task_not_by_scattered_letters_of_its_text() {
         let i = input();
         let s: Session = serde_json::from_str(r#"{"id":9,"tasks":[{"id":2}]}"#).unwrap();
-        assert!(session_matches(&i, &s, "scnd"));
-        assert!(!session_matches(&i, &s, "hdnwd"));
+        assert!(session_matches(&i, &s, &text("scnd")));
+        assert!(!session_matches(&i, &s, &text("hdnwd")));
     }
 
     #[test]
@@ -1271,13 +1316,42 @@ mod tests {
     #[test]
     fn the_tags_and_the_text_narrow_each_other() {
         let i = input();
-        let t = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-        let none = BTreeSet::new();
-        assert_eq!(find(&i, "", &t(&["t"]), &none), HashSet::from([1]));
-        assert!(find(&i, "second", &t(&["t"]), &none).is_empty());
-        assert_eq!(find(&i, "first", &t(&["t"]), &none), HashSet::from([1]));
-        assert!(find(&i, "", &t(&["t", "other"]), &none).is_empty());
-        assert!(find(&i, " ", &t(&[]), &none).is_empty());
+        assert_eq!(
+            find(&i, &text(""), &any(&["t"]), &any(&[])),
+            HashSet::from([1])
+        );
+        assert!(find(&i, &text("second"), &any(&["t"]), &any(&[])).is_empty());
+        assert_eq!(
+            find(&i, &text("first"), &any(&["t"]), &any(&[])),
+            HashSet::from([1])
+        );
+        // any of the tags, or all of them
+        let two = ["t", "other"].map(str::to_string);
+        for (all, found) in [(false, vec![1]), (true, vec![])] {
+            let tags = Values::new(BTreeSet::from(two.clone()), all);
+            let found = HashSet::from_iter(found);
+            assert_eq!(find(&i, &text(""), &tags, &any(&[])), found);
+        }
+        assert!(find(&i, &text(" "), &any(&[]), &any(&[])).is_empty());
+    }
+
+    #[test]
+    fn several_texts_find_what_any_of_them_finds_or_what_all_do() {
+        let i = input();
+        let texts = |q: &[&str], all| Values::texts(q.iter().copied(), all);
+        let found = |q: &[&str], all| find(&i, &texts(q, all), &any(&[]), &any(&[]));
+        assert_eq!(found(&["first", "SECOND"], false), HashSet::from([1, 2]));
+        assert!(found(&["first", "second"], true).is_empty());
+        assert_eq!(found(&["second", "hidden"], true), HashSet::from([2]));
+        // an empty text is no value, in both modes
+        assert_eq!(found(&["second", " "], true), HashSet::from([2]));
+        assert_eq!(found(&["second", ""], false), HashSet::from([2]));
+        // the mode of one value says nothing
+        assert_eq!(texts(&["a"], true), texts(&[" A "], false));
+        let s: Session = serde_json::from_str(r#"{"id":9,"tasks":[{"id":2}]}"#).unwrap();
+        assert!(session_matches(&i, &s, &texts(&["zzz", "second"], false)));
+        assert!(!session_matches(&i, &s, &texts(&["zzz", "second"], true)));
+        assert!(session_matches(&i, &s, &texts(&["9", "second"], true)));
     }
 
     #[test]
@@ -1286,20 +1360,22 @@ mod tests {
         i.nodes[0].projects = vec!["dev/a".into()];
         i.nodes[1].projects = vec!["dev/b".into(), "dev/b/web".into()];
         i.nodes[2].projects = vec!["dev/c".into()];
-        let t = |g: &[&str]| g.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
         let (a, b) = (i.nodes[0].id, i.nodes[1].id);
-        assert_eq!(find(&i, "", &t(&[]), &t(&["dev/a"])), HashSet::from([a]));
+        assert_eq!(
+            find(&i, &text(""), &any(&[]), &any(&["dev/a"])),
+            HashSet::from([a])
+        );
         // any of the chosen projects, not all of them
         assert_eq!(
-            find(&i, "", &t(&[]), &t(&["dev/a", "dev/b/web"])),
+            find(&i, &text(""), &any(&[]), &any(&["dev/a", "dev/b/web"])),
             HashSet::from([a, b])
         );
         assert_eq!(
-            find(&i, "", &t(&["t"]), &t(&["dev/a", "dev/b"])),
+            find(&i, &text(""), &any(&["t"]), &any(&["dev/a", "dev/b"])),
             HashSet::from([a])
         );
-        assert!(find(&i, "first", &t(&[]), &t(&["dev/b"])).is_empty());
-        assert!(find(&i, "", &t(&[]), &t(&["dev"])).is_empty());
+        assert!(find(&i, &text("first"), &any(&[]), &any(&["dev/b"])).is_empty());
+        assert!(find(&i, &text(""), &any(&[]), &any(&["dev"])).is_empty());
     }
 
     #[test]

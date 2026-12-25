@@ -243,7 +243,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
-  tasks of the states whose chips are on (of every state when none is), that the search finds.
+  tasks of the states whose chips are on (of every state when none is), that the search finds. The
+  chips stand in two rows, the status and the type (bug, question, job), and any chip that is on
+  is enough.
+  Every search box, of the sessions too, takes several values as chips: enter keeps a typed text,
+  and what you type counts at once. The switch at the right of a box says how its values go
+  together: `or` (any of them, the default) or `and` (all of them). The boxes narrow each other.
   The searches are fuzzy: the letters typed stand in the title (or
   the name of a tag, a project) in order, not next to each other (`ssrch` finds `session search`); the
   description and the ids match as typed.
