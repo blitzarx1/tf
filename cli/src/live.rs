@@ -429,7 +429,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         })
         .collect();
     format!(
-        "{{\"plans\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"waiting\":[{}],\"listening\":[{}]}}",
+        "{{\"all\":{all},\"plans\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"waiting\":[{}],\"listening\":[{}]}}",
         plans.join(","),
         nodes.join(","),
         edges.join(","),
@@ -3095,6 +3095,13 @@ mod tests {
         )
         .unwrap();
         port
+    }
+
+    #[test]
+    fn only_the_graph_with_the_closed_tasks_says_it_is_whole() {
+        let port = server_over(vec![src(P, DOC)], Path::new(HOME), no_start(), None);
+        assert!(get(port, "/graph?all=1").contains("{\"all\":true,"));
+        assert!(get(port, "/graph").contains("{\"all\":false,"));
     }
 
     #[test]

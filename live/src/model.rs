@@ -315,6 +315,9 @@ pub struct Note {
 /// goes from the blocking task to the blocked one.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Input {
+    /// Whether it holds every task; else the closed ones may be missing, and a tree may be in parts.
+    #[serde(default)]
+    pub all: bool,
     pub nodes: Vec<Task>,
     #[serde(default)]
     pub edges: Vec<(u64, u64)>,
@@ -996,6 +999,7 @@ pub fn by_state(input: &Input, chips: Chips) -> Input {
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
 pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
     Input {
+        all: input.all,
         nodes: input
             .nodes
             .iter()

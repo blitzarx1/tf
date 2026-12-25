@@ -102,14 +102,10 @@ pub struct Gaps {
 /// How far the other trees move across to make room for the tree `fixed`, by the key of each tree.
 /// A tree that does not meet anything stays; the others, in the order of their place across, go
 /// past what they meet. Nothing else moves: two trees that stay may be closer than the gap of two
-/// projects, as the owner left them.
+/// projects, as the owner left them. That the trees of a project stand together is up to `group`.
 pub fn clear(fixed: &Block, others: &[Block], gaps: Gaps) -> BTreeMap<u64, f32> {
     let mut order: Vec<&Block> = others.iter().collect();
-    order.sort_by(|a, b| {
-        (a.extent.across.0, a.key)
-            .partial_cmp(&(b.extent.across.0, b.key))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    order.sort_by(|a, b| in_order(a, b));
     // what is placed, and whether it moved: the fixed tree counts as moved, it is what changed
     let mut placed = vec![(fixed.extent, fixed.project.as_str(), true)];
     let mut shifts = BTreeMap::new();
@@ -154,15 +150,62 @@ pub fn clear(fixed: &Block, others: &[Block], gaps: Gaps) -> BTreeMap<u64, f32> 
     shifts
 }
 
+/// How far each tree moves across so that the trees of a project stand together, by the key of the
+/// tree. When they do already nothing moves. Else the projects go one under the other, in the order
+/// of their first tree across; inside a project the trees keep their order, each at the first free
+/// place that is not before the tree it follows.
+pub fn group(trees: &[Block], gaps: Gaps) -> BTreeMap<u64, f32> {
+    let runs = project_areas(trees.to_vec());
+    // the projects in the order of their first tree
+    let mut projects: Vec<&str> = Vec::new();
+    for (project, _) in &runs {
+        if !projects.contains(&project.as_str()) {
+            projects.push(project);
+        }
+    }
+    let mut shifts = BTreeMap::new();
+    if projects.len() == runs.len() {
+        return shifts;
+    }
+    let mut from = runs[0].1.across.0;
+    for project in projects {
+        let mut own: Vec<&Block> = trees.iter().filter(|t| t.project == project).collect();
+        own.sort_by(|a, b| in_order(a, b));
+        let mut placed: Vec<Extent> = Vec::new();
+        for t in own {
+            let size = t.extent.across.1 - t.extent.across.0;
+            let mut start = placed.last().map_or(from, |p| p.across.0);
+            let at = loop {
+                let at = Extent {
+                    along: t.extent.along,
+                    across: (start, start + size),
+                };
+                match placed.iter().find(|p| p.meets(&at, gaps.same)) {
+                    Some(p) => start = p.across.1 + gaps.same,
+                    None => break at,
+                }
+            };
+            placed.push(at);
+            if start != t.extent.across.0 {
+                shifts.insert(t.key, start - t.extent.across.0);
+            }
+        }
+        from = placed.iter().map(|p| p.across.1).fold(from, f32::max) + gaps.other;
+    }
+    shifts
+}
+
+/// The order of two trees across.
+fn in_order(a: &Block, b: &Block) -> std::cmp::Ordering {
+    let (a, b) = ((a.extent.across.0, a.key), (b.extent.across.0, b.key));
+    a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+}
+
 /// The areas of the projects: the trees in the order of their place across, and one area for every
-/// run of trees of the same project. After a layout by project that is one area for each; where
-/// the owner put a tree of another project between two trees, the area has a part on each side.
+/// run of trees of the same project. Of the whole picture that is one area for each (`group`); a
+/// filter leaves parts of trees, where a project may have several.
 pub fn project_areas(mut trees: Vec<Block>) -> Vec<(String, Extent)> {
-    trees.sort_by(|a, b| {
-        (a.extent.across.0, a.key)
-            .partial_cmp(&(b.extent.across.0, b.key))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    trees.sort_by(in_order);
     let mut out: Vec<(String, Extent)> = Vec::new();
     for t in trees {
         match out.last_mut() {
@@ -265,6 +308,48 @@ mod tests {
             ("a".to_string(), row(600.0, 100.0)),
         ];
         assert_eq!(areas, want);
+    }
+
+    #[test]
+    fn the_trees_of_a_project_go_together_and_a_grouped_picture_stays() {
+        let row = |from: f32, to: f32| ext((0.0, 100.0), (from, to));
+        let mut trees = vec![
+            block(1, "tf", row(0.0, 300.0)),
+            block(2, "swaps", row(400.0, 500.0)),
+            block(3, "tf", row(600.0, 700.0)),
+            // beside the tree 3, not under it
+            block(4, "tf", ext((200.0, 300.0), (650.0, 750.0))),
+            block(5, "", row(800.0, 900.0)),
+            block(6, "swaps", row(1000.0, 1200.0)),
+            block(7, "", row(1300.0, 1400.0)),
+        ];
+        for (key, by) in group(&trees, GAPS) {
+            let t = trees.iter_mut().find(|t| t.key == key).unwrap();
+            t.extent.across = (t.extent.across.0 + by, t.extent.across.1 + by);
+        }
+        let at: Vec<(u64, f32)> = trees.iter().map(|t| (t.key, t.extent.across.0)).collect();
+        let want = [
+            (1, 0.0),
+            (2, 520.0),
+            (3, 340.0),
+            (4, 340.0),
+            (5, 940.0),
+            (6, 660.0),
+            (7, 1080.0),
+        ];
+        assert_eq!(at, want);
+        let areas = project_areas(trees.clone());
+        let names: Vec<&str> = areas.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(names, ["tf", "swaps", ""]);
+        assert!(group(&trees, GAPS).is_empty(), "a second time");
+        assert!(group(&[], GAPS).is_empty());
+        // together, but not where the grouping would put them: they stay
+        let loose = [
+            block(1, "a", row(0.0, 100.0)),
+            block(2, "a", row(900.0, 1000.0)),
+            block(3, "b", row(1010.0, 1100.0)),
+        ];
+        assert!(group(&loose, GAPS).is_empty());
     }
 
     #[test]

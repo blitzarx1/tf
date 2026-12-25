@@ -269,7 +269,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   on one makes it the only tag, or the only project, of the search, and so closes the details.
   The tree lays the trees out by project, the projects by name (a tree is of the project most of its
   tasks have), with an area behind the trees of each project (`project areas` of `visual`). A new
-  tree goes under the last one of its project; trees laid out before are grouped again with `r`.
+  tree goes under the last one of its project; the trees of a project always stand together:
+  a tree you drag among those of another project goes back.
   The page applies the updates in place (the filters and the layout stay).
   The button beside the logo switches between a dark (the default) and a light theme; the choice is
   kept with the layout.

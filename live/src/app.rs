@@ -569,6 +569,7 @@ impl App {
             self.rebuild();
             let shown = self.shown();
             self.redraw(&shown, &a, &[]);
+            self.group_projects();
             let shown = self.shown();
             model::relabel(&mut self.graph, &shown, self.settings.title_chars);
             return;
@@ -702,7 +703,91 @@ impl App {
         // a card that was never drawn belongs to a tree: the tree is drawn again with it
         if !areas {
             self.redraw(shown, &fresh, &fresh);
+            self.group_projects();
         }
+    }
+
+    /// The trees of the drawn cards where they are now, each with its tasks.
+    fn blocks(&self) -> Vec<(tree::Block, Vec<u64>)> {
+        let at: HashMap<u64, egui::Pos2> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| (n.payload().0, n.location()))
+            .collect();
+        let half = egui::Vec2::from(card::size()) / 2.0;
+        model::forest(&self.input, |id| at.contains_key(&id))
+            .into_iter()
+            .map(|t| {
+                let points: Vec<egui::Pos2> = t.ids.iter().map(|id| at[id]).collect();
+                let r = egui::Rect::from_points(&points).expand2(half);
+                let (x, y) = ((r.min.x, r.max.x), (r.min.y, r.max.y));
+                let (along, across) = if self.settings.vertical {
+                    (y, x)
+                } else {
+                    (x, y)
+                };
+                let block = tree::Block {
+                    key: t.ids[0],
+                    project: t.project,
+                    extent: tree::Extent { along, across },
+                };
+                (block, t.ids)
+            })
+            .collect()
+    }
+
+    /// The room between two trees.
+    fn gaps(&self) -> tree::Gaps {
+        let row = self.settings.row_gap;
+        tree::Gaps {
+            same: row,
+            other: row.max(PROJECT_GAP),
+        }
+    }
+
+    /// Puts the trees of each project together (`tree::group`), whatever places are kept. Only on
+    /// the whole picture: a filter, a replay and a graph without the closed tasks show parts of
+    /// trees, and the places of the rest are kept too. Not with a card in the hand, and not before
+    /// the first layout, which goes by project itself.
+    fn group_projects(&mut self) {
+        let drawn = self.built_for.len() == self.input.nodes.len();
+        if self.view != View::Tree
+            || !self.input.all
+            || !drawn
+            || self.replay.is_some()
+            || self.grab.is_some()
+            || (self.auto && self.relayout)
+        {
+            return;
+        }
+        let trees = self.blocks();
+        let blocks: Vec<tree::Block> = trees.iter().map(|(b, _)| b.clone()).collect();
+        let shifts = tree::group(&blocks, self.gaps());
+        if shifts.is_empty() {
+            return;
+        }
+        let of: HashMap<u64, f32> = trees
+            .iter()
+            .filter_map(|(b, ids)| shifts.get(&b.key).map(|by| (ids, *by)))
+            .flat_map(|(ids, by)| ids.iter().map(move |id| (*id, by)))
+            .collect();
+        let vertical = self.settings.vertical;
+        let nodes: Vec<_> = self
+            .graph
+            .nodes_iter()
+            .map(|(i, n)| (i, n.payload().0))
+            .collect();
+        for (i, id) in nodes {
+            if let (Some(n), Some(&by)) = (self.graph.node_mut(i), of.get(&id)) {
+                let by = if vertical {
+                    egui::vec2(by, 0.0)
+                } else {
+                    egui::vec2(0.0, by)
+                };
+                n.set_location(n.location() + by);
+            }
+        }
+        self.wires_for = None;
     }
 
     /// The tree view draws again the trees that hold `touched` (a new card, an end of a link that
@@ -722,10 +807,7 @@ impl App {
         };
         let (step_along, step_across) = (size_along + s.level_gap, size_across + s.row_gap);
         let vertical = s.vertical;
-        let gaps = tree::Gaps {
-            same: s.row_gap,
-            other: s.row_gap.max(PROJECT_GAP),
-        };
+        let gaps = self.gaps();
         let forest = model::forest(shown, |_| true);
         // (along, across) of the centre of a card, and back
         let axes = move |p: egui::Pos2| if vertical { (p.y, p.x) } else { (p.x, p.y) };
@@ -1228,6 +1310,7 @@ impl App {
             if let Some(n) = self.graph.node_mut(index) {
                 n.set_dragged(false);
             }
+            self.group_projects();
         } else if let Some(at) = at {
             if let Some(n) = self.graph.node_mut(index) {
                 n.set_location((at + offset).to_pos2());
@@ -1889,27 +1972,8 @@ impl App {
 
     /// The project of every area of the tree view and the bounds of its cards, on the canvas.
     fn project_areas(&self) -> Vec<(String, egui::Rect)> {
-        let at: HashMap<u64, egui::Pos2> = self
-            .graph
-            .nodes_iter()
-            .map(|(_, n)| (n.payload().0, n.location()))
-            .collect();
         let vertical = self.settings.vertical;
-        let half = egui::Vec2::from(card::size()) / 2.0;
-        let blocks = model::forest(&self.input, |id| at.contains_key(&id))
-            .into_iter()
-            .map(|t| {
-                let points: Vec<egui::Pos2> = t.ids.iter().map(|id| at[id]).collect();
-                let r = egui::Rect::from_points(&points).expand2(half);
-                let (x, y) = ((r.min.x, r.max.x), (r.min.y, r.max.y));
-                let (along, across) = if vertical { (y, x) } else { (x, y) };
-                tree::Block {
-                    key: t.ids[0],
-                    project: t.project,
-                    extent: tree::Extent { along, across },
-                }
-            })
-            .collect();
+        let blocks = self.blocks().into_iter().map(|(b, _)| b).collect();
         tree::project_areas(blocks)
             .into_iter()
             .filter(|(project, _)| !project.is_empty())
@@ -4731,6 +4795,81 @@ mod tests {
         nodes.push(task(5, "0"));
         app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
         assert_eq!(places(&app)[&5].1, 544 + (card::H + PROJECT_GAP) as i32);
+    }
+
+    /// Two projects whose trees are mixed in the kept layout; 2 blocks 4, across from it.
+    fn mixed(all: bool) -> App {
+        let task = |id: u64, p: &str, state: &str| {
+            format!(r#"{{"id":{id},"title":"t","state":"{state}","projects":["{p}"]}}"#)
+        };
+        let nodes = [
+            task(1, "b", "todo"),
+            task(2, "a", "todo"),
+            task(3, "b", "done"),
+            task(4, "a", "todo"),
+        ];
+        let graph = format!(
+            r#"{{"all":{all},"nodes":[{}],"edges":[[2,4]]}}"#,
+            nodes.join(",")
+        );
+        let mut app = App::blank();
+        app.layout = Layout::parse(
+            "view tree 1 0 0\ncard tree 1 0 0\ncard tree 2 0 272\ncard tree 4 350 340\ncard tree 3 0 680\n",
+        );
+        app.apply(serde_json::from_str(&graph).unwrap());
+        app
+    }
+
+    #[test]
+    fn a_kept_layout_with_mixed_projects_is_grouped_when_it_opens() {
+        let app = mixed(true);
+        let at = places(&app);
+        let below = 136 + (card::H + PROJECT_GAP) as i32;
+        // `b` was first and stays first; the tree of `a` moves as a whole
+        assert_eq!((at[&1], at[&3]), ((0, 0), (0, 136)), "{at:?}");
+        assert_eq!((at[&2], at[&4]), ((0, below), (350, below + 68)), "{at:?}");
+        let areas = app.project_areas();
+        let names: Vec<&str> = areas.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(names, ["b", "a"]);
+    }
+
+    #[test]
+    fn a_part_of_the_picture_moves_no_tree() {
+        // the closed tasks are not there
+        let kept = [(1, (0, 0)), (2, (0, 272)), (3, (0, 680)), (4, (350, 340))];
+        assert_eq!(places(&mixed(false)), BTreeMap::from(kept));
+        // a filter
+        let mut app = mixed(false);
+        app.filters.show = Show::Match;
+        app.filters.chips.todo = true;
+        app.input.all = true;
+        assert!(app.grow());
+        assert_eq!(places(&app).len(), 3);
+        app.group_projects();
+        assert_eq!(places(&app)[&2], (0, 272));
+        // the filter goes: it is the whole picture again
+        app.filters.show = Show::All;
+        assert!(app.grow());
+        assert_eq!(places(&app)[&3], (0, 136));
+    }
+
+    #[test]
+    fn a_tree_dropped_in_another_project_goes_back_to_its_own() {
+        let mut app = mixed(true);
+        let before = places(&app);
+        let last = app.graph.nodes_iter().find(|(_, n)| n.payload().0 == 3);
+        let i = last.unwrap().0;
+        app.graph
+            .node_mut(i)
+            .unwrap()
+            .set_location(egui::pos2(0.0, 2000.0));
+        app.grab = Some((3, egui::Vec2::ZERO));
+        app.group_projects();
+        assert_eq!(places(&app)[&3], (0, 2000), "in the hand");
+        // the button is up in this frame
+        drawn_text(|ui| app.grab_card(ui, ui.max_rect()));
+        assert!(app.grab.is_none());
+        assert_eq!(places(&app), before);
     }
 
     #[test]
