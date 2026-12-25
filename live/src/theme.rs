@@ -63,6 +63,8 @@ pub struct Colors {
     pub violet: Color32,
     pub teal: Color32,
     pub sky: Color32,
+    /// A saved plan: ready, and nobody works it.
+    pub pink: Color32,
     /// The work that runs: far from the gold of the focus, which is a border of the same card.
     pub magenta: Color32,
     /// A question: as neutral as the text.
@@ -97,6 +99,7 @@ static DARK: Colors = Colors {
     violet: rgb(167, 139, 250),
     teal: rgb(45, 212, 191),
     sky: rgb(125, 211, 252),
+    pink: rgb(249, 168, 212),
     magenta: rgb(232, 70, 239),
     question: rgb(232, 235, 240),
     rip: rgb(140, 140, 140),
@@ -124,6 +127,7 @@ static LIGHT: Colors = Colors {
     violet: rgb(112, 60, 220),
     teal: rgb(12, 114, 106),
     sky: rgb(4, 106, 160),
+    pink: rgb(178, 30, 96),
     magenta: rgb(170, 24, 180),
     question: rgb(56, 64, 80),
     rip: rgb(106, 106, 106),
@@ -262,6 +266,7 @@ mod tests {
                 ("violet", c.violet),
                 ("teal", c.teal),
                 ("sky", c.sky),
+                ("pink", c.pink),
                 ("magenta", c.magenta),
                 ("question", c.question),
                 ("rip", c.rip),

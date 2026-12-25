@@ -2418,7 +2418,7 @@ impl App {
         ui.label(RichText::new("plan, not written yet").strong().small());
         for d in &plan.drafts {
             let text = RichText::new(format!("draft {}  {}", d.id, d.title));
-            let text = text.color(model::State::Planned.color());
+            let text = text.color(model::State::Planning.color());
             if self.task_link(ui, text, d.id, true).clicked() {
                 *select = Some(d.id);
             }
@@ -2434,7 +2434,7 @@ impl App {
                 });
                 continue;
             }
-            let text = text.color(model::State::Planned.color());
+            let text = text.color(model::State::Planning.color());
             if self.task_link(ui, text, p.card, true).clicked() {
                 *select = Some(p.card);
             }
@@ -2712,7 +2712,7 @@ impl App {
                             model::Said::Owner => ("you", colors().blue),
                             model::Said::Agent => ("agent", muted),
                             model::Said::Answer => ("your answer", colors().blue),
-                            model::Said::Plan => ("plan", model::State::Planned.color()),
+                            model::Said::Plan => ("plan", model::State::Planning.color()),
                         };
                         ui.push_id(e.pos, |ui| {
                             ui.add_space(6.0);
@@ -2942,6 +2942,7 @@ impl App {
             (&mut c.draft, model::State::Draft),
             (&mut c.todo, model::State::Todo),
             (&mut c.in_progress, model::State::InProgress),
+            (&mut c.planning, model::State::Planning),
             (&mut c.planned, model::State::Planned),
             (&mut c.backlog, model::State::Backlog),
             (&mut c.done, model::State::Done),
@@ -4400,7 +4401,7 @@ mod tests {
             let t = app.input.nodes.iter().find(|t| t.id == id).unwrap();
             model::label(t, 64)
         };
-        assert_eq!(label(p1), "p1  · planned\nfirst\nlive");
+        assert_eq!(label(p1), "p1  · planning\nfirst\nlive");
         assert_eq!(label(q1), "q1  · awaiting answer\nwhich one?\n");
         // no play takes one
         assert!(!model::play_does(&app.input, &[p1, q1]).can);

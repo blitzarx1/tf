@@ -26,6 +26,8 @@ pub enum State {
     /// An open task a running session holds: a state of the live only, never in `tf.md`.
     InProgress,
     /// A task an agent proposes in plan mode: a state of the live only, never in `tf.md`.
+    Planning,
+    /// An open task of a saved plan, ready to implement: a state of the live only, never in `tf.md`.
     Planned,
 }
 
@@ -38,6 +40,7 @@ impl State {
             State::Rip => "rip",
             State::Backlog => "backlog",
             State::InProgress => "in progress",
+            State::Planning => "planning",
             State::Planned => "planned",
         }
     }
@@ -51,7 +54,8 @@ impl State {
             State::Rip => c.rip,
             State::Backlog => c.violet,
             State::InProgress => c.magenta,
-            State::Planned => c.sky,
+            State::Planning => c.sky,
+            State::Planned => c.pink,
         }
     }
 }
@@ -512,7 +516,7 @@ pub fn with_plans(mut input: Input) -> Input {
             body: String::new(),
             notes: Vec::new(),
             blocked: false,
-            noplay: "planned: it is no task before the plan is approved".into(),
+            noplay: "planning: it is no task before the plan is approved".into(),
             locked: false,
             session: String::new(),
             resume: String::new(),
@@ -530,7 +534,7 @@ pub fn with_plans(mut input: Input) -> Input {
             Err(_) => standing.iter().find(|x| x.key == *a).map(|x| x.card),
         };
         for p in &standing {
-            let mut t = card(p.card, &p.key, &p.title, State::Planned);
+            let mut t = card(p.card, &p.key, &p.title, State::Planning);
             (t.tags, t.body) = (p.tags.clone(), p.desc.clone());
             nodes.push(t);
             for a in &p.after {
@@ -545,7 +549,7 @@ pub fn with_plans(mut input: Input) -> Input {
         for q in plan.questions.iter().filter(|q| !q.ends) {
             // the title of a card is one line; the bar has the text as it was asked
             let line = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let mut t = card(q.card, &q.key, &line, State::Planned);
+            let mut t = card(q.card, &q.key, &line, State::Planning);
             t.kind = Kind::Question;
             if let Some(p) = t.plan.as_mut() {
                 p.awaits = q.awaits;
@@ -662,7 +666,7 @@ pub fn label(t: &Task, title_chars: usize) -> String {
     }
     if let Some(p) = &t.plan {
         let what = match (t.kind, p.awaits) {
-            (Kind::Task, _) => "planned",
+            (Kind::Task, _) => "planning",
             (_, Awaits::Page) => "awaiting answer",
             (_, Awaits::Terminal) => "answer in the terminal",
             (_, Awaits::No) => "answered question",
@@ -911,7 +915,7 @@ pub fn replay_delay(gap: u64) -> f64 {
 /// nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Chips {
-    /// The statuses: `draft`, `todo`, `in progress`, `planned`, `backlog`, `done`, `rip`.
+    /// The statuses: `draft`, `todo`, `in progress`, `planning`, `planned`, `backlog`, `done`, `rip`.
     pub draft: bool,
     pub todo: bool,
     pub backlog: bool,
@@ -920,6 +924,8 @@ pub struct Chips {
     /// Only the live knows it: an open task a running session holds.
     pub in_progress: bool,
     /// Only the live knows it: a task an agent proposes in plan mode.
+    pub planning: bool,
+    /// Only the live knows it: an open task of a saved plan.
     pub planned: bool,
     /// The types; a plain task has no chip.
     pub bug: bool,
@@ -937,6 +943,7 @@ impl Chips {
             self.done,
             self.rip,
             self.in_progress,
+            self.planning,
             self.planned,
         ]
         .contains(&true)
@@ -963,6 +970,7 @@ impl Chips {
             State::Done => self.done,
             State::Rip => self.rip,
             State::InProgress => self.in_progress,
+            State::Planning => self.planning,
             State::Planned => self.planned,
         }
     }
@@ -1868,6 +1876,7 @@ mod tests {
             State::Done,
             State::Rip,
             State::InProgress,
+            State::Planning,
             State::Planned,
         ];
         let mut all = states.map(|s| (s.name(), s.color())).to_vec();
