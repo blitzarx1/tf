@@ -155,6 +155,10 @@ pub struct Session {
     /// The owner saved its plan, and it waits for its start.
     #[serde(default)]
     pub saved: Option<SavedPlan>,
+    /// Why its plan must not be implemented now, beside the implementations that run; empty when
+    /// it may.
+    #[serde(default)]
+    pub held: String,
     /// The text of the plan (markdown), once it is ready.
     #[serde(default)]
     pub plan: String,
@@ -406,11 +410,8 @@ pub struct Input {
     /// The other ended sessions the server keeps, the newest first.
     #[serde(default)]
     pub history: Vec<Session>,
-    /// The projects (`Task::root`) where an agent waits for a play (`tf session wait`) or a session
-    /// runs: a play of a task that lives there is taken.
-    #[serde(default)]
-    pub listening: Vec<String>,
-    /// Those of them where an agent waits right now: it gets the play itself.
+    /// The projects (`Task::root`) where an agent waits for a play (`tf session wait`) and no session
+    /// runs: it gets a play of a task that lives there. Elsewhere the live starts an agent.
     #[serde(default)]
     pub waiting: Vec<String>,
     /// The plans the agents of the running sessions propose in plan mode (kept in the memory of the
@@ -791,8 +792,8 @@ pub struct Play {
 }
 
 /// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`);
-/// who gets them is the rule of the server: an agent that waits in the project gets it; else it
-/// is queued for the session that runs there; else the live starts its agent.
+/// who gets them is the rule of the server: an agent that waits in the project gets it; else the
+/// live starts its agent.
 pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     let picked = |id: &u64| input.nodes.iter().find(|t| t.id == *id);
     let picked: Vec<&Task> = ids.iter().filter_map(picked).collect();
@@ -805,8 +806,6 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
         .map(|root| {
             let does = if has(&input.waiting, root) {
                 "goes to the waiting agent".to_string()
-            } else if has(&input.listening, root) {
-                "queued for the running session".to_string()
             } else {
                 "starts claude".to_string()
             };
@@ -1085,7 +1084,6 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         sessions: input.sessions.clone(),
         planned: input.planned.clone(),
         history: input.history.clone(),
-        listening: input.listening.clone(),
         waiting: input.waiting.clone(),
         plans: input.plans.clone(),
     }
@@ -1256,16 +1254,6 @@ mod tests {
         .unwrap();
         assert_eq!(label(&input.nodes[0], 64), "2  · blocked\nb");
         assert_eq!(label(&input.nodes[1], 64), "3\nc");
-    }
-
-    #[test]
-    fn listening_comes_with_the_graph() {
-        let on: Input = serde_json::from_str(r#"{"nodes":[],"listening":["dev/a","~"]}"#).unwrap();
-        assert_eq!(on.listening, ["dev/a", "~"]);
-        assert!(serde_json::from_str::<Input>(r#"{"nodes":[]}"#)
-            .unwrap()
-            .listening
-            .is_empty());
     }
 
     #[test]
@@ -1567,7 +1555,6 @@ mod tests {
         let play = play_does(&i, &[a]);
         assert!(play.can);
         assert_eq!(play.lines, ["dev/a: starts claude"]);
-        i.listening = vec!["dev/a".into(), "dev/b".into()];
         i.waiting = vec!["dev/a".into()];
         let play = play_does(&i, &[c, a, b]);
         assert!(play.can);
@@ -1576,7 +1563,7 @@ mod tests {
             play.lines,
             [
                 "dev/a: goes to the waiting agent",
-                "dev/b: queued for the running session",
+                "dev/b: starts claude",
                 "dev/c: starts claude"
             ]
         );

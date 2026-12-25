@@ -2378,7 +2378,8 @@ impl App {
         let plan = self.input.plans.iter().find(|p| p.goal == s.id);
         let proposes = plan.is_some_and(|p| p.proposals.iter().any(|x| !x.declined));
         ui.horizontal_wrapped(|ui| {
-            if ui.add(start).on_hover_text(hint).clicked() {
+            let start = ui.add_enabled(s.held.is_empty(), start);
+            if start.on_hover_text(hint).clicked() {
                 Self::say(s.id, "start", String::new());
             }
             // a plan with no task has nothing to be kept for
@@ -2391,6 +2392,7 @@ impl App {
                 }
             }
         });
+        Self::held_ui(ui, s);
         let id = egui::Id::unique(("keep planning", s.id));
         let (text, _) = kept_input(ui, id, "what to change", "");
         ui.horizontal_wrapped(|ui| {
@@ -2405,6 +2407,14 @@ impl App {
         ui.add_space(4.0);
     }
 
+    /// Why the plan cannot start now, beside the implementations that run.
+    fn held_ui(ui: &mut egui::Ui, s: &model::Session) {
+        if !s.held.is_empty() {
+            let text = RichText::new(&s.held).color(colors().orange);
+            ui.add(egui::Label::new(text).wrap());
+        }
+    }
+
     /// What the owner does with a saved plan.
     fn saved_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
         let Some(saved) = &s.saved else { return };
@@ -2417,11 +2427,12 @@ impl App {
             );
             ui.add(egui::Label::new(RichText::new(text).color(colors().orange)).wrap());
         }
+        Self::held_ui(ui, s);
         ui.horizontal_wrapped(|ui| {
             let start = RichText::new("▶ start implementation").color(colors().ink);
             let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
             let hint = "the live starts an agent on this plan: it implements it with no planning";
-            let start = ui.add_enabled(saved.changed.is_empty(), start);
+            let start = ui.add_enabled(saved.changed.is_empty() && s.held.is_empty(), start);
             if start.on_hover_text(hint).clicked() {
                 Self::say(s.id, "implement", String::new());
             }
@@ -4106,6 +4117,12 @@ mod tests {
         }
         assert!(!fresh.contains("outdated"));
         assert!(planned("1").contains("changed since the plan was saved: 1"));
+        // a plan that must not run beside another one says what it waits for
+        let json = format!(
+            r#"{{{node},"planned":[{{"id":1,"ended":5,"saved":{{}},"held":"waits for the session 7","tasks":[]}}]}}"#
+        );
+        let mut app = app(&json);
+        assert!(drawn_text(|ui| app.sessions_ui(ui)).contains("waits for the session 7"));
     }
 
     #[test]

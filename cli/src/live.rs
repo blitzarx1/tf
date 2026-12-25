@@ -5,9 +5,10 @@
 //! writes a `tf.md`.
 //!
 //! The server is the orchestrator of the plays, by rule and with no reasoning: a play of the page
-//! goes to the agent that waits in the project of its tasks; with none waiting it is queued for
-//! the session that runs there; with no session the server starts Claude Code
-//! in the background: its questions and its plan wait on the page (`claude`).
+//! goes to the agent that waits in the project of its tasks while no session runs there; else the
+//! server starts Claude Code in the background: its questions and its plan wait on the page
+//! (`claude`). So any number of plans go on side by side. Implementations do so only when they
+//! cannot meet (`held`).
 //!
 //! `tf live` is a client: it asks the server recorded in `$HOME/.tf/.live` (port and pid) and,
 //! when none answers, starts one as a detached process (`tf live --serve`, output in
@@ -48,8 +49,9 @@ pub const USAGE: &str = "usage: tf live [--port <n>] [--no-open]
   connected to the server. The sessions, their history and the layout of the page are kept in
   ~/.tf/.tf.db: a server that starts finds them as the last one left them.
   The server also places the plays of the page: to the agent that waits in the project of the
-  task, else to the session that runs there, else it starts Claude Code in the background, up to
-  its plan, and the page gives the line that resumes it.
+  task while no session runs there, else it starts Claude Code in the background, so plans go on
+  side by side. An implementation starts from the page only when no other one runs in the same
+  repository and none works or waits for a task it works or waits for.
   stop      stop the server
   restart   stop the server and start a new one, on the same port when --port gives no other; an
             open page finds it by itself, so the browser is opened only when there is none
@@ -210,6 +212,93 @@ impl NoPlay {
     }
 }
 
+/// Whether the agent of the session `s` implements, as far as the server knows: its hooks say so, or
+/// the server started it for that (also one it lost sight of), or it reported a task of its own.
+fn implements(s: &Session, runs: &[Run], planners: &[Planner]) -> bool {
+    if s.ended.is_some() || plan::transient(s.id) {
+        return false;
+    }
+    if let Some(p) = planners
+        .iter()
+        .find(|p| Some(&p.claude) == s.claude.as_ref())
+    {
+        return p.mode == Mode::Implementing;
+    }
+    let run = runs.iter().find(|r| Some(r.n) == s.run);
+    run.is_some_and(|r| r.state == RunState::Implementing || r.note == UNSEEN)
+        || s.tasks.iter().any(|(_, st)| *st != Status::Pending)
+}
+
+/// What an implementation touches: the repositories of its tasks, and its open tasks with the open
+/// ones they are blocked by. A closed task holds no work.
+struct Reach {
+    places: BTreeSet<PathBuf>,
+    work: BTreeSet<u64>,
+}
+
+impl Reach {
+    fn of(tasks: &[(u64, Status)], sources: &[Source], g: &Graph) -> Reach {
+        let mut places = BTreeSet::new();
+        for (id, _) in tasks {
+            let of = |s: &Source| {
+                Some((
+                    s.root.clone(),
+                    s.doc.find(*id).map(|i| &s.doc.tasks[i])?.projects.clone(),
+                ))
+            };
+            let Some((root, projects)) = sources.iter().find_map(of) else {
+                continue;
+            };
+            // a project is the root of a repository; with none the task is about the home folder
+            if projects.is_empty() {
+                places.insert(root.clone());
+            }
+            places.extend(
+                projects
+                    .iter()
+                    .map(|p| root.join(p.trim_start_matches('/'))),
+            );
+        }
+        let open = tasks.iter().map(|t| t.0).filter(|id| g.is_open(*id));
+        let work = open.flat_map(|id| g.cone(id, Dir::BlockedBy, |t| g.is_open(t)).0);
+        Reach {
+            places,
+            work: work.collect(),
+        }
+    }
+
+    /// Why the two must not go on side by side; None when they may. A task inside the cone of the
+    /// other is in the work of both, so the one test covers the shared tasks and the shared cones.
+    fn meets(&self, other: &Reach, home: Option<&Path>) -> Option<String> {
+        if let Some(task) = self.work.intersection(&other.work).next() {
+            return Some(format!("both need the task {task}"));
+        }
+        let place = self.places.intersection(&other.places).next()?;
+        Some(format!("both work in {}", index::label(place, home)))
+    }
+}
+
+/// The isolation of implementations: why the plan of the session `s` must not be implemented now,
+/// beside the ones that run; None when it may.
+fn held(
+    s: &Session,
+    sources: &[Source],
+    g: &Graph,
+    home: Option<&Path>,
+    (sessions, runs, planners): (&[Session], &[Run], &[Planner]),
+) -> Option<String> {
+    let mine = Reach::of(&s.tasks, sources, g);
+    let others = sessions.iter().filter(|x| x.id != s.id);
+    let mut running = others.filter(|x| implements(x, runs, planners));
+    running.find_map(|x| {
+        let why = mine.meets(&Reach::of(&x.tasks, sources, g), home)?;
+        Some(format!(
+            "waits for the session {}, which is implementing: {why} (`tf session end {}` when its agent is gone)",
+            x.id, x.id
+        ))
+    })
+}
+
 /// What the server holds beside the files: the sessions, the agents it started, the tasks of the
 /// plays nobody took yet, where a play is taken and the agent it starts.
 #[derive(Clone, Copy, Default)]
@@ -217,7 +306,6 @@ struct Desk<'a> {
     sessions: &'a [Session],
     runs: &'a [Run],
     queued: &'a [u64],
-    listening: &'a [PathBuf],
     waiting: &'a [PathBuf],
     /// The plans of the running sessions, by goal: what the agents propose in plan mode.
     plans: &'a [(u64, Plan)],
@@ -230,14 +318,13 @@ struct Desk<'a> {
 /// in `sessions`, the ones whose plan the owner saved in `planned` (`saved` names the tasks that were
 /// changed since), the other ended ones (`ended` is set) in `history`, the newest first; a session of an
 /// agent the server started carries that agent (`agent`: its name, its state, the line that
-/// resumes it, its log), and `ends` when the page may end it (`State::ends_from_the_page`). `listening` is the home folders where a play is taken (`waiting`: by an
-/// agent that waits for it right now).
+/// resumes it, its log), and `ends` when the page may end it (`State::ends_from_the_page`). `held` says why the plan of a session must not be implemented now (`held`).
+/// `waiting` is the home folders where an agent that waits takes a play.
 fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -> String {
     let Desk {
         sessions,
         runs,
         queued,
-        listening,
         waiting,
         plans,
         planners,
@@ -421,6 +508,12 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 _ => mode,
             },
         };
+        // a plan that could start now, and must not beside what runs
+        let could = s.is_planned() || planner.is_some_and(Planner::awaits_approval);
+        let why = could.then(|| held(s, sources, &g, home, (sessions, runs, planners)));
+        let why = why
+            .flatten()
+            .map_or(String::new(), |w| format!(",\"held\":\"{}\"", escape(&w)));
         let agent = run.map_or(String::new(), |r| {
             format!(
                 ",\"agent\":{{\"name\":\"{}\",\"state\":\"{}\",\"log\":\"{}\",\"note\":\"{}\"}}",
@@ -440,7 +533,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             )
         });
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{claude}{agent}{mode}{commits}{log},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{claude}{agent}{mode}{why}{commits}{log},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -470,15 +563,14 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         })
         .collect();
     format!(
-        "{{\"all\":{all},\"plans\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],\"waiting\":[{}],\"listening\":[{}]}}",
+        "{{\"all\":{all},\"plans\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],\"waiting\":[{}]}}",
         plans.join(","),
         nodes.join(","),
         edges.join(","),
         running.join(","),
         history.join(","),
         planned.join(","),
-        labels(waiting),
-        labels(listening)
+        labels(waiting)
     )
 }
 
@@ -1093,20 +1185,12 @@ impl State {
         }
     }
 
-    /// The home folders where an agent waits for a play right now.
+    /// The home folders where an agent that waits gets a play: one waits there and no session runs
+    /// there. An agent that works listens too, but a play does not wait for it.
     fn waiters(&self) -> BTreeSet<PathBuf> {
         let waiting = self.waiting.iter().filter(|(_, n)| **n > 0);
-        waiting.map(|(r, _)| r.clone()).collect()
-    }
-
-    /// The home folders where a play is taken: an agent waits there, or a session runs there. A
-    /// session with no goal yet takes none: it may be no work of tf at all.
-    fn listeners(&self) -> BTreeSet<PathBuf> {
-        let running = self.sessions.iter();
-        let running = running.filter(|s| s.ended.is_none() && !plan::transient(s.id));
-        let mut all = self.waiters();
-        all.extend(running.map(|s| s.root.clone()));
-        all
+        let idle = waiting.filter(|(r, _)| !self.runs_in(r));
+        idle.map(|(r, _)| r.clone()).collect()
     }
 
     /// The tasks of the plays nobody took yet.
@@ -1140,13 +1224,11 @@ impl State {
     fn render(&mut self) -> bool {
         let home = self.home.as_deref();
         let waiting: Vec<PathBuf> = self.waiters().into_iter().collect();
-        let listening: Vec<PathBuf> = self.listeners().into_iter().collect();
         let queued = self.queued();
         let desk = Desk {
             sessions: &self.sessions,
             runs: &self.runs,
             queued: &queued,
-            listening: &listening,
             waiting: &waiting,
             plans: &self.plans,
             planners: &self.planners,
@@ -1631,6 +1713,9 @@ impl State {
     fn replied(&mut self, session: u64, what: &str, body: &str) -> Result<(), &'static str> {
         let claude = self.running(session)?.claude.clone();
         let claude = claude.ok_or("nothing waits for an answer")?;
+        if what == "start" && self.held(self.running(session)?).is_some() {
+            return Err("another implementation runs that this one must not run beside");
+        }
         let of = self.plans.iter().find(|(g, _)| *g == session);
         let proposes = of.is_some_and(|(_, p)| !p.standing().is_empty());
         if what == "save" && !proposes && self.running(session)?.tasks.is_empty() {
@@ -1787,6 +1872,9 @@ impl State {
                 ids.join(" ")
             ));
         }
+        if let Some(why) = self.held(s) {
+            return Err(why);
+        }
         let old = self.take_saved(goal)?;
         let ids: Vec<u64> = old.tasks.iter().map(|t| t.0).collect();
         let said = self.start_agent(shared, &old.root, &ids, Work::Implement(goal));
@@ -1797,6 +1885,21 @@ impl State {
         }
         self.count_logs();
         Ok(said)
+    }
+
+    /// Why the plan of the session must not be implemented now (`held`).
+    fn held(&self, s: &Session) -> Option<String> {
+        let tasks = self
+            .sources
+            .iter()
+            .flat_map(|s| s.doc.tasks.iter().cloned());
+        let joined = Document {
+            tasks: tasks.collect(),
+            ..Document::default()
+        };
+        let state = (&self.sessions[..], &self.runs[..], &self.planners[..]);
+        let home = self.home.as_deref();
+        held(s, &self.sources, &Graph::new(&joined), home, state)
     }
 
     /// The tasks of the saved plan of `s` that were changed since it was saved.
@@ -1882,16 +1985,13 @@ impl State {
                 false => format!("no task to play\n{}", skipped.concat()),
             });
         }
-        let (waiters, listeners) = (self.waiters(), self.listeners());
+        let waiters = self.waiters();
         let mut said = String::new();
         for (r, ids) in groups {
             let label = index::label(&r, self.home.as_deref());
             let did = if waiters.contains(&r) {
                 self.plays.entry(r).or_default().push_back(ids);
                 "goes to the waiting agent".to_string()
-            } else if listeners.contains(&r) {
-                self.plays.entry(r).or_default().push_back(ids);
-                "queued for the running session".to_string()
             } else {
                 self.start_agent(shared, &r, &ids, Work::Plan(&ids))
             };
@@ -2478,9 +2578,8 @@ fn hung_up(s: &TcpStream) -> bool {
 
 /// `POST /play` (body: the ids of one click on the play button) and `GET /play[?wait=<secs>]`
 /// with a `Tf-Root` header. A play is for the agents of the project its tasks live in: the ids
-/// are split by home folder, and for each folder, in this order: an agent waits there
-/// (`tf session wait`) and takes them; a session runs there (also the one of an agent the server
-/// started) and they are queued for it; else the server starts its agent on them. The answer says
+/// are split by home folder, and for each folder: an agent waits there (`tf session wait`) with no
+/// session running, and takes them; else the server starts its agent on them. The answer says
 /// what was done, a line for each project. An agent takes the oldest play of its own home folder,
 /// the ids on one line, or `204` when there is none (after the wait). A click is refused as a
 /// whole when a project it touches has no agent and none can be started. The ids no file has are
@@ -2527,7 +2626,7 @@ fn play(
                 .min(MAX_WAIT);
             let none = |st: &State| st.plays.get(root).is_none_or(VecDeque::is_empty);
             if wait > 0 && none(&st) {
-                // an agent that waits is listening: the page learns it from the graph
+                // the page learns from the graph that an agent waits
                 *st.waiting.entry(root.to_path_buf()).or_default() += 1;
                 st.render_and_tell(shared);
                 let until = Instant::now() + Duration::from_secs(wait);
@@ -3204,7 +3303,7 @@ mod tests {
         }
     }
 
-    /// The graph of some sources, with nobody listening.
+    /// The graph of some sources, with nobody waiting.
     fn graph(sources: &[Source], sessions: &[Session], all: bool) -> String {
         let home = Some(Path::new(HOME));
         let desk = Desk {
@@ -3258,7 +3357,7 @@ mod tests {
         let json = one(DOC, &[], true);
         assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"root\":\"dev/p\",\"projects\":[\"dev/p\"],\"size\":2,\"body\":\"\",\"notes\":[],\"blocked\":false,\"noplay\":\"done: only an open task is played\",\"locked\":false}"), "{json}");
         assert!(json.ends_with(
-            "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"planned\":[],\"waiting\":[],\"listening\":[]}"
+            "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"planned\":[],\"waiting\":[]}"
         ));
     }
 
@@ -3302,7 +3401,7 @@ mod tests {
         let s = session(2, P, &[(2, Status::Working), (7, Status::Pending)]);
         let json = one("## [todo] b\n`2`\n", std::slice::from_ref(&s), true);
         // the unknown task 7 is left out of the sessions the page gets
-        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"root\":\"dev/p\",\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[],\"planned\":[],\"waiting\":[],\"listening\":[]}"), "{json}");
+        assert!(json.ends_with("\"sessions\":[{\"id\":2,\"root\":\"dev/p\",\"at\":5,\"tasks\":[{\"id\":2,\"status\":\"working\"}]}],\"history\":[],\"planned\":[],\"waiting\":[]}"), "{json}");
     }
 
     /// Two projects and the home: `a` has a task blocked by one of `b`, and both have a task 7.
@@ -3853,7 +3952,7 @@ mod tests {
             "{s}"
         );
         // it is no work of tf yet: it takes no play
-        assert!(get(port, "/graph").contains("\"listening\":[]"));
+        assert!(get(port, "/graph").contains("\"waiting\":[]"));
         // the agent proposes with no goal; the card keeps its id when the goal comes
         let add = "title: a proposal\n\n";
         assert!(call_as(port, "POST", "/plan/-/add", add, &me()).ends_with("\r\n\r\np1"));
@@ -4020,7 +4119,7 @@ mod tests {
             now.contains("{\"id\":4,\"status\":\"working\"},{\"id\":5,\"status\":\"pending\"}"),
             "{now}"
         );
-        assert!(now.ends_with("\"listening\":[\"dev/p\"]}"), "{now}");
+        assert!(now.ends_with("\"waiting\":[]}"), "{now}");
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 404"));
         let ended = sessions(port);
@@ -4035,7 +4134,7 @@ mod tests {
         );
         // the same goal starts again: it runs, and its old entry leaves the history
         assert!(call(port, "POST", "/session", "2").ends_with("\r\n\r\n2"));
-        assert!(sessions(port).ends_with("\"waiting\":[],\"listening\":[\"dev/p\"]}"));
+        assert!(sessions(port).ends_with("\"waiting\":[]}"));
     }
 
     #[test]
@@ -4048,10 +4147,7 @@ mod tests {
         let json = get(port, "/graph?all=1");
         assert!(json.contains("{\"id\":10,\"root\":\"dev/a\","), "{json}");
         assert!(json.contains("{\"id\":20,\"root\":\"dev/b\","), "{json}");
-        assert!(
-            json.ends_with("\"listening\":[\"dev/a\",\"dev/b\"]}"),
-            "{json}"
-        );
+        assert!(json.ends_with("\"waiting\":[]}"), "{json}");
         // the picks of the page go to the agent of the project they live in
         assert!(call(port, "POST", "/pick", "7 20 100 99").starts_with("HTTP/1.1 200"));
         assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n7\n20\n100\n"));
@@ -4061,7 +4157,7 @@ mod tests {
         // the end of the session of `a` clears its picks only, and `b` goes on
         assert!(call(port, "DELETE", "/session/10", "").starts_with("HTTP/1.1 200"));
         assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n20\n100\n"));
-        assert!(get(port, "/graph").ends_with("\"listening\":[\"dev/b\"]}"));
+        assert!(get(port, "/graph").ends_with("\"waiting\":[]}"));
         // a session that starts takes its picks with it
         assert!(call_as(port, "POST", "/session", "100", HOME).ends_with("\r\n\r\n100"));
         assert!(call(port, "GET", "/pick", "").ends_with("\r\n\r\n20\n"));
@@ -4073,34 +4169,25 @@ mod tests {
         let port = server(world());
         // a wait that names no project is refused
         assert!(call(port, "GET", "/play", "").starts_with("HTTP/1.1 400"));
-        // the sessions are over other tasks than the played ones: a task of a session is locked
-        assert!(call_as(port, "POST", "/session", "11", a).ends_with("\r\n\r\n11"));
         assert!(call(port, "POST", "/play", "x").starts_with("HTTP/1.1 400"));
         assert!(call(port, "POST", "/play", "99").starts_with("HTTP/1.1 400"));
         assert!(call_as(port, "GET", "/play", "", a).starts_with("HTTP/1.1 204"));
-        // one click is one entry for each project
-        assert!(call_as(port, "POST", "/session", "22", b).ends_with("\r\n\r\n22"));
+        let wait = |root: &'static str, path: &'static str| {
+            thread::spawn(move || call_as(port, "GET", path, "", root))
+        };
+        // one click is one entry for each project, and each agent gets the one of its own
+        let (of_a, of_b) = (wait(a, "/play?wait=20"), wait(b, "/play?wait=20"));
+        until(port, "\"waiting\":[\"dev/a\",\"dev/b\"]}");
         assert!(call(port, "POST", "/play", "7 99 21 10 7").starts_with("HTTP/1.1 200"));
-        assert!(call_as(port, "GET", "/play", "", b).ends_with("\r\n\r\n21\n"));
-        assert!(call_as(port, "GET", "/play", "", b).starts_with("HTTP/1.1 204"));
-        assert!(call_as(port, "GET", "/play", "", a).ends_with("\r\n\r\n7 10\n"));
-        // the clicks go in order
-        assert!(call(port, "POST", "/play", "10").starts_with("HTTP/1.1 200"));
-        assert!(call(port, "POST", "/play", "7").starts_with("HTTP/1.1 200"));
-        assert!(call_as(port, "GET", "/play", "", a).ends_with("\r\n\r\n10\n"));
-        assert!(call_as(port, "GET", "/play?wait=1", "", a).ends_with("\r\n\r\n7\n"));
-        assert!(call_as(port, "GET", "/play?wait=1", "", a).starts_with("HTTP/1.1 204"));
+        assert!(of_a.join().unwrap().ends_with("\r\n\r\n7 10\n"));
+        assert!(of_b.join().unwrap().ends_with("\r\n\r\n21\n"));
+        assert!(call_as(port, "GET", "/play?wait=1", "", b).starts_with("HTTP/1.1 204"));
         // a play that arrives during the wait ends it, for the agent of that project only
-        let other = std::thread::spawn(move || call_as(port, "GET", "/play?wait=2", "", b));
-        let waiter = std::thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", a));
-        std::thread::sleep(Duration::from_millis(200));
+        let (of_a, of_b) = (wait(a, "/play?wait=20"), wait(b, "/play?wait=2"));
+        until(port, "\"waiting\":[\"dev/a\",\"dev/b\"]}");
         call(port, "POST", "/play", "10");
-        assert!(waiter.join().unwrap().ends_with("\r\n\r\n10\n"));
-        assert!(other.join().unwrap().starts_with("HTTP/1.1 204"));
-        // the plays of a project go with its last session
-        call(port, "POST", "/play", "10");
-        call(port, "DELETE", "/session/11", "");
-        assert!(call_as(port, "GET", "/play", "", a).starts_with("HTTP/1.1 204"));
+        assert!(of_a.join().unwrap().ends_with("\r\n\r\n10\n"));
+        assert!(of_b.join().unwrap().starts_with("HTTP/1.1 204"));
     }
 
     #[test]
@@ -4123,9 +4210,6 @@ mod tests {
         );
         let (a, b) = ("/h/dev/a", "/h/dev/b");
         let port = server(world());
-        for (root, goal) in [(a, "11"), (b, "22")] {
-            call_as(port, "POST", "/session", goal, root);
-        }
         // the graph says it for the page, with the reason; `20` is done, `21` is open
         let json = get(port, "/graph?all=1");
         let done = "\"noplay\":\"done: only an open task is played\",\"locked\":false}";
@@ -4135,18 +4219,22 @@ mod tests {
         let r = call(port, "POST", "/play", "20");
         assert!(r.starts_with("HTTP/1.1 409"), "{r}");
         assert!(r.ends_with("no task to play\nskipped 20: done: only an open task is played\n"));
-        assert!(call_as(port, "GET", "/play", "", b).starts_with("HTTP/1.1 204"));
+        let wait = |root: &'static str| {
+            thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", root))
+        };
+        let (of_a, of_b) = (wait(a), wait(b));
+        until(port, "\"waiting\":[\"dev/a\",\"dev/b\"]}");
         // of a multiselect the playable ones go, the others are named
         let r = call(port, "POST", "/play", "20 21 10 20");
         assert!(r.starts_with("HTTP/1.1 200"), "{r}");
         assert!(
             r.ends_with(
-                "dev/b: queued for the running session\ndev/a: queued for the running session\nskipped 20: done: only an open task is played\n"
+                "dev/b: goes to the waiting agent\ndev/a: goes to the waiting agent\nskipped 20: done: only an open task is played\n"
             ),
             "{r}"
         );
-        assert!(call_as(port, "GET", "/play", "", b).ends_with("\r\n\r\n21\n"));
-        assert!(call_as(port, "GET", "/play", "", a).ends_with("\r\n\r\n10\n"));
+        assert!(of_b.join().unwrap().ends_with("\r\n\r\n21\n"));
+        assert!(of_a.join().unwrap().ends_with("\r\n\r\n10\n"));
     }
 
     #[test]
@@ -4172,14 +4260,9 @@ mod tests {
             "no task to play\nskipped 7: locked: a task of the running session 11\nskipped 11: locked: a task of the running session 11\n"
         ));
         // a play that waits for the agent locks its tasks too: a second click queues nothing
-        assert!(call(port, "POST", "/play", "10").starts_with("HTTP/1.1 200"));
-        locked(10, "played already, it waits for the agent");
-        let r = call(port, "POST", "/play", "10");
-        assert!(r.starts_with("HTTP/1.1 409"), "{r}");
-        assert!(call_as(port, "GET", "/play", "", a).ends_with("\r\n\r\n10\n"));
-        assert!(call_as(port, "GET", "/play", "", a).starts_with("HTTP/1.1 204"));
+        let queued = NoPlay::of(Pic::Todo, Kind::Task, 10, &[], &[10]).unwrap();
+        assert_eq!((queued, queued.locked()), (NoPlay::Queued, true));
         // taken, it is free until the agent adds it to its session, which it does at once
-        locked(10, "");
         call(port, "POST", "/session/11/update", "add 10");
         locked(10, "a task of the running session 11");
         // the end of the session frees them all
@@ -4237,18 +4320,22 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_agent_is_listening_and_takes_a_play_without_a_session() {
+    fn a_waiting_agent_takes_a_play_while_no_session_runs_in_its_project() {
         let port = server(world());
-        let listening = |v: &str| call(port, "GET", "/graph", "").contains(v);
-        assert!(listening("\"listening\":[]}"));
-        let waiter =
-            std::thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", "/h/dev/b"));
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(listening("\"listening\":[\"dev/b\"]}"));
-        assert!(call(port, "POST", "/play", "21").starts_with("HTTP/1.1 200"));
+        let waiter = thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", "/h/dev/b"));
+        until(port, "\"waiting\":[\"dev/b\"]}");
+        // a session runs there: its agent works, a play would only wait for it
+        call_as(port, "POST", "/session", "22", "/h/dev/b");
+        until(port, "\"waiting\":[]}");
+        call(port, "DELETE", "/session/22", "");
+        until(port, "\"waiting\":[\"dev/b\"]}");
+        let said = call(port, "POST", "/play", "21");
+        assert!(
+            said.ends_with("dev/b: goes to the waiting agent\n"),
+            "{said}"
+        );
         assert!(waiter.join().unwrap().ends_with("\r\n\r\n21\n"));
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(listening("\"listening\":[]}"));
+        until(port, "\"waiting\":[]}");
     }
 
     /// A folder in `home` with an executable `claude`, whose body is `script`.
@@ -4308,7 +4395,7 @@ mod tests {
     #[test]
     fn a_play_nobody_takes_starts_the_agent_and_gives_the_line_that_resumes_it() {
         let (home, port) = desk("start", FAKE);
-        assert!(get(port, "/graph").contains("\"waiting\":[],\"listening\":[]}"));
+        assert!(get(port, "/graph").contains("\"waiting\":[]}"));
         // nobody waits and no session runs in `a`: the agent is started there, on the tasks
         let r = call(port, "POST", "/play", "10 99");
         assert!(
@@ -4321,7 +4408,7 @@ mod tests {
             json.contains("\"sessions\":[{\"id\":10,\"root\":\"dev/a\""),
             "{json}"
         );
-        assert!(json.contains("\"listening\":[\"dev/a\"]}"));
+        assert!(json.contains("\"waiting\":[]}"));
         // the line that resumes it carries its number, which is the one the agent was started with
         let cd = format!(
             "\"resume\":\"cd '{}' && TF_AGENT_RUN=",
@@ -4338,10 +4425,10 @@ mod tests {
             .to_string();
         assert!(json.contains(&format!("\"claude\":\"{named}\"")), "{json}");
         let n: u64 = n.parse().unwrap();
-        // a play that comes while it plans is queued for its session; another project starts its own
+        // a play that comes while it plans starts an agent of its own, in the project as in another
         let r = call(port, "POST", "/play", "7 20");
         assert!(
-            r.ends_with("dev/a: queued for the running session\ndev/b: started claude\n"),
+            r.ends_with("dev/a: started claude\ndev/b: started claude\n"),
             "{r}"
         );
         // the process ended with no approved plan: the session is there for the owner to resume
@@ -4354,9 +4441,10 @@ mod tests {
             .map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap())
             .collect();
         said.sort();
-        assert_eq!(said.len(), 2);
+        assert_eq!(said.len(), 3);
         assert!(said[0].contains("args -p /tf -t 10 --permission-mode plan --session-id "));
         assert!(said[0].contains(&format!("as claude run {n} in a\n")));
+        assert!(said[2].contains("-t 7 ") && said[2].ends_with(" in a\n"));
         assert!(said[1].contains("-t 20 ") && said[1].ends_with(" in b\n"));
         // the owner resumes it: the session says its number (`Tf-Run`) and starts with the blocker
         // first, another goal than the one the server registered. It is that session, resumed
@@ -4384,9 +4472,10 @@ mod tests {
             json.contains("\"name\":\"claude\",\"state\":\"resumed\""),
             "{json}"
         );
-        // the queued play is there for the agent once it waits
-        assert!(call_as(port, "GET", "/play", "", &a).ends_with("\r\n\r\n7\n"));
-        // an agent that waits gets the play itself
+        // an agent that waits gets the play itself, once no session runs there
+        for goal in [3, 7] {
+            call(port, "DELETE", &format!("/session/{goal}"), "");
+        }
         let root = a.clone();
         let waiter = std::thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", &root));
         until(port, "\"waiting\":[\"dev/a\"]");
@@ -4659,6 +4748,114 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
+    /// Why `mine` must not be implemented beside a running implementation of `theirs`, in the files
+    /// `sources`.
+    fn beside(mine: &[u64], theirs: &[u64], sources: &[Source]) -> Option<String> {
+        let of = |ids: &[u64], st: Status| ids.iter().map(|id| (*id, st)).collect::<Vec<_>>();
+        let s = session(mine[0], P, &of(mine, Status::Pending));
+        let x = session(theirs[0], P, &of(theirs, Status::Working));
+        let tasks = sources.iter().flat_map(|s| s.doc.tasks.iter().cloned());
+        let joined = Document {
+            tasks: tasks.collect(),
+            ..Document::default()
+        };
+        let all = [s.clone(), x];
+        let home = Some(Path::new(HOME));
+        held(&s, sources, &Graph::new(&joined), home, (&all, &[], &[]))
+    }
+
+    #[test]
+    fn implementations_run_side_by_side_only_when_they_cannot_meet() {
+        // every project is a repository of its own; `up` is open behind 1 and 2, `old` is closed
+        // behind 3 and 4, and 5 is in the repository of 1 by its chip
+        let sources = [
+            src(
+                HOME,
+                "## [todo] five\n`5`\\\n`/dev/a`\n\n## [todo] up\n`9`\n\n## [done] old\n`8`\n",
+            ),
+            src("/h/dev/a", "## [todo] one\n`1`\\\n`<9`\n"),
+            src(
+                "/h/dev/b",
+                "## [todo] two\n`2`\\\n`<9`\n\n## [todo] four\n`4`\\\n`<8`\n",
+            ),
+            src(
+                "/h/dev/c",
+                "## [todo] three\n`3`\\\n`<8`\n\n## [todo] six\n`6`\\\n`<2`\n",
+            ),
+        ];
+        let why = |mine: &[u64], theirs: &[u64]| beside(mine, theirs, &sources);
+        // apart: other repositories, and a closed task behind both holds no work
+        assert_eq!(why(&[3], &[4]), None);
+        assert_eq!(why(&[3], &[1]), None);
+        // a task both wait for
+        assert!(why(&[1], &[2]).unwrap().contains("both need the task 9"));
+        // one is inside the cone of the other, whichever starts first
+        assert!(why(&[6], &[2]).unwrap().contains("the task 2"));
+        assert!(why(&[2], &[6]).unwrap().contains("the task 2"));
+        // one repository, by the home folder or by the chip
+        assert!(why(&[4], &[2]).unwrap().contains("both work in dev/b"));
+        assert!(why(&[5], &[1]).unwrap().contains("both work in dev/a"));
+        // the reason names the session to look at
+        assert!(why(&[4], &[2]).unwrap().contains("session 2"));
+    }
+
+    #[test]
+    fn a_session_implements_when_its_hooks_its_run_or_its_tasks_say_so() {
+        let mut s = session(2, P, &[(2, Status::Pending)]);
+        assert!(!implements(&s, &[], &[]));
+        s.tasks[0].1 = Status::Working;
+        assert!(implements(&s, &[], &[]));
+        s.claude = Some(CLAUDE.into());
+        let mut p = Planner {
+            claude: CLAUDE.into(),
+            mode: Mode::Planning,
+            text: String::new(),
+            waits: Vec::new(),
+        };
+        // the hooks know better: it plans again
+        assert!(!implements(&s, &[], std::slice::from_ref(&p)));
+        p.mode = Mode::Implementing;
+        assert!(implements(&s, &[], std::slice::from_ref(&p)));
+        s.ended = Some(9);
+        assert!(!implements(&s, &[], &[p]));
+    }
+
+    #[test]
+    fn a_plan_is_not_started_beside_an_implementation_it_meets() {
+        let (home, port) = disk("held", "sleep 5");
+        save_a_plan(&home, port);
+        let root = home.join("dev/a").display().to_string();
+        // an agent works the task 3 in the same repository
+        let who = format!("Tf-Root: {root}\r\n");
+        call_as(port, "POST", "/session", "3", &who);
+        assert!(!get(port, "/graph").contains("\"held\""));
+        call(port, "POST", "/session/3/update", "3 working");
+        until(port, "\"held\":\"waits for the session 3,");
+        let no = call(port, "POST", "/plan/10/implement", "");
+        assert!(
+            no.starts_with("HTTP/1.1 409") && no.contains("both work in dev/a"),
+            "{no}"
+        );
+        // plans go on beside it: a play starts an agent of its own
+        call(port, "POST", "/plan/10/discard", "");
+        let said = call(port, "POST", "/play", "7");
+        assert!(said.ends_with("dev/a: started claude\n"), "{said}");
+        // a plan that waits for its approval is held too, until the other one ends
+        let me = format!("{who}Tf-Claude: {CLAUDE}\r\n");
+        call_as(port, "POST", "/session", "10", &me);
+        let page = page(port);
+        let hook = thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &me));
+        until(port, "\"approve\":true");
+        until(port, "\"held\":\"waits for the session 3,");
+        assert!(call(port, "POST", "/plan/10/start", "").starts_with("HTTP/1.1 400"));
+        call(port, "DELETE", "/session/3", "");
+        assert!(!get(port, "/graph").contains("\"held\""));
+        assert!(call(port, "POST", "/plan/10/start", "").starts_with("HTTP/1.1 200"));
+        assert!(hook.join().unwrap().ends_with(r#"{"start":true}"#));
+        drop(page);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn a_saved_plan_is_planned_again_or_ends_when_its_tasks_are_worked_otherwise() {
         let (home, port) = disk("again", "sleep 5");
@@ -4695,7 +4892,7 @@ mod tests {
             json.contains("\"note\":\"the agent ended with exit status: 3\""),
             "{json}"
         );
-        assert!(json.contains("\"listening\":[]}"));
+        assert!(json.contains("\"waiting\":[]}"));
         // nothing holds the project: the next play starts an agent again
         assert!(call(port, "POST", "/play", "10").ends_with("dev/a: started claude\n"));
         std::fs::remove_dir_all(home).unwrap();
@@ -4850,9 +5047,9 @@ mod tests {
             "GET /play?wait=60 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nTf-Root: /h/dev/b\r\n\r\n"
         )
         .unwrap();
-        until(port, "\"waiting\":[\"dev/b\"],\"listening\":[\"dev/b\"]}");
+        until(port, "\"waiting\":[\"dev/b\"]}");
         drop(s);
-        until(port, "\"waiting\":[],\"listening\":[]}");
+        until(port, "\"waiting\":[]}");
     }
 
     #[test]

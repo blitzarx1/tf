@@ -191,8 +191,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is one live view for the whole machine, with the tasks of every registered `.tf` and the
     sessions of every agent; `tf live` starts its server when none runs, opens the tab `tf live`
     when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
-    for a play of a project where no agent listens it starts Claude Code
-    in the background, in plan mode. Never stop or restart it (`tf live stop`,
+    a play goes to an agent that waits in the project while no session runs there, else it starts
+    Claude Code in the background, in plan mode; so many plans go on at once. Never stop or restart it (`tf live stop`,
     `tf live restart`) unless the owner asks: the agents of other sessions talk to it and wait on it
     (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). A
     bare `tf` stops there (`### tf`). The next
@@ -212,7 +212,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     approval. The owner may also press play on the page for one task or a multiselect: right after
     the start run `tf session wait` as a background command, one per session: it exits when a play of
     a task of your project comes, printing the ids on one line, and only then you run it again.
-    When the live stops it connects again by itself. A live that is down is no news: never tell the
+    While your session runs a play
+    starts another agent, so the wait gets one only after the end of the session. When the live stops
+    it connects again by itself. A live that is down is no news: never tell the
     owner about it, and never check or start it yourself before the next command of `tf`. The tasks
     of a play are worked
     as `tf -t <id>`, or as `tf <n>` for several, in the same session. Hand them to the live at
@@ -225,7 +227,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session
     update <goal> --add <id>` for a task the plan grows by. The close of the last task ends it: `tf
     session end <goal>`. With no live view running the commands print nothing and succeed: carry on. A
-    session is the agent's word to the owner's screen; it changes nothing in `tf.md`.
+    session is the agent's word to the owner's screen; it changes nothing in `tf.md`. It is also what
+    keeps implementations apart: the page starts none in a repository where a session implements, nor
+    one that works or waits for a task of it. So always end yours; a session left behind holds the
+    repository.
 
     An agent the live started (the environment has `TF_AGENT`): you run in the background, for a play
     of the page (`tf -t <ids>`) or for a saved plan (`tf -p <goal>`), with no terminal: what you write in chat waits for nobody, and the
