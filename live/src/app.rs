@@ -173,6 +173,9 @@ pub fn wants_all() -> bool {
 /// A graph of one card or a few close ones would be zoomed until a card fills the page; the fit
 /// never zooms in beyond the real size of a card.
 const MAX_FIT_ZOOM: f32 = 1.0;
+/// The room between the trees of two projects, card edge to card edge: the areas behind them
+/// (`areas::AREA_PAD` on each side) stay apart.
+const PROJECT_GAP: f32 = 2.0 * areas::AREA_PAD + 20.0;
 /// the zoom per point of the mouse wheel, without a modifier key (the factor is `exp(delta * speed)`)
 const WHEEL_ZOOM_SPEED: f32 = 0.002;
 
@@ -704,7 +707,6 @@ impl App {
         if self.view != View::Tree || touched.is_empty() {
             return;
         }
-        let ids: Vec<u64> = shown.nodes.iter().map(|t| t.id).collect();
         let s = &self.settings;
         let (size_along, size_across) = if s.vertical {
             (s.card_h, s.card_w)
@@ -712,7 +714,12 @@ impl App {
             (s.card_w, s.card_h)
         };
         let (step_along, step_across) = (size_along + s.level_gap, size_across + s.row_gap);
-        let (gap, vertical) = (s.row_gap, s.vertical);
+        let vertical = s.vertical;
+        let gaps = tree::Gaps {
+            same: s.row_gap,
+            other: s.row_gap.max(PROJECT_GAP),
+        };
+        let forest = model::forest(shown, |_| true);
         // (along, across) of the centre of a card, and back
         let axes = move |p: egui::Pos2| if vertical { (p.y, p.x) } else { (p.x, p.y) };
         let point = move |a: f32, c: f32| {
@@ -732,7 +739,11 @@ impl App {
             if done.contains(&id) || !at.contains_key(&id) {
                 continue;
             }
-            let tree = tree::tree_of(&ids, &shown.edges, id);
+            let Some(model::Tree { project, ids: tree }) =
+                forest.iter().find(|t| t.ids.contains(&id)).cloned()
+            else {
+                continue;
+            };
             done.extend(&tree);
             let members: HashSet<u64> = tree.iter().copied().collect();
             let kept: Vec<(f32, f32)> = tree
@@ -746,13 +757,22 @@ impl App {
                 .map(|(_, p)| *p)
                 .collect();
             let (a0, c0) = if kept.is_empty() {
-                // a tree of new cards only: under the rest, at the beginning of the levels
+                // a tree of new cards only: under the last tree of its project, or under the rest
+                // when none is drawn, at the beginning of the levels
                 let a = others.iter().map(|p| p.0).fold(f32::MAX, f32::min);
                 let c = others.iter().map(|p| p.1).fold(f32::MIN, f32::max);
-                if others.is_empty() {
-                    (0.0, 0.0)
-                } else {
-                    (a, c + step_across)
+                let own = forest
+                    .iter()
+                    .filter(|t| t.project == project)
+                    .flat_map(|t| &t.ids)
+                    .filter(|t| !members.contains(t) && (done.contains(t) || !fresh.contains(t)))
+                    .filter_map(|t| at.get(t))
+                    .map(|p| p.1)
+                    .reduce(f32::max);
+                match own {
+                    Some(c) => (a, c + step_across),
+                    None if others.is_empty() => (0.0, 0.0),
+                    None => (a, c + size_across + gaps.other),
                 }
             } else {
                 (
@@ -783,29 +803,25 @@ impl App {
                 ),
             };
             // the other trees, each by its smallest id
-            let rest: Vec<u64> = ids
-                .iter()
-                .copied()
-                .filter(|t| !members.contains(t))
+            let block = |t: &model::Tree| tree::Block {
+                key: t.ids[0],
+                project: t.project.clone(),
+                extent: extent(&t.ids, &at),
+            };
+            let rest = forest.iter().filter(|t| t.ids[0] != tree[0]);
+            let boxes: Vec<tree::Block> = rest
+                .filter(|t| t.ids.iter().all(|t| at.contains_key(t)))
+                .map(block)
                 .collect();
-            let mut groups: Vec<(u64, Vec<u64>)> = Vec::new();
-            let mut seen: HashSet<u64> = HashSet::new();
-            for r in &rest {
-                if seen.insert(*r) {
-                    let g = tree::tree_of(&rest, &shown.edges, *r);
-                    seen.extend(&g);
-                    groups.push((g[0], g));
-                }
-            }
-            let boxes: Vec<(u64, tree::Extent)> = groups
-                .iter()
-                .filter(|(_, g)| g.iter().all(|t| at.contains_key(t)))
-                .map(|(k, g)| (*k, extent(g, &at)))
-                .collect();
-            let shifts = tree::clear(extent(&tree, &at), &boxes, gap);
-            for (k, g) in &groups {
-                if let Some(d) = shifts.get(k) {
-                    for t in g {
+            let fixed = tree::Block {
+                key: tree[0],
+                extent: extent(&tree, &at),
+                project,
+            };
+            let shifts = tree::clear(&fixed, &boxes, gaps);
+            for t in &forest {
+                if let Some(d) = shifts.get(&t.ids[0]) {
+                    for t in &t.ids {
                         if let Some(p) = at.get_mut(t) {
                             p.1 += d;
                         }
@@ -1296,7 +1312,13 @@ impl App {
         self.sim = None;
         self.wires_for = None;
         if self.auto {
-            self.graph = model::build(&shown, self.settings.title_chars);
+            // the library lays the trees out in the order of the tasks: a project after another
+            let ordered = if areas {
+                shown.clone()
+            } else {
+                model::by_project(shown.clone())
+            };
+            self.graph = model::build(&ordered, self.settings.title_chars);
             self.built_for = shown.nodes.iter().map(|t| t.id).collect();
         } else {
             let placed = model::only(&shown, &at.keys().copied().collect());
@@ -3620,7 +3642,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut pick = Pick::default();
         let id = egui::Id::new(SEARCH_ID);
-        let mut frame = |pick: &mut Pick, events: Vec<egui::Event>| {
+        let frame = |pick: &mut Pick, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
                 ..Default::default()
@@ -4482,6 +4504,35 @@ mod tests {
         }
         assert_eq!(app.selected, Some(2));
         assert_eq!(app.fit_once, 0);
+    }
+
+    #[test]
+    fn a_new_tree_goes_under_the_last_one_of_its_project_and_pushes_the_next_project() {
+        let task = |id: u64, p: &str| {
+            format!(r#"{{"id":{id},"title":"t","state":"draft","projects":["{p}"]}}"#)
+        };
+        let graph = |t: &[String]| format!(r#"{{"nodes":[{}],"edges":[]}}"#, t.join(","));
+        let mut nodes = vec![task(1, "b"), task(2, "a"), task(3, "b")];
+        let mut app = App::blank();
+        // the order of the first layout: `a`, then `b`
+        app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
+        let ids: Vec<u64> = app.graph.nodes_iter().map(|(_, n)| n.payload().0).collect();
+        assert_eq!(ids, [2, 1, 3]);
+        app.layout = Layout::parse(
+            "view tree 1 0 0\ncard tree 2 0 0\ncard tree 1 0 272\ncard tree 3 0 544\n",
+        );
+        app.rebuild();
+        nodes.push(task(4, "a"));
+        app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
+        let at = places(&app);
+        assert_eq!((at[&2], at[&4]), ((0, 0), (0, 136)), "under its project");
+        // `b` goes just clear of it, and what it does not meet stays
+        let below = 136 + (card::H + PROJECT_GAP) as i32;
+        assert_eq!((at[&1], at[&3]), ((0, below), (0, 544)));
+        // a project nobody has yet goes last
+        nodes.push(task(5, "0"));
+        app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
+        assert_eq!(places(&app)[&5].1, 544 + (card::H + PROJECT_GAP) as i32);
     }
 
     #[test]

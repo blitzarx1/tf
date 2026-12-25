@@ -5,30 +5,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-/// The tasks of the tree that holds `id`: the connected part along the edges, ascending.
-pub fn tree_of(ids: &[u64], edges: &[(u64, u64)], id: u64) -> Vec<u64> {
-    let mut seen = vec![id];
-    let mut next = 0;
-    while next < seen.len() {
-        let at = seen[next];
-        next += 1;
-        for (a, b) in edges {
-            let other = if *a == at {
-                b
-            } else if *b == at {
-                a
-            } else {
-                continue;
-            };
-            if ids.contains(other) && !seen.contains(other) {
-                seen.push(*other);
-            }
-        }
-    }
-    seen.sort_unstable();
-    seen
-}
-
 /// The level and the slot of every task of one tree. The level is the longest chain of blockers
 /// before the task. The slot is the place across: the mean slot of the blockers, pushed down to
 /// stay clear of the card before it in its level. Cards with a `prior` place across keep their
@@ -108,29 +84,65 @@ impl Extent {
     }
 }
 
+/// A tree in the picture: its key, the project it is of and where it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub key: u64,
+    pub project: String,
+    pub extent: Extent,
+}
+
+/// The gaps across between two trees: of one project, and of two.
+#[derive(Debug, Clone, Copy)]
+pub struct Gaps {
+    pub same: f32,
+    pub other: f32,
+}
+
 /// How far the other trees move across to make room for the tree `fixed`, by the key of each tree.
 /// A tree that does not meet anything stays; the others, in the order of their place across, go
-/// past what they meet. Nothing else moves.
-pub fn clear(fixed: Extent, others: &[(u64, Extent)], gap: f32) -> BTreeMap<u64, f32> {
-    let mut order: Vec<&(u64, Extent)> = others.iter().collect();
+/// past what they meet. Nothing else moves: two trees that stay may be closer than the gap of two
+/// projects, as the owner left them.
+pub fn clear(fixed: &Block, others: &[Block], gaps: Gaps) -> BTreeMap<u64, f32> {
+    let mut order: Vec<&Block> = others.iter().collect();
     order.sort_by(|a, b| {
-        (a.1.across.0, a.0)
-            .partial_cmp(&(b.1.across.0, b.0))
+        (a.extent.across.0, a.key)
+            .partial_cmp(&(b.extent.across.0, b.key))
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    let mut placed = vec![fixed];
+    // what is placed, and whether it moved: the fixed tree counts as moved, it is what changed
+    let mut placed = vec![(fixed.extent, fixed.project.as_str(), true)];
     let mut shifts = BTreeMap::new();
-    for (key, ext) in order {
+    for Block {
+        key,
+        project,
+        extent,
+    } in order
+    {
         let mut shift = 0.0_f32;
         loop {
             let at = Extent {
-                along: ext.along,
-                across: (ext.across.0 + shift, ext.across.1 + shift),
+                along: extent.along,
+                across: (extent.across.0 + shift, extent.across.1 + shift),
             };
-            match placed.iter().find(|p| p.meets(&at, gap)) {
-                Some(p) => shift = p.across.1 + gap - ext.across.0,
+            let gap = |p: &(Extent, &str, bool)| {
+                if p.1 != project && (p.2 || shift != 0.0) {
+                    gaps.other
+                } else {
+                    gaps.same
+                }
+            };
+            match placed.iter().find(|p| p.0.meets(&at, gap(p))) {
+                Some(p) => {
+                    let wide = if p.1 != project {
+                        gaps.other
+                    } else {
+                        gaps.same
+                    };
+                    shift = p.0.across.1 + wide - extent.across.0;
+                }
                 None => {
-                    placed.push(at);
+                    placed.push((at, project, shift != 0.0));
                     break;
                 }
             }
@@ -142,18 +154,32 @@ pub fn clear(fixed: Extent, others: &[(u64, Extent)], gap: f32) -> BTreeMap<u64,
     shifts
 }
 
+/// The areas of the projects: the trees in the order of their place across, and one area for every
+/// run of trees of the same project. After a layout by project that is one area for each; where
+/// the owner put a tree of another project between two trees, the area has a part on each side.
+pub fn project_areas(mut trees: Vec<Block>) -> Vec<(String, Extent)> {
+    trees.sort_by(|a, b| {
+        (a.extent.across.0, a.key)
+            .partial_cmp(&(b.extent.across.0, b.key))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut out: Vec<(String, Extent)> = Vec::new();
+    for t in trees {
+        match out.last_mut() {
+            Some((project, e)) if *project == t.project => {
+                let join = |a: (f32, f32), b: (f32, f32)| (a.0.min(b.0), a.1.max(b.1));
+                e.along = join(e.along, t.extent.along);
+                e.across = join(e.across, t.extent.across);
+            }
+            _ => out.push((t.project, t.extent)),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_tree_is_the_connected_part_whatever_the_direction() {
-        let edges = [(1, 2), (3, 2), (4, 5)];
-        assert_eq!(tree_of(&[1, 2, 3, 4, 5, 6], &edges, 3), vec![1, 2, 3]);
-        assert_eq!(tree_of(&[1, 2, 3, 4, 5, 6], &edges, 6), vec![6]);
-        // an edge to a task that is not drawn joins nothing
-        assert_eq!(tree_of(&[1, 2], &[(1, 9), (9, 2)], 1), vec![1]);
-    }
 
     #[test]
     fn a_blocker_stands_before_the_task_it_blocks_and_a_child_under_its_blockers() {
@@ -197,20 +223,64 @@ mod tests {
         }
     }
 
+    const GAPS: Gaps = Gaps {
+        same: 40.0,
+        other: 80.0,
+    };
+
+    fn block(key: u64, project: &str, extent: Extent) -> Block {
+        Block {
+            key,
+            project: project.into(),
+            extent,
+        }
+    }
+
+    #[test]
+    fn a_pushed_tree_keeps_more_room_to_another_project_and_the_rest_stays() {
+        let row = |from: f32| ext((0.0, 100.0), (from, from + 100.0));
+        let fixed = block(1, "a", row(0.0));
+        // `b` meets the tree that changed; the two far ones are close to each other, and stay
+        let others = [
+            block(2, "b", row(140.0)),
+            block(3, "c", row(1000.0)),
+            block(4, "d", row(1140.0)),
+        ];
+        let s = clear(&fixed, &others, GAPS);
+        assert_eq!(s, BTreeMap::from([(2, 40.0)]));
+    }
+
+    #[test]
+    fn a_project_has_one_area_for_every_run_of_its_trees() {
+        let row = |from: f32, to: f32| ext((0.0, to), (from, from + 100.0));
+        let areas = project_areas(vec![
+            block(3, "b", row(400.0, 100.0)),
+            block(1, "a", row(0.0, 100.0)),
+            block(2, "a", row(200.0, 300.0)),
+            block(4, "a", row(600.0, 100.0)),
+        ]);
+        let want = [
+            ("a".to_string(), ext((0.0, 300.0), (0.0, 300.0))),
+            ("b".to_string(), row(400.0, 100.0)),
+            ("a".to_string(), row(600.0, 100.0)),
+        ];
+        assert_eq!(areas, want);
+    }
+
     #[test]
     fn only_the_trees_the_grown_one_meets_move_and_past_it() {
-        let fixed = ext((0.0, 500.0), (0.0, 200.0));
+        let fixed = block(1, "a", ext((0.0, 500.0), (0.0, 200.0)));
         let others = [
             // below, in the same band: meets, goes under the fixed one
-            (10, ext((0.0, 100.0), (150.0, 250.0))),
+            block(10, "a", ext((0.0, 100.0), (150.0, 250.0))),
             // far right: never meets
-            (20, ext((900.0, 1000.0), (0.0, 100.0))),
+            block(20, "a", ext((900.0, 1000.0), (0.0, 100.0))),
             // under the one that moved: pushed again
-            (30, ext((0.0, 100.0), (300.0, 400.0))),
+            block(30, "a", ext((0.0, 100.0), (300.0, 400.0))),
             // above: stays
-            (40, ext((0.0, 100.0), (-300.0, -200.0))),
+            block(40, "a", ext((0.0, 100.0), (-300.0, -200.0))),
         ];
-        let s = clear(fixed, &others, 40.0);
+        let s = clear(&fixed, &others, GAPS);
         assert_eq!(s.get(&10), Some(&90.0));
         assert!(!s.contains_key(&20) && !s.contains_key(&40));
         // the tree 30 starts at 300 and must clear the moved 10 (240..340 + gap)

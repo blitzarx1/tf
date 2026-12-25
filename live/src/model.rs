@@ -11,7 +11,7 @@ use petgraph::{
     Directed,
 };
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The state of a task as the cli names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -963,27 +963,73 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
     }
 }
 
-/// The number of trees of `input`: the connected parts of its tasks, along the edges it holds.
-pub fn trees(input: &Input) -> usize {
-    let mut parent: HashMap<u64, u64> = input.nodes.iter().map(|t| (t.id, t.id)).collect();
-    fn root(parent: &mut HashMap<u64, u64>, mut x: u64) -> u64 {
-        while parent[&x] != x {
-            let up = parent[&parent[&x]];
-            parent.insert(x, up);
-            x = up;
-        }
-        x
-    }
+/// A tree: a connected part of the tasks along the edges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tree {
+    /// The project most of its tasks have; of several, the first by name. Empty when no task of it
+    /// names one.
+    pub project: String,
+    /// Its tasks, ascending.
+    pub ids: Vec<u64>,
+}
+
+/// The trees of the tasks of `input` that `keep` lets through, along the edges between them, in
+/// the order of their first task.
+pub fn forest(input: &Input, keep: impl Fn(u64) -> bool) -> Vec<Tree> {
+    let nodes: Vec<&Task> = input.nodes.iter().filter(|t| keep(t.id)).collect();
+    let index: HashMap<u64, usize> = nodes.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    let mut near = vec![Vec::new(); nodes.len()];
     for (a, b) in &input.edges {
-        if parent.contains_key(a) && parent.contains_key(b) {
-            let (ra, rb) = (root(&mut parent, *a), root(&mut parent, *b));
-            parent.insert(ra, rb);
+        if let (Some(&a), Some(&b)) = (index.get(a), index.get(b)) {
+            near[a].push(b);
+            near[b].push(a);
         }
     }
-    let ids: Vec<u64> = parent.keys().copied().collect();
-    ids.into_iter()
-        .filter(|id| root(&mut parent, *id) == *id)
-        .count()
+    let mut seen = vec![false; nodes.len()];
+    let mut out = Vec::new();
+    for start in 0..nodes.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let (mut ids, mut stack) = (Vec::new(), vec![start]);
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        while let Some(at) = stack.pop() {
+            ids.push(nodes[at].id);
+            for p in &nodes[at].projects {
+                *count.entry(p).or_default() += 1;
+            }
+            for &n in &near[at] {
+                if !std::mem::replace(&mut seen[n], true) {
+                    stack.push(n);
+                }
+            }
+        }
+        ids.sort_unstable();
+        let most = count.values().max().copied();
+        let project = count.into_iter().find(|(_, n)| Some(*n) == most);
+        out.push(Tree {
+            project: project.map_or(String::new(), |(p, _)| p.to_string()),
+            ids,
+        });
+    }
+    out
+}
+
+/// The number of trees of `input`.
+pub fn trees(input: &Input) -> usize {
+    forest(input, |_| true).len()
+}
+
+/// `input` with the trees of one project together, the projects by name; inside a project the
+/// order stays. The library lays the trees out in the order of their first task.
+pub fn by_project(mut input: Input) -> Input {
+    let mut of: HashMap<u64, String> = HashMap::new();
+    for tree in forest(&input, |_| true) {
+        of.extend(tree.ids.iter().map(|id| (*id, tree.project.clone())));
+    }
+    input.nodes.sort_by(|a, b| of[&a.id].cmp(&of[&b.id]));
+    input
 }
 
 /// Writes the label of every card again from `input`; the cards, their places and their links stay.
@@ -1569,6 +1615,41 @@ mod tests {
         assert!(on.nodes.iter().any(|t| t.state == State::Job));
         let off = by_state(&i, open());
         assert!(off.nodes.iter().all(|t| t.state != State::Job));
+    }
+
+    #[test]
+    fn the_trees_go_by_project_and_a_tree_is_of_the_project_most_of_its_tasks_have() {
+        let task = |id: u64, p: &str| {
+            format!(r#"{{"id":{id},"title":"t","state":"todo","projects":[{p}]}}"#)
+        };
+        let nodes = [
+            task(1, r#""b""#),
+            task(2, r#""a""#),
+            task(3, r#""b""#),
+            task(4, r#""a""#),
+            task(5, r#""c""#),
+            task(6, r#""b""#),
+            task(7, ""),
+        ];
+        let json = format!(
+            r#"{{"nodes":[{}],"edges":[[2,1],[3,2],[5,6]]}}"#,
+            nodes.join(",")
+        );
+        let i: Input = serde_json::from_str(&json).unwrap();
+        let trees: Vec<(String, Vec<u64>)> = forest(&i, |_| true)
+            .into_iter()
+            .map(|t| (t.project, t.ids))
+            .collect();
+        // 1, 2 and 3 are a tree of `b`; 5 and 6 are a tie: the first by name
+        let want = [
+            ("b", vec![1, 2, 3]),
+            ("a", vec![4]),
+            ("b", vec![5, 6]),
+            ("", vec![7]),
+        ];
+        assert_eq!(trees, want.map(|(p, ids)| (p.to_string(), ids)));
+        let ids: Vec<u64> = by_project(i).nodes.iter().map(|t| t.id).collect();
+        assert_eq!(ids, [7, 4, 1, 2, 3, 5, 6]);
     }
 
     #[test]
