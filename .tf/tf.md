@@ -130,6 +130,136 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] dynamic plan mode works end to end
+`1798191988` `live` `cli` `skill` `dynamic-plan-mode`\
+`<1798191989` `<1798191990` `<1798191991` `<1798191992` `<1798191993`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+i dont see it is working... Lets return to it ensuring its implementation adn some additions. You can
+create corresponding tasks for it.
+
+1. When the plan mode starts - session card should be started immediately and be in plan mode.
+2. When the plan mode comes to some additional tasks needed or questions, it should create
+   corresponding tasks/questions in the explorer in dashed style, representing these items to be
+   transient and not confirmed yet, but they should be selectable, focusable etc.
+3. Clicking the session card should multifocus all tasks in it (new feature). Multifocus lits all the
+   cones of tasks involved. The tasks sidebard just has some summary information about them: no
+   links, not to multiply ambiguities.
+4. Hovering the session card should do multiselect of all tasks (new feature). Same as with focus, but
+   multiselected cards should have not golden but simple selection boder, its cones lit.
+5. Clicking/hovering the session card while in plan mode include planned tasks into the
+   multiselect/focus but in dashed style respected.
+6. When the plan mode waits response from the user start implementation or not, there should be
+   possibility to click the button `start implementation` in the session card.
+7. Unanswered question, waiting for user response should have in their card some indication that the
+   response is awaited. Clicking them should open in the sidebar options for answer, and there should
+   be possibility to click them - sending to the model. Also there should be input field as the last
+   option as it is usually present in the models questions.
+
+That is what i expect from dynamic plan mode feature. Lets ensure it is implemented.
+
+<details><summary>A</summary>
+
+A: The whole flow works: checked on the page of a scratch live, and with a real Claude Code session
+   whose question was answered and whose plan was refused, then approved, through the live. Committed in 24c0f93 on the branch
+   `dynamic-plan-mode` and merged into `main` (option 4).
+
+   Note: a full `/tf` session with the new skill text was not tried yet.
+
+</details>
+
+## [done] a start implementation button in the session card approves the plan
+`1798191993` `live` `cli` `dynamic-plan-mode`\
+`<1798191989`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+`start implementation`, `keep planning` with a text, and `answer in terminal`. An agent the live
+started in the background (`claude -p`) is not covered: Claude Code gives it no `ExitPlanMode`, so
+its plan is still resumed by the copied line.
+
+<details><summary>A</summary>
+
+A: A plan that waits has `start implementation`, `keep planning` with a text, and `answer in
+   terminal` in the session card. Committed in 24c0f93 on the branch
+   `dynamic-plan-mode` and merged into `main` (option 4).
+
+   Note: after the approval Claude Code is in its manual mode and asks for each edit. An agent the
+   live started in the background has no buttons: it is resumed by the copied line.
+
+</details>
+
+## [done] a question card awaits its answer; the sidebar offers its options and a free answer, sent to the model
+`1798191992` `live` `cli` `dynamic-plan-mode`\
+`<1798191989` `<1798191990`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The card says that an answer is awaited; the sidebar has the options as buttons and a text field as
+the last option.
+
+<details><summary>A</summary>
+
+A: A question card says `awaiting answer`; its details have the options, a field for an own answer
+   and `answer in terminal`. The answers of the questions asked together go to the model with the
+   last one. Committed in 24c0f93 on the branch
+   `dynamic-plan-mode` and merged into `main` (option 4).
+
+</details>
+
+## [done] a click on a session card multifocuses its tasks, a hover multiselects them, planned cards included
+`1798191991` `live` `dynamic-plan-mode`\
+`<1798191990` `<1798190024` `<1798023534`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The click flies the view to all the tasks of the session with their lit cones, golden border; the
+hover gives the white border and lights the cones. The sidebar has a summary of them with no links.
+
+<details><summary>A</summary>
+
+A: A click on a session card focuses all its tasks and flies to them, a hover gives them the white
+   border; the dashed cards are included, and the sidebar has a summary with no links. Committed in 24c0f93 on the branch
+   `dynamic-plan-mode` and merged into `main` (option 4).
+
+</details>
+
+## [done] planned tasks and questions are dashed cards in the explorer, selectable and focusable
+`1798191990` `live` `dynamic-plan-mode`\
+`<1798036576`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+What a plan proposes and asks is a card with a dashed border: not confirmed, not in `tf.md`, but
+selected, focused, searched and hovered like any card.
+
+<details><summary>A</summary>
+
+A: What a plan proposes and asks is a card with a dashed border, selected, focused and searched as
+   a task; its place is not stored, and it turns into the real card when the plan is written. Committed in 24c0f93 on the branch
+   `dynamic-plan-mode` and merged into `main` (option 4).
+
+</details>
+
+## [done] claude code hooks tell the live when a session plans and hand it its questions and its plan approval
+`1798191989` `cli` `skill` `dynamic-plan-mode`\
+`<1798036576` `<1797603623`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+A command `tf hook` reads the hook JSON of Claude Code and tells the live: plan mode begins (a
+session card at once, before any goal), a question is asked, the plan waits for its approval. The
+page answers first, the terminal on demand. The installer and `tf update` put the hooks into
+`~/.claude/settings.json` and keep everything else there.
+
+<details><summary>A</summary>
+
+A: Claude Code runs `tf hook` by itself: a session in plan mode has its card at once, and its
+   questions and its plan approval go to the page first. The terminal asks with no live, with no page
+   open, on demand and after 10 minutes. `tf hook --install` writes the hooks; the installer and `tf
+   update` run it. Committed in 24c0f93 on the branch
+   `dynamic-plan-mode` and merged into `main` (option 4).
+
+   Deploy: `tf update`, then `tf hook --install` once (the `tf` installed before this one does not
+   know the hooks), then `tf live stop` and `tf live`, and a new Claude Code session.
+
+</details>
+
 ## [done] fit to screen fits the selection or focus with its lit cones
 `1798190023` `live`\
 `<1798023534` `<1797497321`\
