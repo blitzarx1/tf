@@ -130,6 +130,24 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] by default details side bar should open on the 1/3 of the available screen
+`1798196485` `live`\
+`<1797437626`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@ae1e658`
+
+<details><summary>A</summary>
+
+A: The details bar opens at a third of the width of the page instead of a fixed 320. A width that is
+   dragged stays, also when the bar is hidden and shown; a reload opens it at a third again.
+
+   Committed in ae1e658; the owner chose: close, commit, push, merge into main and push. Merge
+   request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`.
+
+</details>
+
 ## [done] a hover shows the card selected without ctrl; ctrl only lights its cones and fades the rest
 `1798195584` `live`\
 `<1798194428`\
