@@ -13,6 +13,18 @@ step 1 below sends you there: `tf-task` (questions, tasks, bugs), `tf-job`,
 
 Plans are made in plan mode (rule 3), also in auto mode.
 
+## what tf gives you
+
+Use these instead of loading everything or working it out: the cli answers by rule, the same way
+every time, and what it answers costs no reasoning.
+
+| what | use it | it saves |
+|-|-|-|
+| levels of context (rule 1) | `tf context <id>...`, then wider only when needed | reading a project to find the few tasks that matter |
+| the index | `tf list` with its filters, `tf deps`, `tf skills`, `tf roots` | opening files, following links by hand, guessing an order |
+| saved plans (rule 13) | write the plan so that it is enough by itself; `tf -p <goal>` implements it | the conversation of the planning, which the implementation does not carry; investigating twice |
+| parallel sessions (rule 12) | plan what the play names and nothing more; end your session | waiting: other plans go on beside yours, and the live keeps implementations apart |
+
 ## rules
 
 Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`. Custom skills
