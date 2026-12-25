@@ -212,6 +212,10 @@ struct Replay {
     set: FilterKey,
 }
 
+/// What a fit of the `fit` box was made for: the places of the cards (id, x, y) and the fitted
+/// tasks (None: every card).
+type FitKey = (Vec<(u64, i32, i32)>, Option<Vec<u64>>);
+
 /// The filters, to tell when one of them changes: the text of the search, the tags, the
 /// projects, the switch of `all` and `match`, and the chips of the states.
 type FilterKey = (
@@ -278,8 +282,8 @@ pub struct App {
     /// Fit the view to the cards whenever one of them moves (the checkbox `fit`, off by default);
     /// space fits once.
     fit: bool,
-    /// The card places the view was last fitted for.
-    fitted_for: Vec<(u64, i32, i32)>,
+    /// The card places and the fitted tasks (`fit_ids`) the view was last fitted for.
+    fitted_for: FitKey,
     /// The card in the hand: its id and where it sits against the pointer (canvas coordinates).
     grab: Option<(u64, egui::Vec2)>,
     replay: Option<Replay>,
@@ -300,6 +304,13 @@ pub struct App {
     /// on in this frame: its card looks selected, with its cones lit, while the hover lasts. A look
     /// only: the selection, the details and the picks the server gets do not change.
     link_hover: Cell<Option<u64>>,
+    /// The task of a hovered link of a session card: the right bar previews it (`shown_details`).
+    /// The links of the right bar itself do not: the preview would take them from under the
+    /// pointer.
+    link_preview: Cell<Option<u64>>,
+    /// The task whose card is under the pointer in the explorer, as of the last frame: it looks
+    /// like a hovered link (`marked`) and the right bar previews it.
+    card_hover: Option<u64>,
     /// The filters the picks were last checked against (`drop_picks`).
     filtered_by: FilterKey,
     /// Counts the switches of the view: the collapsed settings start closed again.
@@ -341,6 +352,9 @@ pub struct App {
     /// The frames left in which the view is fitted to the cards: one for space, a few for the
     /// first picture of a tab and for `r`, which lay the cards out first.
     fit_once: u8,
+    /// The fits of `fit_once` take every card (the first picture of a tab, `r`, the settling of
+    /// `areas`); space clears it, so that its fit takes the picks and their lit cones.
+    fit_all: bool,
     /// The first picture of the areas tab moves for a while: the fit follows the cards until they
     /// rest, or until a card is taken in the hand.
     fit_settling: bool,
@@ -387,7 +401,7 @@ impl App {
             right_open: true,
             replay: None,
             fit: false,
-            fitted_for: Vec::new(),
+            fitted_for: (Vec::new(), None),
             grab: None,
             view: View::Tree,
             areas: areas::Params::default(),
@@ -396,6 +410,8 @@ impl App {
             session_query: String::new(),
             session_projects: Pick::default(),
             link_hover: Cell::new(None),
+            link_preview: Cell::new(None),
+            card_hover: None,
             epoch: 0,
             sim: None,
             settings: Settings::default(),
@@ -417,6 +433,7 @@ impl App {
             restore_frame: false,
             origin: None,
             fit_once: 0,
+            fit_all: false,
             fit_settling: false,
             markdown: CommonMarkCache::default(),
             wires: Vec::new(),
@@ -886,19 +903,44 @@ impl App {
             })
             .collect();
         at.sort_unstable();
-        if at == self.fitted_for {
+        let only = self.fit_ids();
+        let mut ids: Option<Vec<u64>> = only.as_ref().map(|o| o.iter().copied().collect());
+        if let Some(ids) = ids.as_mut() {
+            ids.sort_unstable();
+        }
+        let key = (at, ids);
+        if key == self.fitted_for {
             return;
         }
-        self.fitted_for = at;
-        self.fit_view(ui, rect);
+        self.fitted_for = key;
+        self.fit_view(ui, rect, only.as_ref());
     }
 
-    /// Sets the zoom and the pan so that every card is in view, at most `MAX_FIT_ZOOM`. The cards
-    /// stay painted: the library's own fit hides them for some frames.
-    fn fit_view(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+    /// What space and the `fit` box fit: None (every card) when nothing is picked, else the picks
+    /// (the selection, the multiselect, the focus; never a hover) and their cones that stay lit:
+    /// the filters cut the cones as they do in `lit`.
+    fn fit_ids(&self) -> Option<HashSet<u64>> {
+        let picks = self.picks();
+        if picks.is_empty() {
+            return None;
+        }
+        let mut out = model::cones(&self.input, &picks);
+        let filtered = self.filtered();
+        if filtered.len() < self.input.nodes.len() {
+            out.retain(|id| filtered.contains(id));
+        }
+        out.extend(&picks);
+        Some(out)
+    }
+
+    /// Sets the zoom and the pan so that the cards of `only` (every card with None) are in view,
+    /// at most `MAX_FIT_ZOOM`. The cards stay painted: the library's own fit hides them for some
+    /// frames.
+    fn fit_view(&self, ui: &mut egui::Ui, rect: egui::Rect, only: Option<&HashSet<u64>>) {
         let (w, h) = card::size();
         let mut bounds: Option<egui::Rect> = None;
-        for (_, n) in self.graph.nodes_iter() {
+        let nodes = self.graph.nodes_iter();
+        for (_, n) in nodes.filter(|(_, n)| only.is_none_or(|o| o.contains(&n.payload().0))) {
             let c = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
             bounds = Some(bounds.map_or(c, |b| b.union(c)));
         }
@@ -1125,6 +1167,7 @@ impl App {
         let kept = self.layout.of(self.view);
         if kept.frame.is_none() && !shown.nodes.is_empty() {
             self.fit_once = 3;
+            self.fit_all = true;
             self.fit_settling = areas;
         }
         let at: HashMap<u64, (f32, f32)> = shown
@@ -1230,17 +1273,41 @@ impl App {
     fn marked(&self) -> BTreeSet<u64> {
         let mut out = self.picks();
         out.extend(self.link_hover.get());
+        out.extend(self.card_hover);
         out
     }
 
     /// A link to the task `id`: while the pointer is on it the card of the task looks selected
-    /// (`link_hover`).
-    fn task_link(&self, ui: &mut egui::Ui, text: RichText, id: u64) -> egui::Response {
+    /// (`link_hover`); with `preview` the right bar shows the task too (`link_preview`).
+    fn task_link(
+        &self,
+        ui: &mut egui::Ui,
+        text: RichText,
+        id: u64,
+        preview: bool,
+    ) -> egui::Response {
         let r = ui.link(text);
         if r.hovered() {
             self.link_hover.set(Some(id));
+            if preview {
+                self.link_preview.set(Some(id));
+            }
         }
         r
+    }
+
+    /// The task whose details the right bar shows: a hovered card, else the task of a hovered
+    /// link of a session card, else the selected one. A hover only borrows the bar: the
+    /// selection, the multiselect and the focus stay, and come back when it ends.
+    fn shown_details(&self) -> Option<u64> {
+        self.card_hover
+            .or(self.link_preview.get())
+            .or(self.selected)
+    }
+
+    /// A hover borrows the right bar (`shown_details`).
+    fn previewing(&self) -> bool {
+        self.card_hover.is_some() || self.link_preview.get().is_some()
     }
 
     /// The tasks that stay lit while the rest is faded, None when nothing is faded: the highlight
@@ -1595,6 +1662,7 @@ impl App {
             } else {
                 // the last fit is the one of the cards at rest
                 self.fit_once = self.fit_once.max(1);
+                self.fit_all = true;
                 self.fit_settling = !rest;
             }
         }
@@ -1907,7 +1975,7 @@ impl App {
                     text = text.strikethrough();
                 }
                 // no hover text here: it would open over the next task and take its click
-                if self.task_link(ui, text, st.id).clicked() {
+                if self.task_link(ui, text, st.id, true).clicked() {
                     *select = Some(st.id);
                 }
             }
@@ -2196,12 +2264,12 @@ impl App {
         ui.add_space(4.0);
         self.filters_ui(ui);
         ui.separator();
-        if self.multi.len() > 1 {
+        if self.multi.len() > 1 && !self.previewing() {
             self.multi_ui(ui);
             return;
         }
         let Some(task) = self
-            .selected
+            .shown_details()
             .and_then(|id| self.input.nodes.iter().find(|t| t.id == id))
         else {
             ui.label("click a task to see it, its blockers and what waits for it");
@@ -2288,7 +2356,7 @@ impl App {
                         if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
                             let text =
                                 RichText::new(format!("{}  {}", t.id, t.title)).color(t.color());
-                            if self.task_link(ui, text, other).clicked() {
+                            if self.task_link(ui, text, other, false).clicked() {
                                 jump = Some(other);
                             }
                         }
@@ -2373,7 +2441,7 @@ impl App {
             .show(ui, |ui| {
                 for t in self.input.nodes.iter().filter(|t| ids.contains(&t.id)) {
                     let text = RichText::new(format!("{}  {}", t.id, t.title)).color(t.color());
-                    if self.task_link(ui, text, t.id).clicked() {
+                    if self.task_link(ui, text, t.id, false).clicked() {
                         jump = Some(t.id);
                     }
                 }
@@ -2390,6 +2458,7 @@ impl eframe::App for App {
         self.take_messages();
         // the bars name the hovered link again in this frame, before the cards are painted
         self.link_hover.set(None);
+        self.link_preview.set(None);
         // `[` and `]` hide the bars, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(egui::Key::OpenBracket)) {
@@ -2426,6 +2495,7 @@ impl eframe::App for App {
         // space fits the view to the cards, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
             self.fit_once = 1;
+            self.fit_all = false;
         }
         // `r` resets the view: the replay stops, the layout is made again and the view is fitted
         if !ui.ctx().egui_wants_keyboard_input()
@@ -2515,8 +2585,14 @@ impl eframe::App for App {
                 self.fit_once -= 1;
                 // the frames of the fit come one after another, with no input to wake the page
                 ui.ctx().request_repaint();
-                self.fit_view(ui, out.response.rect);
+                let only = if self.fit_all { None } else { self.fit_ids() };
+                self.fit_view(ui, out.response.rect, only.as_ref());
             }
+            // the card under the pointer: lit like a hovered link and previewed in the right bar
+            self.card_hover = self
+                .graph
+                .hovered_node()
+                .and_then(|i| self.graph.node(i).map(|n| n.payload().0));
             self.step_flight(ui, out.response.rect);
             self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
@@ -2991,6 +3067,72 @@ mod tests {
         app.link_hover.set(Some(2));
         app.filters.chips.todo = true;
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
+    }
+
+    #[test]
+    fn a_hovered_card_looks_like_a_hovered_link_and_borrows_the_right_bar() {
+        let mut app = app(FOUR);
+        app.selected = Some(1);
+        assert_eq!(app.shown_details(), Some(1));
+        // the card of 4 under the pointer: lit with its cones, and its details in the bar
+        app.card_hover = Some(4);
+        assert_eq!(app.marked(), BTreeSet::from([1, 4]));
+        assert_eq!(app.shown_details(), Some(4));
+        assert!(app.previewing());
+        // a hovered link of a session card previews too; the card wins when both are hovered
+        app.card_hover = None;
+        app.link_preview.set(Some(3));
+        assert_eq!(app.shown_details(), Some(3));
+        app.card_hover = Some(4);
+        assert_eq!(app.shown_details(), Some(4));
+        // a link of the right bar lights its card but does not take the bar
+        app.card_hover = None;
+        app.link_preview.set(None);
+        app.link_hover.set(Some(2));
+        assert_eq!(app.shown_details(), Some(1));
+        assert!(!app.previewing());
+        // the hover changes nothing that stays: the selection and the picks
+        assert_eq!(app.selected, Some(1));
+        assert_eq!(app.picks(), BTreeSet::from([1]));
+        // with no selection a hover still previews, and the bar is empty again after it
+        app.selected = None;
+        app.link_hover.set(None);
+        app.card_hover = Some(2);
+        assert_eq!(app.shown_details(), Some(2));
+        app.card_hover = None;
+        assert_eq!(app.shown_details(), None);
+    }
+
+    #[test]
+    fn space_and_the_fit_box_fit_the_picks_with_their_lit_cones() {
+        let mut app = app(FOUR);
+        // nothing picked: every card
+        assert_eq!(app.fit_ids(), None);
+        // a hover is no pick
+        app.card_hover = Some(4);
+        app.link_hover.set(Some(4));
+        assert_eq!(app.fit_ids(), None);
+        // a selection: the task and its cones, not the lone 4
+        app.selected = Some(2);
+        assert_eq!(app.fit_ids(), Some(HashSet::from([1, 2, 3])));
+        // the filters cut the cones: with the todo chip 3 (done) is faded, so it is left out
+        app.filters.chips.todo = true;
+        assert_eq!(app.fit_ids(), Some(HashSet::from([1, 2])));
+        app.filters.chips.todo = false;
+        // a multiselect
+        app.multi = BTreeSet::from([3, 4]);
+        assert_eq!(app.fit_ids(), Some(HashSet::from([1, 2, 3, 4])));
+    }
+
+    #[test]
+    fn the_first_fit_of_a_tab_takes_every_card() {
+        let mut app = App::blank();
+        app.apply(serde_json::from_str(FOUR).unwrap());
+        app.rebuild();
+        assert!(
+            app.fit_once > 0 && app.fit_all,
+            "the first picture fits everything"
+        );
     }
 
     /// An app that got the graph `json` and whose cards stand in a row, 400 apart, in id order.

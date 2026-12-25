@@ -187,6 +187,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   and pans so that they take the room of the screen; the slider `focus generations` of `visual`
   changes the 10). Taking the view in the hand ends the flight; another selection ends the
   focus. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
+  The pointer on a card lights it and its cones as a selection does, and the right bar shows its
+  details while it stays there (so does a task link of a session card); then the details of the
+  selection or the focus come back, which the hover never changes.
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
@@ -211,7 +214,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   `tf live stop` and `tf live`: the page sends a change to the server once the layout has rested
   for half a second, and the server keeps it in `~/.tf/.tf.db`. A new card gets a place beside
   the cards it is linked to, the others stay. The view is fitted only when the owner asks (space,
-  the `fit` box, a focus) and the cards are laid out again only when the owner asks (`r`, `reset`,
+  the `fit` box, a focus): space and the `fit` box fit the selected or focused tasks with their
+  lit cones, or every card when nothing is picked; `r` and a new tab fit every card and the cards are laid out again only when the owner asks (`r`, `reset`,
   `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
   no layout yet. Two open pages do not follow each other's layout: the last change wins, and a
   reload shows it.

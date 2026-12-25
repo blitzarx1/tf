@@ -130,6 +130,43 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] fit to screen fits the selection or focus with its lit cones
+`1798190023` `live`\
+`<1798023534` `<1797497321`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The owner's words: "fit to screen by keybinding or by flag should fit the selection/focus with its
+lit cones, not the whole graph. if there is not selection/focus - the whole graph"
+
+<details><summary>A</summary>
+
+A: Space and the `fit` box fit the selected or focused tasks with their lit cones (the filters cut
+   them), or every card when nothing is picked; a hover never moves the view; `r` and the first
+   picture of a tab still fit every card. Committed on the branch `hover-preview-and-fit` and merged
+   into `main` (option 4).
+
+</details>
+
+## [done] hovering a card in the explorer lights it like a link and previews it in the right sidebar
+`1798190024` `live`\
+`<1798188590`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+The owner's words: "1.1 hover in explorer shoul work the same as hover over link (lit the cones) 1.2
+when we hover over task we should trigger task preview in the right sidebar. if there is an active
+selection or focus, it should be replaced by the content of the hovered task. when hover is over the
+content of the focus/selection is restored. the selection/focus is not disabled in the explorer,
+just its content flickers with hovered content."
+
+<details><summary>A</summary>
+
+A: The card under the pointer looks like a hovered link (white border, its cones lit, added to the
+   selection) and the right bar shows its details while it stays there; so does a task link of a
+   session card. The selection, the multiselect and the focus never change and come back after the
+   hover. Committed on the branch `hover-preview-and-fit` and merged into `main` (option 4).
+
+</details>
+
 ## [done] search by project in the sessions bar of the live page
 `1798189435` `live`\
 `<1798035614` `<1798032174`\
