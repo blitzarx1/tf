@@ -2805,11 +2805,18 @@ impl App {
         }
     }
 
+    /// The bar of the sessions. A width that is dragged stays.
+    fn sessions_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+        egui::Panel::left("sessions")
+            .default_size(280.0)
+            .show(ui, |ui| in_the_room(ui, content));
+    }
+
     /// The right bar: it opens at a third of the page and keeps the width the owner drags it to.
     fn details_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
         egui::Panel::right("details")
             .default_size(ui.ctx().content_rect().width() / 3.0)
-            .show(ui, content);
+            .show(ui, |ui| in_the_room(ui, content));
     }
 
     /// Two small buttons in the top corners of the graph hide and show the bars; they stay when a
@@ -3198,11 +3205,9 @@ impl eframe::App for App {
             }
         }
         if self.left_open {
-            egui::Panel::left("sessions")
-                .default_size(280.0)
-                .show(ui, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.sessions_ui(ui))
-                });
+            Self::sessions_bar(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.sessions_ui(ui));
+            });
         }
         if self.right_open {
             Self::details_bar(ui, |ui| self.panel(ui));
@@ -3447,8 +3452,33 @@ fn kept_input(
     (text, r)
 }
 
-/// The width of the switch of a search box.
-const MODE_W: f32 = 34.0;
+/// Draws the content of a bar in the room it has, and takes just that room. A panel of egui is as
+/// wide as its content and keeps that width for the next frame: content that fills the bar and is a
+/// little too wide would widen it in every frame. Here it is cut at the edge of the bar.
+fn in_the_room(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    let room = ui.available_rect_before_wrap();
+    content(&mut ui.new_child(egui::UiBuilder::new().max_rect(room)));
+    ui.advance_cursor_after_rect(room);
+}
+
+/// The two names of the switch of a search box.
+const MODES: [&str; 2] = ["or", "and"];
+
+fn mode_text(name: &str) -> RichText {
+    RichText::new(name).size(12.0)
+}
+
+/// The width of the switch of a search box: the wider name fits, so that a click moves nothing.
+fn mode_width(ui: &egui::Ui) -> f32 {
+    let wide = |name| {
+        let text = egui::WidgetText::from(mode_text(name));
+        let wrap = Some(egui::TextWrapMode::Extend);
+        let galley = text.into_galley(ui, wrap, f32::INFINITY, egui::TextStyle::Button);
+        galley.size().x
+    };
+    let text = MODES.into_iter().map(wide).fold(0.0, f32::max);
+    (text + 2.0 * ui.spacing().button_padding.x).ceil()
+}
 
 /// The box of a search with its switch at the right: `or` finds what matches any of the values,
 /// `and` what matches all of them. The chosen values are chips over it; a click takes one out.
@@ -3473,22 +3503,23 @@ fn box_ui(
         pick.sel.remove(&name);
     }
     ui.horizontal(|ui| {
-        let width = ui.available_width() - MODE_W - ui.spacing().item_spacing.x;
+        let mode_w = mode_width(ui);
+        let width = ui.available_width() - mode_w - ui.spacing().item_spacing.x;
         let r = flat_input_to(ui, width, &mut pick.query, hint, id);
         let (name, says) = if pick.all {
             (
-                "and",
+                MODES[1],
                 "every value of this box must match; a click makes it any of them",
             )
         } else {
             (
-                "or",
+                MODES[0],
                 "any value of this box is enough; a click asks for all of them",
             )
         };
-        let mode = egui::Button::new(RichText::new(name).size(12.0)).selected(pick.all);
+        let mode = egui::Button::new(mode_text(name)).selected(pick.all);
         if ui
-            .add_sized([MODE_W, r.rect.height()], mode)
+            .add_sized([mode_w, r.rect.height()], mode)
             .on_hover_text(says)
             .clicked()
         {
@@ -3954,9 +3985,7 @@ mod tests {
             };
             let mut width = 0.0;
             let mut out = ctx.run_ui(input, |ui| {
-                egui::Panel::left("sessions")
-                    .default_size(280.0)
-                    .show(ui, |ui| ui.take_available_space());
+                App::sessions_bar(ui, |ui| ui.take_available_space());
                 let before = ui.available_width();
                 if open {
                     App::details_bar(ui, |ui| ui.take_available_space());
@@ -3993,6 +4022,77 @@ mod tests {
             assert!((dragged - page / 3.0 - 100.0).abs() < 2.0, "{dragged}");
             assert_eq!(width(false), 0.0);
             assert_eq!(width(true), dragged);
+        }
+    }
+
+    /// The widths of the bar of the sessions and of the details after each of 60 frames.
+    fn bar_widths(
+        mut left: impl FnMut(&mut egui::Ui),
+        mut right: impl FnMut(&mut egui::Ui),
+    ) -> Vec<(f32, f32)> {
+        let ctx = egui::Context::default();
+        let size = egui::vec2(1500.0, 900.0);
+        let mut widths = Vec::new();
+        for _ in 0..60 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let page = ui.available_width();
+                App::sessions_bar(ui, &mut left);
+                let rest = ui.available_width();
+                App::details_bar(ui, &mut right);
+                widths.push((page - rest, rest - ui.available_width()));
+            });
+            out.textures_delta.clear();
+        }
+        widths
+    }
+
+    #[test]
+    fn no_switch_and_no_wide_content_widens_a_bar() {
+        let app = std::cell::RefCell::new(planning());
+        {
+            let mut app = app.borrow_mut();
+            let app = &mut *app;
+            for pick in [
+                &mut app.filters.text,
+                &mut app.filters.tags,
+                &mut app.filters.projects,
+                &mut app.session_text,
+                &mut app.session_projects,
+            ] {
+                pick.all = true;
+            }
+        }
+        let widths = bar_widths(
+            |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| app.borrow_mut().sessions_ui(ui));
+            },
+            |ui| app.borrow_mut().panel(ui),
+        );
+        assert_eq!(widths[1], widths[59], "with every switch at `and`");
+        let wide = |ui: &mut egui::Ui| {
+            ui.allocate_space(egui::vec2(ui.available_width() + 5.0, 20.0));
+        };
+        let widths = bar_widths(wide, wide);
+        assert_eq!(widths[1], widths[59], "with content wider than the bar");
+    }
+
+    #[test]
+    fn the_row_of_a_search_box_fits_the_bar_with_either_switch() {
+        for all in [false, true] {
+            drawn_text(|ui| {
+                let mut pick = Pick {
+                    all,
+                    ..Default::default()
+                };
+                let room = ui.max_rect().width();
+                let row = ui.scope(|ui| text_ui(ui, &mut pick, "search", egui::Id::unique("row")));
+                let has = row.response.rect.width();
+                assert!(has <= room, "{all}: {has} in {room}");
+            });
         }
     }
 
