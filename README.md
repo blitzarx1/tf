@@ -166,6 +166,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   * what the plan proposes and asks is a card with a dashed border in the graph, selected, focused
     and searched like a task, and in no `tf.md`. The details of a proposal rename or decline it; the
     session card restores a declined one;
+  * a question is a leaf of the tree of its task: the one its text names (the key of a proposal,
+    `p2`, or the id of a task), else the goal of the session, else the first proposal;
   * a question of the model waits on its card (`awaiting answer`, a breathing mark); its details have
     the options, a field for your own answer, and `answer in terminal`. The answers of the questions
     asked together go to the model when the last one is given;
@@ -188,7 +190,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   highlighted), one id per line, for the plan. The `▶ play` button in the details of a task, or of a
   multiselect, asks an agent to plan it, whether a session runs or an agent only waits (a bare
   `tf`): `tf session wait [--timeout <secs>]` blocks until a play comes and prints its ids on one
-  line (exit 3 on a timeout), and the agent runs it in the background. A play goes to an agent of
+  line (exit 3 on a timeout, none by default), and the agent runs it in the background; when the live
+  stops it connects again by itself, in silence. A play goes to an agent of
   the project of the task, the first that waits there; a multiselect over several projects is split,
   each agent gets the tasks of its project. A play takes only an open task (`[todo]`, `[bug]`, `[question]`, `[draft]`), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
@@ -209,7 +212,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   and pans so that they take the room of the screen; the slider `focus generations` of `visual`
   changes the 10). Taking the view in the hand ends the flight; another selection ends the
   focus. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
-  The pointer on a card lights it and its cones as a selection does, and the right bar shows its
+  A hover acts only while ctrl is pressed (the ctrl key on a Mac too), so that the page is quiet when
+  the pointer moves. With ctrl the pointer on a card lights it and its cones as a selection does, and the right bar shows its
   details while it stays there (so does a task link of a session card); then the details of the
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
@@ -225,7 +229,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   only the filtered set. Among the drawn tasks the ones outside the filtered set are faded. A
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
   keeps the cones of its tasks lit and fades the rest, and the filters fade those cones too.
-  The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
+  With ctrl the pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
   selection and a focus are transient: a change of any filter (the search, a chip, the switch)
   drops them. In the details of a task its tags and its paths are chips, as on its card: a click
@@ -242,7 +246,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
   no layout yet. Two open pages do not follow each other's layout: the last change wins, and a
   reload shows it.
-  With no live view running the commands say so and succeed.
+  With no live view running the commands print nothing and succeed; only `tf plan commit` says so and
+  fails.
 * every command takes `-h` or `--help`; `tf help [<command>]` prints the same.
 
 A file that does not parse cleanly is never written.

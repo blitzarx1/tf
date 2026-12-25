@@ -385,7 +385,8 @@ pub struct PlanView {
 }
 
 /// `input` with a card for every proposal that is not declined and for every question of its plans.
-/// A proposal is linked to what it waits for; a question blocks the goal of its session.
+/// A proposal is linked to what it waits for; a question is a leaf after the task it is about
+/// (`asked_of`), and stands alone while the plan has no task.
 pub fn with_plans(mut input: Input) -> Input {
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     let mut nodes = Vec::new();
@@ -438,14 +439,31 @@ pub fn with_plans(mut input: Input) -> Input {
                 p.awaits = q.awaits;
             }
             nodes.push(t);
-            if known.contains(&plan.goal) {
-                edges.push((q.card, plan.goal));
-            }
+            let of = asked_of(&q.text, plan.goal, &standing, &known);
+            edges.extend(of.map(|of| (of, q.card)));
         }
     }
     input.nodes.extend(nodes);
     input.edges.extend(edges);
     input
+}
+
+/// The card a question hangs after: the first proposal (by its key) or task (by its id) its text
+/// names, else the goal of the session when it is a task, else the first proposal.
+fn asked_of(
+    text: &str,
+    goal: u64,
+    standing: &[&PlanProposal],
+    known: &HashSet<u64>,
+) -> Option<u64> {
+    let named = |word: &str| {
+        let key = standing.iter().find(|p| p.key == word).map(|p| p.card);
+        key.or_else(|| word.parse().ok().filter(|id| known.contains(id)))
+    };
+    text.split(|c: char| !c.is_alphanumeric())
+        .find_map(named)
+        .or_else(|| known.contains(&goal).then_some(goal))
+        .or_else(|| standing.first().map(|p| p.card))
 }
 
 /// The cards of a session: its tasks the graph has, and what its plan proposes and asks.
@@ -1029,6 +1047,31 @@ mod tests {
             .unwrap()
             .plans
             .is_empty());
+    }
+
+    #[test]
+    fn a_question_is_a_leaf_after_the_task_it_is_about() {
+        // the plan of a session with the goal `goal`: two proposals, one declined, one question
+        let of = |goal: u64, text: &str, proposals: bool| -> Vec<(u64, u64)> {
+            let list = r#"{"key":"p1","card":91,"title":"no","declined":true},
+                {"key":"p2","card":92,"title":"a"},{"key":"p3","card":93,"title":"b"}"#;
+            let list = if proposals { list } else { "" };
+            let json = format!(
+                r#"{{"nodes":[{{"id":5,"title":"t","state":"todo"}},{{"id":6,"title":"u","state":"todo"}}],
+                "plans":[{{"goal":{goal},"proposals":[{list}],
+                "questions":[{{"key":"q1","card":99,"text":"{text}"}}]}}]}}"#
+            );
+            with_plans(serde_json::from_str(&json).unwrap()).edges
+        };
+        // what the text names wins: a key, or the id of a task
+        assert_eq!(of(5, "p3: which colour?", true), [(93, 99)]);
+        assert_eq!(of(5, "is `6` needed?", true), [(6, 99)]);
+        // a declined key, a part of a word and an unknown number name nothing: the goal
+        assert_eq!(of(5, "p1, xp3 or 77?", true), [(5, 99)]);
+        // no goal yet: the first proposal that stands
+        assert_eq!(of(TRANSIENT, "which?", true), [(92, 99)]);
+        // no task at all: it stands alone
+        assert_eq!(of(TRANSIENT, "which?", false), []);
     }
 
     #[test]

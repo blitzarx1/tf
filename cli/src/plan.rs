@@ -34,7 +34,8 @@ pub const USAGE: &str =
             the lock of the file, in order, and the owner's answers go to the goal task as a `C:`
             note (or to the first new task when the goal is not written); the plan is then gone
   discard   forget the plan without writing anything
-  With no live view running the commands say so and succeed; commit then writes nothing.";
+  With no live view running the commands print nothing and succeed; only commit says so and fails:
+  it writes nothing, and the agent writes the tasks with `tf new`.";
 
 /// The first id of what is not a task: a session with no goal yet, a proposal, a question. A task
 /// id is a unix time, far below it, and every number up to twice this one is exact in the
@@ -537,6 +538,9 @@ pub fn write(
     Ok((msg, ids))
 }
 
+/// The one thing to say with no live view: the agent has to write the tasks itself.
+const NO_LIVE: &str = "no live view is running: nothing to commit, write the tasks with `tf new`";
+
 pub fn run(args: &[String]) -> ExitCode {
     let stdin = || {
         let mut s = String::new();
@@ -559,8 +563,13 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     let Some(port) = session::port() else {
-        println!("tf plan: no live view is running, nothing sent");
-        return ExitCode::SUCCESS;
+        return match cmd {
+            Cmd::Commit(_) => {
+                eprintln!("tf plan: {NO_LIVE}");
+                ExitCode::FAILURE
+            }
+            _ => ExitCode::SUCCESS,
+        };
     };
     let ask = |method: &'static str, path: String, body: String| {
         session::send(
@@ -583,10 +592,7 @@ pub fn run(args: &[String]) -> ExitCode {
             let view = (method == "GET").then(|| body.clone());
             let body = if view.is_some() { String::new() } else { body };
             match ask(method, path, body) {
-                Ok(None) => {
-                    println!("tf plan: no live view is running, nothing sent");
-                    ExitCode::SUCCESS
-                }
+                Ok(None) => ExitCode::SUCCESS,
                 Ok(Some((200, text))) => {
                     match view.as_deref() {
                         Some("answers") => {
@@ -637,7 +643,7 @@ pub fn run(args: &[String]) -> ExitCode {
                     Some((code, text)) => {
                         return Err(format!("the live view answered {code}: {text}"))
                     }
-                    None => return Err("no live view is running: nothing to commit".into()),
+                    None => return Err(NO_LIVE.into()),
                 };
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

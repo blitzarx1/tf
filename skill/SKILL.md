@@ -187,8 +187,11 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     session picked` (the picked tasks of your project, one id per line, nothing when none or with no
     live view); the picked tasks are tasks of the plan, one line each, and are added after the
     approval. The owner may also press play on the page for one task or a multiselect: right after
-    the start run `tf session wait` as a background command ; it exits when a play of a task of your project comes, printing the ids on
-    one line (exit 3 after its timeout: run it again while the session runs). Those tasks are worked
+    the start run `tf session wait` as a background command, one per session: it exits when a play of
+    a task of your project comes, printing the ids on one line, and only then you run it again.
+    When the live stops it connects again by itself. A live that is down is no news: never tell the
+    owner about it, and never check or start it yourself before the next command of `tf`. The tasks
+    of a play are worked
     as `tf -t <id>`, or as `tf <n>` for several, in the same session. Hand them to the live at
     once, before plan mode and before anything else: `tf session update <goal> --add <id>` for
     each (with no session yet, `tf session start <id>...`). A task of a running session is locked
@@ -198,7 +201,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     get holds no other. While you work send `tf session update
     <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session
     update <goal> --add <id>` for a task the plan grows by. The close of the last task ends it: `tf
-    session end <goal>`. With no live view running the commands say so and succeed: carry on. A
+    session end <goal>`. With no live view running the commands print nothing and succeed: carry on. A
     session is the agent's word to the owner's screen; it changes nothing in `tf.md`.
 
     An agent the live started (the environment has `TF_AGENT`): you run in the background, with no
@@ -221,7 +224,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     commands change no `tf.md`, so plan mode allows them). Do it as soon as you know of a task, not
     at the end of the plan: the owner sees it in the graph, as a card with a dashed border.
     A task that the work needs and that is not written (a blocker, a follow-up) is proposed with
-    `tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]`. A question for
+    `tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]`. Propose the
+    tasks before you ask about them: the card of a question hangs after the task its text names (the
+    key, `p2`, or the id), else after the goal, else after the first proposal; with several tasks
+    name the one it is about. A question for
     the owner that has options goes through `AskUserQuestion`: the hooks of tf (`tf hook`) bring it
     to the page, and the owner's answer comes back as the result of the tool; do not repeat it with
     `tf plan ask <goal> <text>`, which is for a question with no options. `ExitPlanMode` goes the
@@ -236,7 +242,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     the owner's answers as a `C:` note of the goal task (the owner's words, which the page took);
     the approval of the plan is the approval of that edit. `tf plan discard <goal>` forgets the plan.
     The plan lives in the memory of the live server only: a restart loses it, and you propose it
-    again. With no live view the commands say so and succeed: write the tasks as the plan says.
+    again. With no live view the commands print nothing and succeed, and only `commit` says so and
+    fails: write the tasks with `tf new`, as the plan says.
 
 ## deps
 
@@ -291,7 +298,7 @@ task is picked, nothing is planned.
    `tf` on the `PATH` say so and wait for the message only.
 2. A message of the owner is judged as rule 7 says. A play (the ids `tf session wait` printed) is
    worked as `tf -t <id>`, or as `tf <n>` for several, in the same session (rule 12). After a
-   play, a message or a timeout (exit 3) run `tf session wait` again while the session mode lasts.
+   play run `tf session wait` again while the session mode lasts; after a message it still waits.
 
 ### `tf -t <ref>` and `tf -j <ref>`
 

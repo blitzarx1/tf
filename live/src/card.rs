@@ -20,12 +20,18 @@ pub const H: f32 = 96.0;
 thread_local! {
     static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
     static FOCUSED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
+    static HOVERS: Cell<bool> = const { Cell::new(false) };
     static AWAITING: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 /// Names the focused tasks: their cards have the golden border.
 pub fn set_focused(ids: BTreeSet<u64>) {
     FOCUSED.with(|f| *f.borrow_mut() = ids);
+}
+
+/// Whether the pointer lights the card it is on: only while ctrl is pressed.
+pub fn set_hovers(on: bool) {
+    HOVERS.with(|h| h.set(on));
 }
 
 /// Names the questions that wait for an answer.
@@ -96,7 +102,7 @@ impl From<NodeProps<Payload>> for Card {
             pos: p.location(),
             color: p.color(),
             label: p.label.to_string(),
-            hot: p.hovered || p.dragged,
+            hot: p.dragged || p.hovered && HOVERS.with(Cell::get),
             selected: p.selected,
         }
     }

@@ -303,6 +303,9 @@ pub struct App {
     /// The box of the projects of the left bar: only the sessions of the chosen projects are
     /// listed (of any, when none is chosen).
     session_projects: Pick,
+    /// Ctrl is pressed in this frame: only then a hover does something to the graph and the right
+    /// bar. Without it the page would flicker at every move of the pointer.
+    hovers: bool,
     /// The task whose link (a task of a session, of the details, of a multiselect) the pointer is
     /// on in this frame: its card looks selected, with its cones lit, while the hover lasts. A look
     /// only: the selection, the details and the picks the server gets do not change.
@@ -418,6 +421,7 @@ impl App {
             filters: Filters::default(),
             session_query: String::new(),
             session_projects: Pick::default(),
+            hovers: false,
             link_hover: Cell::new(None),
             link_preview: Cell::new(None),
             card_hover: None,
@@ -1341,7 +1345,7 @@ impl App {
     }
 
     /// A link to the task `id`: while the pointer is on it the card of the task looks selected
-    /// (`link_hover`); with `preview` the right bar shows the task too (`link_preview`).
+    /// (`link_hover`), if `hovers`; with `preview` the right bar shows the task too (`link_preview`).
     fn task_link(
         &self,
         ui: &mut egui::Ui,
@@ -1350,7 +1354,7 @@ impl App {
         preview: bool,
     ) -> egui::Response {
         let r = ui.link(text);
-        if r.hovered() {
+        if self.hovers && r.hovered() {
             self.link_hover.set(Some(id));
             if preview {
                 self.link_preview.set(Some(id));
@@ -1972,7 +1976,7 @@ impl App {
 
     /// The card of a session. The card itself is under what is on it: a click on a task of it or on
     /// a button is theirs (`select`), any other click takes the whole session (`whole`), and a
-    /// hover that is on no task is a hover of the session.
+    /// hover (if `hovers`) that is on no task is a hover of the session.
     fn session_block(
         &self,
         ui: &mut egui::Ui,
@@ -1989,7 +1993,7 @@ impl App {
             let card = ui.response();
             let link = self.link_preview.get();
             self.session_card(ui, s, select);
-            if card.contains_pointer() && self.link_preview.get() == link {
+            if self.hovers && card.contains_pointer() && self.link_preview.get() == link {
                 self.session_hover.set(Some(s.id));
             }
             if card.clicked() {
@@ -2782,6 +2786,8 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
+        self.hovers = ui.input(|i| i.modifiers.ctrl);
+        card::set_hovers(self.hovers);
         // the bars name the hovered link again in this frame, before the cards are painted
         self.link_hover.set(None);
         self.link_preview.set(None);
@@ -2916,10 +2922,16 @@ impl eframe::App for App {
                 self.fit_view(ui, out.response.rect, only.as_ref());
             }
             // the card under the pointer: lit like a hovered link and previewed in the right bar
-            self.card_hover = self
+            let hover = self
                 .graph
                 .hovered_node()
+                .filter(|_| self.hovers)
                 .and_then(|i| self.graph.node(i).map(|n| n.payload().0));
+            if hover != self.card_hover {
+                self.card_hover = hover;
+                // the next frame shows it, also when the pointer stands still (ctrl went down)
+                ui.ctx().request_repaint();
+            }
             self.step_flight(ui, out.response.rect);
             self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
@@ -3381,7 +3393,7 @@ mod tests {
         );
         // the declined proposal has none
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4, p1, p2, q1]));
-        for e in [(2, p1), (p1, p2), (q1, 1)] {
+        for e in [(2, p1), (p1, p2), (1, q1)] {
             assert!(app.input.edges.contains(&e), "{e:?}");
         }
         let label = |id| {
@@ -3394,7 +3406,7 @@ mod tests {
         assert!(!model::play_does(&app.input, &[p1, q1]).can);
         // it is selected and focused like a task, with its cones
         app.click(p2, false);
-        assert_eq!(lit(&app), Some(BTreeSet::from([q1, 1, 2, p1, p2])));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, p1, p2])));
         app.focus_on(p1, 1.0);
         assert_eq!(one(&app), Some(p1));
         // the search finds it by its title, never by the digits of its id
@@ -3493,6 +3505,46 @@ mod tests {
         // they still fade what they leave out
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
         assert_eq!(lit(&app), Some(BTreeSet::from([3])));
+    }
+
+    #[test]
+    fn a_hover_of_a_link_and_of_a_session_card_needs_ctrl() {
+        let mut app = planning();
+        let ctx = egui::Context::default();
+        // what the pointer at `at` hovers: the link at the top, or the session card under it
+        let mut hover = |ctrl: bool, at: egui::Pos2| {
+            app.hovers = ctrl;
+            // the first frame lays the page out, the next one knows what is under the pointer
+            for _ in 0..3 {
+                app.link_hover.set(None);
+                app.link_preview.set(None);
+                app.session_hover.set(None);
+                let size = egui::vec2(400.0, 600.0);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events: vec![egui::Event::PointerMoved(at)],
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    app.task_link(ui, RichText::new("a long link to a task"), 4, false);
+                    let s = app.input.sessions[0].clone();
+                    app.session_block(ui, &s, &mut None, &mut None);
+                });
+                out.textures_delta.clear();
+            }
+            (app.link_hover.get(), app.session_hover.get())
+        };
+        let link = egui::pos2(30.0, 8.0);
+        assert_eq!(hover(false, link), (None, None));
+        assert_eq!(hover(true, link), (Some(4), None));
+        // down the left side of the session card, where no link is
+        let side = |y: usize| egui::pos2(14.0, y as f32);
+        let card = (20..200).step_by(6).map(side);
+        let card = card
+            .into_iter()
+            .find(|p| hover(true, *p) == (None, Some(1)));
+        let card = card.expect("the session card is hovered");
+        assert_eq!(hover(false, card), (None, None));
     }
 
     #[test]
