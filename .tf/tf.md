@@ -130,6 +130,96 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] an agent waits for the live and reconnects to it in silence
+`1798194429` `cli` `skill`\
+`<1798191989` `<1797502008`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
+
+The owner's words: "When working in terminal session and live mode is stopped the session starts
+sending messagges about it is trying to connect to live mode and failing. this is too noisy, can we
+do the reconnection attempts silently on the background??"
+
+Root cause: `tf session wait` ends when the live stops (and every 10 minutes), each end wakes the
+agent, and the agent writes about it.
+
+Decided in the plan: the wait goes on until a play comes, connecting again by itself; the other
+commands print nothing with no live.
+
+<details><summary>A</summary>
+
+A: `tf session wait` waits until a play comes and connects again every 2 seconds, in silence. The
+   other commands print nothing with no live; only `tf plan commit` says so and fails.
+
+   Note: a status sent while the live is down is lost, as before.
+
+   Committed in ea2f061 on the branch
+   `live-cards-say-no-new-and-no-in-progress` and merged into `main` (option 4).
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`; start new agent sessions, the open
+   ones keep the old instructions.
+
+</details>
+
+## [done] the hovers of the live act only while ctrl is pressed
+`1798194428` `live`\
+`<1798190024` `<1798191991`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
+
+The owner's words: "ALL hovering selections should happen only when CTRL is pressed, otherwise it is
+too noisy and the sreenc is flickering on any mouse move."
+
+Decided in the plan: the hover of a card, of a task link and of a session card. The focus stays as
+it is, by a click only: the owner dropped the focus on the hover of a session card.
+
+<details><summary>A</summary>
+
+A: The hovers of a card, of a task link and of a session card act only while ctrl is pressed, on a
+   Mac too; pressing or releasing it acts at once, also with a still pointer.
+
+   Note: ctrl+click is a right click on a Mac, so release ctrl before a click.
+
+   Committed in ea2f061 on the branch
+   `live-cards-say-no-new-and-no-in-progress` and merged into `main` (option 4).
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`; start new agent sessions, the open
+   ones keep the old instructions.
+
+</details>
+
+## [done] a question of a plan is a leaf of the tree of its task
+`1798194427` `live` `skill` `dynamic-plan-mode`\
+`<1798191990` `<1798191992`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
+
+The owner's words: "Planning questions should not appear like treeless items. They should become the
+leafs of the corresponding tree. Like the planned tasks do."
+
+Root cause: a question is linked only to the goal of its session, and a session that plans a new
+task (`tf <description>`) has no goal yet.
+
+Decided in the plan: a question hangs after a task: the one its text names (a key as `p1`, or an
+id), else the goal of the session, else the first planned task.
+
+<details><summary>A</summary>
+
+A: A question hangs after the task its text names (`p2` or an id), else after the goal of the
+   session, else after the first planned task. With no task yet it stands alone, and joins the tree
+   with the first proposal.
+
+   Committed in ea2f061 on the branch
+   `live-cards-say-no-new-and-no-in-progress` and merged into `main` (option 4).
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`; start new agent sessions, the open
+   ones keep the old instructions.
+
+</details>
+
 ## [done] the `in progress` highlight of the live is fuchsia, gold is only for the focus
 `1798193537` `live`\
 `<1798035984` `<1798191991`\
