@@ -55,7 +55,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
 2. Touch only the items the command works on. Keep the owner's wording and the other items as they
    are; reflow only to stay within the format. The one exception to the wording is a draft
-   (`[draft]`): its title and description are reworked with `tf prepare`, which keeps the original
+   (`[draft]`): its title and description are reworked, and the cli keeps the original in a note
    (`tf-task`, `## Draft`). Never rip an item (`[rip]`, `~~...~~`) yourself.
    Edit a `tf.md` only after the owner explicitly approves that edit, since the owner may
    be writing in it: say what you are about to write and wait for the answer. An approved plan is
@@ -134,7 +134,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    the cli writes a `[draft]` draft, which is what a task typed by the owner is. `-t` writes the tags it is
    given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
    owner who knows what they are doing may pass `-t` too. Rule 2 still holds: ask before running
-   them on `tf.md`. A draft is prepared with `tf prepare <id> --title <title> [-d -] [-t <tag>...]
+   them on `tf.md`. A draft is reworked in the plan (rule 13) and written by `tf plan
+   commit`, or with no live view by `tf prepare <id> --title <title> [-d -] [-t <tag>...]
    [--after <id>...] [--before <id>...] [--bug|-q]` (`tf-task`, `## Draft`).
 
 10. Pushes: the work goes on the session branch (`## projects`, Branches) and is pushed there. A
@@ -227,6 +228,11 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is the first task of your session, or `-` when it has none yet, as in `tf <description>`; the
     commands change no `tf.md`, so plan mode allows them). Do it as soon as you know of a task, not
     at the end of the plan: the owner sees it in the graph, as a card with a dashed border.
+    The first step of every plan is its drafts (`[draft]`), before you read any code: rework each one
+    from its words and a search of `tf.md`, and send it with `tf plan prepare <goal> <id> --title
+    <title> [-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--bug|-q]` (`tf-task`,
+    `## Draft`). The page draws it so at once, in the tree of its links, and `tf.md` stays as it is.
+    Send it again, in full, when the planning changes the title, the text or the mapping.
     A task that the work needs and that is not written (a blocker, a follow-up) is proposed with
     `tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]`. Propose the
     tasks before you ask about them: the card of a question hangs after the task its text names (the
@@ -243,12 +249,13 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     it printed last, `0` the first time) before the plan is final and after the approval: it lists
     the tasks that other agents wrote to the project meanwhile, so that you can re-evaluate the
     plan. At the approval of the plan, with the first action after it, run `tf plan commit <goal>`:
-    under the lock of the file it writes the proposals that stand as `[todo]` tasks, in order, and
+    under the lock of the file it writes the proposals that stand as `[todo]` tasks, in order,
+    prepares the drafts as `tf prepare` does, and writes
     the owner's answers as a `C:` note of the goal task (the owner's words, which the page took);
     the approval of the plan is the approval of that edit. `tf plan discard <goal>` forgets the plan.
     The plan lives in the memory of the live server only: a restart loses it, and you propose it
     again. With no live view the commands print nothing and succeed, and only `commit` says so and
-    fails: write the tasks with `tf new`, as the plan says.
+    fails: write the tasks with `tf new` and the drafts with `tf prepare`, as the plan says.
 
 ## deps
 

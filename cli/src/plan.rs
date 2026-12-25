@@ -14,6 +14,7 @@ use std::process::ExitCode;
 
 pub const USAGE: &str =
     "usage: tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]
+       tf plan prepare <goal> <task_id> --title <title> [-d <text>|-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--bug|-q]
        tf plan ask <goal> <text>
        tf plan list <goal>
        tf plan answers <goal>
@@ -25,13 +26,16 @@ pub const USAGE: &str =
   edits a proposal and answers a question. They return a key (`p1`, `q1`); --after may name a
   proposal of the same plan by its key. <goal> is the first task of the session, or `-` before
   there is one: the plan of the Claude Code session the command runs in.
+  prepare   propose how a draft ([draft]) is reworked, with the options of `tf prepare`: the page draws
+            it so at once, in the tree of its links; sent again for the same draft it replaces the
+            proposal. tf.md has it after the commit only
   list      the proposals and the questions of the plan
   answers   the questions, one per line: key, question, answer (empty while unanswered)
   changes   print the number of the last commit of any project and, in the next line, the ids of
             the tasks that commits of this project wrote since the number <since> (0: all);
             an agent runs it before it ends a plan and after an approval, to see what others wrote
   commit    the plan is approved: the proposals that stand are written to tf.md in one batch under
-            the lock of the file, in order, and the owner's answers go to the goal task as a `C:`
+            the lock of the file, in order, the drafts are prepared (`tf prepare`), and the owner's answers go to the goal task as a `C:`
             note (or to the first new task when the goal is not written); the plan is then gone
   discard   forget the plan without writing anything
   With no live view running the commands print nothing and succeed; only commit says so and fails:
@@ -64,6 +68,22 @@ pub struct Proposal {
     pub after: Vec<String>,
     pub desc: String,
     pub declined: bool,
+}
+
+/// How the agent wants to rework a draft: what `tf prepare` writes at the commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rework {
+    /// The draft, a task of `tf.md`.
+    pub id: u64,
+    pub title: String,
+    /// The tags and the links to add; a link is an id or the key of a proposal.
+    pub tags: Vec<String>,
+    pub after: Vec<String>,
+    pub before: Vec<String>,
+    /// Empty: the draft keeps its own.
+    pub desc: String,
+    /// What it becomes: `todo`, `bug` or `question`.
+    pub pic: Pic,
 }
 
 /// An answer a question offers.
@@ -106,6 +126,8 @@ pub enum Event {
         after: Vec<String>,
         desc: String,
     },
+    /// It replaces the earlier rework of the same draft.
+    Prepare(Rework),
     Ask(String),
     /// A question of the model's own tool; its key and its answer are not read.
     Choose(Question),
@@ -119,6 +141,8 @@ pub enum Event {
 pub struct Plan {
     pub proposals: Vec<Proposal>,
     pub questions: Vec<Question>,
+    /// The drafts the agent reworks, one entry a draft.
+    pub drafts: Vec<Rework>,
     last: (usize, usize),
     /// The number of the plan among the ones of the server: it makes the ids of its cards.
     n: u64,
@@ -133,7 +157,7 @@ impl Plan {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.proposals.is_empty() && self.questions.is_empty()
+        self.proposals.is_empty() && self.questions.is_empty() && self.drafts.is_empty()
     }
 
     /// The id of the card of the proposal or the question `key` (`p1`, `q1`): the same as long as
@@ -165,19 +189,9 @@ impl Plan {
                 if title.is_empty() || title.contains('\n') {
                     return Err("the title is one non-empty line");
                 }
-                if tags.iter().any(|t| {
-                    t.is_empty()
-                        || t.chars().any(char::is_whitespace)
-                        || t.chars().all(|c| c.is_ascii_digit())
-                }) {
-                    return Err("a tag has no spaces and is not all digits");
-                }
-                for a in &after {
-                    let known = a.parse::<u64>().is_ok()
-                        || self.proposals.iter().any(|p| &p.key == a && !p.declined);
-                    if !known {
-                        return Err("--after is a task id or the key of an earlier proposal");
-                    }
+                good_tags(&tags)?;
+                if !after.iter().all(|a| self.links_to(a)) {
+                    return Err("--after is a task id or the key of an earlier proposal");
                 }
                 self.last.0 += 1;
                 let key = format!("p{}", self.last.0);
@@ -190,6 +204,23 @@ impl Plan {
                     declined: false,
                 });
                 Ok(key)
+            }
+            Event::Prepare(d) => {
+                let title = d.title.trim().to_string();
+                if title.is_empty() || title.contains('\n') {
+                    return Err("the title is one non-empty line");
+                }
+                good_tags(&d.tags)?;
+                if !d.after.iter().chain(&d.before).all(|a| self.links_to(a)) {
+                    return Err("a link is a task id or the key of an earlier proposal");
+                }
+                let id = d.id;
+                let d = Rework { title, ..d };
+                match self.drafts.iter_mut().find(|x| x.id == id) {
+                    Some(x) => *x = d,
+                    None => self.drafts.push(d),
+                }
+                Ok(id.to_string())
             }
             Event::Ask(text) => {
                 if text.trim().is_empty() {
@@ -255,6 +286,11 @@ impl Plan {
         }
     }
 
+    /// Whether `a` can be the end of a link: a task id, or the key of a proposal that stands.
+    fn links_to(&self, a: &str) -> bool {
+        a.parse::<u64>().is_ok() || self.proposals.iter().any(|p| p.key == a && !p.declined)
+    }
+
     fn proposal(&mut self, key: &str) -> &mut Proposal {
         self.proposals.iter_mut().find(|p| p.key == key).unwrap()
     }
@@ -289,6 +325,18 @@ impl Plan {
                 esc(&p.desc)
             ));
         }
+        for d in &self.drafts {
+            out.push_str(&format!(
+                "d\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                d.id,
+                d.pic.name(),
+                esc(&d.title),
+                d.tags.join(","),
+                d.after.join(","),
+                d.before.join(","),
+                esc(&d.desc)
+            ));
+        }
         for q in &self.questions {
             out.push_str(&format!(
                 "q\t{}\t{}\t{}\n",
@@ -319,6 +367,19 @@ impl Plan {
                     desc: unesc(desc),
                     declined: *state == "declined",
                 }),
+                ["d", id, pic, title, tags, after, before, desc] => {
+                    if let (Ok(id), Some(pic)) = (id.parse(), pic_of(pic)) {
+                        plan.drafts.push(Rework {
+                            id,
+                            title: unesc(title),
+                            tags: list(tags),
+                            after: list(after),
+                            before: list(before),
+                            desc: unesc(desc),
+                            pic,
+                        });
+                    }
+                }
                 ["q", key, text, answer] => plan.questions.push(Question {
                     key: key.to_string(),
                     text: unesc(text),
@@ -330,6 +391,23 @@ impl Plan {
         }
         plan
     }
+}
+
+fn good_tags(tags: &[String]) -> Result<(), &'static str> {
+    let bad = |t: &String| {
+        t.is_empty() || t.chars().any(char::is_whitespace) || t.chars().all(|c| c.is_ascii_digit())
+    };
+    if tags.iter().any(bad) {
+        return Err("a tag has no spaces and is not all digits");
+    }
+    Ok(())
+}
+
+/// What a prepared draft can become, by its name.
+fn pic_of(name: &str) -> Option<Pic> {
+    [Pic::Todo, Pic::Bug, Pic::Question]
+        .into_iter()
+        .find(|p| p.name() == name)
 }
 
 fn esc(s: &str) -> String {
@@ -400,6 +478,55 @@ pub fn parse_add(body: &str) -> Result<Event, &'static str> {
     })
 }
 
+/// A request body of `prepare`: header lines `task:`, `state:`, `title:`, `tag:`, `after:`,
+/// `before:`, a blank line, the description.
+pub fn prepare_body(d: &Rework) -> String {
+    let mut out = format!(
+        "task: {}\nstate: {}\ntitle: {}\n",
+        d.id,
+        d.pic.name(),
+        d.title
+    );
+    for (name, values) in [("tag", &d.tags), ("after", &d.after), ("before", &d.before)] {
+        for v in values {
+            out.push_str(&format!("{name}: {v}\n"));
+        }
+    }
+    out.push('\n');
+    out.push_str(&d.desc);
+    out
+}
+
+pub fn parse_prepare(body: &str) -> Result<Rework, &'static str> {
+    let (head, desc) = body.split_once("\n\n").unwrap_or((body, ""));
+    let (mut id, mut title) = (None, None);
+    let mut d = Rework {
+        id: 0,
+        title: String::new(),
+        tags: vec![],
+        after: vec![],
+        before: vec![],
+        desc: desc.to_string(),
+        pic: Pic::Todo,
+    };
+    for l in head.lines() {
+        match l.split_once(": ") {
+            Some(("task", v)) => id = v.parse().ok(),
+            Some(("state", v)) => {
+                d.pic = pic_of(v).ok_or("a draft becomes todo, bug or question")?
+            }
+            Some(("title", v)) => title = Some(v.to_string()),
+            Some(("tag", v)) => d.tags.push(v.to_string()),
+            Some(("after", v)) => d.after.push(v.to_string()),
+            Some(("before", v)) => d.before.push(v.to_string()),
+            _ => return Err("body is header lines, a blank line, the description"),
+        }
+    }
+    d.id = id.ok_or("no task id")?;
+    d.title = title.ok_or("no title")?;
+    Ok(d)
+}
+
 /// What the cli asks the live to do.
 #[derive(Debug, PartialEq)]
 enum Cmd {
@@ -449,6 +576,49 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                 add_body(&title, &tags, &after, &desc),
             ))
         }
+        ["prepare", g, id, rest @ ..] => {
+            let g = goal(g)?;
+            let mut d = Rework {
+                id: id.parse().map_err(|_| format!("`{id}` is not a task id"))?,
+                title: String::new(),
+                tags: vec![],
+                after: vec![],
+                before: vec![],
+                desc: String::new(),
+                pic: Pic::Todo,
+            };
+            // a list takes every word up to the next option, as in `tf prepare`
+            let (mut opt, mut words): (&str, Vec<&str>) = ("", vec![]);
+            for w in rest {
+                match *w {
+                    "--bug" | "-q" if d.pic != Pic::Todo => {
+                        return Err("--bug and -q do not combine".into())
+                    }
+                    "--bug" => (d.pic, opt) = (Pic::Bug, ""),
+                    "-q" => (d.pic, opt) = (Pic::Question, ""),
+                    "--title" | "-d" | "-t" | "--after" | "--before" => opt = w,
+                    w if task::is_flag(w) => return Err(format!("unknown option `{w}`")),
+                    w => match opt {
+                        "--title" => words.push(w),
+                        "-d" if w == "-" => d.desc = stdin()?,
+                        "-d" => d.desc = [d.desc.as_str(), w].join(" ").trim().to_string(),
+                        "-t" => d.tags.push(w.to_string()),
+                        "--after" => d.after.push(w.to_string()),
+                        "--before" => d.before.push(w.to_string()),
+                        _ => return Err(format!("unexpected `{w}`")),
+                    },
+                }
+            }
+            d.title = words.join(" ");
+            if d.title.is_empty() {
+                return Err("--title is missing".into());
+            }
+            Ok(Cmd::Send(
+                "POST",
+                format!("/plan/{g}/prepare"),
+                prepare_body(&d),
+            ))
+        }
         ["ask", g, text] => Ok(Cmd::Send(
             "POST",
             format!("/plan/{}/ask", goal(g)?),
@@ -490,7 +660,9 @@ fn resolve(after: &[String], made: &[(String, u64)]) -> Result<Vec<u64>, String>
 }
 
 /// The batch of `commit`: the standing proposals become tasks (`[todo]`), the answers the `C:`
-/// note of the goal task. Returns the message and the ids written.
+/// note of the goal task, and the reworked drafts are prepared (`task::prepare`). A draft that is
+/// none any more (the owner opened, closed or removed it meanwhile) is left as it is, and the message
+/// says so. Returns the message and the ids written.
 pub fn write(
     doc: &mut crate::tfmd::parser::Document,
     others: &crate::tfmd::Others,
@@ -523,6 +695,37 @@ pub fn write(
         let list: Vec<String> = ids.iter().map(u64::to_string).collect();
         msg.push_str(&format!(": {}", list.join(" ")));
     }
+    let mut prepared = vec![];
+    for d in &plan.drafts {
+        let at = doc.find(d.id);
+        if !at.is_some_and(|i| doc.tasks[i].pic == Some(Pic::Draft)) {
+            msg.push_str(&format!(
+                ", {} is no draft of this file: left as it is",
+                d.id
+            ));
+            continue;
+        }
+        // a link to a proposal that was declined goes with it
+        let links = |of: &[String]| {
+            let stands =
+                |a: &&String| a.parse::<u64>().is_ok() || made.iter().any(|(k, _)| k == *a);
+            resolve(
+                &of.iter().filter(stands).cloned().collect::<Vec<_>>(),
+                &made,
+            )
+        };
+        let n = NewTask {
+            tags: d.tags.clone(),
+            desc: d.desc.clone(),
+            after: links(&d.after)?,
+            before: links(&d.before)?,
+            pic: d.pic,
+            first: false,
+        };
+        task::prepare(doc, d.id, &d.title, &n, others)?;
+        prepared.push(d.id);
+        msg.push_str(&format!(", prepared {}", d.id));
+    }
     if !answered.is_empty() {
         let target = if doc.find(goal).is_some() {
             Some(goal)
@@ -546,11 +749,12 @@ pub fn write(
             None => msg.push_str(", the answers have no task to go to: not written"),
         }
     }
+    ids.extend(prepared);
     Ok((msg, ids))
 }
 
 /// The one thing to say with no live view: the agent has to write the tasks itself.
-const NO_LIVE: &str = "no live view is running: nothing to commit, write the tasks with `tf new`";
+const NO_LIVE: &str = "no live view is running: nothing to commit, write the tasks with `tf new` and the drafts with `tf prepare`";
 
 pub fn run(args: &[String]) -> ExitCode {
     let stdin = || {
@@ -616,6 +820,9 @@ pub fn run(args: &[String]) -> ExitCode {
                             for p in &plan.proposals {
                                 let mark = if p.declined { " (declined)" } else { "" };
                                 println!("{} {}{mark}", p.key, p.title);
+                            }
+                            for d in &plan.drafts {
+                                println!("{} {} (reworked draft)", d.id, d.title);
                             }
                             for q in &plan.questions {
                                 println!(
@@ -844,6 +1051,66 @@ mod tests {
         assert!(doc.diagnostics.is_empty());
     }
 
+    fn rework(id: u64, title: &str) -> Rework {
+        Rework {
+            id,
+            title: title.into(),
+            tags: vec!["live".into()],
+            after: vec![],
+            before: vec![],
+            desc: String::new(),
+            pic: Pic::Todo,
+        }
+    }
+
+    #[test]
+    fn a_reworked_draft_is_replaced_in_the_plan_and_written_at_the_commit() {
+        let src = "## [draft] teh thing\n`10`\n\n## [draft] kept\n`11`\n\n## [todo] open\n`12`\n";
+        let mut doc = Document::parse(src);
+        let mut p = Plan::default();
+        assert_eq!(p.step(Event::Prepare(rework(10, "first"))), Ok("10".into()));
+        assert!(!p.is_empty());
+        add(&mut p, "blocker", &[]);
+        add(&mut p, "dropped", &[]);
+        let last = Rework {
+            after: vec!["p1".into(), "p2".into()],
+            before: vec!["12".into()],
+            desc: "tab\there".into(),
+            pic: Pic::Bug,
+            ..rework(10, "the thing")
+        };
+        p.step(Event::Prepare(last.clone())).unwrap();
+        assert_eq!(p.drafts, [last.clone()], "one entry a draft");
+        for bad in [
+            rework(10, " "),
+            Rework {
+                after: vec!["p9".into()],
+                ..rework(10, "x")
+            },
+        ] {
+            assert!(p.step(Event::Prepare(bad)).is_err());
+        }
+        // over the wire, both ways
+        assert_eq!(Plan::decode(&p.encode()).drafts, p.drafts);
+        assert_eq!(parse_prepare(&prepare_body(&last)).unwrap(), last);
+        // a task that is no draft any more is left alone
+        p.step(Event::Prepare(rework(12, "not mine"))).unwrap();
+        p.step(Event::Decline("p2".into())).unwrap();
+        let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
+        assert_eq!(ids, [100, 10], "{msg}");
+        assert!(
+            msg.contains("prepared 10") && msg.contains("12 is no draft"),
+            "{msg}"
+        );
+        let text = doc.render();
+        assert!(
+            text.contains("## [bug] the thing\n`10` `live`\\\n`<100` `>12`\n"),
+            "{text}"
+        );
+        assert!(text.contains("A: Original wording: teh thing"), "{text}");
+        assert!(text.contains("## [draft] kept") && text.contains("## [todo] open"));
+    }
+
     #[test]
     fn answers_of_a_goal_that_is_not_written_go_to_the_first_new_task() {
         let mut doc = Document::parse("## [todo] other\n`1`\n");
@@ -871,12 +1138,28 @@ mod tests {
         // before there is a goal: the plan of the Claude Code session
         assert_eq!(c(&["commit", "-"]).unwrap(), Cmd::Commit("-".into()));
         assert!(matches!(c(&["ask", "-", "why"]), Ok(Cmd::Send(_, p, _)) if p == "/plan/-/ask"));
+        let Cmd::Send(_, path, body) = c(&[
+            "prepare", "5", "7", "--title", "a b", "-t", "x", "y", "--before", "3", "--bug",
+        ])
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(path, "/plan/5/prepare");
+        let d = parse_prepare(&body).unwrap();
+        assert_eq!((d.id, d.title.as_str(), d.pic), (7, "a b", Pic::Bug));
+        assert_eq!(
+            (d.tags, d.before),
+            (vec!["x".into(), "y".into()], vec!["3".into()])
+        );
         assert_eq!(c(&["changes", "0"]).unwrap(), Cmd::Changes(0));
         for bad in [
             &["add"][..],
             &["add", "x", "t"],
             &["add", "5", "a", "b"],
             &["ask", "5"],
+            &["prepare", "5", "7"],
+            &["prepare", "5", "x", "--title", "t"],
+            &["prepare", "5", "7", "--title", "t", "--first"],
             &["go"],
             &[],
         ] {

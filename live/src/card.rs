@@ -20,12 +20,18 @@ pub const H: f32 = 96.0;
 thread_local! {
     static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
     static FOCUSED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
+    static REWORKED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static AWAITING: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 /// Names the focused tasks: their cards have the golden border.
 pub fn set_focused(ids: BTreeSet<u64>) {
     FOCUSED.with(|f| *f.borrow_mut() = ids);
+}
+
+/// Names the drafts drawn as a plan reworks them: a dashed border, as a card of the plan.
+pub fn set_reworked(ids: BTreeSet<u64>) {
+    REWORKED.with(|r| *r.borrow_mut() = ids);
 }
 
 /// Names the questions that wait for an answer.
@@ -221,8 +227,8 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
             PAPER
         });
         let stroke = Stroke::new((width * z).max(1.0), edge);
-        // no task yet: the border is dashed, in whatever look the card is
-        let dashed = transient(self.id);
+        // not in `tf.md` yet: the border is dashed, in whatever look the card is
+        let dashed = transient(self.id) || REWORKED.with(|r| r.borrow().contains(&self.id));
         let solid = if dashed { Stroke::NONE } else { stroke };
         let mut shapes: Vec<Shape> =
             vec![RectShape::new(rect, round, fill, solid, StrokeKind::Inside).into()];

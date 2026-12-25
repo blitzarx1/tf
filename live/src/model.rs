@@ -259,6 +259,9 @@ pub struct Task {
     /// The short hashes of its commits: the commit chips of a done task.
     #[serde(default)]
     pub commits: Vec<String>,
+    /// A draft drawn as the plan of a session reworks it (`with_plans`): `tf.md` has it otherwise.
+    #[serde(skip)]
+    pub reworked: bool,
     /// It is a card of a plan, not a task: `with_plans` makes it.
     #[serde(skip)]
     pub plan: Option<PlanCard>,
@@ -353,6 +356,23 @@ pub struct PlanProposal {
     pub desc: String,
 }
 
+/// How an agent reworks a draft in plan mode: `tf.md` has it after the approval only.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Rework {
+    pub id: u64,
+    pub title: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The links to add, ids or keys of proposals: what blocks it and what it blocks.
+    #[serde(default)]
+    pub after: Vec<String>,
+    #[serde(default)]
+    pub before: Vec<String>,
+    /// Empty: the draft keeps its own.
+    #[serde(default)]
+    pub desc: String,
+}
+
 /// A question an agent asks the owner in plan mode; `answer` is empty until the owner answers.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlanQuestion {
@@ -394,16 +414,20 @@ pub struct PlanView {
     #[serde(default)]
     pub proposals: Vec<PlanProposal>,
     #[serde(default)]
+    pub drafts: Vec<Rework>,
+    #[serde(default)]
     pub questions: Vec<PlanQuestion>,
 }
 
 /// `input` with a card for every proposal that is not declined and for every question of its plans.
 /// A proposal is linked to what it waits for; a question is a leaf after the task it is about
-/// (`asked_of`), and stands alone while the plan has no task.
+/// (`asked_of`), and stands alone while the plan has no task. A draft the plan reworks is drawn so,
+/// with its new links: it is in its tree before `tf.md` says it.
 pub fn with_plans(mut input: Input) -> Input {
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     let mut nodes = Vec::new();
-    let mut edges = Vec::new();
+    let mut edges: Vec<(u64, u64)> = Vec::new();
+    let mut reworks: Vec<Rework> = Vec::new();
     for plan in &input.plans {
         let session = input.sessions.iter().find(|s| s.id == plan.goal);
         let root = session.map_or(String::new(), |s| s.root.clone());
@@ -426,6 +450,7 @@ pub fn with_plans(mut input: Input) -> Input {
             session: String::new(),
             resume: String::new(),
             commits: Vec::new(),
+            reworked: false,
             plan: Some(PlanCard {
                 session: plan.goal,
                 key: key.to_string(),
@@ -433,17 +458,22 @@ pub fn with_plans(mut input: Input) -> Input {
             }),
         };
         let standing: Vec<&PlanProposal> = plan.proposals.iter().filter(|p| !p.declined).collect();
+        let end = |a: &String| match a.parse::<u64>() {
+            Ok(id) => known.contains(&id).then_some(id),
+            Err(_) => standing.iter().find(|x| x.key == *a).map(|x| x.card),
+        };
         for p in &standing {
             let mut t = card(p.card, &p.key, &p.title, State::Planned);
             (t.tags, t.body) = (p.tags.clone(), p.desc.clone());
             nodes.push(t);
             for a in &p.after {
-                let from = match a.parse::<u64>() {
-                    Ok(id) => known.contains(&id).then_some(id),
-                    Err(_) => standing.iter().find(|x| x.key == *a).map(|x| x.card),
-                };
-                edges.extend(from.map(|from| (from, p.card)));
+                edges.extend(end(a).map(|from| (from, p.card)));
             }
+        }
+        for d in plan.drafts.iter().filter(|d| known.contains(&d.id)) {
+            edges.extend(d.after.iter().filter_map(end).map(|a| (a, d.id)));
+            edges.extend(d.before.iter().filter_map(end).map(|b| (d.id, b)));
+            reworks.push(d.clone());
         }
         for q in plan.questions.iter().filter(|q| !q.ends) {
             // the title of a card is one line; the bar has the text as it was asked
@@ -457,8 +487,33 @@ pub fn with_plans(mut input: Input) -> Input {
             edges.extend(of.map(|of| (of, q.card)));
         }
     }
+    for d in reworks {
+        let Some(t) = input.nodes.iter_mut().find(|t| t.id == d.id) else {
+            continue;
+        };
+        t.reworked = true;
+        let was = std::mem::replace(&mut t.title, d.title);
+        let mut said = format!("Original wording: {was}");
+        if !d.desc.is_empty() {
+            let body = std::mem::replace(&mut t.body, d.desc);
+            said.push_str(&format!("\n\n{body}"));
+        }
+        t.notes.push(Note {
+            k: "A".into(),
+            text: said.trim().to_string(),
+        });
+        for tag in d.tags {
+            if !t.tags.contains(&tag) {
+                t.tags.push(tag);
+            }
+        }
+    }
     input.nodes.extend(nodes);
-    input.edges.extend(edges);
+    for e in edges {
+        if !input.edges.contains(&e) {
+            input.edges.push(e);
+        }
+    }
     input
 }
 
@@ -1174,6 +1229,31 @@ mod tests {
             .unwrap()
             .plans
             .is_empty());
+    }
+
+    #[test]
+    fn a_draft_is_drawn_as_the_plan_reworks_it_and_goes_back_without_the_plan() {
+        let nodes = r#""nodes":[{"id":1,"title":"raw","state":"draft","body":"words","tags":["old"]},
+            {"id":2,"title":"b","state":"todo"},{"id":3,"title":"c","state":"todo"}],"edges":[[2,1]]"#;
+        let plan = format!(
+            r#""plans":[{{"goal":1,"proposals":[{{"key":"p1","card":{},"title":"new","after":["1"]}}],
+            "drafts":[{{"id":1,"title":"clear","tags":["old","live"],"after":["2","p1","99"],"before":["3"],"desc":"text"}}]}}]"#,
+            TRANSIENT + 2
+        );
+        let read = |s: String| with_plans(serde_json::from_str(&s).unwrap());
+        let i = read(format!("{{{nodes},{plan}}}"));
+        let t = &i.nodes[0];
+        assert_eq!((t.title.as_str(), t.body.as_str()), ("clear", "text"));
+        assert_eq!(t.tags, ["old", "live"]);
+        assert!(t.reworked && t.state == State::Draft);
+        assert_eq!(t.notes[0].text, "Original wording: raw\n\nwords");
+        // a link the file has already is one edge, an unknown end none
+        let p1 = TRANSIENT + 2;
+        let edges: BTreeSet<_> = i.edges.iter().copied().collect();
+        assert_eq!(edges, BTreeSet::from([(2, 1), (1, p1), (p1, 1), (1, 3)]));
+        assert_eq!(i.edges.len(), 4);
+        let i = read(format!("{{{nodes}}}"));
+        assert_eq!((i.nodes[0].title.as_str(), i.edges.len()), ("raw", 1));
     }
 
     #[test]

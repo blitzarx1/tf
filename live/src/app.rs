@@ -1566,6 +1566,8 @@ impl App {
         };
         let waiting = self.input.nodes.iter().filter(waits).map(|t| t.id);
         card::set_awaiting(waiting.collect());
+        let reworked = self.input.nodes.iter().filter(|t| t.reworked);
+        card::set_reworked(reworked.map(|t| t.id).collect());
     }
 
     /// Routes the links round the cards again when a card has moved.
@@ -2330,12 +2332,19 @@ impl App {
         };
         // how the session ends is no part of the plan (`end_ui`)
         let questions: Vec<_> = plan.questions.iter().filter(|q| !q.ends).collect();
-        if plan.proposals.is_empty() && questions.is_empty() {
+        if plan.proposals.is_empty() && plan.drafts.is_empty() && questions.is_empty() {
             return;
         }
         let muted = Color32::from_rgb(150, 158, 170);
         ui.add_space(4.0);
         ui.label(RichText::new("plan, not written yet").strong().small());
+        for d in &plan.drafts {
+            let text = RichText::new(format!("draft {}  {}", d.id, d.title));
+            let text = text.color(model::State::Planned.color());
+            if self.task_link(ui, text, d.id, true).clicked() {
+                *select = Some(d.id);
+            }
+        }
         for p in &plan.proposals {
             let text = RichText::new(format!("{}  {}", p.key, p.title));
             if p.declined {
@@ -2886,6 +2895,7 @@ impl App {
                 .show(ui, |ui| self.plan_card_ui(ui, &task, &card));
             return;
         }
+        let reworked = task.reworked;
         let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
         let projects = task.projects.clone();
         let color = task.color();
@@ -2923,6 +2933,10 @@ impl App {
                         .color(color)
                         .monospace(),
                 );
+                if reworked {
+                    let text = "a draft as the plan reworks it: `tf.md` gets it at the approval";
+                    ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
+                }
                 // the tags and the paths are chips, as on the card: a click on one makes it the
                 // only tag, or the only project, of the search
                 if !tags.is_empty() {
@@ -4048,6 +4062,42 @@ mod tests {
             r#""edges":[[1,2],[2,3]]}"#,
             &format!(r#""edges":[[1,2],[2,3]],{plan}"#),
         ))
+    }
+
+    #[test]
+    fn a_reworked_draft_joins_its_tree_at_once_and_leaves_it_with_the_plan() {
+        let mut app = app(&FOUR.replace(
+            r#""id":4,"title":"d","state":"todo""#,
+            r#""id":4,"title":"d","state":"draft""#,
+        ));
+        keep(&mut app);
+        let raw = app.input.clone();
+        let before = places(&app);
+        let mut next = raw.clone();
+        next.sessions = serde_json::from_str(r#"[{"id":4,"tasks":[{"id":4}]}]"#).unwrap();
+        next.plans = serde_json::from_str(
+            r#"[{"goal":4,"drafts":[{"id":4,"title":"clear","after":["1"]}]}]"#,
+        )
+        .unwrap();
+        app.apply(next);
+        let at = places(&app);
+        // a level after the task that blocks it, beside the other one of that level
+        assert_eq!((at[&4].0, at[&1]), (at[&2].0, before[&1]), "{at:?}");
+        assert!(at[&4] != at[&2]);
+        app.paint();
+        assert!(app.input.nodes.iter().any(|t| t.id == 4 && t.reworked));
+        assert!(drawn_text(|ui| {
+            let mut none = None;
+            app.plan_ui(ui, 4, &mut none)
+        })
+        .contains("draft 4  clear"));
+        app.apply(raw);
+        assert!(app
+            .input
+            .nodes
+            .iter()
+            .all(|t| !t.reworked && t.title != "clear"));
+        assert!(!app.input.edges.contains(&(1, 4)));
     }
 
     #[test]

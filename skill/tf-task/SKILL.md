@@ -42,8 +42,8 @@ and before reading the code; the plan names the custom skills it applies, or say
 ## Draft (`[draft]`)
 
 A draft is a task the owner typed (`tf new` without `--agent`): it has no tags, its words are
-raw, and its links and projects were not looked at. It is worked as a task (`[todo]`) above, and its plan starts with the
-preparation, which the owner approves with the plan (rule 2):
+raw, and its links and projects were not looked at. It is worked as a task (`[todo]`) above, and
+the first step of its plan, before the code is read, is the preparation:
 
 * the title and the description, reworked: a draft is typed in a hurry, so the plan shows a clear
   title (one sentence, lowercase start) and a description that says what is wanted and why, in
@@ -55,22 +55,27 @@ preparation, which the owner approves with the plan (rule 2):
   vocabulary, a new tag named as new; a link of the task is a hint only;
 * the links of the first mapping, both ways: what blocks the task (`--after`) and what it unblocks
   (`--before`), found by the search of rule 9, each with its reason; and the projects the agent
-  spots. When nothing is found the plan says what was searched. The mapping is a start: the planning
-  that follows may change it or add to it, and the task gets the one of the approved plan (after
-  `tf prepare` its chips are edited in the header by hand);
-* when the plan is approved, before the work, the agent writes them with one command, which turns
-  the draft to `[todo]` and keeps the original title and description in an `A:` note by itself (never
-  copy them by hand; a project chip is written by hand after it):
+  spots. When nothing is found the plan says what was searched. The mapping is a start: the
+  planning that follows may change it or add to it;
+* the agent sends all of it to the live page at once (rule 13 of `tf`), so that the draft stands in
+  its tree while the planning goes on, and sends it again, in full, when the planning changes it:
 
   ```
-      tf prepare <id> --title "<title>" -t <tag>... --after <id>... -d - <<'EOF'
+      tf plan prepare <goal> <id> --title "<title>" -t <tag>... --after <id>... -d - <<'EOF'
       <description>
       EOF
   ```
 
-  A draft that is a question is turned to `[question]` (`-q`) by the owner's wording: ask. A draft
-  whose words describe something that works wrong is a bug: the plan says so, and it is turned to
-  `[bug]` (`--bug`).
+* the plan shows the title, the description, the tags and the links as they stand; approving the
+  plan approves them (rule 2). `tf plan commit <goal>`, the first action after the approval, writes
+  them, turns the draft to `[todo]` and keeps the original title and description in an `A:` note by
+  itself (never copy them by hand). With no live view the agent runs `tf prepare <id>` with the same
+  options instead. A project chip is written by hand after it. A plan that is discarded leaves the
+  draft as it was.
+
+A draft that is a question is turned to `[question]` (`-q`) by the owner's wording: ask. A draft
+whose words describe something that works wrong is a bug: the plan says so, and it is turned to
+`[bug]` (`--bug`).
 
 A bug with no tags (`[bug]`, `tf new --bug` typed by the owner) is prepared by hand (`tf prepare` takes
 a draft only): the plan

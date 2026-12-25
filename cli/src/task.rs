@@ -553,7 +553,7 @@ pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] 
 
 /// Whether a word is an option, known or not: `--word` or `-` and a letter, with no space in it.
 /// An unknown one is an error: it must never end up in a title.
-fn is_flag(s: &str) -> bool {
+pub(crate) fn is_flag(s: &str) -> bool {
     let b = s.as_bytes();
     !s.contains(' ')
         && (s.starts_with("--") && b.len() > 2

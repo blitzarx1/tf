@@ -93,7 +93,7 @@ lands in another file in silence. The agent uses them so that every agent does t
 * `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]`
   writes a task with a fresh id (`[todo]` with `--agent`, which the agent always passes; without it a `[draft]`
   draft, a task of the owner that is not prepared: the agent proposes its title, its description
-  and its tags in its plan and writes them with `tf prepare`; `-t`
+  and its tags in its plan, and they are written at the approval; `-t`
   writes the tags it is given, the cli never chooses one) and prints the id. The task goes to the
   end of its group, as in a queue: after the last open task (after the last task of the backlog
   with `-b`); `--first` puts it before the first task of the group instead. The description is
@@ -162,13 +162,17 @@ lands in another file in silence. The agent uses them so that every agent does t
   (`shadowed by <path>` ends the line of a skill that a nearer one replaces). The agent runs it
   before it plans, in every command, so a skill of a `.tf` above the project is never missed. It
   reads files and changes nothing.
-* `tf plan add|ask|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
+* `tf plan add|prepare|ask|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
   agent plans it proposes the tasks it derives and asks questions; they show on the live page, in
   the session, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
   proposals live in the memory of the live server, never in `.tf.db`). At the approval, `tf plan
   commit` writes the proposals that stand and the answers (a `C:` note of the goal task) in one batch
   under a lock of the file; every writer of a `tf.md` takes that lock, so two agents queue, and `tf
   plan changes <n>` tells an agent what the others wrote meanwhile.
+  `tf plan prepare` is how a draft is reworked while the agent plans, the first thing it does: the
+  page draws the draft at once with its new title, tags and links, in the tree they put it in, with a
+  dashed border, and the commit writes it as `tf prepare` does. A plan that is discarded leaves the
+  draft as you typed it.
   Before the session has a goal, `-` stands for it: the plan of the Claude Code session that asks.
 * `tf hook` is what Claude Code runs by itself, so that the page follows plan mode by rule and not by
   the memory of an agent:

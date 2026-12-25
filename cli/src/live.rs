@@ -440,8 +440,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
     )
 }
 
-/// The plan of the session of the goal `g` as the page reads it: the proposals and the questions,
-/// each with the id of its card. `awaits` says where an unanswered question is answered: on the
+/// The plan of the session of the goal `g` as the page reads it: the reworked drafts, by the id of
+/// their task, and the proposals and the questions, each with the id of its card. `awaits` says where an unanswered question is answered: on the
 /// `page`, or in the `terminal` (a question of the model's own tool no hook waits for: its card is
 /// not in `asked`).
 fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
@@ -462,6 +462,21 @@ fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
                 list(&x.tags),
                 list(&x.after),
                 escape(&x.desc)
+            )
+        })
+        .collect();
+    let drafts: Vec<String> = p
+        .drafts
+        .iter()
+        .map(|d| {
+            format!(
+                "{{\"id\":{},\"title\":\"{}\",\"tags\":{},\"after\":{},\"before\":{},\"desc\":\"{}\"}}",
+                d.id,
+                escape(&d.title),
+                list(&d.tags),
+                list(&d.after),
+                list(&d.before),
+                escape(&d.desc)
             )
         })
         .collect();
@@ -499,8 +514,9 @@ fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
         })
         .collect();
     format!(
-        "{{\"goal\":{g},\"proposals\":[{}],\"questions\":[{}]}}",
+        "{{\"goal\":{g},\"proposals\":[{}],\"drafts\":[{}],\"questions\":[{}]}}",
         proposals.join(","),
+        drafts.join(","),
         questions.join(",")
     )
 }
@@ -1054,6 +1070,13 @@ impl State {
 
     fn known(&self, id: u64) -> bool {
         self.owner(id).is_some()
+    }
+
+    /// Whether the task `id` is a draft on the disk.
+    fn is_draft(&self, id: u64) -> bool {
+        let mut docs = self.sources.iter().map(|s| &s.doc);
+        let task = docs.find_map(|d| d.find(id).map(|i| &d.tasks[i]));
+        task.is_some_and(|t| t.pic == Some(Pic::Draft))
     }
 
     /// Whether a session runs in the home folder `root`.
@@ -1807,7 +1830,8 @@ fn plan_request(
         // `-` is the session of the Claude Code session that speaks, which may have no goal yet
         // (an agent that proposes or asks plans, whether its hooks said so or not)
         let own = claude.and_then(|c| {
-            let says = method == "POST" && matches!(parts.get(2), Some(&("add" | "ask")));
+            let says =
+                method == "POST" && matches!(parts.get(2), Some(&("add" | "ask" | "prepare")));
             let has = st.session_of(c);
             has.or_else(|| Some(st.plans_now(c, root.filter(|_| says)?)))
         });
@@ -1875,6 +1899,13 @@ fn plan_request(
                 .and_then(|g| {
                     let ev = match *what {
                         "add" => plan::parse_add(body)?,
+                        "prepare" => {
+                            let d = plan::parse_prepare(body)?;
+                            if !st.is_draft(d.id) {
+                                return Err("only a draft is prepared");
+                            }
+                            plan::Event::Prepare(d)
+                        }
                         "ask" => plan::Event::Ask(body.to_string()),
                         "answer" => {
                             let (k, t) = key_text(body)?;
@@ -3345,6 +3376,24 @@ mod tests {
         call(port, "POST", "/plan/2/ask", "once more?");
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         assert!(graph(port).contains("\"plans\":[]"));
+    }
+
+    #[test]
+    fn a_draft_is_reworked_in_the_plan_only() {
+        let port = server(vec![src(P, "## [draft] raw\n`1`\n\n## [todo] open\n`2`\n")]);
+        call(port, "POST", "/session", "1");
+        let body =
+            |id: u64| format!("task: {id}\nstate: todo\ntitle: clear\ntag: live\nafter: 2\n\nwhat");
+        assert!(call(port, "POST", "/plan/1/prepare", &body(1)).starts_with("HTTP/1.1 200"));
+        assert!(call(port, "POST", "/plan/1/prepare", &body(2)).starts_with("HTTP/1.1 400"));
+        assert!(call(port, "POST", "/plan/1/prepare", &body(9)).starts_with("HTTP/1.1 400"));
+        let g = get(port, "/graph?all=1");
+        let want = "\"drafts\":[{\"id\":1,\"title\":\"clear\",\"tags\":[\"live\"],\"after\":[\"2\"],\"before\":[],\"desc\":\"what\"}]";
+        assert!(g.contains(want), "{g}");
+        // the task itself is as the owner typed it, and so it is when the plan is forgotten
+        assert!(g.contains("{\"id\":1,\"title\":\"raw\""), "{g}");
+        call(port, "DELETE", "/plan/1", "");
+        assert!(get(port, "/graph?all=1").contains("\"plans\":[]"));
     }
 
     const CLAUDE: &str = "d746a8bc-01a1-4548-94b5-e74de1e25e00";
