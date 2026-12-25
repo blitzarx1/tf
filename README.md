@@ -262,6 +262,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   selection and a focus are transient: a change of any filter (the search, a chip, the switch)
   drops them. In the details of a task its tags and its paths are chips, as on its card: a click
   on one makes it the only tag, or the only project, of the search, and so closes the details.
+  The tree lays the trees out by project, the projects by name (a tree is of the project most of its
+  tasks have), with an area behind the trees of each project (`project areas` of `visual`). A new
+  tree goes under the last one of its project; trees laid out before are grouped again with `r`.
   The page applies the updates in place (the filters and the layout stay).
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that

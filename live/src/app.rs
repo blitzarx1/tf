@@ -193,6 +193,8 @@ struct Settings {
     card_h: f32,
     title_chars: usize,
     wires: bool,
+    /// An area behind the trees of each project.
+    project_areas: bool,
     corner: f32,
     stroke: f32,
     head: f32,
@@ -208,6 +210,7 @@ impl Default for Settings {
             card_h: card::H,
             title_chars: TITLE_CHARS,
             wires: true,
+            project_areas: true,
             corner: 10.0,
             stroke: 1.0,
             head: 7.0,
@@ -1835,16 +1838,12 @@ impl App {
     /// soft box round the cards that carry a tag. The name of a tag is at the top of its box, the
     /// name of a project at the bottom.
     fn draw_areas(&self, ui: &egui::Ui, area: egui::Rect) {
-        let meta = MetadataFrame::new(None).load(ui);
         let (w, h) = card::size();
         let at: std::collections::HashMap<u64, egui::Pos2> = self
             .graph
             .nodes_iter()
             .map(|(_, n)| (n.payload().0, n.location()))
             .collect();
-        let painter = ui.painter_at(area);
-        let offset = area.left_top().to_vec2();
-        let z = meta.canvas_to_screen_size(1.0);
         for kind in [areas::Kind::Project, areas::Kind::Tag] {
             if !self.areas.halo(kind).on {
                 continue;
@@ -1861,56 +1860,118 @@ impl App {
                 }
             }
             for (group, points) in by_group.iter().filter(|(_, p)| p.len() >= 2) {
-                let pad = areas::AREA_PAD;
-                let (mut lo, mut hi) = (points[0], points[0]);
-                for p in points {
-                    lo = lo.min(*p);
-                    hi = hi.max(*p);
-                }
-                let grow = egui::vec2(w / 2.0 + pad, h / 2.0 + pad);
-                let rect = egui::Rect::from_min_max(
-                    meta.canvas_to_screen_pos(lo - grow) + offset,
-                    meta.canvas_to_screen_pos(hi + grow) + offset,
-                );
-                let color = match kind {
-                    areas::Kind::Tag => tag_color(group),
-                    areas::Kind::Project => project_color(group),
+                let bounds = egui::Rect::from_points(points).expand2(egui::vec2(w, h) / 2.0);
+                let (color, name_at) = match kind {
+                    areas::Kind::Tag => (tag_color(group), egui::Align2::LEFT_TOP),
+                    areas::Kind::Project => (project_color(group), egui::Align2::LEFT_BOTTOM),
                 };
-                if self.gradient {
-                    // no border: layers of one colour, each a little smaller than the one under
-                    // it, so the area is faint at its edge and full inside, and two areas fuse
-                    // where they meet
-                    const LAYERS: u32 = 10;
-                    let spread = 45.0 * z;
-                    let inner = rect.shrink(spread * 0.5);
-                    for k in 0..LAYERS {
-                        let grow = spread * (LAYERS - k) as f32 / LAYERS as f32;
-                        painter.rect_filled(
-                            inner.expand(grow),
-                            egui::CornerRadius::same((24.0 * z + grow).clamp(2.0, 90.0) as u8),
-                            color.gamma_multiply(0.016),
-                        );
-                    }
-                } else {
-                    painter.rect_filled(
-                        rect,
-                        egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8),
-                        color.gamma_multiply(0.15),
-                    );
-                }
-                let (corner, align, shift) = match kind {
-                    areas::Kind::Tag => (rect.left_top(), egui::Align2::LEFT_TOP, 6.0),
-                    areas::Kind::Project => (rect.left_bottom(), egui::Align2::LEFT_BOTTOM, -6.0),
-                };
-                painter.text(
-                    corner + egui::vec2(12.0, shift) * z,
-                    align,
-                    *group,
-                    egui::FontId::proportional(16.0 * z),
-                    color,
-                );
+                self.draw_area(ui, area, bounds, group, color, name_at);
             }
         }
+    }
+
+    /// Draws the areas of the projects under the trees of the tree view, each with its name.
+    fn draw_project_areas(&self, ui: &egui::Ui, area: egui::Rect) {
+        if !self.settings.project_areas {
+            return;
+        }
+        for (project, bounds) in self.project_areas() {
+            let color = project_color(&project);
+            self.draw_area(ui, area, bounds, &project, color, egui::Align2::LEFT_TOP);
+        }
+    }
+
+    /// The project of every area of the tree view and the bounds of its cards, on the canvas.
+    fn project_areas(&self) -> Vec<(String, egui::Rect)> {
+        let at: HashMap<u64, egui::Pos2> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| (n.payload().0, n.location()))
+            .collect();
+        let vertical = self.settings.vertical;
+        let half = egui::Vec2::from(card::size()) / 2.0;
+        let blocks = model::forest(&self.input, |id| at.contains_key(&id))
+            .into_iter()
+            .map(|t| {
+                let points: Vec<egui::Pos2> = t.ids.iter().map(|id| at[id]).collect();
+                let r = egui::Rect::from_points(&points).expand2(half);
+                let (x, y) = ((r.min.x, r.max.x), (r.min.y, r.max.y));
+                let (along, across) = if vertical { (y, x) } else { (x, y) };
+                tree::Block {
+                    key: t.ids[0],
+                    project: t.project,
+                    extent: tree::Extent { along, across },
+                }
+            })
+            .collect();
+        tree::project_areas(blocks)
+            .into_iter()
+            .filter(|(project, _)| !project.is_empty())
+            .map(|(project, e)| {
+                let (x, y) = if vertical {
+                    (e.across, e.along)
+                } else {
+                    (e.along, e.across)
+                };
+                (project, egui::Rect::from_x_y_ranges(x.0..=x.1, y.0..=y.1))
+            })
+            .collect()
+    }
+
+    /// Draws one area under the cards: a soft box round `bounds` (canvas coordinates) in `color`,
+    /// with its name in the corner `name_at`.
+    fn draw_area(
+        &self,
+        ui: &egui::Ui,
+        area: egui::Rect,
+        bounds: egui::Rect,
+        name: &str,
+        color: Color32,
+        name_at: egui::Align2,
+    ) {
+        let meta = MetadataFrame::new(None).load(ui);
+        let painter = ui.painter_at(area);
+        let offset = area.left_top().to_vec2();
+        let z = meta.canvas_to_screen_size(1.0);
+        let bounds = bounds.expand(areas::AREA_PAD);
+        let rect = egui::Rect::from_min_max(
+            meta.canvas_to_screen_pos(bounds.min) + offset,
+            meta.canvas_to_screen_pos(bounds.max) + offset,
+        );
+        if self.gradient {
+            // no border: layers of one colour, each a little smaller than the one under
+            // it, so the area is faint at its edge and full inside, and two areas fuse
+            // where they meet
+            const LAYERS: u32 = 10;
+            let spread = 45.0 * z;
+            let inner = rect.shrink(spread * 0.5);
+            for k in 0..LAYERS {
+                let grow = spread * (LAYERS - k) as f32 / LAYERS as f32;
+                painter.rect_filled(
+                    inner.expand(grow),
+                    egui::CornerRadius::same((24.0 * z + grow).clamp(2.0, 90.0) as u8),
+                    color.gamma_multiply(0.016),
+                );
+            }
+        } else {
+            painter.rect_filled(
+                rect,
+                egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8),
+                color.gamma_multiply(0.15),
+            );
+        }
+        let shift = if name_at.y() == egui::Align::Max {
+            -6.0
+        } else {
+            6.0
+        };
+        painter.text(
+            name_at.pos_in_rect(&rect) + egui::vec2(12.0, shift) * z,
+            name_at,
+            name,
+            egui::FontId::proportional(16.0 * z),
+            color,
+        );
     }
 
     /// The collapsed settings of the view; a change applies at once.
@@ -1956,6 +2017,7 @@ impl App {
                 ui.add(egui::Slider::new(&mut s.card_h, 50.0..=200.0).text("card height"));
                 ui.add(egui::Slider::new(&mut s.title_chars, 10..=160).text("title length"));
                 ui.checkbox(&mut s.wires, "links");
+                ui.checkbox(&mut s.project_areas, "project areas");
                 ui.add(egui::Slider::new(&mut s.corner, 0.0..=40.0).text("link corner"));
                 ui.add(egui::Slider::new(&mut s.stroke, 0.3..=4.0).text("link width"));
                 ui.add(egui::Slider::new(&mut s.head, 2.0..=24.0).text("arrowhead"));
@@ -3101,8 +3163,9 @@ impl eframe::App for App {
             }
             self.cancel_flight(ui, ui.max_rect());
             self.wheel_zoom(ui);
-            if self.view == View::Areas {
-                self.draw_areas(ui, ui.max_rect());
+            match self.view {
+                View::Areas => self.draw_areas(ui, ui.max_rect()),
+                View::Tree => self.draw_project_areas(ui, ui.max_rect()),
             }
             self.grab_card(ui, ui.max_rect());
             // the fit is the page's own (`fit_view`), never the one of the library. The library
@@ -4529,6 +4592,13 @@ mod tests {
         // `b` goes just clear of it, and what it does not meet stays
         let below = 136 + (card::H + PROJECT_GAP) as i32;
         assert_eq!((at[&1], at[&3]), ((0, below), (0, 544)));
+        // each has its area, round its cards; the ones of two projects do not touch
+        let areas = app.project_areas();
+        let names: Vec<&str> = areas.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+        let half = card::H / 2.0;
+        assert_eq!((areas[0].1.min.y, areas[0].1.max.y), (-half, 136.0 + half));
+        assert!(areas[1].1.min.y - areas[0].1.max.y >= 2.0 * areas::AREA_PAD);
         // a project nobody has yet goes last
         nodes.push(task(5, "0"));
         app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
