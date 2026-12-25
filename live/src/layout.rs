@@ -9,6 +9,7 @@
 //! view <view> <zoom> <pan x> <pan y>
 //! card <view> <task id> <x> <y>
 //! reset <view>
+//! theme <dark|light>
 //! ```
 //!
 //! `reset` forgets the layout of a view: its zoom, its pan and every place. A place is the centre
@@ -16,6 +17,7 @@
 //! in points from the corner of the page, so a bar that is open or closed does not move it.
 
 use crate::model::{transient, View};
+use crate::theme::Theme;
 use std::collections::{BTreeMap, HashMap};
 
 /// A change is sent when no other came for this long: a drag, a zoom or the force layout in
@@ -46,9 +48,10 @@ pub fn frame(zoom: f32, pan_x: f32, pan_y: f32) -> Frame {
     ((zoom * 1000.0).round() / 1000.0, x, y)
 }
 
-/// The kept layout of both views.
+/// The kept layout of both views, and the theme.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
+    pub theme: Theme,
     tree: Kept,
     areas: Kept,
 }
@@ -95,10 +98,20 @@ impl Layout {
                         *layout.of_mut(v) = Kept::default();
                     }
                 }
+                ["theme", name] => {
+                    layout.theme = Theme::named(name).unwrap_or(layout.theme);
+                }
                 _ => {}
             }
         }
         layout
+    }
+
+    /// The owner chose the theme.
+    pub fn set_theme(&mut self, theme: Theme, out: &mut Outbox, now: f64) {
+        self.theme = theme;
+        out.theme = Some(theme);
+        out.changed_at = now;
     }
 
     /// Takes what the page shows in `view` now: its zoom and pan, and the places of the drawn
@@ -166,6 +179,7 @@ impl Pending {
 pub struct Outbox {
     tree: Pending,
     areas: Pending,
+    theme: Option<Theme>,
     changed_at: f64,
 }
 
@@ -181,13 +195,16 @@ impl Outbox {
     /// change are milliseconds of one clock) or at once with `force`; None when there is nothing
     /// to send or the layout is still changing. What it gives is sent: it is not given again.
     pub fn take(&mut self, now: f64, force: bool) -> Option<String> {
-        if self.tree.is_empty() && self.areas.is_empty() {
+        if self.tree.is_empty() && self.areas.is_empty() && self.theme.is_none() {
             return None;
         }
         if !force && now - self.changed_at < DEBOUNCE_MS {
             return None;
         }
         let mut text = String::new();
+        if let Some(theme) = self.theme.take() {
+            text.push_str(&format!("theme {}\n", theme.name()));
+        }
         for (view, p) in [(View::Tree, &self.tree), (View::Areas, &self.areas)] {
             let name = view.name();
             if p.reset {

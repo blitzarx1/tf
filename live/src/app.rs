@@ -32,6 +32,7 @@ use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::route;
+use crate::theme::{self, colors, Theme};
 use crate::tree;
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -458,7 +459,7 @@ fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        theme::set(&cc.egui_ctx, Theme::default());
         Self::blank()
     }
 
@@ -1639,9 +1640,9 @@ impl App {
                 .as_ref()
                 .is_none_or(|l| l.contains(&w.from) && l.contains(&w.to));
             let color = if lit {
-                Color32::from_rgb(176, 184, 196)
+                colors().wire
             } else {
-                Color32::from_rgba_unmultiplied(176, 184, 196, 40)
+                colors().wire.gamma_multiply(0.16)
             };
             let line: Vec<egui::Pos2> = route::rounded(&w.points, self.settings.corner)
                 .into_iter()
@@ -1758,7 +1759,7 @@ impl App {
             &tags,
             "tag",
             "search",
-            tag_color,
+            theme::tag,
         );
         pick_ui(
             ui,
@@ -1766,7 +1767,7 @@ impl App {
             &projects,
             "project",
             "search",
-            project_color,
+            theme::project,
         );
     }
 
@@ -1864,8 +1865,8 @@ impl App {
             for (group, points) in by_group.iter().filter(|(_, p)| p.len() >= 2) {
                 let bounds = egui::Rect::from_points(points).expand2(egui::vec2(w, h) / 2.0);
                 let (color, name_at) = match kind {
-                    areas::Kind::Tag => (tag_color(group), egui::Align2::LEFT_TOP),
-                    areas::Kind::Project => (project_color(group), egui::Align2::LEFT_BOTTOM),
+                    areas::Kind::Tag => (theme::tag(group), egui::Align2::LEFT_TOP),
+                    areas::Kind::Project => (theme::project(group), egui::Align2::LEFT_BOTTOM),
                 };
                 self.draw_area(ui, area, bounds, group, color, name_at);
             }
@@ -1878,7 +1879,7 @@ impl App {
             return;
         }
         for (project, bounds) in self.project_areas() {
-            let color = project_color(&project);
+            let color = theme::project(&project);
             self.draw_area(ui, area, bounds, &project, color, egui::Align2::LEFT_TOP);
         }
     }
@@ -2042,7 +2043,7 @@ impl App {
     /// plan with their status and how long ago the agent spoke; a silent one is never removed by a
     /// timer), then the history of the ended ones.
     fn sessions_ui(&mut self, ui: &mut egui::Ui) {
-        let muted = Color32::from_rgb(150, 158, 170);
+        let muted = colors().muted;
         ui.add_space(6.0);
         if self.input.sessions.is_empty() && self.input.history.is_empty() {
             ui.label(
@@ -2067,7 +2068,7 @@ impl App {
             &counts,
             "project",
             "sessions",
-            project_color,
+            theme::project,
         );
         let (running, history) = self.visible_sessions();
         if running.is_empty() && history.is_empty() {
@@ -2148,8 +2149,8 @@ impl App {
     }
 
     fn session_card(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>) {
-        let live = Color32::from_rgb(94, 190, 120);
-        let muted = Color32::from_rgb(150, 158, 170);
+        let live = colors().green;
+        let muted = colors().muted;
         let running = s.ended.is_none();
         let pulse = 0.55 + 0.45 * ((ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5);
         let title = self.session_title(s);
@@ -2221,8 +2222,8 @@ impl App {
                 let (mark, color) = match (closed, st.status) {
                     (true, _) => ("✔ done", live),
                     (_, model::Status::Done) => ("done", muted),
-                    (_, model::Status::Working) => ("▶ working", Color32::from_rgb(96, 165, 250)),
-                    (_, model::Status::Blocked) => ("■ blocked", Color32::from_rgb(251, 146, 60)),
+                    (_, model::Status::Working) => ("▶ working", colors().blue),
+                    (_, model::Status::Blocked) => ("■ blocked", colors().orange),
                     (_, model::Status::Pending) => ("·", muted),
                 };
                 let name = task.map_or(String::new(), |t| t.title.clone());
@@ -2284,7 +2285,7 @@ impl App {
             return;
         }
         ui.add_space(4.0);
-        let start = RichText::new("▶ start implementation").color(Color32::from_rgb(20, 22, 26));
+        let start = RichText::new("▶ start implementation").color(colors().ink);
         let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
         let hint = "approve the plan: the agent leaves plan mode and starts the work";
         if ui.add(start).on_hover_text(hint).clicked() {
@@ -2335,7 +2336,7 @@ impl App {
         if plan.proposals.is_empty() && plan.drafts.is_empty() && questions.is_empty() {
             return;
         }
-        let muted = Color32::from_rgb(150, 158, 170);
+        let muted = colors().muted;
         ui.add_space(4.0);
         ui.label(RichText::new("plan, not written yet").strong().small());
         for d in &plan.drafts {
@@ -2364,7 +2365,7 @@ impl App {
         for q in questions {
             let (mark, color) = match q.awaits {
                 model::Awaits::No => ("answered", muted),
-                _ => ("awaiting answer", Color32::from_rgb(251, 146, 60)),
+                _ => ("awaiting answer", colors().orange),
             };
             let text = RichText::new(format!("{}  {mark}: {}", q.key, q.text)).color(color);
             if self.task_link(ui, text, q.card, true).clicked() {
@@ -2378,7 +2379,7 @@ impl App {
         let goal = card.session;
         let plan = self.input.plans.iter().find(|p| p.goal == goal).cloned();
         let Some(plan) = plan else { return };
-        let muted = Color32::from_rgb(150, 158, 170);
+        let muted = colors().muted;
         ui.label(
             RichText::new(format!("{}  {}", card.key, task.state.name()))
                 .color(task.color())
@@ -2400,7 +2401,7 @@ impl App {
         };
         ui.horizontal_wrapped(|ui| {
             for tag in &p.tags {
-                ui.label(RichText::new(tag).color(tag_color(tag)).monospace());
+                ui.label(RichText::new(tag).color(theme::tag(tag)).monospace());
             }
             for a in &p.after {
                 ui.label(RichText::new(format!("<{a}")).color(muted).monospace());
@@ -2434,7 +2435,7 @@ impl App {
         q: &model::PlanQuestion,
         others: usize,
     ) {
-        let muted = Color32::from_rgb(150, 158, 170);
+        let muted = colors().muted;
         if !q.header.is_empty() {
             ui.label(RichText::new(&q.header).small().strong().color(muted));
         }
@@ -2469,7 +2470,7 @@ impl App {
     /// The options of a question and the field for an answer of the owner's own, which says `hint`
     /// while it is empty. `place` tells two of the same question on the page apart.
     fn answer_ui(ui: &mut egui::Ui, goal: u64, q: &model::PlanQuestion, place: &str, hint: &str) {
-        let muted = Color32::from_rgb(150, 158, 170);
+        let muted = colors().muted;
         let of_model = !q.options.is_empty();
         let answer = |text: String| Self::say(goal, "answer", format!("{} {text}", q.key));
         let marked_id = egui::Id::unique(("plan marked", place, goal, &q.key));
@@ -2526,7 +2527,7 @@ impl App {
     /// one is ready, open until it is approved; its log. How the session ends is asked above all of
     /// it, where no scroll moves it away.
     fn session_summary_ui(&mut self, ui: &mut egui::Ui, s: &model::Session) {
-        let muted = Color32::from_rgb(150, 158, 170);
+        let muted = colors().muted;
         let cards = model::session_cards(&self.input, s);
         let of = self.input.nodes.iter().filter(|t| cards.contains(&t.id));
         let tasks: Vec<model::Task> = of.cloned().collect();
@@ -2609,7 +2610,7 @@ impl App {
         else {
             return;
         };
-        let muted = Color32::from_rgb(150, 158, 170);
+        let muted = colors().muted;
         ui.separator();
         ui.label(RichText::new("log").strong());
         let height = (ui.clip_rect().height() * 0.7).max(200.0);
@@ -2624,9 +2625,9 @@ impl App {
             .show(ui, |ui| {
                 for e in log {
                     let (who, color) = match e.kind {
-                        model::Said::Owner => ("you", Color32::from_rgb(96, 165, 250)),
+                        model::Said::Owner => ("you", colors().blue),
                         model::Said::Agent => ("agent", muted),
-                        model::Said::Answer => ("your answer", Color32::from_rgb(96, 165, 250)),
+                        model::Said::Answer => ("your answer", colors().blue),
                         model::Said::Plan => ("plan", model::State::Planned.color()),
                     };
                     ui.push_id(e.pos, |ui| {
@@ -2662,7 +2663,7 @@ impl App {
 
     /// An agent the live started in the background: its name and how far it is.
     fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started) {
-        let muted = Color32::from_rgb(150, 158, 170);
+        let muted = colors().muted;
         let state = RichText::new(format!("{} · {}", a.name, a.state.name()))
             .color(a.state.color())
             .strong();
@@ -2708,9 +2709,9 @@ impl App {
             text.to_string()
         };
         let color = if copied {
-            Color32::from_rgb(94, 190, 120)
+            colors().green
         } else {
-            Color32::from_rgb(150, 158, 170)
+            colors().muted
         };
         let row = egui::Label::new(RichText::new(text).small().monospace().color(color))
             .sense(egui::Sense::click());
@@ -2809,7 +2810,7 @@ impl App {
         }
         // the switch: exactly one of the two is on, and a click on the other one selects it
         let f = &mut self.filters;
-        let grey = Color32::from_rgb(190, 190, 200);
+        let grey = colors().grey;
         ui.horizontal(|ui| {
             for (show, name, color, hint) in [
                 (
@@ -2821,7 +2822,7 @@ impl App {
                 (
                     Show::Match,
                     "match",
-                    Color32::from_rgb(120, 170, 230),
+                    colors().blue,
                     "draw only the tasks the filters let through",
                 ),
             ] {
@@ -2865,9 +2866,30 @@ impl App {
         }
     }
 
+    /// The switch of the theme; the server keeps the choice with the layout.
+    fn theme_ui(&mut self, ui: &mut egui::Ui) {
+        let other = self.layout.theme.other();
+        let text = match other {
+            Theme::Light => "☀ light",
+            Theme::Dark => "🌙 dark",
+        };
+        let hint = format!("switch to the {} theme", other.name());
+        if ui.button(text).on_hover_text(hint).clicked() {
+            LAYOUT.with(|out| {
+                self.layout
+                    .set_theme(other, &mut out.borrow_mut(), now_ms())
+            });
+        }
+    }
+
     fn panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.horizontal(logo);
+        ui.horizontal(|ui| {
+            logo(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.theme_ui(ui)
+            });
+        });
         ui.add_space(4.0);
         self.tabs_ui(ui);
         ui.add_space(4.0);
@@ -2944,7 +2966,7 @@ impl App {
                         for tag in &tags {
                             let hint = "search by this tag only";
                             if ui
-                                .add(chip(tag, tag_color(tag)))
+                                .add(chip(tag, theme::tag(tag)))
                                 .on_hover_text(hint)
                                 .clicked()
                             {
@@ -2957,7 +2979,7 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         for project in &projects {
                             let hint = "search by this project only";
-                            let chip = chip(project, project_color(project));
+                            let chip = chip(project, theme::project(project));
                             if ui.add(chip).on_hover_text(hint).clicked() {
                                 by_project = Some(project.clone());
                             }
@@ -3053,7 +3075,7 @@ impl App {
     fn no_play_ui(ui: &mut egui::Ui, skipped: &[String]) {
         for line in skipped {
             let text = RichText::new(line).small();
-            ui.add(egui::Label::new(text.color(Color32::from_rgb(150, 158, 170))).wrap());
+            ui.add(egui::Label::new(text.color(colors().muted)).wrap());
         }
     }
 
@@ -3085,6 +3107,9 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
+        if self.layout.theme != theme::now() {
+            theme::set(ui.ctx(), self.layout.theme);
+        }
         self.ctrl = ui.input(|i| i.modifiers.ctrl);
         // the bars name the hovered link again in this frame, before the cards are painted
         self.link_hover.set(None);
@@ -3287,8 +3312,7 @@ fn logo(ui: &mut egui::Ui) {
                     painter.rect_filled(
                         egui::Rect::from_min_size(at, egui::Vec2::splat(CELL)),
                         0.0,
-                        // the yellow of the gruber-darker theme
-                        Color32::from_rgb(0xff, 0xdd, 0x33),
+                        colors().logo,
                     );
                 }
             }
@@ -3317,12 +3341,12 @@ fn flat_input_to(
 ) -> egui::Response {
     ui.scope(|ui| {
         let v = ui.visuals_mut();
-        v.extreme_bg_color = Color32::from_rgb(34, 36, 40);
+        v.extreme_bg_color = colors().input;
         v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
         v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
         v.widgets.inactive.corner_radius = 3.0.into();
         v.widgets.hovered.corner_radius = 3.0.into();
-        v.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(120, 190, 255));
+        v.selection.stroke = egui::Stroke::new(1.0, colors().blue);
         ui.add(
             egui::TextEdit::singleline(text)
                 .id(id)
@@ -3348,17 +3372,6 @@ fn kept_input(
     let r = flat_input(ui, &mut text, hint, id.with("box"));
     ui.data_mut(|d| d.insert_temp(id, text.clone()));
     (text, r)
-}
-
-/// The colour of a tag, from its name; the same in the chips and in the areas.
-pub(crate) fn tag_color(tag: &str) -> Color32 {
-    egui::ecolor::Hsva::new(areas::hue(tag), 0.55, 0.85, 1.0).into()
-}
-
-/// The colour of a project, from its name: the hues of the tags, paler, so that the two kinds of
-/// area are told apart.
-fn project_color(project: &str) -> Color32 {
-    egui::ecolor::Hsva::new(areas::hue(project), 0.35, 0.9, 1.0).into()
 }
 
 /// The width of the switch of a search box.
@@ -3416,7 +3429,7 @@ fn box_ui(
 /// A search box for texts: enter makes a value of what is typed, and the box waits for the next.
 /// What is typed counts as a value before that too.
 fn text_ui(ui: &mut egui::Ui, pick: &mut Pick, hint: &str, id: egui::Id) {
-    let grey = Color32::from_rgb(190, 190, 200);
+    let grey = colors().grey;
     let r = box_ui(ui, pick, hint, id, |_| grey)
         .on_hover_text("enter keeps the text as a value, so that you can add another");
     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -3535,7 +3548,7 @@ fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hin
 fn chip(text: &str, color: Color32) -> egui::Button<'static> {
     egui::Button::new(
         RichText::new(text.to_string())
-            .color(Color32::from_rgb(20, 22, 26))
+            .color(colors().ink)
             .size(12.0),
     )
     .fill(color)
@@ -4653,6 +4666,27 @@ mod tests {
         nodes.push(task(5, "0"));
         app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
         assert_eq!(places(&app)[&5].1, 544 + (card::H + PROJECT_GAP) as i32);
+    }
+
+    #[test]
+    fn the_theme_of_the_stored_layout_is_the_one_of_the_page_and_a_switch_is_sent() {
+        let mut app = App::blank();
+        INBOX.with(|i| i.borrow_mut().clear());
+        send(Msg::Layout("theme light\n".into()));
+        app.take_messages();
+        assert_eq!(app.layout.theme, Theme::Light);
+        let text = drawn_text(|ui| {
+            theme::set(ui.ctx(), app.layout.theme);
+            app.theme_ui(ui)
+        });
+        assert!(text.contains("dark"), "{text}");
+        assert_eq!(theme::now(), Theme::Light);
+        take_layout(true);
+        LAYOUT.with(|out| {
+            app.layout
+                .set_theme(Theme::Dark, &mut out.borrow_mut(), 0.0)
+        });
+        assert_eq!(take_layout(true).as_deref(), Some("theme dark\n"));
     }
 
     #[test]

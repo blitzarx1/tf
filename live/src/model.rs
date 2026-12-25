@@ -3,6 +3,7 @@
 //! graph and the cone, this only draws what it is given.
 
 use crate::card::Card;
+use crate::theme;
 use crate::wire::NoEdge;
 use eframe::egui::Color32;
 use egui_graphs::Graph;
@@ -32,10 +33,6 @@ pub enum State {
     Planned,
 }
 
-/// The colour of the work that runs: far from the gold of the focus (`card::GOLD`), which is a
-/// border of the same card.
-const IN_PROGRESS: Color32 = Color32::from_rgb(232, 70, 239);
-
 impl State {
     pub fn name(self) -> &'static str {
         match self {
@@ -53,17 +50,18 @@ impl State {
     }
 
     pub fn color(self) -> Color32 {
+        let c = theme::colors();
         match self {
-            State::Draft => Color32::from_rgb(163, 230, 53),
-            State::Todo => Color32::from_rgb(96, 165, 250),
-            State::Bug => Color32::from_rgb(248, 113, 113),
-            State::Question => Color32::from_rgb(232, 235, 240),
-            State::Done => Color32::from_rgb(94, 190, 120),
-            State::Rip => Color32::from_rgb(128, 128, 128),
-            State::Backlog => Color32::from_rgb(167, 139, 250),
-            State::Job => Color32::from_rgb(45, 212, 191),
-            State::InProgress => IN_PROGRESS,
-            State::Planned => Color32::from_rgb(125, 211, 252),
+            State::Draft => c.lime,
+            State::Todo => c.blue,
+            State::Bug => c.red,
+            State::Question => c.question,
+            State::Done => c.green,
+            State::Rip => c.rip,
+            State::Backlog => c.violet,
+            State::Job => c.teal,
+            State::InProgress => c.magenta,
+            State::Planned => c.sky,
         }
     }
 }
@@ -154,9 +152,9 @@ impl Mode {
 
     pub fn color(self) -> Color32 {
         match self {
-            Mode::Planning => Color32::from_rgb(96, 165, 250),
-            Mode::Ready => Color32::from_rgb(94, 190, 120),
-            Mode::Implementing => IN_PROGRESS,
+            Mode::Planning => theme::colors().blue,
+            Mode::Ready => theme::colors().green,
+            Mode::Implementing => theme::colors().magenta,
         }
     }
 }
@@ -196,10 +194,10 @@ impl AgentState {
 
     pub fn color(self) -> Color32 {
         match self {
-            AgentState::Planning => Color32::from_rgb(96, 165, 250),
-            AgentState::Ready => Color32::from_rgb(94, 190, 120),
-            AgentState::Resumed => Color32::from_rgb(150, 158, 170),
-            AgentState::Failed => Color32::from_rgb(251, 146, 60),
+            AgentState::Planning => theme::colors().blue,
+            AgentState::Ready => theme::colors().green,
+            AgentState::Resumed => theme::colors().muted,
+            AgentState::Failed => theme::colors().orange,
         }
     }
 }
@@ -1829,10 +1827,10 @@ mod tests {
                 assert_ne!(a.color(), b.color(), "{a:?} {b:?}");
             }
             // gold is the border of the focus only
-            assert_ne!(a.color(), crate::card::GOLD, "{a:?}");
+            assert_ne!(a.color(), theme::colors().gold, "{a:?}");
         }
         for m in [Mode::Planning, Mode::Ready, Mode::Implementing] {
-            assert_ne!(m.color(), crate::card::GOLD, "{m:?}");
+            assert_ne!(m.color(), theme::colors().gold, "{m:?}");
         }
         let mut i = input();
         i.nodes[0].state = State::Question;

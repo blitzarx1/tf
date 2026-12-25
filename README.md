@@ -270,6 +270,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   tasks have), with an area behind the trees of each project (`project areas` of `visual`). A new
   tree goes under the last one of its project; trees laid out before are grouped again with `r`.
   The page applies the updates in place (the filters and the layout stay).
+  The button beside the logo switches between a dark (the default) and a light theme; the choice is
+  kept with the layout.
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
   opens or closes do not move them, and they are the same after a reload of the page and after

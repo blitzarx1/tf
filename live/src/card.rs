@@ -4,6 +4,7 @@
 //! border: it is no task yet; a question that waits for its answer has a mark that breathes.
 
 use crate::model::{transient, Payload};
+use crate::theme::{self, colors};
 use eframe::egui::{
     epaint::{text::LayoutJob, RectShape, TextShape},
     Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
@@ -76,15 +77,6 @@ pub fn size() -> (f32, f32) {
     SIZE.with(Cell::get)
 }
 
-const PAPER: Color32 = Color32::from_rgb(38, 43, 51);
-const PAPER_HOT: Color32 = Color32::from_rgb(52, 59, 70);
-const TEXT: Color32 = Color32::from_rgb(232, 235, 240);
-const MUTED: Color32 = Color32::from_rgb(150, 158, 170);
-/// The mark of a question that waits for its answer.
-const AWAITS: Color32 = Color32::from_rgb(251, 146, 60);
-/// The border of the focused card; no state and no mode has it.
-pub const GOLD: Color32 = Color32::from_rgb(250, 204, 21);
-
 #[derive(Clone, Debug)]
 pub struct Card {
     id: u64,
@@ -133,7 +125,7 @@ impl Card {
         let top = rect.bottom() - height - 6.0 * z;
         let right = rect.right() - 8.0 * z;
         let font = FontId::new(10.0 * z, FontFamily::Proportional);
-        let dark = fade(Color32::from_rgb(20, 22, 26));
+        let dark = fade(colors().ink);
         let mut at = x;
         for (i, tag) in tags.iter().enumerate() {
             let rest = tags.len() - i;
@@ -149,7 +141,7 @@ impl Card {
             if !(fits(galley.size().x) && room_after) {
                 if fits(more.size().x) {
                     let galley = more;
-                    let color = fade(MUTED);
+                    let color = fade(colors().muted);
                     let r = Rect::from_min_size(
                         Pos2::new(at, top),
                         Vec2::new(galley.size().x + 2.0 * pad, height),
@@ -167,7 +159,7 @@ impl Card {
                 Pos2::new(at, top),
                 Vec2::new(galley.size().x + 2.0 * pad, height),
             );
-            let color = fade(crate::app::tag_color(tag));
+            let color = fade(theme::tag(tag));
             shapes
                 .push(RectShape::filled(r, CornerRadius::same((height / 2.0) as u8), color).into());
             let pos = r.center() - galley.size() / 2.0;
@@ -203,7 +195,7 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         let (w, h) = size();
         let rect =
             Rect::from_center_size(ctx.meta.canvas_to_screen_pos(self.pos), Vec2::new(w, h) * z);
-        let accent = self.color.unwrap_or(MUTED);
+        let accent = self.color.unwrap_or(colors().muted);
         let fade = |c: Color32| {
             if dimmed(accent) {
                 c.gamma_multiply(0.3)
@@ -212,9 +204,9 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
             }
         };
         let (width, edge) = if FOCUSED.with(|f| f.borrow().contains(&self.id)) {
-            (3.0, GOLD)
+            (3.0, colors().gold)
         } else if self.selected {
-            (3.0, Color32::WHITE)
+            (3.0, colors().selected)
         } else if self.hot {
             (2.0, accent)
         } else {
@@ -222,9 +214,9 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         };
         let round = CornerRadius::same((6.0 * z).clamp(1.0, 30.0) as u8);
         let fill = fade(if self.hot || self.selected {
-            PAPER_HOT
+            colors().paper_hot
         } else {
-            PAPER
+            colors().paper
         });
         let stroke = Stroke::new((width * z).max(1.0), edge);
         // not in `tf.md` yet: the border is dashed, in whatever look the card is
@@ -243,7 +235,9 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         }
         if AWAITING.with(|a| a.borrow().contains(&self.id)) {
             let at = rect.right_top() + Vec2::new(-14.0, 14.0) * z;
-            let color = AWAITS.gamma_multiply(pulse(ctx.ctx.input(|i| i.time)));
+            let color = colors()
+                .orange
+                .gamma_multiply(pulse(ctx.ctx.input(|i| i.time)));
             shapes.push(Shape::circle_filled(at, 5.0 * z, fade(color)));
         }
         let inset = if dashed { 4.0 * z } else { 0.0 };
@@ -263,7 +257,7 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
             f.layout_no_wrap(
                 id.to_string(),
                 FontId::new(12.0 * z, FontFamily::Monospace),
-                fade(MUTED),
+                fade(colors().muted),
             )
         });
         let id_pos = Pos2::new(x, rect.top() + 7.0 * z);
@@ -282,15 +276,15 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
             let mut job = LayoutJob::simple(
                 title.to_string(),
                 title_font.clone(),
-                fade(TEXT),
+                fade(colors().text),
                 (w - 30.0) * z,
             );
             job.wrap.max_rows = rows;
             job.wrap.overflow_character = Some('…');
             f.layout_job(job)
         });
-        shapes.push(TextShape::new(id_pos, id_galley, MUTED).into());
-        shapes.push(TextShape::new(title_pos, title_galley, TEXT).into());
+        shapes.push(TextShape::new(id_pos, id_galley, colors().muted).into());
+        shapes.push(TextShape::new(title_pos, title_galley, colors().text).into());
         self.tag_chips(ctx, rect, x, &tags, &fade, &mut shapes);
         shapes
     }

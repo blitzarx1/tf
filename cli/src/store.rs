@@ -5,7 +5,8 @@
 //!
 //! The layout goes in and out as lines of text, applied in order (the page has the same format in
 //! `live/src/layout.rs`): `view <view> <zoom> <pan x> <pan y>`, `card <view> <task> <x> <y>` and
-//! `reset <view>`, which forgets the zoom, the pan and every place of a view.
+//! `reset <view>`, which forgets the zoom, the pan and every place of a view; and `theme <name>`, the
+//! theme of the page.
 //!
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
@@ -53,6 +54,10 @@ CREATE TABLE IF NOT EXISTS card (
     y    REAL NOT NULL,
     PRIMARY KEY (view, task)
 );
+CREATE TABLE IF NOT EXISTS theme (
+    one  INTEGER PRIMARY KEY CHECK (one = 1), -- the page has one theme
+    name TEXT NOT NULL          -- dark, light
+);
 CREATE TABLE IF NOT EXISTS log (
     claude TEXT NOT NULL,       -- the Claude Code session
     pos    INTEGER NOT NULL,    -- the place in its transcript
@@ -70,6 +75,7 @@ enum Change<'a> {
     View(&'a str, [f64; 3]),
     Card(&'a str, u64, [f64; 2]),
     Reset(&'a str),
+    Theme(&'a str),
 }
 
 /// The change the line says, or what is wrong with it.
@@ -99,6 +105,7 @@ fn change(line: &str) -> Result<Change<'_>, String> {
             view(v)?;
             Ok(Change::Reset(v))
         }
+        ["theme", name @ ("dark" | "light")] => Ok(Change::Theme(name)),
         _ => Err(bad()),
     }
 }
@@ -303,13 +310,18 @@ impl Store {
         Ok(())
     }
 
-    /// The stored layout as lines: the views by name, then the cards by view and task.
+    /// The stored layout as lines: the theme when one was chosen, the views by name, then the cards by view and task.
     pub fn layout(&self) -> Result<String, String> {
         self.read_layout().map_err(|e| format!("the store: {e}"))
     }
 
     fn read_layout(&self) -> rusqlite::Result<String> {
         let mut text = String::new();
+        let mut theme = self.db.prepare("SELECT name FROM theme")?;
+        let mut rows = theme.query([])?;
+        while let Some(r) = rows.next()? {
+            text.push_str(&format!("theme {}\n", r.get::<_, String>(0)?));
+        }
         let mut views = self
             .db
             .prepare("SELECT name, zoom, pan_x, pan_y FROM view ORDER BY name")?;
@@ -351,6 +363,10 @@ impl Store {
                 Change::Card(view, task, [x, y]) => tx.execute(
                     "INSERT OR REPLACE INTO card (view, task, x, y) VALUES (?1, ?2, ?3, ?4)",
                     params![view, *task as i64, x, y],
+                )?,
+                Change::Theme(name) => tx.execute(
+                    "INSERT OR REPLACE INTO theme (one, name) VALUES (1, ?1)",
+                    params![name],
                 )?,
                 Change::Reset(view) => {
                     tx.execute("DELETE FROM card WHERE view = ?1", params![view])?;
@@ -456,6 +472,7 @@ mod tests {
             "card tree 9 NaN 2\n",
             "card Tree 9 1 2\n",
             "reset\n",
+            "theme pink\n",
             "drop everything\n",
         ] {
             let e = store.apply_layout(bad).unwrap_err();
@@ -468,6 +485,11 @@ mod tests {
             store.layout().unwrap(),
             "view areas 1 5 6\ncard areas 7 -1 2\ncard tree 8 4 4\n"
         );
+        // the theme is one, and a reset of a view does not touch it
+        store.apply_layout("theme light\ntheme dark\n").unwrap();
+        store.apply_layout("theme light\nreset areas\n").unwrap();
+        let all = "theme light\ncard tree 8 4 4\n";
+        assert_eq!(store.layout().unwrap(), all);
         // another process that opens the file finds it
         drop(store);
         let store = Store::open(&file.0).unwrap();
