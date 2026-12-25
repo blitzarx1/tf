@@ -130,6 +130,115 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] a hover shows the card selected without ctrl; ctrl only lights its cones and fades the rest
+`1798195584` `live`\
+`<1798194428`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@f9fb3c9`
+
+The owner's words: "CTRL should only guard aggainst litting/fading. But simple selection of the task
+card should remain available without pressing ctrl".
+
+Without ctrl a hover of a card, of a link to a task and of a session card gives the selected look
+and the preview in the right bar, and fades nothing. With ctrl it also lights the cones and fades
+the rest, as today.
+
+<details><summary>A</summary>
+
+A: A hover makes the card look selected and previews it in the right bar with no key; ctrl also
+   lights its cones and fades the rest. The same holds for task links and session cards. Clicks did
+   not change.
+
+   Committed in f9fb3c9; the owner chose: close, commit, push, merge into main and push. Merge
+   request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`; agent sessions that already run keep
+   the old skill text.
+
+</details>
+
+## [done] the commits of a task are chips beside its session id, shown in the task view and on the session card
+`1798195585` `live` `cli` `format` `skill`\
+`<1798035981`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@f9fb3c9`
+
+The owner's words: "Add commit hash to session card and to task view. Near session id."
+
+`tf done <id> --commit <ref>` checks the commit with git and writes it as a chip `@<short hash>` on
+the session line of the task. The session card shows the commits of its tasks.
+
+<details><summary>A</summary>
+
+A: `tf done <id> --commit <ref>` writes the short hash git gives as a chip `@<hash>` after the
+   session id. The task view, the session card and the session view show it; a click copies it.
+
+   Done again with another commit adds it; `tf todo` takes the chips off. The view of a task in
+   progress no longer shows its session id twice.
+
+   Committed in f9fb3c9; the owner chose: close, commit, push, merge into main and push. Merge
+   request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`; agent sessions that already run keep
+   the old skill text.
+
+</details>
+
+## [done] the session view shows the log of the session: what the owner and the agent said, the plan and the answers, kept after the implementation starts
+`1798195586` `live` `cli`\
+`<1798020751` `<1797437626` `<1798191989`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@f9fb3c9`
+
+The owner's words: "Persist and show session log (agent and user messages) in session view. Planing
+log is persisted after start implementation."
+
+The live server reads the messages from the transcript Claude Code keeps on this machine and stores
+them in `~/.tf/.tf.db`. No tool calls, no tool output, no thinking.
+
+<details><summary>A</summary>
+
+A: The session view shows the log: the messages of the owner and the agent, the questions with the
+   answers and the plans (folded). It is read from the transcript of Claude Code
+   (`cli/src/transcript.rs`) and kept in the table `log` of `~/.tf/.tf.db`.
+
+   A conversation with several sessions is cut at the first message of the owner after the end of
+   the session before.
+
+   Committed in f9fb3c9; the owner chose: close, commit, push, merge into main and push. Merge
+   request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`; agent sessions that already run keep
+   the old skill text.
+
+</details>
+
+## [done] the end of a session is chosen on the session card: the options of the agent, or words of the owner
+`1798195587` `live` `cli` `skill`\
+`<1798191993` `<1798191992` `<1794560723`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@f9fb3c9`
+
+The owner's words: "Like we have interactive Planning mode question answering and start
+implementation and end. There shoul also be session ending functionality interactively implemented.
+Right now we explicitly end session in the terminal when user pick options from provided by the
+agent as session ending. Add option with user input, where user instruct what model should do as
+session ending. Do this options selection interactive in the live UI."
+
+<details><summary>A</summary>
+
+A: The agent asks with the header `End session`; the session card and the session view have a button
+   for each option, a field for the owner's own words and `answer in terminal`. The rules are in
+   `tf-followup`, rules 5 and 8.
+
+   Committed in f9fb3c9; the owner chose: close, commit, push, merge into main and push. Merge
+   request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`; agent sessions that already run keep
+   the old skill text.
+
+</details>
+
 ## [done] an agent waits for the live and reconnects to it in silence
 `1798194429` `cli` `skill`\
 `<1798191989` `<1797502008`\
