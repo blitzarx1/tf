@@ -1,9 +1,3 @@
-## [draft] i created several bugs today, but none of them displayed as bug in live. looks like they are some transient status and not task types, which should be preserved. status and type should be separate task header properties.
-`1798211266`
-
-## [draft] live: instead of fading the `plan` button where it can not be used, just do not show it
-`1798209308`
-
 ## [draft] `save as plan` as option as alternative to `start implementation`
 `1798204223`
 
@@ -182,8 +176,87 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] live: the `plan` button is not shown where it can not be used
+`1798209308` `live`\
+`<1798202515`\
+`fd3afaee-01e7-4e96-94df-0440d4ab06b2` `@beca92f`
+
+Where the `plan` button can not be used it is faded today. Do not show it there at all.
+
+<details><summary>A · A</summary>
+
+A: Original wording: live: instead of fading the `plan` button where it can not be used, just do not
+   show it
+
+A: The `plan` button is not drawn where it can plan nothing; the line with the reason stays.
+
+   The same holds for a multiselect with no task that can be planned.
+
+   Committed in beca92f on the branch `status-and-type-are-separate`; the owner chose to merge into
+   `main`, push and deploy.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/status-and-type-are-separate?expand=1
+
+</details>
+
+## [done] the type of a task is lost when its status changes: status and type are separate header properties
+`1798211266` `!bug` `format` `cli` `live` `skill`\
+`<1797952707` `<1798110404` `<1798203506`\
+`fd3afaee-01e7-4e96-94df-0440d4ab06b2` `@24195c8`
+
+Several bugs were created today, but none of them is displayed as a bug in the live view. `[bug]` is
+a transient status and not a type of the task: the type is lost as soon as the status changes.
+
+The type has to be preserved. The status and the type are separate properties of the task header:
+
+* the heading has the status: `[draft]`, `[todo]`, `[backlog]`, `[done]`, `[rip]`;
+* the type is a chip after the id: `!bug`, `!question` or `!job`; a plain task has none;
+* a job is a type too: it stays `[todo]`, last in the file, and no query for open tasks gives it;
+* a card of the live page has the colour of the status and a mark of the type, in every status.
+
+<details><summary>A · C · A</summary>
+
+A: Original wording: i created several bugs today, but none of them displayed as bug in live. looks
+   like they are some transient status and not task types, which should be preserved. status and
+   type should be separate task header properties.
+
+C: Q: Task 1798211266: how is the type written in the header of a task, now that the heading (`[todo]`, `[done]`, ...) holds only the status?
+   A: Chip `!bug` after the id (Recommended)
+
+   Q: Task 1798211266: `[job]` stands in the same place as the statuses. What happens to jobs?
+   A: Job becomes a type too
+
+   Q: Task 1798211266: how does a card on the live page show a bug, given that one card has one colour?
+   A: Status colour, red bug mark (Recommended)
+
+   Q: Task 1798211266: the git history of this tf.md shows 7 closed tasks of today that were bugs and lost the type (1798202626, 1798202746, 1798207082, 1798207713, 1798209370, 1798209371, 1798210868) and one closed question (1796916243). Give them their type back?
+   A: Yes, these 8 (Recommended)
+
+A: A task keeps its type through every status: a closed bug is still a bug.
+
+   Root cause: one word in the heading was both the status and the type, so `[done]` replaced
+   `[bug]`. The live page also replaced the type with `in progress`.
+
+   * The heading has the status only; the type is a chip after the id: `!bug`, `!question`, `!job`.
+   * `tf type task|bug|question <id>` replaces `tf bug` and works in any status; `tf list --type`
+     filters by the type. `tf new --bug` without `--agent` makes a draft that is a bug.
+   * A card has the colour of its status and a mark of its type. The two rows of the filter chips
+     both have to match.
+   * The 7 bugs and the question that had lost their type have it back.
+
+   Committed in 24195c8 on the branch `status-and-type-are-separate`; the owner chose to merge into
+   `main`, push and deploy.
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/status-and-type-are-separate?expand=1
+
+   Deploy: `tf update`, then the headings `[job]` become `[todo]` with `!job`, then `tf live restart`.
+
+</details>
+
 ## [done] panning the graph is slow since the areas behind the trees of a project
-`1798210868` `live` `graph`\
+`1798210868` `!bug` `live` `graph`\
 `<1798203764` `<1797603641`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@7726dd9`
 
@@ -216,7 +289,7 @@ A: Panning is fast again: an area is painted once in a frame, not ten times.
 </details>
 
 ## [done] a plan that ends with no approval asked is sent back to the model, and every question has options
-`1798209371` `cli` `skill` `dynamic-plan-mode`\
+`1798209371` `!bug` `cli` `skill` `dynamic-plan-mode`\
 `<1798191989`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@f64f04d`
 
@@ -244,7 +317,7 @@ A: A turn that ends in plan mode with no approval asked is sent back to the mode
 </details>
 
 ## [done] an agent the live started asks with options and waits for `start implementation` on the page
-`1798209370` `live` `cli` `skill` `dynamic-plan-mode`\
+`1798209370` `!bug` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798191989` `<1798191993` `<1797603623`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@f64f04d`
 
@@ -288,7 +361,7 @@ A: A background agent asks with options, and its plan has `start implementation`
 </details>
 
 ## [done] a switch from `or` to `and` makes the details bar grow without end
-`1798207713` `live`\
+`1798207713` `!bug` `live`\
 `<1798203607` `<1798196485`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@d4cbb5f`
 
@@ -322,7 +395,7 @@ A: Both bars keep their width whatever the switches say and whatever is in them.
 </details>
 
 ## [done] the trees of one project do not stand together in the tree view when a layout is stored
-`1798207082` `live` `graph`\
+`1798207082` `!bug` `live` `graph`\
 `<1798203301` `<1798203764`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@6299545`
 
@@ -623,7 +696,7 @@ A: `tf prepare` rewrites a draft and keeps the original wording in an `A:` note.
 </details>
 
 ## [done] due to log not visible or some late change i do not see options to finish the session in the session view
-`1798202746` `live`\
+`1798202746` `!bug` `live`\
 `<1798195587`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@46f3071`
 
@@ -645,7 +718,7 @@ A: The options that end a session stay on top of the session view while the rest
 </details>
 
 ## [done] log is not visible on the session view. maybe add scroll to the view?
-`1798202626` `live`\
+`1798202626` `!bug` `live`\
 `<1798195586`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@46f3071`
 
@@ -4661,7 +4734,7 @@ A: Follow-up: `install.sh` always reports the shell startup file and its other e
 </details>
 
 ## [done] can the cli replace the skills, or how do the two live together
-`1796916243` `cli` `skill`\
+`1796916243` `!question` `cli` `skill`\
 `>1796916239`
 
 From the first description of the cli (task 1796916239): "We can ship only cli, which has
