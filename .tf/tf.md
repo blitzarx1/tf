@@ -7,11 +7,14 @@
 ## [draft] rename play button in task view to plan
 `1798202515`
 
-## [bug] log is not visible on the session view. maybe add scroll to the view?
-`1798202626`
+## [draft] order of tree view: order trees by project first, so draft tasks are not going to the bottom of the whole explorer screen, but going to the bottom of the last tree from the same project
+`1798203301`
 
-## [bug] due to log not visible or some late change i do not see options to finish the session in the session view
-`1798202746`
+## [draft] separate row for bug, job, question in filters; to divide the task statuses and task type
+`1798203506`
+
+## [draft] all input filters with multiselect now work like OR among selections; add the same multiselect functionality for text search fitlers (session and task), allowing do multiple search chips, and treating them with OR among them
+`1798203607`
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -144,6 +147,55 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] due to log not visible or some late change i do not see options to finish the session in the session view
+`1798202746` `live`\
+`<1798195587`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@46f3071`
+
+<details><summary>A</summary>
+
+A: The options that end a session stay on top of the session view while the rest scrolls.
+
+   Root cause: they were at the top of the scrolled view, so they were off the screen for an owner
+   who had scrolled to the log. They take at most half of the height, and scroll if longer.
+
+   Committed in 46f3071 on the branch `live-cards-say-no-new-and-no-in-progress`; the owner
+   chose "close, commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] log is not visible on the session view. maybe add scroll to the view?
+`1798202626` `live`\
+`<1798195586`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@46f3071`
+
+<details><summary>A</summary>
+
+A: The log of a session takes 70% of the height of the view, whatever the length of the plan.
+
+   Root cause: the log scrolls inside the view, which scrolls too. egui gives such an inner area
+   only what is left of the screen: under a long plan nothing, so the log was a strip of 64 points
+   at the end of the view.
+
+   * The log opens at its newest entry and scrolls by itself; at its ends the wheel moves the view.
+   * The plan is open while it waits for the approval and folded after it.
+   * Each session keeps its own scroll position.
+
+   Committed in 46f3071 on the branch `live-cards-say-no-new-and-no-in-progress`; the owner
+   chose "close, commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
 
 ## [done] `tf live restart` cli command as shortcut to tf live stop, tf live
 `1798202036` `cli` `live`\
