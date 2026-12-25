@@ -130,6 +130,65 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] the `in progress` highlight of the live is fuchsia, gold is only for the focus
+`1798193537` `live`\
+`<1798035984` `<1798191991`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
+
+The owner's words: "in_progress highlight blends with focus higlight. We need to use different
+highlight. Golden and goldish are occpied by focus."
+
+Decided in the plan: fuchsia, `rgb(232, 70, 239)`, for the state `in progress` and for
+`implementing` on the session card.
+
+<details><summary>A</summary>
+
+A: `in progress` and `implementing` are fuchsia, `rgb(232, 70, 239)`; a test keeps the gold of the
+   focus out of the colours of the states and the modes.
+
+   Committed in 22b1666 on the branch
+   `live-cards-say-no-new-and-no-in-progress` and merged into `main` (option 4).
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`.
+
+</details>
+
+## [done] the task cards of the live say no `new` and no `in progress`; the comparison to the default branch is removed
+`1798193536` `live` `cli`\
+`<1797436167` `<1798035984`\
+`f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
+
+The owner's words: "There are some `new` and `in_progress` indications in the task card in explorer
+when session is active. This functionality came out of the blue is not working properly (see last
+screenshots). I dont want in the card to be indication `new` or `in_progress`. New even is not a
+task state. Remove its usage and the whole functionality."
+
+Decided in the plan: `new` was the mark of the comparison with the default branch, and all of it
+goes: `new`, `changed`, `unmerged`, the orange card, the legend, `tf live --ref` and the git reads
+of the server. A closed task unblocks the next ones at once. The state `in progress` stays (the
+colour, the chip of the filter), only its word leaves the card.
+
+<details><summary>A</summary>
+
+A: The cards say neither word, and the live reads nothing from git any more.
+
+   * removed: `new`, `changed`, `unmerged`, the orange card, the legend, `tf live --ref`;
+   * a closed task unblocks the next ones at once, and a tree with no open task leaves the default
+     picture before its merge;
+   * a done task of a session card says `✔ done`; `in progress` stays as a colour, a filter chip
+     and the state in the details.
+
+   Committed in 22b1666 on the branch
+   `live-cards-say-no-new-and-no-in-progress` and merged into `main` (option 4).
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/live-cards-say-no-new-and-no-in-progress?expand=1
+
+   Deploy: run `tf update`, then `tf live stop` and `tf live`.
+
+</details>
+
 ## [done] dynamic plan mode works end to end
 `1798191988` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798191989` `<1798191990` `<1798191991` `<1798191992` `<1798191993`\
