@@ -2596,6 +2596,13 @@ impl App {
         }
     }
 
+    /// The right bar: it opens at a third of the page and keeps the width the owner drags it to.
+    fn details_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+        egui::Panel::right("details")
+            .default_size(ui.ctx().content_rect().width() / 3.0)
+            .show(ui, content);
+    }
+
     /// Two small buttons in the top corners of the graph hide and show the bars; they stay when a
     /// bar is hidden, so that the way back is always there.
     fn bar_toggles(&mut self, ctx: &egui::Context, rect: egui::Rect) {
@@ -2961,9 +2968,7 @@ impl eframe::App for App {
                 });
         }
         if self.right_open {
-            egui::Panel::right("details")
-                .default_size(320.0)
-                .show(ui, |ui| self.panel(ui));
+            Self::details_bar(ui, |ui| self.panel(ui));
         }
         self.drop_picks();
         let shown = self.shown_session().filter(|s| s.log > 0);
@@ -3575,6 +3580,60 @@ mod tests {
         assert!(terminal.contains("answer there") && !terminal.contains("close only"));
         // answered: nothing is asked any more
         assert!(!card("").contains("choose how it ends"));
+    }
+
+    #[test]
+    fn the_details_bar_opens_at_a_third_of_the_page_and_keeps_its_width() {
+        // the width of the bar on a page `page` wide, beside the bar of the sessions
+        let frame = |ctx: &egui::Context, page: f32, open: bool, events: Vec<egui::Event>| {
+            let size = egui::vec2(page, 600.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut width = 0.0;
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::Panel::left("sessions")
+                    .default_size(280.0)
+                    .show(ui, |ui| ui.take_available_space());
+                let before = ui.available_width();
+                if open {
+                    App::details_bar(ui, |ui| ui.take_available_space());
+                }
+                width = before - ui.available_width();
+            });
+            out.textures_delta.clear();
+            width
+        };
+        for page in [1200.0, 1800.0] {
+            let ctx = egui::Context::default();
+            let width = |open| frame(&ctx, page, open, Vec::new());
+            assert!((width(true) - page / 3.0).abs() < 1.0);
+            // dragged 100 to the left, then hidden and shown: the width of the owner stays
+            let at = |x: f32| egui::pos2(x, 300.0);
+            let edge = page - page / 3.0;
+            let button = |x, pressed| egui::Event::PointerButton {
+                pos: at(x),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let to = |x| egui::Event::PointerMoved(at(x));
+            for events in [
+                vec![to(edge)],
+                vec![button(edge, true)],
+                vec![to(edge - 50.0)],
+                vec![to(edge - 100.0)],
+                vec![button(edge - 100.0, false)],
+            ] {
+                frame(&ctx, page, true, events);
+            }
+            let dragged = width(true);
+            assert!((dragged - page / 3.0 - 100.0).abs() < 2.0, "{dragged}");
+            assert_eq!(width(false), 0.0);
+            assert_eq!(width(true), dragged);
+        }
     }
 
     #[test]

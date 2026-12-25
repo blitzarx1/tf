@@ -218,6 +218,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   and pans so that they take the room of the screen; the slider `focus generations` of `visual`
   changes the 10). Taking the view in the hand ends the flight; another selection ends the
   focus. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
+  The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected and the right bar shows its details while it stays
   there (so does a task link of a session card); only with ctrl (the ctrl key on a Mac too) it also
   lights the cones of the card and fades the rest, so that the graph does not flicker when the
