@@ -1065,6 +1065,75 @@ pub fn by_state(input: &Input, chips: Chips) -> HashSet<u64> {
     shown.map(|t| t.id).collect()
 }
 
+/// The time filter: the ends of an interval of ids, which are unix times, both inclusive. None is
+/// no limit at that end.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub from: Option<u64>,
+    pub to: Option<u64>,
+}
+
+impl Span {
+    /// Whether the task `id` is in the interval. A card of a plan has no time yet: it counts as
+    /// newer than every task.
+    pub fn holds(self, id: u64) -> bool {
+        let at = if transient(id) { u64::MAX } else { id };
+        self.from.is_none_or(|from| from <= at) && self.to.is_none_or(|to| at <= to)
+    }
+
+    /// The two ends on `axis`: an end with no limit stands at its border.
+    pub fn ends(self, axis: (u64, u64)) -> (u64, u64) {
+        (self.from.unwrap_or(axis.0), self.to.unwrap_or(axis.1))
+    }
+
+    /// Moves the start to `at`: not past the end, and no limit at the first task.
+    pub fn set_from(&mut self, axis: (u64, u64), at: u64) {
+        let at = at.min(self.ends(axis).1);
+        self.from = (at > axis.0).then_some(at);
+    }
+
+    /// Moves the end to `at`: not before the start, and no limit at the last task.
+    pub fn set_to(&mut self, axis: (u64, u64), at: u64) {
+        let at = at.max(self.ends(axis).0);
+        self.to = (at < axis.1).then_some(at);
+    }
+}
+
+/// The times of the first and of the last task; None when there is no task. The cards of a plan
+/// have no time.
+pub fn axis(input: &Input) -> Option<(u64, u64)> {
+    let ids = || {
+        input
+            .nodes
+            .iter()
+            .map(|t| t.id)
+            .filter(|id| !transient(*id))
+    };
+    Some((ids().min()?, ids().max()?))
+}
+
+/// `2026-10-18 11:00`: a unix time in UTC, the same on every machine.
+pub fn utc(secs: u64) -> String {
+    let leap = |y: u64| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
+    let mut days = secs / 86400;
+    let mut year = 1970;
+    while days >= 365 + u64::from(leap(year)) {
+        days -= 365 + u64::from(leap(year));
+        year += 1;
+    }
+    let february = 28 + u64::from(leap(year));
+    let mut month = 1;
+    for len in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30] {
+        if days < len {
+            break;
+        }
+        days -= len;
+        month += 1;
+    }
+    let (hour, minute) = (secs / 3600 % 24, secs / 60 % 60);
+    format!("{year}-{month:02}-{:02} {hour:02}:{minute:02}", days + 1)
+}
+
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
 pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
     Input {
@@ -1234,6 +1303,67 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_span_has_inclusive_ends_that_never_cross_and_no_limit_at_a_border() {
+        let axis = (10, 50);
+        let mut s = Span::default();
+        assert!(s.holds(0) && s.holds(u64::MAX));
+        s.set_from(axis, 20);
+        s.set_to(axis, 40);
+        assert_eq!(
+            [19, 20, 40, 41].map(|id| s.holds(id)),
+            [false, true, true, false]
+        );
+        // an end stops at the other one
+        s.set_from(axis, 45);
+        assert_eq!(s.ends(axis), (40, 40));
+        s.set_from(axis, 30);
+        s.set_to(axis, 15);
+        assert_eq!(s.ends(axis), (30, 30));
+        // at its own border an end is no limit, at the other one it is
+        s.set_to(axis, 50);
+        s.set_from(axis, 10);
+        assert_eq!(s, Span::default());
+        s.set_from(axis, 50);
+        assert_eq!((s.from, s.to), (Some(50), None));
+        // a limit is a time: it stays when the axis grows
+        assert_eq!(s.ends((5, 90)), (50, 90));
+    }
+
+    #[test]
+    fn a_card_of_a_plan_is_newer_than_every_task() {
+        let holds = |from, to| Span { from, to }.holds(TRANSIENT + 2);
+        assert!(holds(None, None) && holds(Some(1790000000), None));
+        assert!(!holds(None, Some(1790000000)));
+    }
+
+    #[test]
+    fn the_axis_goes_from_the_first_task_to_the_last_without_the_cards_of_a_plan() {
+        let of = |ids: &[u64]| {
+            let node = |id| format!(r#"{{"id":{id},"title":"a","state":"todo"}}"#);
+            let nodes: Vec<String> = ids.iter().map(node).collect();
+            axis(&serde_json::from_str(&format!(r#"{{"nodes":[{}]}}"#, nodes.join(","))).unwrap())
+        };
+        assert_eq!(of(&[30, 10, TRANSIENT + 2, 20]), Some((10, 30)));
+        assert_eq!(of(&[7]), Some((7, 7)));
+        assert_eq!(of(&[TRANSIENT + 2]), None);
+        assert_eq!(of(&[]), None);
+    }
+
+    #[test]
+    fn a_time_is_written_in_utc() {
+        for (secs, text) in [
+            (0, "1970-01-01 00:00"),
+            (951782400, "2000-02-29 00:00"),
+            (1709251199, "2024-02-29 23:59"),
+            (1709251200, "2024-03-01 00:00"),
+            (1735689599, "2024-12-31 23:59"),
+            (1792321201, "2026-10-18 11:00"),
+        ] {
+            assert_eq!(utc(secs), text);
+        }
+    }
 
     #[test]
     fn replay_delay_is_proportional_floored_and_capped() {

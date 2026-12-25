@@ -287,12 +287,17 @@ lands in another file in silence. The agent uses them so that every agent does t
   the summary and the details of a done task name the commits of the work; a click copies the hash.
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
-  one set of chips. The search, the tags, the projects and the chips make one filtered set: the
-  tasks the chips let through, that the search finds. The chips stand in two rows, the status and
+  one set of chips. The search, the tags, the projects, the chips and the interval of time
+  make one filtered set: the tasks the chips and the interval let through, that the search finds. The chips stand in two rows, the status and
   the type (bug, question, job). Any chip that is on in a row is enough for that row, a row with
   none on lets every task through, and a task has to pass both: `bug` shows the bugs, open and
   closed, `bug` with `done` the closed ones. A job shows with `job`, or with no chip on. A card has
   the colour of the status, and beside the id a mark of the type in a colour of its own.
+  The row `time` under the chips has two sliders, the start and the end of an interval, from the
+  first task to the last; both ends are inclusive, and the interval is written under them in UTC. It
+  is one more filter: a task passes when it was made in the interval (its id is the time). A slider
+  at its border sets no limit, so a new task is not left out by an end you did not move; the
+  proposals of a plan count as newer than every task.
   Every search box, of the sessions too, takes several values as chips: enter keeps a typed text,
   and what you type counts at once. The switch at the right of a box says how its values go
   together: `or` (any of them, the default) or `and` (all of them). The boxes narrow each other.
@@ -305,7 +310,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   keeps the cones of its tasks lit and fades the rest, and the filters fade those cones too.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
-  selection and a focus are transient: a change of any filter (the search, a chip, the switch)
+  selection and a focus are transient: a change of any filter (the search, a chip, a slider of the time, the switch)
   drops them. In the details of a task its tags and its paths are chips, as on its card: a click
   on one makes it the only tag, or the only project, of the search, and so closes the details.
   The tree lays the trees out by project, the projects by name (a tree is of the project most of its

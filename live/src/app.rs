@@ -256,8 +256,8 @@ struct Replay {
 type FitKey = (Vec<(u64, i32, i32)>, Option<Vec<u64>>);
 
 /// The filters, to tell when one of them changes: the texts of the search, the tags, the
-/// projects, the switch of `all` and `match`, and the chips of the states.
-type FilterKey = (Values, Values, Values, Show, model::Chips);
+/// projects, the switch of `all` and `match`, the chips of the states and the interval of time.
+type FilterKey = (Values, Values, Values, Show, model::Chips, model::Span);
 
 /// Which tasks the page draws: the switch of the chips `all` and `match`, exactly one of them
 /// on. Among the drawn tasks the filters fade the ones they leave out.
@@ -304,7 +304,8 @@ impl Pick {
     }
 }
 
-/// The filters: the search and the chips. The tabs `tree` and `areas` share them.
+/// The filters: the search, the chips and the interval of time. The tabs `tree` and `areas` share
+/// them.
 #[derive(Default)]
 struct Filters {
     /// The texts of the search.
@@ -317,6 +318,8 @@ struct Filters {
     show: Show,
     /// The chips of the states.
     chips: model::Chips,
+    /// The two sliders of the row `time`.
+    span: model::Span,
 }
 
 impl Filters {
@@ -329,6 +332,7 @@ impl Filters {
             self.projects.names(),
             self.show,
             self.chips,
+            self.span,
         )
     }
 }
@@ -354,6 +358,9 @@ pub struct App {
     gradient: bool,
     /// The filters of what is drawn.
     filters: Filters,
+    /// The times of the first and the last task the page has got: the axis of the time filter. It
+    /// only widens, for the server leaves the closed tasks out when none of them can pass.
+    axis: Option<(u64, u64)>,
     /// The search box of the left bar: only the sessions that match its texts are listed. Not
     /// a filter of the page, so it does not touch the selection or the focus.
     session_text: Pick,
@@ -480,6 +487,7 @@ impl App {
             areas: areas::Params::default(),
             gradient: true,
             filters: Filters::default(),
+            axis: None,
             session_text: Pick::default(),
             session_projects: Pick::default(),
             ctrl: false,
@@ -557,6 +565,10 @@ impl App {
                 .filter(|(a, b)| kept(a) && kept(b))
                 .all(|e| old_edges.contains(e));
         self.input = input;
+        self.axis = match (self.axis, model::axis(&self.input)) {
+            (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+            (a, b) => a.or(b),
+        };
         self.follow_session();
         if first || self.replay.is_some() {
             self.rebuild();
@@ -584,9 +596,10 @@ impl App {
     }
 
     /// The filtered set: the tasks of the states whose chips are on (of any state when none is),
-    /// that the search finds when there is one.
+    /// made in the interval of time, that the search finds when there is one.
     fn filtered(&self) -> HashSet<u64> {
         let mut set = model::by_state(&self.input, self.filters.chips);
+        set.retain(|id| self.filters.span.holds(*id));
         if self.searching() {
             let found = self.found();
             set.retain(|id| found.contains(id));
@@ -1602,7 +1615,7 @@ impl App {
     }
 
     /// A selection and a focus are transient: a change of any filter (the text of the search,
-    /// the tags, the projects, a chip of the states, the switch `all` and
+    /// the tags, the projects, a chip of the states, a slider of the time, the switch `all` and
     /// `match`) drops the selected task, the multiselect and the focus with its flight. A task
     /// picked after that stays until the next change.
     fn drop_picks(&mut self) {
@@ -3025,6 +3038,9 @@ impl App {
         .map(|(on, k)| (on, k.name(), k.color().unwrap_or(colors().muted)));
         chip_row(ui, "status", status);
         chip_row(ui, "type", kind);
+        if let Some(axis) = self.axis.filter(|(first, last)| first < last) {
+            time_row(ui, &mut self.filters.span, axis);
+        }
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
             View::Tree => self.settings_ui(ui),
@@ -3720,6 +3736,37 @@ fn chip_row<const N: usize>(ui: &mut egui::Ui, name: &str, chips: [(&mut bool, &
     });
 }
 
+/// The row of the time filter: the start and the end of the interval as two sliders that share the
+/// width, each over the whole `axis`, and under them the interval as text.
+fn time_row(ui: &mut egui::Ui, span: &mut model::Span, axis: (u64, u64)) {
+    fn slider(at: &mut u64, axis: (u64, u64)) -> egui::Slider<'_> {
+        egui::Slider::new(at, axis.0..=axis.1)
+            .show_value(false)
+            .smart_aim(false)
+    }
+    ui.horizontal(|ui| {
+        // the hint is on the name: on a slider it would cover the interval while it is dragged
+        ui.label(RichText::new("time").small().weak())
+            .on_hover_text(
+            "show the tasks made from the time of the left slider to the one of the right, both \
+                 included; a slider at its border sets no limit",
+        );
+        let gap = ui.spacing().item_spacing.x;
+        ui.spacing_mut().slider_width = ((ui.available_width() - gap) / 2.0).max(20.0);
+        let (mut from, _) = span.ends(axis);
+        if ui.add(slider(&mut from, axis)).changed() {
+            span.set_from(axis, from);
+        }
+        let (_, mut to) = span.ends(axis);
+        if ui.add(slider(&mut to, axis)).changed() {
+            span.set_to(axis, to);
+        }
+    });
+    let (from, to) = span.ends(axis);
+    let text = format!("{} - {} UTC", model::utc(from), model::utc(to));
+    ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
+}
+
 /// A switch in the panel: filled when on, an outline when off; a click flips it. `hint` says what
 /// it does.
 fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hint: &str) {
@@ -3918,6 +3965,59 @@ mod tests {
         app.filters.tags.open = true;
         app.drop_picks();
         assert_eq!(app.selected, Some(1));
+    }
+
+    #[test]
+    fn the_time_filter_fades_with_all_hides_with_match_and_drops_the_selection() {
+        let mut app = app(FOUR);
+        assert_eq!(app.axis, Some((1, 4)));
+        app.click(1, false);
+        app.filters.span.set_from((1, 4), 2);
+        app.drop_picks();
+        assert_eq!(app.selected, None);
+        app.filters.span.set_to((1, 4), 3);
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([2, 3])));
+        app.filters.show = Show::Match;
+        assert_eq!(drawn(&app), BTreeSet::from([2, 3]));
+        // it narrows the chips and the search
+        app.filters.chips.done = true;
+        assert_eq!(drawn(&app), BTreeSet::from([3]));
+        app.filters.text.query = "b".into();
+        assert_eq!(drawn(&app), BTreeSet::new());
+    }
+
+    #[test]
+    fn the_axis_only_widens_and_an_untouched_end_lets_a_new_task_through() {
+        let mut app = app(FOUR);
+        app.filters.span.set_from((1, 4), 2);
+        app.filters.show = Show::Match;
+        // the closed task and the first one are gone, a new one came
+        let next = r#"{"nodes":[{"id":2,"title":"b","state":"todo"},
+            {"id":9,"title":"new","state":"todo"}]}"#;
+        app.apply(serde_json::from_str(next).unwrap());
+        assert_eq!(app.axis, Some((1, 9)));
+        assert_eq!(drawn(&app), BTreeSet::from([2, 9]));
+        // an end that was moved is a time: it stays, and leaves the newer task out
+        app.filters.span.set_to((1, 9), 5);
+        app.apply(serde_json::from_str(&next.replace("9", "12")).unwrap());
+        assert_eq!(app.axis, Some((1, 12)));
+        assert_eq!(app.filters.span.ends((1, 12)), (2, 5));
+        assert_eq!(drawn(&app), BTreeSet::from([2]));
+    }
+
+    #[test]
+    fn the_time_row_needs_two_tasks_and_fits_the_bar() {
+        let text = |app: &mut App| drawn_text(|ui| app.filters_ui(ui));
+        let alone = r#"{"nodes":[{"id":1792321201,"title":"a","state":"todo"}]}"#;
+        assert!(!text(&mut app(alone)).contains("UTC"));
+        assert!(text(&mut app(FOUR)).contains("1970-01-01 00:00 - 1970-01-01 00:00 UTC"));
+        drawn_text(|ui| {
+            let room = ui.max_rect().width();
+            let row = ui.scope(|ui| time_row(ui, &mut model::Span::default(), (1, 4)));
+            let has = row.response.rect.width();
+            assert!(has <= room, "{has} in {room}");
+        });
     }
 
     #[test]
