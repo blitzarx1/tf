@@ -172,6 +172,29 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] the log of the session view is a collapsible section
+`1798206514` `live`\
+`<1798202626`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@258c92f`
+
+The owner's words: session log should be collapsible section.
+
+<details><summary>A</summary>
+
+A: The log of the session view folds with a click on its header, as the plan does.
+
+   It is open at first, and the choice holds for every session until a reload.
+
+   Committed in 258c92f on the branch `session-log-collapsible`; the owner chose "close, commit,
+   push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/session-log-collapsible?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
 ## [done] a light and a dark theme of the live page, with a switch
 `1798202457` `live`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@d8dea73` `@672b57a`
