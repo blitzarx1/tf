@@ -336,6 +336,8 @@ impl Filters {
 pub struct App {
     /// The left bar (the sessions) and the right bar (the details) are shown.
     left_open: bool,
+    /// Whether the log of the session view is open, for every session.
+    log_open: bool,
     right_open: bool,
     /// Fit the view to the cards whenever one of them moves (the checkbox `fit`, off by default);
     /// space fits once.
@@ -468,6 +470,7 @@ impl App {
         let input = Input::default();
         Self {
             left_open: true,
+            log_open: true,
             right_open: true,
             replay: None,
             fit: false,
@@ -2601,7 +2604,7 @@ impl App {
     }
 
     /// The log of the session `goal`, the oldest entry first; it stays at the newest one until the
-    /// owner scrolls up. A plan is folded.
+    /// owner scrolls up. A plan is folded. The whole log folds too, for every session at once.
     fn log_ui(&mut self, ui: &mut egui::Ui, goal: u64) {
         let Some((_, log)) = self
             .log
@@ -2612,53 +2615,61 @@ impl App {
         };
         let muted = colors().muted;
         ui.separator();
-        ui.label(RichText::new("log").strong());
+        // asked before the header, which clips what is under it while it opens
         let height = (ui.clip_rect().height() * 0.7).max(200.0);
-        egui::ScrollArea::vertical()
-            .id_salt(("session log", goal))
-            .max_height(height)
-            // inside another scroll area only what is left of the screen is available, which is
-            // nothing under a long plan: the height is asked for
-            .min_scrolled_height(height)
-            .auto_shrink([false, true])
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                for e in log {
-                    let (who, color) = match e.kind {
-                        model::Said::Owner => ("you", colors().blue),
-                        model::Said::Agent => ("agent", muted),
-                        model::Said::Answer => ("your answer", colors().blue),
-                        model::Said::Plan => ("plan", model::State::Planned.color()),
-                    };
-                    ui.push_id(e.pos, |ui| {
-                        ui.add_space(6.0);
-                        let who = match e.kind {
-                            model::Said::Plan => format!("{who} {}", e.head),
-                            _ => who.to_string(),
+        let header = egui::CollapsingHeader::new(RichText::new("log").strong())
+            // the id of a header is the one of its session too, so it is told whether it is open
+            .open(Some(self.log_open));
+        let header = header.show_unindented(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt(("session log", goal))
+                .max_height(height)
+                // inside another scroll area only what is left of the screen is available, which is
+                // nothing under a long plan: the height is asked for
+                .min_scrolled_height(height)
+                .auto_shrink([false, true])
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for e in log {
+                        let (who, color) = match e.kind {
+                            model::Said::Owner => ("you", colors().blue),
+                            model::Said::Agent => ("agent", muted),
+                            model::Said::Answer => ("your answer", colors().blue),
+                            model::Said::Plan => ("plan", model::State::Planned.color()),
                         };
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(who).small().strong().color(color));
-                            ui.label(RichText::new(clock(e.at)).small().color(muted));
-                        });
-                        let cache = &mut self.markdown;
-                        match e.kind {
-                            model::Said::Plan if e.text.is_empty() => {}
-                            model::Said::Plan => {
-                                egui::CollapsingHeader::new("the plan").show(ui, |ui| {
-                                    CommonMarkViewer::new().show(ui, cache, &e.text);
-                                });
-                            }
-                            _ => {
-                                if !e.head.is_empty() {
-                                    let head = RichText::new(&e.head).small().color(muted);
-                                    ui.add(egui::Label::new(head).wrap());
+                        ui.push_id(e.pos, |ui| {
+                            ui.add_space(6.0);
+                            let who = match e.kind {
+                                model::Said::Plan => format!("{who} {}", e.head),
+                                _ => who.to_string(),
+                            };
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(who).small().strong().color(color));
+                                ui.label(RichText::new(clock(e.at)).small().color(muted));
+                            });
+                            let cache = &mut self.markdown;
+                            match e.kind {
+                                model::Said::Plan if e.text.is_empty() => {}
+                                model::Said::Plan => {
+                                    egui::CollapsingHeader::new("the plan").show(ui, |ui| {
+                                        CommonMarkViewer::new().show(ui, cache, &e.text);
+                                    });
                                 }
-                                CommonMarkViewer::new().show(ui, cache, &e.text);
+                                _ => {
+                                    if !e.head.is_empty() {
+                                        let head = RichText::new(&e.head).small().color(muted);
+                                        ui.add(egui::Label::new(head).wrap());
+                                    }
+                                    CommonMarkViewer::new().show(ui, cache, &e.text);
+                                }
                             }
-                        }
-                    });
-                }
-            });
+                        });
+                    }
+                });
+        });
+        if header.header_response.clicked() {
+            self.log_open = !self.log_open;
+        }
     }
 
     /// An agent the live started in the background: its name and how far it is.
@@ -3957,6 +3968,23 @@ mod tests {
     /// A frame of the view of the first session on a page 500 wide and 800 high, with the pointer in
     /// its middle: the texts that are on the screen, each with its place.
     fn session_view(app: &mut App, ctx: &egui::Context, wheel: f32) -> Vec<(String, egui::Rect)> {
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, wheel),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        session_frame(app, ctx, egui::pos2(250.0, 400.0), wheel)
+    }
+
+    /// `session_view` with the pointer at `at` and the event `then`.
+    fn session_frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        at: egui::Pos2,
+        then: egui::Event,
+    ) -> Vec<(String, egui::Rect)> {
         fn of(s: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
             match s {
                 egui::Shape::Text(t) => {
@@ -3972,16 +4000,7 @@ mod tests {
         let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 800.0));
         let input = egui::RawInput {
             screen_rect: Some(page),
-            events: vec![
-                egui::Event::PointerMoved(page.center()),
-                egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0.0, wheel),
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Wheel,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
+            events: vec![egui::Event::PointerMoved(at), then],
             ..Default::default()
         };
         let s = app.input.sessions[0].clone();
@@ -4039,6 +4058,54 @@ mod tests {
                 log.height()
             );
         }
+    }
+
+    #[test]
+    fn a_click_on_the_header_folds_the_log_and_another_one_opens_it_at_its_end() {
+        let mut app = long_session("implementing");
+        let ctx = egui::Context::default();
+        let entries = |seen: &[(String, egui::Rect)]| {
+            let of = seen.iter().map(|(s, _)| s.clone());
+            of.filter(|s| s.starts_with("entry ")).collect::<Vec<_>>()
+        };
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen = session_view(&mut app, &ctx, 0.0);
+        }
+        assert!(!entries(&seen).is_empty(), "open at first: {seen:?}");
+        for open in [false, true] {
+            let header = seen.iter().find(|(s, _)| s == "log");
+            let at = header.expect("the header stays").1.center();
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                session_frame(&mut app, &ctx, at, click);
+            }
+            // the header opens and folds in some frames
+            for _ in 0..60 {
+                seen = session_view(&mut app, &ctx, 0.0);
+            }
+            assert_eq!(!entries(&seen).is_empty(), open, "{seen:?}");
+            // the view of another session has it the same way
+            let mut other = |id: u64| {
+                app.input.sessions[0].id = id;
+                app.log.as_mut().unwrap().0 = id;
+                let mut seen = Vec::new();
+                for _ in 0..60 {
+                    seen = session_view(&mut app, &ctx, 0.0);
+                }
+                !entries(&seen).is_empty()
+            };
+            assert_eq!((other(2), other(1)), (open, open));
+        }
+        for _ in 0..200 {
+            seen = session_view(&mut app, &ctx, -200.0);
+        }
+        assert!(entries(&seen).contains(&"entry 99".to_string()), "{seen:?}");
     }
 
     #[test]

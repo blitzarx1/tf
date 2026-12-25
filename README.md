@@ -243,7 +243,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
   view flies to them with their cones. The details then have a summary of the session, with no
   links, and its log: your messages, the ones of the agent, the questions with your answers and the
-  plans (folded), kept after the implementation starts and after the session ends. The session card,
+  plans (folded), kept after the implementation starts and after the session ends; a click on `log`
+  folds it, for every session until a reload. The session card,
   the summary and the details of a done task name the commits of the work; a click copies the hash.
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
