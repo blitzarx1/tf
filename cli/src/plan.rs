@@ -798,6 +798,11 @@ pub fn run(args: &[String]) -> ExitCode {
             let view = (method == "GET").then(|| body.clone());
             let body = if view.is_some() { String::new() } else { body };
             match ask(method, path, body) {
+                // to forget a plan that is not there is no failure
+                Ok(Some((404, _))) if method == "DELETE" => {
+                    println!("no plan to forget");
+                    ExitCode::SUCCESS
+                }
                 Ok(None) => ExitCode::SUCCESS,
                 Ok(Some((200, text))) => {
                     match view.as_deref() {

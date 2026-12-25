@@ -2298,6 +2298,9 @@ fn session(
     }
 }
 
+/// What a plan command with the goal `-` gets when its Claude Code session has no session here.
+const NO_OWN_PLAN: &str = "the live view has no plan of this session: a restart of the live loses the plans, propose it again with `tf plan add`";
+
 /// `/plan/<goal>/...` and `/changes`: what an agent proposes in plan mode and what the owner
 /// makes of it on the page (`plan`), the approval of the plan included. Nothing here touches a `tf.md`.
 fn plan_request(
@@ -2352,6 +2355,7 @@ fn plan_request(
                     None => Err("no project"),
                 }
             }
+            (_, ["plan", "-", ..]) => Err(NO_OWN_PLAN),
             ("GET", ["plan", goal]) => {
                 goal.parse::<u64>()
                     .map_err(|_| "bad session id")
@@ -2447,6 +2451,7 @@ fn plan_request(
         Err("not found" | "no such session") => {
             respond(s, "404 Not Found", "text/plain", b"not found")
         }
+        Err(NO_OWN_PLAN) => respond(s, "404 Not Found", "text/plain", NO_OWN_PLAN.as_bytes()),
         Err(e) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
     }
 }
@@ -3970,6 +3975,25 @@ mod tests {
         // plan mode was left: the session of a goal works on
         call_as(port, "POST", "/hook", LEFT, &me());
         assert!(shown(port).1.contains("\"mode\":\"implementing\""));
+    }
+
+    #[test]
+    fn a_goal_of_its_own_without_a_plan_is_told_why() {
+        let port = server(vec![src(P, DOC)]);
+        for (method, path) in [
+            ("GET", "/plan/-"),
+            ("DELETE", "/plan/-"),
+            ("POST", "/plan/-/saved"),
+        ] {
+            let r = call_as(port, method, path, "", &me());
+            assert!(
+                r.starts_with("HTTP/1.1 404") && r.ends_with(NO_OWN_PLAN),
+                "{method} {path}: {r}"
+            );
+        }
+        // a proposal makes the session, and then there is a plan to forget
+        call_as(port, "POST", "/plan/-/add", "title: a proposal\n\n", &me());
+        assert!(call_as(port, "DELETE", "/plan/-", "", &me()).starts_with("HTTP/1.1 200"));
     }
 
     #[test]
