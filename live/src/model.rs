@@ -1002,17 +1002,10 @@ impl View {
     }
 }
 
-/// `input` reduced to the tasks whose state the chips show.
-pub fn by_state(input: &Input, chips: Chips) -> Input {
-    only(
-        input,
-        &input
-            .nodes
-            .iter()
-            .filter(|t| chips.shows(t.state))
-            .map(|t| t.id)
-            .collect(),
-    )
+/// The ids of the tasks whose state the chips show.
+pub fn by_state(input: &Input, chips: Chips) -> HashSet<u64> {
+    let shown = input.nodes.iter().filter(|t| chips.shows(t.state));
+    shown.map(|t| t.id).collect()
 }
 
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
@@ -1635,6 +1628,11 @@ mod tests {
             backlog: true,
             ..Chips::default()
         }
+    }
+
+    /// `input` reduced to the tasks whose state the chips show.
+    fn by_state(input: &Input, chips: Chips) -> Input {
+        only(input, &super::by_state(input, chips))
     }
 
     #[test]

@@ -437,9 +437,9 @@ pub struct App {
     wires_for: Option<Vec<(u64, i32, i32)>>,
 }
 
-/// The same tasks, whatever their order.
-fn same_set(a: &[u64], b: &[u64]) -> bool {
-    a.len() == b.len() && a.iter().collect::<HashSet<_>>() == b.iter().collect::<HashSet<_>>()
+/// The drawn cards, each once, are the tasks of `want`, whatever their order.
+fn same_set(drawn: &[u64], want: &HashSet<u64>) -> bool {
+    drawn.len() == want.len() && drawn.iter().all(|id| want.contains(id))
 }
 
 /// The ends of the links that are in one list and not in the other.
@@ -586,9 +586,7 @@ impl App {
     /// The filtered set: the tasks of the states whose chips are on (of any state when none is),
     /// that the search finds when there is one.
     fn filtered(&self) -> HashSet<u64> {
-        let chips = self.filters.chips;
-        let by_state = model::by_state(&self.input, chips);
-        let mut set: HashSet<u64> = by_state.nodes.iter().map(|t| t.id).collect();
+        let mut set = model::by_state(&self.input, self.filters.chips);
         if self.searching() {
             let found = self.found();
             set.retain(|id| found.contains(id));
@@ -600,16 +598,24 @@ impl App {
     /// picked task (selected, of a multiselect, focused) is drawn whatever the filters say: they
     /// do not affect it.
     fn shown(&self) -> Input {
+        model::only(&self.input, &self.shown_ids())
+    }
+
+    /// The ids of the tasks drawn (`shown`), with no copy of the tasks: every frame asks for them.
+    fn shown_ids(&self) -> HashSet<u64> {
         let mut keep: HashSet<u64> = match self.filters.show {
             Show::Match => self.filtered(),
             Show::All => self.input.nodes.iter().map(|t| t.id).collect(),
         };
-        keep.extend(&self.picks());
+        // a picked task that is gone from the graph has no card
+        let picks = self.picks();
+        let there = self.input.nodes.iter().map(|t| t.id);
+        keep.extend(there.filter(|id| picks.contains(id)));
         if let Some(r) = &self.replay {
             let revealed: HashSet<u64> = r.order[..r.shown].iter().copied().collect();
             keep.retain(|id| revealed.contains(id));
         }
-        model::only(&self.input, &keep)
+        keep
     }
 
     /// Opens the tab of the layout `next`: the cards, the zoom and the pan are as the owner left
@@ -647,8 +653,8 @@ impl App {
     /// what they link to when they were never drawn (`add`), and the others do not move. Returns
     /// false when the set is not the drawn one plus new tasks: the graph is rebuilt then.
     fn grow(&mut self) -> bool {
-        let shown = self.shown();
-        let want: HashSet<u64> = shown.nodes.iter().map(|t| t.id).collect();
+        let want = self.shown_ids();
+        let shown = model::only(&self.input, &want);
         // a task that goes leaves its card out of the graph, the others stay where they are
         let gone: Vec<_> = self
             .graph
@@ -2008,27 +2014,16 @@ impl App {
             meta.canvas_to_screen_pos(bounds.min) + offset,
             meta.canvas_to_screen_pos(bounds.max) + offset,
         );
+        let round = egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8);
+        let fill = color.gamma_multiply(0.15);
         if self.gradient {
-            // no border: layers of one colour, each a little smaller than the one under
-            // it, so the area is faint at its edge and full inside, and two areas fuse
-            // where they meet
-            const LAYERS: u32 = 10;
-            let spread = 45.0 * z;
-            let inner = rect.shrink(spread * 0.5);
-            for k in 0..LAYERS {
-                let grow = spread * (LAYERS - k) as f32 / LAYERS as f32;
-                painter.rect_filled(
-                    inner.expand(grow),
-                    egui::CornerRadius::same((24.0 * z + grow).clamp(2.0, 90.0) as u8),
-                    color.gamma_multiply(0.016),
-                );
-            }
+            // no border: one box whose edge fades out, so the area is faint at its edge and full
+            // inside, and two areas fuse where they meet. One shape and not layers of it: an area
+            // often fills the view, and each layer paints all of it again in every frame
+            painter
+                .add(egui::epaint::RectShape::filled(rect, round, fill).with_blur_width(40.0 * z));
         } else {
-            painter.rect_filled(
-                rect,
-                egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8),
-                color.gamma_multiply(0.15),
-            );
+            painter.rect_filled(rect, round, fill);
         }
         let shift = if name_at.y() == egui::Align::Max {
             -6.0
@@ -3236,7 +3231,7 @@ impl eframe::App for App {
         // the closed tasks come from the server only when it is asked for them
         ALL.with(|a| a.set(self.asks_all()));
         // typing changes the graph only when the set of the drawn tasks changes
-        let want: Vec<u64> = self.shown().nodes.iter().map(|t| t.id).collect();
+        let want = self.shown_ids();
         // a filter, a search and a replay change the drawn set in place when the graph holds
         // cards: the cards that stay keep their places
         let in_place = !self.built_for.is_empty();
@@ -4913,6 +4908,70 @@ mod tests {
         nodes.push(task(5, "0"));
         app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
         assert_eq!(places(&app)[&5].1, 544 + (card::H + PROJECT_GAP) as i32);
+    }
+
+    #[test]
+    fn an_area_is_one_shape_and_its_name() {
+        let mut app = App::blank();
+        for gradient in [true, false] {
+            app.gradient = gradient;
+            let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                let bounds =
+                    egui::Rect::from_min_size(egui::pos2(50.0, 50.0), egui::vec2(300.0, 200.0));
+                let at = egui::Align2::LEFT_TOP;
+                app.draw_area(ui, ui.max_rect(), bounds, "a", Color32::RED, at);
+            });
+            out.textures_delta.clear();
+            let shapes = std::mem::take(&mut out.shapes);
+            let boxes = shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some(r.blur_width > 0.0),
+                _ => None,
+            });
+            // a layer more is the whole area painted once more, in every frame
+            assert_eq!(boxes.collect::<Vec<_>>(), [gradient]);
+        }
+    }
+
+    #[test]
+    fn a_card_is_drawn_only_when_a_part_of_it_is_in_view() {
+        let app = app(r#"{"nodes":[{"id":1,"title":"a","state":"todo"}]}"#);
+        let mut node = app.graph.nodes_iter().next().unwrap().1.clone();
+        let mut drawn = |pan: egui::Vec2| {
+            let mut count = 0;
+            let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+                let view =
+                    egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(400.0, 300.0));
+                let mut meta = MetadataFrame::new(None);
+                // the pan puts the middle of the card there
+                (meta.zoom, meta.pan) = (1.0, pan);
+                node.set_location(egui::Pos2::ZERO);
+                let props = node.props().clone();
+                egui_graphs::DisplayNode::<_, (), petgraph::Directed, u32>::update(
+                    node.display_mut(),
+                    &props,
+                );
+                let ctx = egui_graphs::DrawContext {
+                    ctx: ui.ctx(),
+                    painter: &ui.painter_at(view),
+                    style: &SettingsStyle::new(),
+                    is_directed: true,
+                    meta: &meta,
+                };
+                count = egui_graphs::DisplayNode::<_, (), petgraph::Directed, u32>::shapes(
+                    node.display_mut(),
+                    &ctx,
+                )
+                .len();
+            });
+            out.textures_delta.clear();
+            count
+        };
+        let (w, h) = card::size();
+        assert!(drawn(egui::vec2(300.0, 250.0)) > 0, "inside");
+        assert!(drawn(egui::vec2(101.0 - w / 2.0, 250.0)) > 0, "its edge");
+        assert!(drawn(egui::vec2(300.0, 399.0 + h / 2.0)) > 0, "its edge");
+        assert_eq!(drawn(egui::vec2(99.0 - w / 2.0, 250.0)), 0, "left of it");
+        assert_eq!(drawn(egui::vec2(300.0, 401.0 + h / 2.0)), 0, "under it");
     }
 
     /// Two projects whose trees are mixed in the kept layout; 2 blocks 4, across from it.

@@ -195,6 +195,10 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         let (w, h) = size();
         let rect =
             Rect::from_center_size(ctx.meta.canvas_to_screen_pos(self.pos), Vec2::new(w, h) * z);
+        // out of view: laying out its texts is most of the work of a card
+        if !ctx.painter.clip_rect().intersects(rect) {
+            return Vec::new();
+        }
         let accent = self.color.unwrap_or(colors().muted);
         let fade = |c: Color32| {
             if dimmed(accent) {
