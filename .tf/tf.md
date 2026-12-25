@@ -1,6 +1,3 @@
-## [draft] hovering over task link should select it in the explorer while the hover is active
-`1798188590`
-
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -132,6 +129,20 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] hovering over task link should select it in the explorer while the hover is active
+`1798188590` `live`\
+`<1798023534`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+<details><summary>A</summary>
+
+A: The pointer on a task link (of a session, of the details, of a multiselect) adds the task to the
+   look of the selection while it stays there: the white border and its cones lit; the selection,
+   the details and the picks sent to the server do not change. Committed on the branch
+   `hover-link-selects-card` and merged into `main` (option 4).
+
+</details>
 
 ## [done] all search fields for texts in sessions or tasks should do the fuzzy-search approach
 `1798188273` `live`\

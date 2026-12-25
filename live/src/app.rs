@@ -293,6 +293,10 @@ pub struct App {
     /// The text of the search box of the left bar: only the sessions that match it are listed. Not
     /// a filter of the page, so it does not touch the selection or the focus.
     session_query: String,
+    /// The task whose link (a task of a session, of the details, of a multiselect) the pointer is
+    /// on in this frame: its card looks selected, with its cones lit, while the hover lasts. A look
+    /// only: the selection, the details and the picks the server gets do not change.
+    link_hover: Cell<Option<u64>>,
     /// The filters the picks were last checked against (`drop_picks`).
     filtered_by: FilterKey,
     /// Counts the switches of the view: the collapsed settings start closed again.
@@ -387,6 +391,7 @@ impl App {
             gradient: true,
             filters: Filters::default(),
             session_query: String::new(),
+            link_hover: Cell::new(None),
             epoch: 0,
             sim: None,
             settings: Settings::default(),
@@ -1216,8 +1221,27 @@ impl App {
         model::find(&self.input, &f.query, &f.tags.sel, &f.projects.sel)
     }
 
+    /// The picks and the task of a hovered link: the tasks that look selected and whose cones stay
+    /// lit. Only the looks use it; everything else goes by `picks`.
+    fn marked(&self) -> BTreeSet<u64> {
+        let mut out = self.picks();
+        out.extend(self.link_hover.get());
+        out
+    }
+
+    /// A link to the task `id`: while the pointer is on it the card of the task looks selected
+    /// (`link_hover`).
+    fn task_link(&self, ui: &mut egui::Ui, text: RichText, id: u64) -> egui::Response {
+        let r = ui.link(text);
+        if r.hovered() {
+            self.link_hover.set(Some(id));
+        }
+        r
+    }
+
     /// The tasks that stay lit while the rest is faded, None when nothing is faded: the highlight
-    /// of the cli, else the tasks that are in the cones of the selection, when there is one, and
+    /// of the cli, else the tasks that are in the cones of the selection (and of a hovered link),
+    /// when there is one, and
     /// in the filtered set, when the filters leave a task out. The filters have priority over
     /// the cones of a selection: they fade them too. The selected and the focused card have their
     /// own look, which no filter changes.
@@ -1227,7 +1251,7 @@ impl App {
         }
         let filtered = self.filtered();
         let filtered = (filtered.len() < self.input.nodes.len()).then_some(filtered);
-        let picks = self.picks();
+        let picks = self.marked();
         let cones = (!picks.is_empty()).then(|| model::cones(&self.input, &picks));
         match (cones, filtered) {
             (Some(cones), Some(filtered)) => Some(&cones & &filtered),
@@ -1295,7 +1319,7 @@ impl App {
 
     /// Colours the cards and marks the selected ones, by the state each is in.
     fn paint(&mut self) {
-        let (lit, picks) = (self.lit(), self.picks());
+        let (lit, picks) = (self.lit(), self.marked());
         model::paint(
             &mut self.graph,
             &self.input,
@@ -1857,7 +1881,7 @@ impl App {
                     text = text.strikethrough();
                 }
                 // no hover text here: it would open over the next task and take its click
-                if ui.link(text).clicked() {
+                if self.task_link(ui, text, st.id).clicked() {
                     *select = Some(st.id);
                 }
             }
@@ -2238,7 +2262,7 @@ impl App {
                         if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
                             let text =
                                 RichText::new(format!("{}  {}", t.id, t.title)).color(t.color());
-                            if ui.link(text).clicked() {
+                            if self.task_link(ui, text, other).clicked() {
                                 jump = Some(other);
                             }
                         }
@@ -2323,7 +2347,7 @@ impl App {
             .show(ui, |ui| {
                 for t in self.input.nodes.iter().filter(|t| ids.contains(&t.id)) {
                     let text = RichText::new(format!("{}  {}", t.id, t.title)).color(t.color());
-                    if ui.link(text).clicked() {
+                    if self.task_link(ui, text, t.id).clicked() {
                         jump = Some(t.id);
                     }
                 }
@@ -2338,6 +2362,8 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
+        // the bars name the hovered link again in this frame, before the cards are painted
+        self.link_hover.set(None);
         // `[` and `]` hide the bars, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(egui::Key::OpenBracket)) {
@@ -2892,6 +2918,39 @@ mod tests {
         // they still fade what they leave out
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
         assert_eq!(lit(&app), Some(BTreeSet::from([3])));
+    }
+
+    #[test]
+    fn a_hovered_link_adds_its_task_to_the_look_of_the_selection_only() {
+        let mut app = app(FOUR);
+        // no pick, no hover: nothing marked, nothing faded
+        assert!(app.marked().is_empty());
+        assert_eq!(lit(&app), None);
+        // the hover alone: the task looks selected and its cones stay lit
+        app.link_hover.set(Some(4));
+        assert_eq!(app.marked(), BTreeSet::from([4]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([4])));
+        assert!(app.picks().is_empty());
+        assert_eq!(app.selected, None);
+        // with a selection the hover adds to it: both look selected, both cones are lit
+        app.selected = Some(1);
+        assert_eq!(app.marked(), BTreeSet::from([1, 4]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3, 4])));
+        assert_eq!(app.picks(), BTreeSet::from([1]));
+        // with a multiselect too
+        app.multi = BTreeSet::from([2, 3]);
+        assert_eq!(app.marked(), BTreeSet::from([2, 3, 4]));
+        assert_eq!(app.picks(), BTreeSet::from([2, 3]));
+        // the pointer leaves: the look of the picks is back
+        app.link_hover.set(None);
+        assert_eq!(app.marked(), app.picks());
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+        // the filters still fade the cones of a hovered task: the todo chip leaves 2 and 3 out
+        app.multi.clear();
+        app.selected = None;
+        app.link_hover.set(Some(2));
+        app.filters.chips.todo = true;
+        assert_eq!(lit(&app), Some(BTreeSet::from([1])));
     }
 
     /// An app that got the graph `json` and whose cards stand in a row, 400 apart, in id order.
