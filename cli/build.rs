@@ -105,6 +105,7 @@ fn build_live() {
     for p in ["src", "Cargo.toml", "Cargo.lock", "index.html"] {
         println!("cargo:rerun-if-changed=../live/{p}");
     }
+    println!("cargo:rerun-if-changed=../search/src");
 }
 
 fn main() {

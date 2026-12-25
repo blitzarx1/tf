@@ -17,6 +17,13 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * Angle brackets in titles and text go in backticks (a bare `<var>` is HTML and disappears when
   rendered); templates go in code fences.
 
+## sessions
+
+* A **session** (or tf session) is a session of `tf live`: the tasks of one plan, named by its first
+  task, the goal. It starts with `tf session start` and ends with `tf session end`.
+* An **agent session** is one conversation of Claude Code, named by a UUID. Several sessions may have
+  the same agent session, when one conversation works them one after another.
+
 ## task status
 
 The status says how far a task is. It is the pic that starts the heading, a word in

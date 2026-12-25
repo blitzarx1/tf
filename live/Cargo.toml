@@ -9,6 +9,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+tf-search = { path = "../search" }
 egui_graphs = { git = "https://github.com/blitzarx1/egui_graphs", branch = "v1" }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }

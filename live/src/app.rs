@@ -3612,7 +3612,7 @@ fn pick_ui(
 }
 
 /// The names of a group that fit the text of its box and are not chosen yet: a fuzzy match
-/// (`model::fuzzy`), the closest first, then the one with more tasks, then by name.
+/// (`tf_search::fuzzy`), the closest first, then the one with more tasks, then by name.
 fn fit<'a>(
     count: &BTreeMap<&'a str, usize>,
     chosen: &BTreeSet<String>,
@@ -3621,7 +3621,7 @@ fn fit<'a>(
     let mut fit: Vec<(u32, &str, usize)> = count
         .iter()
         .filter(|(g, _)| !chosen.contains(**g))
-        .filter_map(|(g, n)| model::fuzzy(query, g).map(|score| (score, *g, *n)))
+        .filter_map(|(g, n)| tf_search::fuzzy(query, g).map(|score| (score, *g, *n)))
         .collect();
     fit.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.cmp(&a.2)).then(a.1.cmp(b.1)));
     fit.into_iter().map(|(_, g, n)| (g, n)).collect()

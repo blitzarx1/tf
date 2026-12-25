@@ -798,34 +798,6 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     }
 }
 
-/// The fuzzy match of `query` in `text`, the score of the best one or None. The query is split on
-/// whitespace and every word must match (a subsequence: its letters stand in the text in order,
-/// not next to each other; case is ignored). The cost of a word is, for the best place it can start
-/// at, the offset of that place plus the letters of the text it skips; so a prefix or an exact
-/// piece costs least. The scores of the words add up, lower is better; an empty query matches
-/// every text with 0. Pure: the same input gives the same score.
-pub fn fuzzy(query: &str, text: &str) -> Option<u32> {
-    let text: Vec<char> = text.to_lowercase().chars().collect();
-    let mut total = 0;
-    for word in query.to_lowercase().split_whitespace() {
-        let w: Vec<char> = word.chars().collect();
-        let best = (0..text.len())
-            .filter(|&i| text[i] == w[0])
-            .filter_map(|i| {
-                let (mut at, mut cost) = (i, i);
-                for c in &w[1..] {
-                    let next = text[at + 1..].iter().position(|t| t == c)?;
-                    cost += next;
-                    at += next + 1;
-                }
-                Some(cost as u32)
-            })
-            .min()?;
-        total += best;
-    }
-    Some(total)
-}
-
 /// The values of a search box and how they go together: any of them is enough (OR), or, with
 /// `all`, every one must match (AND). No value lets everything through.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -877,8 +849,7 @@ pub fn find(input: &Input, texts: &Values, tags: &Values, projects: &Values) -> 
         .nodes
         .iter()
         .filter(|t| {
-            let body = t.body.to_lowercase();
-            texts.pass(|q| fuzzy(q, &t.title).is_some() || body.contains(q) || t.name().contains(q))
+            texts.pass(|q| tf_search::task(q, &t.name(), &t.title, &t.body).is_some())
                 && tags.pass(|g| t.tags.contains(g))
                 && projects.pass(|p| t.projects.contains(p))
         })
@@ -899,18 +870,18 @@ fn session_has(input: &Input, s: &Session, q: &str) -> bool {
         || s.claude.to_lowercase().contains(q)
         || s.root.to_lowercase().contains(q)
         || input.nodes.iter().any(|t| {
-            t.plan.as_ref().is_some_and(|p| p.session == s.id) && fuzzy(q, &t.title).is_some()
+            t.plan.as_ref().is_some_and(|p| p.session == s.id)
+                && tf_search::fuzzy(q, &t.title).is_some()
         })
         || s.tasks.iter().any(|st| {
             st.id.to_string().contains(q)
                 || input.nodes.iter().any(|t| {
-                    t.id == st.id
-                        && (fuzzy(q, &t.title).is_some() || t.body.to_lowercase().contains(q))
+                    t.id == st.id && tf_search::task(q, &t.name(), &t.title, &t.body).is_some()
                 })
         })
 }
 
-/// The tasks whose id or description holds `query`, or whose title matches it (`fuzzy`); none for
+/// The tasks whose id or description holds `query`, or whose title matches it (`tf_search`); none for
 /// an empty query.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     let none = Values::default();
@@ -1424,27 +1395,6 @@ mod tests {
         for q in ["first", "only in a note", "zzz", "999"] {
             assert!(!session_matches(&i, &s, &text(q)), "{q}");
         }
-    }
-
-    #[test]
-    fn fuzzy_is_a_subsequence_of_every_word_and_the_closest_scores_least() {
-        let f = fuzzy;
-        assert_eq!(f("", "anything"), Some(0));
-        assert_eq!(f("   ", "anything"), Some(0));
-        assert_eq!(f("session", "session search"), Some(0));
-        assert!(f("ssrch", "session search").is_some());
-        assert!(f("SSRCH", "Session Search").is_some());
-        // the order of the letters matters
-        assert_eq!(f("hcraes", "session search"), None);
-        assert_eq!(f("zz", "session search"), None);
-        // every word must match
-        assert!(f("sess srch", "session search").is_some());
-        assert_eq!(f("sess zzz", "session search"), None);
-        // a prefix is closer than a scattered match, which is closer than a later one
-        assert!(f("se", "search") < f("se", "a search"));
-        assert!(f("sh", "search") > f("se", "search"));
-        // the same input, the same score
-        assert_eq!(f("ssrch", "session search"), f("ssrch", "session search"));
     }
 
     #[test]

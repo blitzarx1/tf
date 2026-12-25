@@ -29,9 +29,24 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    with `is not registered` met a `.tf` the index does not have: tell the owner, who runs `tf init`
    there (or `tf sync` for all of them); never register it yourself. Tell the owner which `tf.md`
    you work. Read `base.md` and that `tf.md` from disk, even if you read them earlier in the
-   session: the owner edits them between commands, so a remembered state is stale. Use fresh `tf
-   list` queries for the nearest file. Load only the relevant entries into context. List available
-   jobs with `tf list --type job`.
+   session: the owner edits them between commands, so a remembered state is stale. "Reading `tf.md`"
+   always means queries of the cli, never the file itself. List available jobs with `tf list --type
+   job`.
+
+   **Context by levels.** A session starts with nothing of `tf.md` in the context, and widens it one
+   level at a time; go to the next level only when the one before does not answer what you need:
+
+   1. `tf context <id>...`: the headers of both cones of the tasks of the session (what they are
+      blocked by and what they block, in every status);
+   2. `tf context <id>... --level tags --limit 30`: the tasks that share a tag, the closest first;
+   3. `tf list --state all --search <text>`: a fuzzy search by words, the same the live page has;
+   4. `tf context <id>... --level project`: the rest of the project;
+   5. `tf context <id>... --level all`: every other registered `.tf`.
+
+   The headers are your index: keep them, and when one of them looks like it holds what you need (a
+   decision, how something was made) read that task alone with `tf list --full --id <id>`. A level
+   leaves out the rows of the levels before it, so never print one twice, and never list a whole
+   project (`tf list --state all`) to look around.
 
    * For `tf <n>` use `tf list --limit <n>` (`tf 1`: `--limit 1`). These are goals
      in file order. `tf list --next` gives the first work item, which may be a prerequisite.
@@ -40,12 +55,13 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
      `tf list --scope text -r <pattern>` (add `--type job` for jobs). Escape literal regex
      characters and broaden the search as needed before deciding a reference is unique.
    * Read each selected task or job in full with `tf list --full --id <id>` (repeat
-     `--id` for several). Include the open prerequisites, directly linked tasks from either
-     side (`tf list --state all --link <id>`), and relevant jobs and search results.
-   * For rule 9 search across states with `tf list --state all --scope all -r <pattern>`
-     for words and files, and `tf list --state all --tag <tag>` for related areas.
-     Use `tf list --state all` for the tag vocabulary. Recheck affected entries before edits.
-     Report query errors instead of treating them as empty results.
+     `--id` for several), with its open prerequisites. The other tasks around it stay headers
+     until you need one of them.
+   * For rule 9 go by the levels above: the cones, `--level tags`, then `--search` with the words
+     of the task. `tf list --state all --scope all -r <pattern>` finds an exact pattern in the
+     notes too (a file name, a commit). The tags in the headers you have are the vocabulary; look
+     for one more with `tf list --state all --tag <tag> --limit 3`. Recheck affected entries before
+     edits. Report query errors instead of treating them as empty results.
    * For the tasks of other projects never open their `tf.md` by hand: add `--all` (every
      registered `.tf`, in the order of `tf roots`) or `--root <path>` (one of them, a line of
      `tf roots`) to any of the queries above; each row then starts with the path of its `tf.md`.
@@ -105,10 +121,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 9. Links: the `<` and `>` chips of a task (`base.md`, `## links`) tie it to other tasks, of the
    same `tf.md` or of another registered `.tf` (the id is enough; find such a task with `tf list
    --all`, and link it when the work really depends on it, as for a task of the same file). Before
-   planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the tasks
-   its chips name (by id; an id that is not found is skipped) to expand the context. While
-   analysing and planning, search `tf.md` for the connected tasks (by words, tags and the files
-   the work touches) and link every obvious one: the plan names each link in a line of its own,
+   planning a task (`tf-task`, `tf-job`, and every item of `tf <n>`), read the headers of
+   its cones (`tf context <id>`) and, of the tasks its chips name, the ones the work builds on. While
+   analysing and planning, search for the connected tasks by the levels of rule 1 (words, tags and
+   the files the work touches) and link every obvious one: the plan names each link in a line of its own,
    with the id, the title and the reason, and approving the plan approves them (rule 2). An
    obvious link is never left out for later, and "linked to nothing" is written in a plan only
    after that search and says what was searched. A new task is written with its links in the

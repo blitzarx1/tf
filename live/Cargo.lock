@@ -1970,10 +1970,15 @@ dependencies = [
  "petgraph",
  "serde",
  "serde_json",
+ "tf-search",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
 ]
+
+[[package]]
+name = "tf-search"
+version = "0.1.0"
 
 [[package]]
 name = "thiserror"

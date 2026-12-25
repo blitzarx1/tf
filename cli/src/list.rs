@@ -37,6 +37,9 @@ pub const USAGE: &str =
   --limit counts the whole output; --next takes one file (no --all, one --root at most).
   -r, --regex RE   match a Rust regular expression
   --scope SCOPE    header (default), text (title and description), all (including notes)
+  --search TEXT    find tasks as the live page does: the letters of each word in order in the
+                   title (fuzzy), or the text as typed in the description or the id; the closest
+                   title first, then the other matches in file order (no --regex, no --sort)
   --ready          open tasks without open blockers
   --blocked        open tasks with open blockers
   --sort graph     prerequisites first, with readiness and blocker IDs
@@ -68,6 +71,7 @@ struct Query<'a> {
     tags: Vec<&'a str>,
     links: Vec<(Option<Dir>, u64)>,
     pattern: Option<Regex>,
+    search: Option<&'a str>,
     scope: &'a str,
     sort: &'a str,
     ready: Option<bool>,
@@ -158,6 +162,7 @@ fn parse(args: &[String]) -> Result<Query<'_>, String> {
                     });
                 }
                 "--regex" => q.pattern = Some(Regex::new(value()?).map_err(|e| e.to_string())?),
+                "--search" => q.search = Some(value()?),
                 "--scope" => {
                     q.scope = value()?;
                     if !matches!(q.scope, "header" | "text" | "all") {
@@ -191,6 +196,9 @@ fn parse(args: &[String]) -> Result<Query<'_>, String> {
     if q.next && (q.all || q.roots.len() > 1) {
         return Err("--next reads one file: no --all, one --root at most".into());
     }
+    if q.search.is_some() && (q.pattern.is_some() || !q.sort.is_empty()) {
+        return Err("--search goes with no --regex and no --sort: it has its own order".into());
+    }
     if !q.scope.is_empty() && q.pattern.is_none() {
         return Err("--scope requires --regex".into());
     }
@@ -204,6 +212,12 @@ fn blockers(g: &Graph, id: u64) -> impl DoubleEndedIterator<Item = u64> + '_ {
         .filter(|&b| g.is_open(b))
 }
 impl Query<'_> {
+    /// How the task matches `--search`.
+    fn found(&self, t: &Task) -> Option<tf_search::Match> {
+        let id = t.id?.to_string();
+        tf_search::task(self.search?, &id, &t.title, &t.description())
+    }
+
     fn matches(&self, t: &Task, g: &Graph) -> bool {
         let (Some(id), Some(pic)) = (t.id, t.pic) else {
             return false;
@@ -241,6 +255,7 @@ impl Query<'_> {
             && self
                 .ready
                 .is_none_or(|ready| t.is_open() && blockers(g, id).next().is_none() == ready)
+            && (self.search.is_none() || self.found(t).is_some())
             && self.pattern.as_ref().is_none_or(|r| match self.scope {
                 "text" => r.is_match(&t.title) || r.is_match(&t.description()),
                 "all" => r.is_match(&t.lines.join("\n")),
@@ -273,13 +288,35 @@ fn order(g: &Graph, roots: &[u64]) -> Result<Vec<u64>, String> {
     Ok(out)
 }
 
-fn relative(cwd: &Path, path: &Path) -> PathBuf {
+pub fn relative(cwd: &Path, path: &Path) -> PathBuf {
     for (n, base) in cwd.ancestors().enumerate() {
         if let Ok(rest) = path.strip_prefix(base) {
             return PathBuf::from("../".repeat(n)).join(rest);
         }
     }
     path.to_owned()
+}
+
+/// The row of a task: where it is, its status, its id, its type, tags and projects, its title.
+/// `extra` is one more word among the chips.
+pub fn header(path: &Path, t: &Task, extra: Option<String>) -> String {
+    let mut chips: Vec<String> = t.kind.chip().into_iter().collect();
+    chips.extend(t.tags.iter().cloned());
+    chips.extend(t.projects.iter().cloned());
+    chips.extend(extra);
+    let meta = if chips.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", chips.join(" "))
+    };
+    let mark = t.pic.map_or("", |p| p.mark());
+    let id = t.id.unwrap_or_default();
+    format!(
+        "{}:{}: {mark} {id}{meta} {}",
+        path.display(),
+        t.line,
+        t.title
+    )
 }
 
 /// The rows of one file, `limit` at most. The graph is the one of the file and of `others`, the
@@ -319,6 +356,8 @@ fn render(
             ordered.retain(|id| visible.contains(id));
         }
         ids = ordered;
+    } else if q.search.is_some() {
+        ids.sort_by_key(|id| q.found(tasks[id]))
     } else if q.sort == "id" {
         ids.sort_unstable()
     } else if q.sort == "weight" {
@@ -332,33 +371,18 @@ fn render(
             Output::Title => t.title.clone(),
             Output::Full => t.lines.join("\n"),
             Output::Header => {
-                let mut chips: Vec<String> = t.kind.chip().into_iter().collect();
-                chips.extend(t.tags.iter().cloned());
-                chips.extend(t.projects.iter().cloned());
-                let pic = t.pic.unwrap();
-                if (q.sort == "graph" || q.ready.is_some()) && t.is_open() {
+                let extra = ((q.sort == "graph" || q.ready.is_some()) && t.is_open()).then(|| {
                     let pending = blockers(&g, id).map(|b| b.to_string()).collect::<Vec<_>>();
-                    chips.push(if pending.is_empty() {
+                    if pending.is_empty() {
                         "ready".into()
                     } else {
                         format!("blocked by {}", pending.join(","))
-                    });
-                }
-                let meta = if chips.is_empty() {
-                    String::new()
-                } else {
-                    format!(" [{}]", chips.join(" "))
-                };
-                format!(
-                    "{}:{}: {} {id}{meta} {}",
-                    others
-                        .file
-                        .get(&id)
-                        .map_or(path, PathBuf::as_path)
-                        .display(),
-                    t.line,
-                    pic.mark(),
-                    t.title
+                    }
+                });
+                header(
+                    others.file.get(&id).map_or(path, PathBuf::as_path),
+                    t,
+                    extra,
                 )
             }
         });

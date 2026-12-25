@@ -269,7 +269,12 @@ dependencies = [
  "regex",
  "rusqlite",
  "serde_json",
+ "tf-search",
 ]
+
+[[package]]
+name = "tf-search"
+version = "0.1.0"
 
 [[package]]
 name = "thiserror"

@@ -1,3 +1,4 @@
 .tf/.jobs/*/.venv/
 cli/target
 live/target
+search/target

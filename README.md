@@ -113,6 +113,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   open, a job (`!job`) never changes. The type of a task stays: a bug that is done is still a bug;
 * `tf type task|bug|question <id>...` sets the type of tasks, in any status, and moves nothing;
 * `tf list` lists and filters tasks, see [list](#list) below.
+* `tf context <id>... [--level cones|tags|project|all] [--limit <n>]` prints the headers around the
+  tasks you name, level by level, see [context](#context) below.
 * `tf deps <id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]` shows the deps of a task, see `## deps`
   below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
   instead of the checkout, so the same commit gives the same picture whatever is checked out; a
@@ -317,6 +319,7 @@ tf list -b -r auth
 tf list --tag cli --blocked
 tf list --project /backend --link '<123'
 tf list --state all --scope all -r 'parser.rs'
+tf list --state all --search 'sesion serch'
 tf list --sort graph
 tf list --next -i
 tf list --full --id 123 --id 345
@@ -335,6 +338,9 @@ tf list --root ~/dev/backend --state all -r auth
 * `-r` / `--regex` uses Rust regex syntax, case sensitive unless you add `(?i)`.
   `--scope header` searches the raw heading and chips (default), `text` the title and
   description, `all` the entire entry including notes.
+* `--search` finds a task as the search box of the live page does, with the same code: the letters of
+  each word in order in the title, or the text as typed in the description or the id. The closest
+  title comes first. It goes with the filters, not with `--regex` or `--sort`.
 * `--sort file` preserves file order. `id` sorts numerically and `weight` by the number of
   written `<` chips, ascending with file order for ties. `graph` visits open prerequisites
   first in chip order, showing each matching task once. Headers identify ready tasks and
@@ -350,9 +356,25 @@ tf list --root ~/dev/backend --state all -r auth
   complete Markdown entries. Short flags combine (`-bi`). Empty results succeed silently.
   Invalid options or patterns exit 2. File, parse and traversal errors exit 1.
 
-The agent queries goals with `tf list --limit 1` or `--limit N`, then retrieves selected tasks,
-dependencies, jobs and related matches with `--full --id`. This keeps unrelated history out
-of the context while allowing searches across all states.
+The agent queries goals with `tf list --limit 1` or `--limit N`, then reads single tasks with
+`--full --id` as it needs them, by the levels of `tf context`.
+
+### context
+
+An agent that reads the whole task file fills its context with history it does not need. `tf context`
+gives it the headers around its tasks from the nearest to the farthest, and it stops as soon as it
+knows enough:
+
+1. `tf context <id>...` prints both cones of the tasks: what blocks them and what they block, in
+   every status;
+2. `--level tags` the tasks that share a tag with them, the most shared first;
+3. `tf list --state all --search <text>` finds one by words;
+4. `--level project` the rest of the project;
+5. `--level all` the other registered `.tf`.
+
+Each level leaves out the rows of the levels before it, so nothing is read twice. The headers are
+the index: the agent opens the full text of a task (`tf list --full --id <id>`) only when it needs
+a decision or a detail of it.
 
 ### deps
 

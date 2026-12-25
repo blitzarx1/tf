@@ -99,6 +99,35 @@ fn filters() {
     assert_eq!(list("-i --scope all -r secret"), "10\n");
 }
 #[test]
+fn search_finds_as_the_page_does_the_closest_title_first() {
+    // the title by its letters, the description and the id as typed, the notes never
+    assert_eq!(list("-i --state all --search shp"), "10\n");
+    assert_eq!(list("-i --search descript"), "10\n");
+    assert_eq!(list("-i --search dscrptn"), "");
+    assert_eq!(list("-i --search secret"), "");
+    // the earlier the letter stands in the title the closer; the description comes last
+    assert_eq!(list("-i --state all --search d"), "1\n4\n3\n9\n10\n");
+    // the other filters narrow it
+    assert_eq!(list("-i --state done --search d"), "4\n");
+    run(DATA, "list --search a --sort id", 2);
+    run(DATA, "list --search a -r b", 2);
+}
+#[test]
+fn context_prints_the_headers_of_a_level() {
+    let rows = run(DATA, "context 2", 0);
+    let ids: Vec<&str> = rows.lines().map(|l| l.split(' ').nth(2).unwrap()).collect();
+    assert_eq!(ids, ["4", "5", "6", "1", "2", "10"]);
+    assert!(
+        rows.contains("../.tf/tf.md:23: [draft] 2 [cli] prepare\n"),
+        "{rows}"
+    );
+    assert_eq!(run(DATA, "context 2 --level tags", 0), "");
+    assert!(run(DATA, "context 2 --level project", 0).contains(" 9 [!question] unrelated"));
+    assert_eq!(run(DATA, "context 2 --limit 2", 0).lines().count(), 2);
+    run(DATA, "context 77", 1);
+    run(DATA, "context", 2);
+}
+#[test]
 fn the_type_and_the_status_are_two_filters() {
     let data = "## [todo] ship\n`3`\\\n`<2`\n\n## [todo] it breaks\n`2` `!bug` `cli`\n\n\
                 ## [done] broke\n`1` `!bug`\n";

@@ -1,4 +1,5 @@
 mod claude;
+mod context;
 mod deps;
 mod hook;
 mod host;
@@ -33,6 +34,7 @@ commands:
   type    set the type of tasks, in any status: tf type task|bug|question <task_id>...
   list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
+  context the headers of the tasks around the ones you work, level by level: tf context <task_id>... [--level cones|tags|project|all] [--limit N]
   live    open the one live graph of every registered .tf: tf live [stop|restart] [--port <n>] [--no-open]
   session hand the tasks of a plan to the running tf live: tf session start|update|end ...
   plan    propose tasks while in plan mode, nothing written until the approval: tf plan add|prepare|commit ...
@@ -47,9 +49,9 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 20] = [
+const COMMANDS: [&str; 21] = [
     "init", "sync", "roots", "new", "prepare", "todo", "backlog", "done", "rip", "type", "list",
-    "deps", "live", "session", "plan", "hook", "host", "skills", "update", "version",
+    "deps", "context", "live", "session", "plan", "hook", "host", "skills", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -67,6 +69,7 @@ fn help(cmd: &str) -> Option<String> {
         "type" => task::TYPE_USAGE.to_string(),
         "list" => list::USAGE.to_string(),
         "deps" => deps::USAGE.to_string(),
+        "context" => context::USAGE.to_string(),
         "live" => live::USAGE.to_string(),
         "session" => session::USAGE.to_string(),
         "plan" => plan::USAGE.to_string(),
@@ -139,6 +142,7 @@ fn main() -> ExitCode {
         Some("prepare") => task::run_prepare(&args[1..]),
         Some("list") => list::run(&args[1..]),
         Some("deps") => deps::run(&args[1..]),
+        Some("context") => context::run(&args[1..]),
         Some("live") => live::run(&args[1..]),
         Some("session") => session::run(&args[1..]),
         Some("plan") => plan::run(&args[1..]),

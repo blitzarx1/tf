@@ -7,6 +7,7 @@ authors = ["starlord <blitzar90@gmail.com>"]
 
 
 [dependencies]
+tf-search = { path = "../search" }
 regex = "1.13.2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
