@@ -1,49 +1,3 @@
-## [draft] `save as plan` as option as alternative to `start implementation`
-`1798204223`
-
-Allows on the next iteration to select session and press start implementation right away - meaning that the plan would be taken from .sqlite store for the predefined set of tasks. this is a big feature. maybe need to decompose.
-
-New sessions section - planned.
-
-Isolation levels:
-* plans allowed to parallel run without constraints
-* implementation is allowed to parallel run if the plans and session tasks are not intersecting and there blocked by cones are not intersecting, and they are not inside each others cones
-
-If any of the tasks in the saved plan were changed - the plan can not be implemented and needs replanning. 
-
-If any of the tasks in the saved plan were changed - the plan can not be implemented and needs replanning. 
-
-Planned task status is for ready to implement and saved plans.
-New status planning which replaces the usage of planned status now.
-
-This should be documented and be in tf-core-values so agents are aware what benefits they get using tf. and use them properly not just blindly uploading everything ton context and burning tokens
-
-## [draft] agent uses `tf` cli inspecting tasks cones for additional context
-`1798206057` `context`
-
-lets define terms. session in the context of tf is the session from tf live. on multiple tf session
-can have the same session id due to being run in the same agent session.
-
-agent should start tf session with empty context. first it loads only headers from task\'s both
-cones, using them as index in the future. If it needs more info on some implemenation decisions
-which were made it use loaded task headers to loaded other info on the task (description, comments,
-agent follow ups).
-
-the next level, if more context is needed, step - headers of the tasks of the tags from the session
-tasks. same mechanic if needed more info - description, etc
-
-next level - project headers.
-
-next level - the whole .tf index.
-
-all info loadingg should be done with tf cli.
-
-the goal of this is to optimize context usage and leverage cli functionality.
-
-I think we need to add fuzzy search for task headers for aggent to be able to do it as some
-intermediate step before uploading all tf index. and we need to reuse search code in cli and live
-mode to guarantee the same speed and results.
-
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -175,6 +129,249 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a plan can be saved and implemented later, as an alternative to `start implementation`
+`1798204223` `live` `cli` `skill` `dynamic-plan-mode`\
+`<1798225696` `<1798225697`\
+`d898c9eb-01d0-4e96-89c0-700573231648`
+
+The approval of a plan gets a second option, `save as plan`, beside `start implementation`. The plan
+is kept in the sqlite store for its set of tasks, so that later the owner selects the session and
+presses `start implementation` right away. The sessions bar gets a new section, `planned`, with the
+saved plans.
+
+Status of a task in the live:
+
+* `planning`: an agent proposes it in plan mode (what `planned` means today);
+* `planned`: its plan is saved and ready to implement.
+
+Isolation levels:
+
+* plans may run in parallel without constraints, each task in one plan at a time;
+* implementations may run in parallel only when their tasks and the cones these are blocked by do
+  not intersect, and none is inside the cone of another; and one at a time in a repository.
+
+When any task of a saved plan was changed, the plan can not be implemented and needs replanning.
+
+This is documented, also in `tf-core-values`, so that the agents know what they gain from tf and use
+it properly, instead of loading everything into the context and burning tokens.
+
+<details><summary>A · C · A</summary>
+
+A: Original wording: `save as plan` as option as alternative to `start implementation`
+
+   Allows on the next iteration to select session and press start implementation right away -
+   meaning that the plan would be taken from .sqlite store for the predefined set of tasks. this is
+   a big feature. maybe need to decompose.
+
+   New sessions section - planned.
+
+   Isolation levels:
+   * plans allowed to parallel run without constraints
+   * implementation is allowed to parallel run if the plans and session tasks are not intersecting
+     and there blocked by cones are not intersecting, and they are not inside each others cones
+
+   If any of the tasks in the saved plan were changed - the plan can not be implemented and needs
+   replanning.
+
+   If any of the tasks in the saved plan were changed - the plan can not be implemented and needs
+   replanning.
+
+   Planned task status is for ready to implement and saved plans. New status planning which replaces
+   the usage of planned status now.
+
+   This should be documented and be in tf-core-values so agents are aware what benefits they get
+   using tf. and use them properly not just blindly uploading everything ton context and burning
+   tokens
+
+C: Q: p2, `save as plan`: a plan holds proposed tasks and reworked drafts. Keeping those only in `~/.tf/.tf.db` contradicts the core value Local (`the db holds nothing about a task, deleting it loses no task`). What should happen to them when you press `save as plan`?
+   A: Write tasks at save (Recommended)
+
+   Q: p4, parallel implementations: tasks whose cones do not meet can still change the same files, and today all sessions of one repository share one working tree and its checked out branch. How should two implementations in the same repository be kept apart?
+   A: One per repository
+
+   Q: p4, `plans allowed to parallel run without constraints`: may the same task be in two plans at once? Today a task of a running session is locked and has no play.
+   A: Different tasks only (Recommended)
+
+   Q: The two tasks became seven pieces of work. How far should this session go after you approve the plan?
+   A: All of it (Recommended)
+
+A: Done, as the five tasks behind it: `planning` and `planned`, `save as plan`, the start of a saved
+   plan, the parallel rules and the docs.
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: the test `only_this_server_and_its_own_page_are_answered` fails now and then with a reset
+   connection, as it did before this work.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/context-levels-and-saved-plans?expand=1
+
+</details>
+
+## [done] the skills say what tf gives an agent and how to use it instead of loading everything
+`1798225697` `skill` `docs` `context`\
+`<1798206057` `<1798225695`\
+`d898c9eb-01d0-4e96-89c0-700573231648` `@85e0761`
+
+In `tf-core-values` and in the shipped skill: the levels of context, the index of the cli, the saved
+plans and the parallel sessions, and what each saves.
+
+<details><summary>A</summary>
+
+A: Done in 85e0761: the section `what tf gives you` in the shipped skill `tf`, and `what tf gives an
+   agent` in `tf-core-values`, by the three values.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/context-levels-and-saved-plans?expand=1
+
+</details>
+
+## [done] implementations run in parallel only when their tasks and open cones do not meet, plans always
+`1798225696` `live` `cli` `skill` `graph`\
+`<1798225695` `<1797603750`\
+`d898c9eb-01d0-4e96-89c0-700573231648` `@57b9b8c`
+
+Plans run in parallel without constraints. An implementation starts only when its tasks and the open
+tasks they are blocked by share nothing with the ones of every implementation that runs.
+
+<details><summary>A</summary>
+
+A: Done in 57b9b8c: a play starts its own agent when a session runs in the project, so plans go on
+   side by side. An implementation is not started from the page beside one in the same repository, or
+   one that shares a task or an open blocker with it (`held` in `cli/src/live.rs`).
+
+   Note: a plan approved in the terminal is not stopped by this. A session whose agent went away holds
+   its repository until `tf session end <goal>`.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/context-levels-and-saved-plans?expand=1
+
+</details>
+
+## [done] `start implementation` of a saved plan starts an agent on it, refused when a task of it was changed
+`1798225695` `live` `cli` `skill` `dynamic-plan-mode`\
+`<1798225694`\
+`d898c9eb-01d0-4e96-89c0-700573231648` `@f460c59`
+
+The agent takes the plan from the store and implements it with no planning. When a task of the plan
+was changed since it was saved, it can only be planned again.
+
+<details><summary>A</summary>
+
+A: Done in f460c59: `start implementation` of a saved plan starts an agent with `/tf -p <goal>` in the
+   auto mode. A changed task makes the plan outdated: the button is off and the server refuses it.
+   When the agent fails the plan waits again. `tf plan show <goal>` prints the plan and checks it.
+
+   Note: checked with a fake agent; no real one has implemented a saved plan yet. A change of the code
+   alone does not make a plan outdated: the agent is told to stop and ask.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/context-levels-and-saved-plans?expand=1
+
+</details>
+
+## [done] `save as plan` keeps an approved plan in the store, in the section `planned` of the sessions bar
+`1798225694` `live` `cli` `skill` `dynamic-plan-mode`\
+`<1798225693` `<1798191993` `<1798020751`\
+`d898c9eb-01d0-4e96-89c0-700573231648` `@d2685b9`
+
+A plan that waits has `save as plan` beside `start implementation`. The plan is kept in
+`~/.tf/.tf.db` with its tasks, and its session stands in the section `planned`.
+
+<details><summary>A</summary>
+
+A: Done in d2685b9: `save as plan` writes the tasks to `tf.md` and keeps the text of the plan and a
+   hash of each task in `~/.tf/.tf.db`; the plan stands in the section `planned`, with `plan again`
+   and `discard`.
+
+   Checked with a real Claude Code, headless: the turn stops with no further call of the model. An
+   interactive terminal was not tried.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/context-levels-and-saved-plans?expand=1
+
+</details>
+
+## [done] the live says `planning` for what a session plans now, `planned` is kept for saved plans
+`1798225693` `live` `dynamic-plan-mode`\
+`<1798191990`\
+`d898c9eb-01d0-4e96-89c0-700573231648` `@3d7a3c2`
+
+The state `planned` of the page, the cards a plan proposes, is called `planning`. The name `planned`
+is free for the tasks of a saved plan.
+
+<details><summary>A</summary>
+
+A: Done in 3d7a3c2: the cards a plan proposes are `planning` (sky), `planned` (pink) is for the tasks
+   of a saved plan.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/context-levels-and-saved-plans?expand=1
+
+</details>
+
+## [done] the agent loads its context step by step with the `tf` cli, from the cones of its tasks outwards
+`1798206057` `context` `cli` `skill`\
+`<1798188273` `<1796901684`\
+`d898c9eb-01d0-4e96-89c0-700573231648` `@c30107f`
+
+The goal is to optimize the usage of the context and to leverage the cli.
+
+Terms: a session in tf is a session of `tf live`. Several tf sessions can have the same agent
+session id, when they are run in the same agent session.
+
+The agent starts a tf session with an empty context and widens it by levels, all of it with the cli:
+
+1. the headers of the tasks in both cones of the session tasks, used as an index from then on;
+2. the headers of the tasks with the tags of the session tasks;
+3. a fuzzy search over the task headers;
+4. the headers of the project;
+5. the whole index of `.tf`.
+
+On every level the agent loads more of a task (the description, the comments, the notes of the
+agent) only when it needs it, for example for a decision made in its implementation, and goes to the
+next level only when the one before is not enough.
+
+The fuzzy search is new in the cli. The cli and the live share the same search code, so that the
+speed and the results are the same.
+
+<details><summary>A · A</summary>
+
+A: Original wording: agent uses `tf` cli inspecting tasks cones for additional context
+
+   lets define terms. session in the context of tf is the session from tf live. on multiple tf
+   session can have the same session id due to being run in the same agent session.
+
+   agent should start tf session with empty context. first it loads only headers from task\'s both
+   cones, using them as index in the future. If it needs more info on some implemenation decisions
+   which were made it use loaded task headers to loaded other info on the task (description,
+   comments, agent follow ups).
+
+   the next level, if more context is needed, step - headers of the tasks of the tags from the
+   session tasks. same mechanic if needed more info - description, etc
+
+   next level - project headers.
+
+   next level - the whole .tf index.
+
+   all info loadingg should be done with tf cli.
+
+   the goal of this is to optimize context usage and leverage cli functionality.
+
+   I think we need to add fuzzy search for task headers for aggent to be able to do it as some
+   intermediate step before uploading all tf index. and we need to reuse search code in cli and live
+   mode to guarantee the same speed and results.
+
+A: Done in c30107f: `tf context <id>... [--level cones|tags|project|all] [--limit N]` prints headers
+   level by level, and a level leaves out the rows of the ones before it. `tf list --search` is the
+   fuzzy search, from the new crate `search/` that the page uses too. Rules 1 and 9 of the skill `tf`
+   and `tf-task` tell the agent to widen the context this way.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/context-levels-and-saved-plans?expand=1
+
+</details>
 
 ## [done] live: the `plan` button is not shown where it can not be used
 `1798209308` `live`\
