@@ -2789,6 +2789,8 @@ impl App {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(&title).heading().strong()).wrap());
+                ui.add_space(4.0);
                 let skipped = self.play_button(ui, &[id]);
                 Self::no_play_ui(ui, &skipped);
                 self.session_id_ui(ui, &task_session.0, &task_session.1);
@@ -2869,11 +2871,10 @@ impl App {
                         }
                     }
                 }
-                // the title and the text of the task come after the links, the title as `#`
+                // the text of the task comes after the links
                 ui.add_space(8.0);
                 ui.separator();
-                let text = format!("# {title}\n\n{body}");
-                CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+                CommonMarkViewer::new().show(ui, &mut self.markdown, &body);
                 for (i, n) in notes.iter().enumerate() {
                     let who = if n.k == "C" { "C  owner" } else { "A  agent" };
                     let first = n.text.lines().next().unwrap_or("");
