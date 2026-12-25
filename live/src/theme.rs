@@ -1,4 +1,5 @@
-//! The two themes of the page. Every colour of the page is here, by what it is for; the rest of the
+//! The two themes of the page. egui holds which one is on and the look of its widgets in each; the
+//! colours egui has no place for are here. Every colour of the page is here, by what it is for; the rest of the
 //! page asks `colors()` and never names a colour. The test holds both themes to the contrast of
 //! WCAG AA: 4.5 for a text on what is under it, 3 for a border and a line.
 //!
@@ -8,43 +9,34 @@
 //! light one.
 
 use crate::areas;
-use eframe::egui::{self, ecolor::Hsva, Color32};
+use eframe::egui::{self, ecolor::Hsva, Color32, Theme};
 use std::cell::Cell;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Theme {
-    #[default]
-    Dark,
-    Light,
+/// The theme of a page with no stored choice.
+pub const DEFAULT: Theme = Theme::Dark;
+
+pub const ALL: [Theme; 2] = [Theme::Dark, Theme::Light];
+
+/// The name of a theme, also in the stored layout.
+pub fn name(of: Theme) -> &'static str {
+    egui::ThemePreference::from(of).name()
 }
 
-impl Theme {
-    pub const ALL: [Theme; 2] = [Theme::Dark, Theme::Light];
+pub fn by_name(text: &str) -> Option<Theme> {
+    ALL.into_iter().find(|t| name(*t) == text)
+}
 
-    /// The name, also in the stored layout.
-    pub fn name(self) -> &'static str {
-        match self {
-            Theme::Dark => "dark",
-            Theme::Light => "light",
-        }
+pub fn other(than: Theme) -> Theme {
+    match than {
+        Theme::Dark => Theme::Light,
+        Theme::Light => Theme::Dark,
     }
+}
 
-    pub fn named(name: &str) -> Option<Theme> {
-        Theme::ALL.into_iter().find(|t| t.name() == name)
-    }
-
-    pub fn other(self) -> Theme {
-        match self {
-            Theme::Dark => Theme::Light,
-            Theme::Light => Theme::Dark,
-        }
-    }
-
-    pub fn colors(self) -> &'static Colors {
-        match self {
-            Theme::Dark => &DARK,
-            Theme::Light => &LIGHT,
-        }
+fn colors_of(theme: Theme) -> &'static Colors {
+    match theme {
+        Theme::Dark => &DARK,
+        Theme::Light => &LIGHT,
     }
 }
 
@@ -142,35 +134,38 @@ static LIGHT: Colors = Colors {
 };
 
 thread_local! {
-    static NOW: Cell<Theme> = const { Cell::new(Theme::Dark) };
-}
-
-/// The theme of the page now.
-pub fn now() -> Theme {
-    NOW.with(Cell::get)
+    /// A copy of the theme of the egui context, for the code that has no context at hand (the
+    /// colour of a state, of a tag). Only `follow` writes it.
+    static NOW: Cell<Theme> = const { Cell::new(DEFAULT) };
 }
 
 /// The colours of the theme of the page now.
 pub fn colors() -> &'static Colors {
-    now().colors()
+    colors_of(NOW.get())
 }
 
-/// Switches the page to the theme `to`: the colours of the page and the widgets of egui.
-pub fn set(ctx: &egui::Context, to: Theme) {
-    NOW.with(|n| n.set(to));
-    ctx.set_theme(match to {
-        Theme::Dark => egui::Theme::Dark,
-        Theme::Light => egui::Theme::Light,
-    });
-    ctx.set_visuals(visuals(to));
+/// Gives egui the look of its widgets in both themes; once, at the start.
+pub fn register(ctx: &egui::Context) {
+    for theme in ALL {
+        ctx.set_visuals_of(theme, visuals(theme));
+    }
+    ctx.set_theme(DEFAULT);
+}
+
+/// Makes `to` the theme of egui and of `colors`; at the start of every frame.
+pub fn follow(ui: &mut egui::Ui, to: Theme) {
+    if ui.ctx().theme() != to {
+        ui.ctx().set_theme(to);
+        // the ui of this frame was made with the style of the theme before
+        let style = ui.ctx().global_style();
+        ui.set_style(style);
+    }
+    NOW.set(to);
 }
 
 fn visuals(of: Theme) -> egui::Visuals {
-    let mut v = match of {
-        Theme::Dark => egui::Visuals::dark(),
-        Theme::Light => egui::Visuals::light(),
-    };
-    let c = of.colors();
+    let mut v = of.default_visuals();
+    let c = colors_of(of);
     v.panel_fill = c.panel;
     v.weak_text_color = Some(c.muted);
     if of == Theme::Light {
@@ -199,7 +194,7 @@ const TEXT: f32 = 4.6;
 /// be read there, and `ink` on it. In the dark theme it gets paler, in the light one darker.
 fn named(name_hue: f32, (saturation, value): (f32, f32), theme: Theme) -> Color32 {
     const STEPS: usize = 50;
-    let c = theme.colors();
+    let c = colors_of(theme);
     let at = |k: usize| -> Color32 {
         let far = k as f32 / STEPS as f32;
         match theme {
@@ -229,13 +224,13 @@ fn named(name_hue: f32, (saturation, value): (f32, f32), theme: Theme) -> Color3
 
 /// The colour of a tag, from its name; the same in the chips and in the areas.
 pub fn tag(name: &str) -> Color32 {
-    named(areas::hue(name), TAG, now())
+    named(areas::hue(name), TAG, NOW.get())
 }
 
 /// The colour of a project, from its name: the hues of the tags, paler, so that the two kinds of
 /// area are told apart.
 pub fn project(name: &str) -> Color32 {
-    named(areas::hue(name), PROJECT, now())
+    named(areas::hue(name), PROJECT, NOW.get())
 }
 
 /// The saturation and the value a tag and a project start from.
@@ -249,13 +244,13 @@ mod tests {
     #[test]
     fn every_colour_can_be_read_in_both_themes() {
         let mut bad = Vec::new();
-        for theme in Theme::ALL {
-            let c = theme.colors();
+        for theme in ALL {
+            let c = colors_of(theme);
             let v = visuals(theme);
             let mut check = |what: &str, a: Color32, b: Color32, least: f32| {
                 let has = contrast(a, b);
                 if has < least {
-                    bad.push(format!("{} {what}: {has:.2} < {least}", theme.name()));
+                    bad.push(format!("{} {what}: {has:.2} < {least}", name(theme)));
                 }
             };
             for (what, x) in [
@@ -317,7 +312,7 @@ mod tests {
 
     #[test]
     fn a_name_keeps_its_hue_in_both_themes() {
-        for theme in Theme::ALL {
+        for theme in ALL {
             for hue in (0..360).step_by(30) {
                 let want = hue as f32 / 360.0;
                 let has = Hsva::from(named(want, TAG, theme));

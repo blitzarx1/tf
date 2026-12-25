@@ -32,7 +32,7 @@ use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::route;
-use crate::theme::{self, colors, Theme};
+use crate::theme::{self, colors};
 use crate::tree;
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
@@ -459,7 +459,7 @@ fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::set(&cc.egui_ctx, Theme::default());
+        theme::register(&cc.egui_ctx);
         Self::blank()
     }
 
@@ -2868,12 +2868,12 @@ impl App {
 
     /// The switch of the theme; the server keeps the choice with the layout.
     fn theme_ui(&mut self, ui: &mut egui::Ui) {
-        let other = self.layout.theme.other();
+        let other = theme::other(ui.ctx().theme());
         let text = match other {
-            Theme::Light => "☀ light",
-            Theme::Dark => "🌙 dark",
+            egui::Theme::Light => "☀ light",
+            egui::Theme::Dark => "🌙 dark",
         };
-        let hint = format!("switch to the {} theme", other.name());
+        let hint = format!("switch to the {} theme", theme::name(other));
         if ui.button(text).on_hover_text(hint).clicked() {
             LAYOUT.with(|out| {
                 self.layout
@@ -3107,9 +3107,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
-        if self.layout.theme != theme::now() {
-            theme::set(ui.ctx(), self.layout.theme);
-        }
+        theme::follow(ui, self.layout.theme.unwrap_or(theme::DEFAULT));
         self.ctrl = ui.input(|i| i.modifiers.ctrl);
         // the bars name the hovered link again in this frame, before the cards are painted
         self.link_hover.set(None);
@@ -4674,17 +4672,20 @@ mod tests {
         INBOX.with(|i| i.borrow_mut().clear());
         send(Msg::Layout("theme light\n".into()));
         app.take_messages();
-        assert_eq!(app.layout.theme, Theme::Light);
+        assert_eq!(app.layout.theme, Some(egui::Theme::Light));
         let text = drawn_text(|ui| {
-            theme::set(ui.ctx(), app.layout.theme);
+            theme::register(ui.ctx());
+            theme::follow(ui, app.layout.theme.unwrap());
+            assert_eq!(ui.ctx().theme(), egui::Theme::Light);
+            assert!(!ui.visuals().dark_mode);
+            assert_eq!(ui.visuals().panel_fill, colors().panel);
             app.theme_ui(ui)
         });
         assert!(text.contains("dark"), "{text}");
-        assert_eq!(theme::now(), Theme::Light);
         take_layout(true);
         LAYOUT.with(|out| {
             app.layout
-                .set_theme(Theme::Dark, &mut out.borrow_mut(), 0.0)
+                .set_theme(egui::Theme::Dark, &mut out.borrow_mut(), 0.0)
         });
         assert_eq!(take_layout(true).as_deref(), Some("theme dark\n"));
     }

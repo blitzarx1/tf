@@ -17,7 +17,8 @@
 //! in points from the corner of the page, so a bar that is open or closed does not move it.
 
 use crate::model::{transient, View};
-use crate::theme::Theme;
+use crate::theme;
+use eframe::egui::Theme;
 use std::collections::{BTreeMap, HashMap};
 
 /// A change is sent when no other came for this long: a drag, a zoom or the force layout in
@@ -51,7 +52,8 @@ pub fn frame(zoom: f32, pan_x: f32, pan_y: f32) -> Frame {
 /// The kept layout of both views, and the theme.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
-    pub theme: Theme,
+    /// The choice of the owner; none when they never made one.
+    pub theme: Option<Theme>,
     tree: Kept,
     areas: Kept,
 }
@@ -99,7 +101,7 @@ impl Layout {
                     }
                 }
                 ["theme", name] => {
-                    layout.theme = Theme::named(name).unwrap_or(layout.theme);
+                    layout.theme = theme::by_name(name).or(layout.theme);
                 }
                 _ => {}
             }
@@ -109,7 +111,7 @@ impl Layout {
 
     /// The owner chose the theme.
     pub fn set_theme(&mut self, theme: Theme, out: &mut Outbox, now: f64) {
-        self.theme = theme;
+        self.theme = Some(theme);
         out.theme = Some(theme);
         out.changed_at = now;
     }
@@ -202,8 +204,8 @@ impl Outbox {
             return None;
         }
         let mut text = String::new();
-        if let Some(theme) = self.theme.take() {
-            text.push_str(&format!("theme {}\n", theme.name()));
+        if let Some(chosen) = self.theme.take() {
+            text.push_str(&format!("theme {}\n", theme::name(chosen)));
         }
         for (view, p) in [(View::Tree, &self.tree), (View::Areas, &self.areas)] {
             let name = view.name();
