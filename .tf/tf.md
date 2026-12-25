@@ -172,6 +172,40 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] a switch from `or` to `and` makes the details bar grow without end
+`1798207713` `live`\
+`<1798203607` `<1798196485`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@d4cbb5f`
+
+The owner's words: clicking switchin or to and start uncontrollable expansion of the details
+sidebar. the more ands are on the quicker it expands until it reaches the sessions sidebar expansion
+wont stop. please check
+
+<details><summary>A</summary>
+
+A: Both bars keep their width whatever the switches say and whatever is in them.
+
+   Root cause: the switch had room for `or`, and `and` is about 2 points wider, so the row was wider
+   than the bar. A panel of egui takes the width of its content and keeps it for the next frame,
+   so the bar grew in every frame. The bar of the sessions did the same.
+
+   * The switch is as wide as the wider of its two words.
+   * A bar takes its width from the page and from the owner's drag only (`in_the_room` in
+     `live/src/app.rs`); content that is too wide is cut at its edge.
+
+   Committed in d4cbb5f on the branch `and-does-not-widen-the-bar`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/and-does-not-widen-the-bar?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+   Note: the cli test `the_layout_of_the_page_is_kept_by_the_server_and_outlives_it` sometimes fails
+   with a connection reset; it is older than this fix and is not fixed here.
+
+</details>
+
 ## [done] the trees of one project do not stand together in the tree view when a layout is stored
 `1798207082` `live` `graph`\
 `<1798203301` `<1798203764`\
