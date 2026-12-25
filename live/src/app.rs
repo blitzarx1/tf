@@ -2602,13 +2602,7 @@ fn pick_ui(
     }
     let mut list_rect = resp.rect;
     if pick.open {
-        let q = pick.query.trim().to_lowercase();
-        let mut fit: Vec<(&str, usize)> = count
-            .iter()
-            .filter(|(g, _)| !pick.sel.contains(**g) && g.to_lowercase().contains(&q))
-            .map(|(g, n)| (*g, *n))
-            .collect();
-        fit.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        let fit = fit(count, &pick.sel, &pick.query);
         let mut chosen = None;
         ui.horizontal_wrapped(|ui| {
             for (name, n) in fit.iter().take(5) {
@@ -2635,6 +2629,22 @@ fn pick_ui(
             pick.open = false;
         }
     }
+}
+
+/// The names of a group that fit the text of its box and are not chosen yet: a fuzzy match
+/// (`model::fuzzy`), the closest first, then the one with more tasks, then by name.
+fn fit<'a>(
+    count: &BTreeMap<&'a str, usize>,
+    chosen: &BTreeSet<String>,
+    query: &str,
+) -> Vec<(&'a str, usize)> {
+    let mut fit: Vec<(u32, &str, usize)> = count
+        .iter()
+        .filter(|(g, _)| !chosen.contains(**g))
+        .filter_map(|(g, n)| model::fuzzy(query, g).map(|score| (score, *g, *n)))
+        .collect();
+    fit.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.cmp(&a.2)).then(a.1.cmp(b.1)));
+    fit.into_iter().map(|(_, g, n)| (g, n)).collect()
 }
 
 /// A switch in the panel: filled when on, an outline when off; a click flips it. `hint` says what
@@ -2898,6 +2908,25 @@ mod tests {
             app.graph.node_mut(i).unwrap().set_location(at);
         }
         app
+    }
+
+    #[test]
+    fn the_names_of_a_group_are_fuzzy_matched_the_closest_first() {
+        let count = BTreeMap::from([("live", 3), ("cli", 9), ("delivery", 1), ("docs", 5)]);
+        let none = BTreeSet::new();
+        let names = |q: &str, chosen: &BTreeSet<String>| -> Vec<&str> {
+            fit(&count, chosen, q).into_iter().map(|(g, _)| g).collect()
+        };
+        // no text: every name, the busiest first
+        assert_eq!(names("", &none), ["cli", "docs", "live", "delivery"]);
+        // letters in order, not next to each other; the prefix beats the scattered match
+        assert_eq!(names("lv", &none), ["live", "delivery"]);
+        assert_eq!(names("zz", &none), Vec::<&str>::new());
+        // a chosen name is not offered again
+        assert_eq!(
+            names("lv", &BTreeSet::from(["live".to_string()])),
+            ["delivery"]
+        );
     }
 
     #[test]

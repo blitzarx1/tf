@@ -1,3 +1,6 @@
+## [draft] hovering over task link should select it in the explorer while the hover is active
+`1798188590`
+
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -129,6 +132,20 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] all search fields for texts in sessions or tasks should do the fuzzy-search approach
+`1798188273` `live`\
+`<1798035614` `<1798032174`\
+`d746a8bc-01a1-4548-94b5-e74de1e25e00`
+
+<details><summary>A</summary>
+
+A: The text searches of the page are fuzzy (`model::fuzzy`: the letters in order, every word, closest
+   first): the task title, the title of a plan task in the session box, and the names in the tag and
+   project boxes. Descriptions and ids match as typed. Committed on the branch `fuzzy-search` and
+   merged into `main` (option 4).
+
+</details>
 
 ## [done] plan mode refactor
 `1798036576` `live` `cli` `skill`\

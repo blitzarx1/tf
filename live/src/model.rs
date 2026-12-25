@@ -452,8 +452,36 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     }
 }
 
-/// The tasks that match the search: the text is in the id, title or description (ignoring case)
-/// and the task has every tag of `tags` and is of one of `projects` (of any, when none is chosen).
+/// The fuzzy match of `query` in `text`, the score of the best one or None. The query is split on
+/// whitespace and every word must match (a subsequence: its letters stand in the text in order,
+/// not next to each other; case is ignored). The cost of a word is, for the best place it can start
+/// at, the offset of that place plus the letters of the text it skips; so a prefix or an exact
+/// piece costs least. The scores of the words add up, lower is better; an empty query matches
+/// every text with 0. Pure: the same input gives the same score.
+pub fn fuzzy(query: &str, text: &str) -> Option<u32> {
+    let text: Vec<char> = text.to_lowercase().chars().collect();
+    let mut total = 0;
+    for word in query.to_lowercase().split_whitespace() {
+        let w: Vec<char> = word.chars().collect();
+        let best = (0..text.len())
+            .filter(|&i| text[i] == w[0])
+            .filter_map(|i| {
+                let (mut at, mut cost) = (i, i);
+                for c in &w[1..] {
+                    let next = text[at + 1..].iter().position(|t| t == c)?;
+                    cost += next;
+                    at += next + 1;
+                }
+                Some(cost as u32)
+            })
+            .min()?;
+        total += best;
+    }
+    Some(total)
+}
+
+/// The tasks that match the search: the text is in the id or the description (ignoring case) or
+/// fuzzy-matches the title, and the task has every tag of `tags` and is of one of `projects` (of any, when none is chosen).
 /// An empty text, no tags and no projects is no search: none match. The notes (`C:`, `A:`) are not
 /// searched.
 pub fn find(
@@ -471,7 +499,7 @@ pub fn find(
         .iter()
         .filter(|t| {
             (q.is_empty()
-                || t.title.to_lowercase().contains(&q)
+                || fuzzy(&q, &t.title).is_some()
                 || t.body.to_lowercase().contains(&q)
                 || t.id.to_string().contains(&q))
                 && tags.iter().all(|g| t.tags.contains(g))
@@ -497,13 +525,13 @@ pub fn session_matches(input: &Input, s: &Session, query: &str) -> bool {
             st.id.to_string().contains(&q)
                 || input.nodes.iter().any(|t| {
                     t.id == st.id
-                        && (t.title.to_lowercase().contains(&q)
-                            || t.body.to_lowercase().contains(&q))
+                        && (fuzzy(&q, &t.title).is_some() || t.body.to_lowercase().contains(&q))
                 })
         })
 }
 
-/// The tasks whose id, title or description holds `query`; none for an empty query.
+/// The tasks whose id or description holds `query`, or whose title matches it (`fuzzy`); none for
+/// an empty query.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     find(input, query, &BTreeSet::new(), &BTreeSet::new())
 }
@@ -910,6 +938,48 @@ mod tests {
     }
 
     #[test]
+    fn fuzzy_is_a_subsequence_of_every_word_and_the_closest_scores_least() {
+        let f = fuzzy;
+        assert_eq!(f("", "anything"), Some(0));
+        assert_eq!(f("   ", "anything"), Some(0));
+        assert_eq!(f("session", "session search"), Some(0));
+        assert!(f("ssrch", "session search").is_some());
+        assert!(f("SSRCH", "Session Search").is_some());
+        // the order of the letters matters
+        assert_eq!(f("hcraes", "session search"), None);
+        assert_eq!(f("zz", "session search"), None);
+        // every word must match
+        assert!(f("sess srch", "session search").is_some());
+        assert_eq!(f("sess zzz", "session search"), None);
+        // a prefix is closer than a scattered match, which is closer than a later one
+        assert!(f("se", "search") < f("se", "a search"));
+        assert!(f("sh", "search") > f("se", "search"));
+        // the same input, the same score
+        assert_eq!(f("ssrch", "session search"), f("ssrch", "session search"));
+    }
+
+    #[test]
+    fn the_task_search_is_fuzzy_on_the_title_and_exact_on_the_description_and_the_id() {
+        let i = input();
+        // the title "second": letters in order
+        assert!(search(&i, "scnd").contains(&2));
+        assert!(!search(&i, "scnd").contains(&1));
+        // the description "Has a Hidden word.": a piece, not scattered letters
+        assert!(search(&i, "hidden wo").contains(&2));
+        assert!(!search(&i, "hdnwd").contains(&2));
+        // the id is exact
+        assert!(search(&i, "2").contains(&2));
+    }
+
+    #[test]
+    fn a_session_is_found_by_the_fuzzy_title_of_a_task_not_by_scattered_letters_of_its_text() {
+        let i = input();
+        let s: Session = serde_json::from_str(r#"{"id":9,"tasks":[{"id":2}]}"#).unwrap();
+        assert!(session_matches(&i, &s, "scnd"));
+        assert!(!session_matches(&i, &s, "hdnwd"));
+    }
+
+    #[test]
     fn graph_has_nodes_and_known_edges() {
         let g = build(&input(), TITLE_CHARS);
         assert_eq!(g.node_count(), 3);
@@ -941,7 +1011,9 @@ mod tests {
         assert_eq!(cone(&i, 3), HashSet::from([1, 2, 3]));
         assert_eq!(cones(&i, &BTreeSet::from([1, 3])), HashSet::from([1, 2, 3]));
         assert!(cones(&i, &BTreeSet::new()).is_empty());
-        assert_eq!(search(&i, "SEC"), HashSet::from([2]));
+        assert_eq!(search(&i, "SECON"), HashSet::from([2]));
+        // fuzzy: the letters of `sec` are in the long title of 3 too
+        assert_eq!(search(&i, "SEC"), HashSet::from([2, 3]));
         assert_eq!(search(&i, "3"), HashSet::from([3]));
         assert!(search(&i, "  ").is_empty());
         // the description is searched, the notes are not
