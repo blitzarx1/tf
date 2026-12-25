@@ -204,7 +204,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of
   several agents and projects show side by side. Every `tf session` command from Claude Code carries the id of that session (`CLAUDE_CODE_SESSION_ID`), so every session block has its row, whoever started it, and a click on it copies `claude --resume <id>`. `tf session picked` prints the tasks of its project
   the owner picked on the page (ctrl, cmd or shift click: a multiselect, the union of their cones is
-  highlighted), one id per line, for the plan. The `▶ play` button in the details of a task, or of a
+  highlighted), one id per line, for the plan. The `▶ plan` button in the details of a task, or of a
   multiselect, asks an agent to plan it, whether a session runs or an agent only waits (a bare
   `tf`): `tf session wait [--timeout <secs>]` blocks until a play comes and prints its ids on one
   line (exit 3 on a timeout, none by default), and the agent runs it in the background; when the live
@@ -213,7 +213,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   each agent gets the tasks of its project. A play takes only an open task (`[todo]`, `[bug]`, `[question]`, `[draft]`), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
   that waits to be taken, is locked (`· locked` on its card). The button says why it is off, and of
-  a multiselect it plays the tasks it can (`▶ play 3 of 5 tasks`); the server applies the same rule
+  a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
   to every `POST /play`. The lock ends with the session; a session whose plan is ready and that
   nobody resumed has an `end` button on its block for that, the only session the page ends. With
   no agent in a project the live starts Claude Code, and the hint of the button says which of the three a click does. The page shows a block

@@ -2902,7 +2902,7 @@ impl App {
 }
 
 impl App {
-    /// The play button: asks the agent of the project of the tasks to pick them and plan them (a
+    /// The play button (`▶ plan`): asks the agent of the project of the tasks to pick them and plan them (a
     /// click over several projects goes to the agent of each). It plays the tasks the live lets a
     /// play take: the open ones that no agent has. Of a multiselect it plays those and says how
     /// many; it is off when none is taken, or when a project of the taken ones has no agent and
@@ -2911,9 +2911,9 @@ impl App {
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) -> Vec<String> {
         let play = model::play_does(&self.input, ids);
         let text = match (ids.len(), play.ids.len()) {
-            (1, _) => "▶ play".to_string(),
-            (all, taken) if taken == all => format!("▶ play {all} tasks"),
-            (all, taken) => format!("▶ play {taken} of {all} tasks"),
+            (1, _) => "▶ plan".to_string(),
+            (all, taken) if taken == all => format!("▶ plan {all} tasks"),
+            (all, taken) => format!("▶ plan {taken} of {all} tasks"),
         };
         // the hint says what the click does: who plans it, in each project, and what it leaves
         let hint = [play.lines, play.skipped.clone()].concat().join("\n");
