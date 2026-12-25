@@ -41,19 +41,33 @@ and before reading the code; the plan names the custom skills it applies, or say
 
 ## Draft (`[draft]`)
 
-A draft is a task the owner typed (`tf new` without `--agent`): it has no tags and its links and
-projects were not looked at. It is worked as a task (`[todo]`) above, and its plan starts with the
+A draft is a task the owner typed (`tf new` without `--agent`): it has no tags, its words are
+raw, and its links and projects were not looked at. It is worked as a task (`[todo]`) above, and its plan starts with the
 preparation, which the owner approves with the plan (rule 2):
 
+* the title and the description, reworked: a draft is typed in a hurry, so the plan shows a clear
+  title (one sentence, lowercase start) and a description that says what is wanted and why, in
+  full. They say what the owner said, better: nothing is added that the owner did not ask for, and
+  what is unclear is a question of the plan, not a guess;
 * the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the
   vocabulary, a new tag named as new; a link of the task is a hint only;
 * the links (rule 9: every obvious one, with its reason) and the projects the agent spots;
-* when the plan is approved the agent writes them into the task and turns it to `[todo]` with
-  `tf todo <id>`, before the work. A draft that is a question is turned to `[question]` by the owner's
-  wording: ask. A draft whose words describe something that works wrong is a bug: the plan says
-  so, and it is turned to `[bug]` with `tf bug <id>` instead.
+* when the plan is approved, before the work, the agent writes them with one command, which turns
+  the draft to `[todo]` and keeps the original title and description in an `A:` note by itself (never
+  copy them by hand; a project chip is written by hand after it):
 
-A bug with no tags (`[bug]`, `tf new --bug` typed by the owner) is prepared the same way: the plan
+  ```
+      tf prepare <id> --title "<title>" -t <tag>... --after <id>... -d - <<'EOF'
+      <description>
+      EOF
+  ```
+
+  A draft that is a question is turned to `[question]` (`-q`) by the owner's wording: ask. A draft
+  whose words describe something that works wrong is a bug: the plan says so, and it is turned to
+  `[bug]` (`--bug`).
+
+A bug with no tags (`[bug]`, `tf new --bug` typed by the owner) is prepared by hand (`tf prepare` takes
+a draft only): the plan
 proposes its tags, links and projects, and it stays `[bug]`.
 
 ## After the push

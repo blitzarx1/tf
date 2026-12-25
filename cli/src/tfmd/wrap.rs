@@ -73,11 +73,15 @@ fn blocks(text: &str) -> Vec<Block> {
 /// The words of `text` in lines of at most `WIDTH` columns; the first line starts with `first`,
 /// the next ones with `rest`. A word longer than a line stands alone.
 pub fn wrap_words(first: &str, rest: &str, text: &str) -> Vec<String> {
+    wrap_to(WIDTH, first, rest, text)
+}
+
+fn wrap_to(width: usize, first: &str, rest: &str, text: &str) -> Vec<String> {
     let mut out = vec![];
     let mut line = first.to_string();
     let mut empty = true;
     for w in text.split_whitespace() {
-        if !empty && line.chars().count() + 1 + w.chars().count() > WIDTH {
+        if !empty && line.chars().count() + 1 + w.chars().count() > width {
             out.push(std::mem::replace(&mut line, rest.to_string()));
             empty = true;
         }
@@ -95,15 +99,21 @@ pub fn wrap_words(first: &str, rest: &str, text: &str) -> Vec<String> {
 
 /// The lines of `text` in the format of `tf.md`: no blank line at the start or the end.
 pub fn markdown(text: &str) -> Vec<String> {
+    markdown_to(WIDTH, text)
+}
+
+/// `markdown` for a text that hangs inside a note: `width` columns are left for it.
+pub fn markdown_to(width: usize, text: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for b in blocks(text) {
         match b {
             Block::Blank => out.push(String::new()),
             Block::Code(lines) => out.extend(lines),
             Block::Item(marker, t) => {
-                out.extend(wrap_words(&marker, &" ".repeat(marker.chars().count()), &t));
+                let rest = " ".repeat(marker.chars().count());
+                out.extend(wrap_to(width, &marker, &rest, &t));
             }
-            Block::Para(t) => out.extend(wrap_words("", "", &t)),
+            Block::Para(t) => out.extend(wrap_to(width, "", "", &t)),
         }
     }
     while out.first().is_some_and(String::is_empty) {

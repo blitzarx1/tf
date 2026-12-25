@@ -54,7 +54,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    investigation. Reading the `tf.md` and the skills is not the plan: do both first.
 
 2. Touch only the items the command works on. Keep the owner's wording and the other items as they
-   are; reflow only to stay within the format. Never rip an item (`[rip]`, `~~...~~`) yourself.
+   are; reflow only to stay within the format. The one exception to the wording is a draft
+   (`[draft]`): its title and description are reworked with `tf prepare`, which keeps the original
+   (`tf-task`, `## Draft`). Never rip an item (`[rip]`, `~~...~~`) yourself.
    Edit a `tf.md` only after the owner explicitly approves that edit, since the owner may
    be writing in it: say what you are about to write and wait for the answer. An approved plan is
    not that approval. In the session of a task, the options chosen as rule 8 says cover the
@@ -132,7 +134,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    the cli writes a `[draft]` draft, which is what a task typed by the owner is. `-t` writes the tags it is
    given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
    owner who knows what they are doing may pass `-t` too. Rule 2 still holds: ask before running
-   them on `tf.md`.
+   them on `tf.md`. A draft is prepared with `tf prepare <id> --title <title> [-d -] [-t <tag>...]
+   [--after <id>...] [--before <id>...] [--bug|-q]` (`tf-task`, `## Draft`).
 
 10. Pushes: the work goes on the session branch (`## projects`, Branches) and is pushed there. A
     push or a merge to the default branch of a repository (`main`, `master`, or what `origin/HEAD`
@@ -315,7 +318,7 @@ Then, by the pic:
 * `[question]` a question: load `tf-task`; it is answered, not implemented;
 * `[todo]` a task: load `tf-task`;
 * `[bug]` a bug: load `tf-task`, it finds the root cause first;
-* `[draft]` a draft of the owner, not prepared: load `tf-task`, its plan proposes the tags (`## Draft`);
+* `[draft]` a draft of the owner, not prepared: load `tf-task`, its plan proposes the title, the description and the tags (`## Draft`);
 * `-j <ref>`: load `tf-job`;
 * when the work is finished: load `tf-followup`, it closes the item and handles later messages.
 

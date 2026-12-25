@@ -21,7 +21,8 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 The pic that starts the heading, a word in square brackets, then a space and the title:
 
 * `[draft]` draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
-  agent proposes its tags, links and project in the plan and turns it to `[todo]` (`tf todo`);
+  agent proposes its title, description, tags, links and project in the plan and turns it to `[todo]`
+  with `tf prepare`, which keeps the original words of the owner in an `A:` note;
 * `[todo]` open;
 * `[bug]` open bug: something that works wrong. It is picked and worked as `[todo]`, the root cause first, and
   closes as `[done]` (`tf new --bug`, or `tf bug <id>` on an open task; `tf todo <id>` makes it `[todo]` again);

@@ -2,7 +2,7 @@
 
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{commit_of, is_session_id, Document, Pic, Task};
-use crate::tfmd::wrap::{markdown, wrap_words};
+use crate::tfmd::wrap::{markdown, markdown_to, wrap_words, WIDTH};
 use crate::tfmd::{self, Others};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -90,6 +90,40 @@ fn check_links(doc: &Document, n: &NewTask, others: &Others) -> Result<(), Strin
     Ok(())
 }
 
+/// The header lines of an open task: the id and the tags, the projects, the links. Every line but
+/// the last ends with `\`.
+fn header_lines(
+    id: u64,
+    tags: &[String],
+    projects: &[String],
+    after: &[u64],
+    before: &[u64],
+) -> Vec<String> {
+    let chips = |v: &[String]| {
+        let v: Vec<String> = v.iter().map(|c| format!("`{c}`")).collect();
+        v.join(" ")
+    };
+    let mut first = vec![id.to_string()];
+    first.extend(tags.iter().cloned());
+    let mut header = vec![chips(&first)];
+    if !projects.is_empty() {
+        header.push(chips(projects));
+    }
+    let links: Vec<String> = after
+        .iter()
+        .map(|i| format!("<{i}"))
+        .chain(before.iter().map(|i| format!(">{i}")))
+        .collect();
+    if !links.is_empty() {
+        header.push(wrap_words("", "", &chips(&links)).join("\n"));
+    }
+    let last = header.len() - 1;
+    for h in &mut header[..last] {
+        h.push('\\');
+    }
+    header
+}
+
 /// Adds a new task to the group of its pic: after the last task of the group, as a queue, or
 /// before the first one with `n.first`. Returns its id, which no task of the file or of another
 /// registered one (`others`) has.
@@ -116,24 +150,7 @@ pub fn new_task(
     while doc.find(id).is_some() || others.file.contains_key(&id) {
         id += 1;
     }
-    let mut chips = vec![format!("`{id}`")];
-    chips.extend(n.tags.iter().map(|t| format!("`{t}`")));
-    let mut header = vec![chips.join(" ")];
-    let links: Vec<String> = n
-        .after
-        .iter()
-        .map(|i| format!("`<{i}`"))
-        .chain(n.before.iter().map(|i| format!("`>{i}`")))
-        .collect();
-    if !links.is_empty() {
-        header.push(wrap_words("", "", &links.join(" ")).join("\n"));
-    }
-    let last = header.len() - 1;
-    let header: Vec<String> = header
-        .into_iter()
-        .enumerate()
-        .map(|(i, h)| if i < last { format!("{h}\\") } else { h })
-        .collect();
+    let header = header_lines(id, &n.tags, &[], &n.after, &n.before);
     let mut text = format!("## {} {title}\n{}", n.pic.mark(), header.join("\n"));
     let desc = markdown(&n.desc);
     if !desc.is_empty() {
@@ -212,6 +229,95 @@ pub fn add_note(task: &mut Task, letter: char, text: &str) {
     }
     let mut diags = vec![];
     *task = Task::parse(task.line, lines, &mut diags);
+}
+
+/// Prepares the draft `id`: writes the title and the description the agent made of the words of the
+/// owner, and keeps those words in an `A:` note. `n` has the tags and the links to add, the
+/// description (empty: the one of the draft stays) and the pic the draft gets. The id, the tags,
+/// the projects, the links, the notes and the place in the file stay. Changes `doc` only when all
+/// is right.
+pub fn prepare(
+    doc: &mut Document,
+    id: u64,
+    title: &str,
+    n: &NewTask,
+    others: &Others,
+) -> Result<(), String> {
+    let title = title.trim();
+    if title.is_empty() || title.contains('\n') {
+        return Err("the title is one non-empty line".into());
+    }
+    let at = doc.find(id).ok_or_else(|| match others.file.get(&id) {
+        Some(file) => format!(
+            "task {id} is a task of {}: run the command from that project",
+            file.display()
+        ),
+        None => format!("no task with id {id}"),
+    })?;
+    let old = &doc.tasks[at];
+    if old.pic != Some(Pic::Draft) {
+        return Err(format!(
+            "task {id} is not a draft: only a draft is prepared"
+        ));
+    }
+    n.tags.iter().try_for_each(|t| check_tag(t))?;
+    check_links(doc, n, others)?;
+    fn joined<T: Clone + PartialEq>(old: &[T], new: &[T]) -> Vec<T> {
+        let mut out = old.to_vec();
+        for x in new {
+            if !out.contains(x) {
+                out.push(x.clone());
+            }
+        }
+        out
+    }
+    let header = header_lines(
+        id,
+        &joined(&old.tags, &n.tags),
+        &old.projects,
+        &joined(&old.blocked_by, &n.after),
+        &joined(&old.blocking, &n.before),
+    );
+    let mut lines = vec![format!("## {} {title}", n.pic.mark())];
+    lines.extend(header.iter().flat_map(|h| h.lines()).map(str::to_string));
+    let body = &old.lines[old.header().len()..];
+    let fold = body
+        .iter()
+        .position(|l| old.has_fold && l.starts_with("<details>"))
+        .unwrap_or(body.len());
+    let desc = markdown(&n.desc);
+    let mut original = format!("Original wording: {}", old.title);
+    if desc.is_empty() {
+        lines.extend_from_slice(body);
+    } else {
+        lines.push(String::new());
+        lines.extend(desc);
+        if fold < body.len() {
+            lines.push(String::new());
+            lines.extend_from_slice(&body[fold..]);
+        }
+        original.push_str("\n\n");
+        // the lines as the owner wrote them, code blocks included
+        original.push_str(body[..fold].join("\n").trim());
+    }
+    let mut diags = vec![];
+    let mut task = Task::parse(old.line, lines, &mut diags);
+    // the note hangs at column 3
+    add_note(
+        &mut task,
+        'A',
+        &markdown_to(WIDTH - 3, &original).join("\n"),
+    );
+    let mut work = doc.clone();
+    work.tasks[at] = task;
+    if Graph::new(&others.with(&work))
+        .cone(id, Dir::Blocking, |_| true)
+        .1
+    {
+        return Err(format!("the links make a cycle through {id}"));
+    }
+    *doc = work;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -535,14 +641,15 @@ fn parse_new(
     Ok((titles, n))
 }
 
+fn read_stdin() -> Result<String, String> {
+    let mut s = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
+        .map_err(|e| format!("stdin: {e}"))?;
+    Ok(s)
+}
+
 pub fn run_new(args: &[String]) -> ExitCode {
-    let stdin = || {
-        let mut s = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
-            .map_err(|e| format!("stdin: {e}"))?;
-        Ok(s)
-    };
-    let (titles, n) = match parse_new(args, stdin) {
+    let (titles, n) = match parse_new(args, read_stdin) {
         Ok(x) => x,
         Err(e) => return fail(&format!("tf new: {e}\n{NEW_USAGE}")),
     };
@@ -550,6 +657,69 @@ pub fn run_new(args: &[String]) -> ExitCode {
         let ids = new_tasks(doc, &titles, &n, unix_now(), others)?;
         let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
         Ok(format!("created {}", ids.join(" ")))
+    })
+}
+
+pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
+  Prepares a draft ([draft]): the agent rewrites the words of the owner, and the cli keeps the
+  original title and description in an `A:` note of the task. The draft becomes an open task
+  ([todo]) and keeps its id, its projects, its notes and its place in the file. Any other task is
+  refused.
+  --title   the new title, one line
+  -d        the new description (markdown); `-d -` reads it from stdin; without it the one of the
+            draft stays
+  -t, --after, --before
+            the tags and the links to add, as in `tf new`
+  --bug     it becomes a bug ([bug])
+  -q        it becomes a question ([question])";
+
+/// The id, the title and the options of `tf prepare`. The options are the ones of `tf new`.
+fn parse_prepare(
+    args: &[String],
+    stdin: impl FnOnce() -> Result<String, String>,
+) -> Result<(u64, String, NewTask), String> {
+    let (first, rest) = args.split_first().ok_or("the task id is missing")?;
+    let id = first
+        .parse::<u64>()
+        .map_err(|_| format!("`{first}` is not a task id"))?;
+    let mut new = vec!["--agent".to_string()];
+    match rest.iter().position(|a| a == "--title") {
+        // the title goes first: a word of `tf new` that follows no option is the title
+        Some(at) => {
+            let end = rest[at + 1..]
+                .iter()
+                .position(|a| is_flag(a))
+                .map_or(rest.len(), |n| at + 1 + n);
+            new.extend_from_slice(&rest[at + 1..end]);
+            if new.len() == 1 {
+                return Err("the title is missing".into());
+            }
+            if rest.first().is_some_and(|a| !is_flag(a)) {
+                return Err(format!("unexpected `{}`", rest[0]));
+            }
+            new.extend_from_slice(&rest[..at]);
+            new.extend_from_slice(&rest[end..]);
+        }
+        None => return Err("--title is missing".into()),
+    }
+    if let Some(a) = new[1..]
+        .iter()
+        .find(|a| matches!(a.as_str(), "--agent" | "--batch" | "--first" | "-b"))
+    {
+        return Err(format!("unknown option `{a}`"));
+    }
+    let (titles, n) = parse_new(&new, stdin)?;
+    Ok((id, titles.join(" "), n))
+}
+
+pub fn run_prepare(args: &[String]) -> ExitCode {
+    let (id, title, n) = match parse_prepare(args, read_stdin) {
+        Ok(x) => x,
+        Err(e) => return fail(&format!("tf prepare: {e}\n{PREPARE_USAGE}")),
+    };
+    edit_file("prepare", |doc, others| {
+        prepare(doc, id, &title, &n, others)?;
+        Ok(format!("prepared {id}"))
     })
 }
 
@@ -1129,6 +1299,103 @@ mod tests {
         )
         .unwrap();
         assert_eq!(order(&d), [2, 3, 1]);
+    }
+
+    #[test]
+    fn a_prepared_draft_keeps_the_words_of_the_owner_in_a_note() {
+        let src = "## [todo] a\n`1`\n\n## [draft] teh thing\n`2` `old`\\\n`/app`\\\n`<1`\n\nits brokn\n\n\
+                   <details><summary>C</summary>\n\nC: hurry\n\n</details>\n\n## [draft] z\n`3`\n";
+        let mut d = Document::parse(src);
+        let n = NewTask {
+            tags: vec!["old".into(), "cli".into()],
+            desc: "It is broken.".into(),
+            before: vec![3],
+            ..NewTask::default()
+        };
+        prepare(&mut d, 2, "fix the thing", &n, &Others::default()).unwrap();
+        assert_eq!(order(&d), [1, 2, 3], "the place stays");
+        let want =
+            "## [todo] fix the thing\n`2` `old` `cli`\\\n`/app`\\\n`<1` `>3`\n\nIt is broken.\n\n\
+                    <details><summary>C · A</summary>\n\nC: hurry\n\n\
+                    A: Original wording: teh thing\n\n   its brokn\n\n</details>";
+        assert_eq!(lines(&d, 2).join("\n"), want);
+        // the file it makes is right
+        assert!(Document::parse(&d.render()).diagnostics.is_empty());
+        // without a new description the one of the draft stays, and the note has the title only
+        let bug = NewTask {
+            pic: Pic::Bug,
+            ..NewTask::default()
+        };
+        let mut d = Document::parse("## [draft] x\n`1`\n\nBody.\n");
+        prepare(&mut d, 1, "y", &bug, &Others::default()).unwrap();
+        let task = &d.tasks[0];
+        assert_eq!(
+            (task.pic, task.description()),
+            (Some(Pic::Bug), "Body.".into())
+        );
+        assert_eq!(task.notes(), [('A', "Original wording: x".to_string())]);
+    }
+
+    #[test]
+    fn a_long_original_is_wrapped_inside_the_width() {
+        let long = "word ".repeat(60);
+        let mut d = Document::parse(&format!("## [draft] {long}\n`1`\n"));
+        prepare(&mut d, 1, "short", &NewTask::default(), &Others::default()).unwrap();
+        let all = &d.tasks[0].lines;
+        assert!(all.iter().all(|l| l.chars().count() <= WIDTH), "{all:?}");
+        let note = d.tasks[0].notes()[0].1.replace('\n', " ");
+        assert_eq!(note, format!("Original wording: {}", long.trim()));
+    }
+
+    #[test]
+    fn prepare_takes_a_draft_only_and_changes_nothing_on_an_error() {
+        let src = "## [todo] a\n`1`\\\n`>2`\n\n## [draft] b\n`2`\n";
+        let mut d = Document::parse(src);
+        let none = NewTask::default();
+        let mut run = |id, title: &str, n: &NewTask| {
+            let e = prepare(&mut d, id, title, n, &Others::default()).unwrap_err();
+            assert_eq!(d.render(), Document::parse(src).render());
+            e
+        };
+        assert!(run(1, "x", &none).contains("not a draft"));
+        assert!(run(9, "x", &none).contains("no task"));
+        assert!(run(2, " ", &none).contains("title"));
+        let links = |after: &[u64], before: &[u64]| NewTask {
+            after: after.to_vec(),
+            before: before.to_vec(),
+            ..NewTask::default()
+        };
+        assert!(run(2, "x", &links(&[9], &[])).contains("no task with id 9"));
+        // 1 blocks 2, so 2 cannot block 1; nor can a task block itself
+        assert!(run(2, "x", &links(&[], &[1])).contains("cycle"));
+        assert!(run(2, "x", &links(&[2], &[])).contains("cycle"));
+    }
+
+    #[test]
+    fn arguments_of_prepare() {
+        let none = || Err("no stdin".to_string());
+        let (id, title, n) =
+            parse_prepare(&args("7 -t a b --title new words --after 3 --bug"), none).unwrap();
+        assert_eq!((id, title.as_str(), n.pic), (7, "new words", Pic::Bug));
+        assert_eq!(
+            (n.tags, n.after),
+            (vec!["a".to_string(), "b".into()], vec![3])
+        );
+        assert_eq!(
+            parse_prepare(&args("7 --title t"), none).unwrap().2.pic,
+            Pic::Todo
+        );
+        for bad in [
+            "",
+            "x --title t",
+            "7",
+            "7 --title",
+            "7 t",
+            "7 --title t --first",
+            "7 z --title t",
+        ] {
+            assert!(parse_prepare(&args(bad), none).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -26,6 +26,7 @@ commands:
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
   new     create a task, last of its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
+  prepare rewrite a draft as an open task and keep its original words in a note: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
   todo|bug|backlog|done|rip <task_id>...
           move tasks to a state (done refuses while a blocking task is open; bug marks an open
           task as a bug, todo makes it a plain task again)
@@ -44,9 +45,9 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 18] = [
-    "init", "sync", "roots", "new", "todo", "bug", "backlog", "done", "rip", "list", "deps",
-    "live", "session", "plan", "hook", "skills", "update", "version",
+const COMMANDS: [&str; 19] = [
+    "init", "sync", "roots", "new", "prepare", "todo", "bug", "backlog", "done", "rip", "list",
+    "deps", "live", "session", "plan", "hook", "skills", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -56,6 +57,7 @@ fn help(cmd: &str) -> Option<String> {
         "sync" => sync::USAGE.to_string(),
         "roots" => index::ROOTS_USAGE.to_string(),
         "new" => task::NEW_USAGE.to_string(),
+        "prepare" => task::PREPARE_USAGE.to_string(),
         "todo" | "bug" | "backlog" | "done" | "rip" => format!(
             "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file (a task that is in that group\n  already keeps its place); a rip title is struck through; `done` refuses while a task it is\n  blocked by is open; `bug` marks an open task as a bug ([bug]) and refuses a closed one, `todo`\n  makes a bug a plain task ([todo]) again\n{}",
             task::STATE_USAGE
@@ -130,6 +132,7 @@ fn main() -> ExitCode {
         Some("sync") => sync::run(&args[1..]),
         Some("roots") => index::run_roots(&args[1..]),
         Some("new") => task::run_new(&args[1..]),
+        Some("prepare") => task::run_prepare(&args[1..]),
         Some("list") => list::run(&args[1..]),
         Some("deps") => deps::run(&args[1..]),
         Some("live") => live::run(&args[1..]),

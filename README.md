@@ -92,7 +92,8 @@ lands in another file in silence. The agent uses them so that every agent does t
 
 * `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]`
   writes a task with a fresh id (`[todo]` with `--agent`, which the agent always passes; without it a `[draft]`
-  draft, a task of the owner that is not prepared: the agent proposes its tags in its plan; `-t`
+  draft, a task of the owner that is not prepared: the agent proposes its title, its description
+  and its tags in its plan and writes them with `tf prepare`; `-t`
   writes the tags it is given, the cli never chooses one) and prints the id. The task goes to the
   end of its group, as in a queue: after the last open task (after the last task of the backlog
   with `-b`); `--first` puts it before the first task of the group instead. The description is
@@ -102,6 +103,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   as a bug (`[bug]`);
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
   same options and no description, the first title first of them;
+* `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]`
+  turns a draft into an open task: the agent gives a reworked title and description, with the tags
+  and the links, and the cli keeps your original words in an `A:` note. The id, the projects, the
+  notes and the place in the file stay; a task that is not a draft is refused;
 * `tf todo|bug|backlog|done|rip <id>...` moves tasks to a state and to its group (a task that is in
   that group already keeps its place); `rip` strikes the title, `done` refuses while a `<` task is
   open, `bug` marks an open task as a bug (`[bug]`) and `todo` makes it a plain task again, a `[job]` job never
