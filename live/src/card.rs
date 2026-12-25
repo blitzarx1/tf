@@ -1,12 +1,16 @@
-//! The node of the page: a card with the id and the title of a task, in the colour of its state.
+//! The node of the page: a card with the id and the title of a task, in the colour of its status;
+//! a mark beside the id names its type, in the colour of the type.
 //! A faded card comes with a colour of low alpha, a selected one with the mark of the library,
 //! see `model::paint`; the focused ones are named by `set_focused`. A card of a plan has a dashed
 //! border: it is no task yet; a question that waits for its answer has a mark that breathes.
 
-use crate::model::{transient, Payload};
+use crate::model::{transient, Kind, Payload};
 use crate::theme::{self, colors};
 use eframe::egui::{
-    epaint::{text::LayoutJob, RectShape, TextShape},
+    epaint::{
+        text::{LayoutJob, TextFormat},
+        RectShape, TextShape,
+    },
     Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
 };
 use egui_graphs::{DisplayNode, DrawContext, NodeProps};
@@ -103,6 +107,18 @@ impl From<NodeProps<Payload>> for Card {
 /// The card is dimmed when the colour it was given is not opaque.
 fn dimmed(c: Color32) -> bool {
     c.a() < 200
+}
+
+/// The id line of a card in pieces, each with its colour: the mark of a type has the one of the type.
+fn id_line(line: &str) -> Vec<(&str, Color32)> {
+    const DOT: &str = "· ";
+    line.split_inclusive(DOT)
+        .map(|piece| {
+            let kind = Kind::of_mark(piece.trim_end_matches(DOT).trim());
+            let color = kind.and_then(Kind::color);
+            (piece, color.unwrap_or(colors().muted))
+        })
+        .collect()
 }
 
 impl Card {
@@ -258,11 +274,12 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         let tags: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
         let x = rect.left() + 18.0 * z;
         let id_galley = ctx.ctx.fonts_mut(|f| {
-            f.layout_no_wrap(
-                id.to_string(),
-                FontId::new(12.0 * z, FontFamily::Monospace),
-                fade(colors().muted),
-            )
+            let mut job = LayoutJob::default();
+            for (text, color) in id_line(id) {
+                let font = FontId::new(12.0 * z, FontFamily::Monospace);
+                job.append(text, 0.0, TextFormat::simple(font, fade(color)));
+            }
+            f.layout_job(job)
         });
         let id_pos = Pos2::new(x, rect.top() + 7.0 * z);
         let title_pos = Pos2::new(x, id_pos.y + id_galley.size().y + 3.0 * z);
@@ -295,5 +312,22 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
 
     fn update(&mut self, state: &NodeProps<Payload>) {
         *self = Card::from(state.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_of_a_type_has_its_colour_and_the_rest_of_the_id_line_is_muted() {
+        let muted = colors().muted;
+        let red = Kind::Bug.color().unwrap();
+        let pieces = id_line("12  · bug  · blocked");
+        assert_eq!(
+            pieces,
+            [("12  · ", muted), ("bug  · ", red), ("blocked", muted)]
+        );
+        assert_eq!(id_line("12"), [("12", muted)]);
     }
 }

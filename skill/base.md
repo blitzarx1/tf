@@ -11,27 +11,40 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * The file is wrapped strictly at 100 columns, with spaces only and no trailing whitespace. The
   heading line is exempt: a `##` heading cannot continue on the next line, so a title is one line,
   however long.
-* The tasks are grouped by state, in this order: `[todo]`, `[bug]`, `[question]` and `[draft]` first, in the order of the owner's
-  priority (what stands first is done first); then `[backlog]`; then `[done]` and `[rip]`, newest first; then `[job]`.
+* The tasks are grouped by status, in this order: `[todo]` and `[draft]` first, in the order of the
+  owner's priority (what stands first is done first); then `[backlog]`; then `[done]` and `[rip]`,
+  newest first; then the jobs (`!job`).
 * Angle brackets in titles and text go in backticks (a bare `<var>` is HTML and disappears when
   rendered); templates go in code fences.
 
-## task state
+## task status
 
-The pic that starts the heading, a word in square brackets, then a space and the title:
+The status says how far a task is. It is the pic that starts the heading, a word in
+square brackets, then a space and the title. What the task is, its type, is a property of its own
+(`## task type`), which no change of the status touches:
 
 * `[draft]` draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
   agent proposes its title, description, tags, links and project in the plan and turns it to `[todo]`
   at the approval (`tf plan commit`, `tf prepare`), which keeps the original words of the owner in an `A:` note;
 * `[todo]` open;
-* `[bug]` open bug: something that works wrong. It is picked and worked as `[todo]`, the root cause first, and
-  closes as `[done]` (`tf new --bug`, or `tf bug <id>` on an open task; `tf todo <id>` makes it `[todo]` again);
-* `[question]` open question: it is answered, not implemented, and closes as `[done]`;
 * `[done]` done;
 * `[rip]` rip (was cancelled); its title is also struck through, with the `~~` around the title only:
   `## [rip] ~~<title>~~`;
-* `[backlog]` backlog: it waits for the owner;
-* `[job]` job: a job has this pic from the moment it is created, and never another.
+* `[backlog]` backlog: it waits for the owner.
+
+## task type
+
+The type says what a task is. It is a chip with a leading `!` right after the id, one at most, and it
+stays through every status: a bug that is done is still a bug.
+
+* no chip: a plain task;
+* `!bug` something that works wrong. It is picked and worked as a plain task, the root cause first;
+* `!question` it is answered, not implemented, and closes as `[done]`;
+* `!job` a job (`## jobs`): its status is `[todo]` from the moment it is created, and never another. It
+  is none of the open tasks: what this document and the skills say of open tasks leaves jobs out.
+
+`tf new` and `tf prepare` write the type (`--bug`, `-q`), and `tf type task|bug|question <id>` sets
+it on a task in any status. A `!bug` or a `!question` may be a `[draft]` too.
 
 ## task header
 
@@ -40,17 +53,18 @@ property, and the lines go in this order:
 
 ```
 ## [todo] <title>
-`<id>` `<tag>` `<tag>`\
+`<id>` `!<type>` `<tag>` `<tag>`\
 `/<path>` `/<path>`\
 `<<id>` `<<id>` `><id>`\
 `<session>` `@<commit>` `@<commit>`
 ```
 
-1. The id, then the tags. The id is required: every task has one, in every state, from the moment it
+1. The id, then the type if it has one (`## task type`), then the tags. The id is required: every task has one, in every state, from the moment it
    is written. The id is a unix timestamp in seconds (UTC), unique within the file; it is
    recognised by being all digits, so a tag may not be all digits, and it reads as an RFC3339 date
-   (`1792321201` is `2026-10-18T11:00:01Z`). A job has its run counter `#<runs>` right after the id,
-   so a tag may not start with `#`; a job that has never run has no counter.
+   (`1792321201` is `2026-10-18T11:00:01Z`). A job has its run counter `#<runs>` after its type,
+   so a tag may not start with `#`; a job that has never run has no counter. A tag may not start
+   with `!` either: that is the type.
 2. The projects, each path with a leading `/`, relative to the `home folder` of the `.tf` that holds
    the task (the folder that contains that `.tf`). The path is that folder's content or below, never
    above it: no `..`, no `~`, no absolute path outside it. A project is a git repository, and its
@@ -66,7 +80,7 @@ property, and the lines go in this order:
 A line that has nothing to say is left out; the first one always exists. Every header line but the
 last ends with `\`, so that a preview keeps them on separate lines. A links line that passes 100
 columns continues on the next line, with no `\` between its parts. A task without a project is about
-the home folder itself. There is no priority and there are no types: the pic says what a task is.
+the home folder itself. There is no priority.
 
 The title is one sentence that starts with a lowercase letter, with no triple backticks.
 
@@ -94,7 +108,7 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 
 The graph of links orders the work:
 
-* `tf 1` takes the first `[todo]`, `[bug]`, `[question]` or `[draft]`, or the task named by `tf -t <ref>`, and checks its `<` chips.
+* `tf 1` takes the first `[todo]` or `[draft]`, or the task named by `tf -t <ref>`, and checks its `<` chips.
   When any of those tasks is open, the agent plans their work too, in the same plan: the deepest
   first, in the order of the `<` chips, then the task itself. The plan tells the owner so explicitly
   and names every task it covers.
@@ -104,7 +118,7 @@ The graph of links orders the work:
   everything it is blocked by.
 * `[done]` unblocks; `[rip]` unblocks too, and the agent names it in the plan, because the task that was
   blocked by it may make no sense any more.
-* A `<` to a `[job]` job means "run it as part of the work": a job is never done, so it never holds a task
+* A `<` to a job (`!job`) means "run it as part of the work": a job is never done, so it never holds a task
   open. It is the same link as any other, and the job gets a `>` chip from every task that runs it.
 * A `<` task that is in the backlog (`[backlog]`) is planned with the rest: the plan promotes it and tells
   the owner so explicitly.
@@ -142,7 +156,7 @@ Inline code goes in single backticks, on one line. A code block is three backtic
 line, the code lines 4 columns deeper than the fence, and three backticks again, all at the column
 where the text starts (column 0 in the description, column 3 in a field).
 
-An example with every state:
+An example with every status and type:
 
 ```
 ## [todo] deploy the new schema
@@ -165,14 +179,14 @@ A: Planned for Sunday night.
 
 </details>
 
-## [bug] the migration fails on an empty table
-`1790000006` `db`\
+## [todo] the migration fails on an empty table
+`1790000006` `!bug` `db`\
 `/backend`
 
 `make migrate` ends with an error when the table has no rows.
 
-## [question] does the migration lock the table
-`1790000005` `db`
+## [todo] does the migration lock the table
+`1790000005` `!question` `db`
 
 Check it for the size of the production table.
 
@@ -207,8 +221,8 @@ A: Rip by the owner: one switch is enough.
 
 A month after the deploy.
 
-## [job] write the release notes for a version
-`1795000000` `#3` `release`
+## [todo] write the release notes for a version
+`1795000000` `!job` `#3` `release`
 
 Write the release notes for a version.
 
@@ -245,7 +259,7 @@ too). To decide, the agent:
 2. picks the areas the task is about (all of them, usually one to three), from its title and
    description, and looks at similar tasks (by words, or by tag) for the habit of the file;
 3. adds a new tag only when no area fits, and says in the plan that it is new;
-4. for a task of the owner (`[draft]`, or a `[bug]` with no tags) proposes the tags in the plan; when a task is
+4. for a task of the owner (`[draft]`) proposes the tags in the plan; when a task is
    written by the agent (`tf new --agent -t ...`), the tags are in the task from the start.
 
 ## jobs
@@ -256,13 +270,13 @@ they are drafted and refined by the runs.
 
 * A job runs from the folder of its first `/` project (the home folder when it has none): its steps
   and scripts start there.
-* A job is created with the pic `[job]` and never changes it. `tf` never picks a `[job]` task; the owner runs
+* A job is created as `[todo]` with the type `!job` and never changes either. `tf` never picks a job; the owner runs
   a job with `tf -j <ref>`, or a task that has the job as a `<` link runs it as part of its work.
-* The run counter `#<runs>` stands after the id; every run adds one. A job that has never run has
+* The run counter `#<runs>` stands after the type; every run adds one. A job that has never run has
   no counter.
-* Every `tf` reads the `[job]` jobs as the tools it can advise the owner to use on other tasks. When an
+* Every `tf` reads the jobs as the tools it can advise the owner to use on other tasks. When an
   action the agent did for a task looks repeatable, it offers to make it a job; on yes it refines
-  the parameters with the owner and writes the job into the `[job]` group (rule 2 applies).
+  the parameters with the owner and writes the job into the group of the jobs (rule 2 applies).
 * A job may take parameters. Its description lists them in a paragraph that starts with the line
   `Parameters:`, followed after a blank line by one bullet per parameter:
   `` `name`: meaning, default: <value> ``, or `no default` when it has none. The steps of the job
@@ -358,7 +372,7 @@ does not exist stays in `$HOME/.tf`.
   (`git push -u origin <branch>`); a push or a merge to the default branch is the owner's choice
   (rule 10 of `tf`).
 * Not covered: edits of `tf.md` and the other files of `.tf` (bookkeeping), and work that
-  changes no project file (a question, `[question]`).
+  changes no project file (a question, `!question`).
 
 ## custom skills
 

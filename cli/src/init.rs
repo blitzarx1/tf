@@ -21,9 +21,10 @@ A: Done: `tf init` wrote this file. Keep it in git: its log is your task history
 
 A: Follow-up: how to write a task.
 
-   Add a `##` heading with a pic (`[todo]` a task, `[question]` a question), a line with its id in
-   backticks (a unix timestamp in seconds), a blank line and what you want. Or type
-   `tf <what you want>` in your agent and let it write the task after you approve its plan.
+   Add a `##` heading with a pic (`[todo]`: it is open), a line with its id in backticks (a unix
+   timestamp in seconds; `!bug` or `!question` after it says its type), a blank line and what you
+   want. Or type `tf <what you want>` in your agent and let it write the task after you approve its
+   plan.
 
 A: Follow-up: how to work the tasks. Type in Claude Code:
 

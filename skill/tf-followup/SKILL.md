@@ -24,7 +24,7 @@ session (`tf skills`); if not, do it before the report.
    which option the owner chose) inside the fold, and move the task to the top of the `[done]` group,
    then commit the `tf.md`, push and merge as chosen (rule 10). Right after every push give
    the link to create the merge request, in the same reply and in the `A:` note, as `tf-task`
-   says in `## After the push`; never cut the push output so that the link is lost. A `[job]` job is never closed: it
+   says in `## After the push`; never cut the push output so that the link is lost. A job (`!job`) is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
    `#1`). Each task of the deps is closed on its own, with its own `A:`; when the deps were cut
    short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update

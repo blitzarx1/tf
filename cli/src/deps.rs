@@ -86,14 +86,17 @@ fn deps_text_at(
         return Err(format!("no task with id {id}"));
     }
     let g = Graph::new(doc);
-    let keep = |t: u64| o.full || g.pic(t).is_some_and(|p| p.is_open());
+    let keep = |t: u64| o.full || g.is_open(t);
     let dir = if o.reverse {
         Dir::Blocking
     } else {
         Dir::BlockedBy
     };
     let item = |t: u64| {
-        let state = g.pic(t).map_or("?", |p| p.name());
+        let mut state = g.pic(t).map_or("?", |p| p.name()).to_string();
+        if let Some(chip) = g.kind(t).chip() {
+            state = format!("{state} {chip}");
+        }
         let at = at(t).map_or(String::new(), |root| format!("@{root}"));
         if t == id {
             format!("*{t}[{state}]{at}*")

@@ -1,20 +1,18 @@
 //! The parser of `tf.md`: a file is a preamble and a flat list of tasks. Every task keeps its
 //! source lines, so a file is written back as it was read, except for the edits of a command.
 
-use super::lexer::{lex, Kind};
+use super::lexer::{lex, Kind as Line};
 
+/// The status of a task, the word in brackets that starts its heading: how far the task is. What it
+/// is, its type, is a property of its own (`Kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pic {
     /// A task of the owner that is not prepared yet: it has no tags, the agent proposes them.
     Draft,
     Todo,
-    /// An open bug: worked as a task, the root cause first.
-    Bug,
-    Question,
     Done,
     Rip,
     Backlog,
-    Job,
 }
 
 impl Pic {
@@ -22,12 +20,9 @@ impl Pic {
         match self {
             Pic::Draft => "[draft]",
             Pic::Todo => "[todo]",
-            Pic::Bug => "[bug]",
-            Pic::Question => "[question]",
             Pic::Done => "[done]",
             Pic::Rip => "[rip]",
             Pic::Backlog => "[backlog]",
-            Pic::Job => "[job]",
         }
     }
 
@@ -36,43 +31,71 @@ impl Pic {
         match self {
             Pic::Draft => "draft",
             Pic::Todo => "todo",
-            Pic::Bug => "bug",
-            Pic::Question => "question",
             Pic::Done => "done",
             Pic::Rip => "rip",
             Pic::Backlog => "backlog",
-            Pic::Job => "job",
         }
     }
 
     pub fn from_mark(s: &str) -> Option<Pic> {
-        [
-            Pic::Draft,
-            Pic::Todo,
-            Pic::Bug,
-            Pic::Question,
-            Pic::Done,
-            Pic::Rip,
-            Pic::Backlog,
-            Pic::Job,
-        ]
-        .into_iter()
-        .find(|p| p.mark() == s)
+        [Pic::Draft, Pic::Todo, Pic::Done, Pic::Rip, Pic::Backlog]
+            .into_iter()
+            .find(|p| p.mark() == s)
     }
 
-    /// The group of the file order: open, backlog, closed, jobs.
+    /// The group of the file order: open, backlog, closed. The jobs come after them
+    /// (`Task::group`).
     pub fn group(self) -> u8 {
         match self {
-            Pic::Draft | Pic::Todo | Pic::Bug | Pic::Question => 0,
+            Pic::Draft | Pic::Todo => 0,
             Pic::Backlog => 1,
             Pic::Done | Pic::Rip => 2,
-            Pic::Job => 3,
+        }
+    }
+}
+
+/// The type of a task, the chip `!<type>` after its id: what the task is. No status changes it. A
+/// plain task has no chip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Kind {
+    #[default]
+    Task,
+    /// Something that works wrong: worked as a task, the root cause first.
+    Bug,
+    /// It is answered, not implemented.
+    Question,
+    /// Work that is done many times: it is always `[todo]`, and never one of the open tasks.
+    Job,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Task, Kind::Bug, Kind::Question, Kind::Job];
+
+    /// The word of the type, as the cli names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Task => "task",
+            Kind::Bug => "bug",
+            Kind::Question => "question",
+            Kind::Job => "job",
         }
     }
 
-    /// Todo or backlog: it holds back the tasks it blocks.
-    pub fn is_open(self) -> bool {
-        self.group() <= 1
+    pub fn named(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// The chip of the type, without its backticks; None for a plain task.
+    pub fn chip(self) -> Option<String> {
+        (self != Kind::Task).then(|| format!("!{}", self.name()))
+    }
+
+    /// The group of a task of this type with the status `pic`: a job has one of its own, the last.
+    pub fn group(self, pic: Pic) -> u8 {
+        match self {
+            Kind::Job => 3,
+            _ => pic.group(),
+        }
     }
 }
 
@@ -90,6 +113,7 @@ pub struct Task {
     /// The lines of the task, from the heading, without trailing blank lines.
     pub lines: Vec<String>,
     pub pic: Option<Pic>,
+    pub kind: Kind,
     pub title: String,
     pub id: Option<u64>,
     pub runs: Option<u64>,
@@ -152,6 +176,7 @@ impl Task {
         let mut task = Task {
             line,
             pic,
+            kind: Kind::Task,
             title: if pic.is_some() {
                 rest.to_string()
             } else {
@@ -174,6 +199,12 @@ impl Task {
                 task.add_chip(chip, line, diags);
             }
         }
+        if task.kind == Kind::Job && pic.is_some_and(|p| p != Pic::Todo) {
+            diags.push(Diagnostic {
+                line,
+                message: "a job is always `[todo]`".into(),
+            });
+        }
         if task.id.is_none() {
             diags.push(Diagnostic {
                 line,
@@ -183,11 +214,11 @@ impl Task {
         let tokens = lex(&lines);
         let opens = tokens
             .iter()
-            .filter(|t| t.kind == Kind::DetailsOpen)
+            .filter(|t| t.kind == Line::DetailsOpen)
             .count();
         let closes = tokens
             .iter()
-            .filter(|t| t.kind == Kind::DetailsClose)
+            .filter(|t| t.kind == Line::DetailsClose)
             .count();
         if opens != closes {
             diags.push(Diagnostic {
@@ -198,6 +229,16 @@ impl Task {
         task.has_fold = opens > 0;
         task.lines = lines;
         task
+    }
+
+    /// The group of the file order: open, backlog, closed, jobs.
+    pub fn group(&self) -> u8 {
+        self.pic.map_or(0, |p| self.kind.group(p))
+    }
+
+    /// Todo or backlog: it holds back the tasks it blocks. A job never does.
+    pub fn is_open(&self) -> bool {
+        self.pic.is_some() && self.group() <= 1
     }
 
     pub fn header(&self) -> &[String] {
@@ -222,7 +263,7 @@ impl Task {
         let tokens = lex(self.body_lines());
         let end = tokens
             .iter()
-            .find(|t| t.kind == Kind::DetailsOpen)
+            .find(|t| t.kind == Line::DetailsOpen)
             .map_or(tokens.len(), |t| t.line);
         let mut out = vec![];
         let mut fence = false;
@@ -247,8 +288,8 @@ impl Task {
         let mut inside = false;
         for t in lex(body) {
             match t.kind {
-                Kind::DetailsOpen => inside = true,
-                Kind::DetailsClose => inside = false,
+                Line::DetailsOpen => inside = true,
+                Line::DetailsClose => inside = false,
                 _ if !inside => {}
                 _ => {
                     let letter = match t.text.as_bytes() {
@@ -278,6 +319,19 @@ impl Task {
             }
         } else if let Some(n) = chip.strip_prefix('#').and_then(number) {
             self.runs = Some(n);
+        } else if let Some(name) = chip.strip_prefix('!') {
+            // a plain task has no chip, so `!task` is none either
+            match Kind::named(name).filter(|k| *k != Kind::Task) {
+                Some(k) if self.kind == Kind::Task => self.kind = k,
+                Some(_) => diags.push(Diagnostic {
+                    line,
+                    message: format!("a second type `{chip}`"),
+                }),
+                None => diags.push(Diagnostic {
+                    line,
+                    message: format!("unknown type `{chip}`"),
+                }),
+            }
         } else if chip.starts_with('/') {
             self.projects.push(chip.to_string());
         } else if let Some(rest) = chip.strip_prefix('<') {
@@ -317,7 +371,7 @@ impl Document {
         let tokens = lex(&all);
         let starts: Vec<usize> = tokens
             .iter()
-            .filter(|t| t.kind == Kind::Heading)
+            .filter(|t| t.kind == Line::Heading)
             .map(|t| t.line)
             .collect();
         let mut doc = Document::default();
@@ -389,6 +443,40 @@ mod tests {
         assert_eq!(t.blocked_by, [1790000002]);
         assert_eq!(t.blocking, [1790000004]);
         assert_eq!(d.tasks[1].pic, Some(Pic::Rip));
+    }
+
+    #[test]
+    fn the_type_is_a_chip_beside_every_status_and_no_tag() {
+        for pic in ["draft", "todo", "backlog", "done", "rip"] {
+            let src = format!("## [{pic}] a\n`1` `!bug` `x`\n");
+            let d = Document::parse(&src);
+            assert!(d.diagnostics.is_empty(), "{:?}", d.diagnostics);
+            let t = &d.tasks[0];
+            assert_eq!((t.kind, t.pic.unwrap().name()), (Kind::Bug, pic));
+            assert_eq!(t.tags, ["x"]);
+            assert_eq!(d.render(), src);
+        }
+        assert_eq!(
+            Document::parse("## [todo] a\n`1`\n").tasks[0].kind,
+            Kind::Task
+        );
+        // a job stands after the closed tasks and holds nothing back
+        let d = Document::parse("## [todo] j\n`1` `!job` `#2`\n");
+        let t = &d.tasks[0];
+        assert!(d.diagnostics.is_empty());
+        assert_eq!((t.group(), t.is_open(), t.runs), (3, false, Some(2)));
+        for (src, says) in [
+            ("## [todo] a\n`1` `!bgu`\n", "unknown type `!bgu`"),
+            ("## [todo] a\n`1` `!task`\n", "unknown type `!task`"),
+            ("## [todo] a\n`1` `!bug` `!question`\n", "a second type"),
+            ("## [done] a\n`1` `!job`\n", "a job is always `[todo]`"),
+            // the type is no status any more
+            ("## [bug] a\n`1`\n", "unknown pic `[bug]`"),
+        ] {
+            let d = Document::parse(src);
+            assert_eq!(d.diagnostics.len(), 1, "{src}");
+            assert!(d.diagnostics[0].message.contains(says), "{src}");
+        }
     }
 
     #[test]

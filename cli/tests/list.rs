@@ -19,8 +19,8 @@ A: secret
 
 </details>
 
-## [question] unrelated
-`9`
+## [todo] unrelated
+`9` `!question`
 
 ## [draft] prepare
 `2` `cli`\
@@ -40,8 +40,8 @@ A: secret
 ## [rip] ~~rip~~
 `5`
 
-## [job] job
-`6`
+## [todo] job
+`6` `!job`
 "#;
 fn run(data: &str, args: &str, status: i32) -> String {
     let dir = std::env::temp_dir().join(format!(
@@ -83,10 +83,11 @@ fn filters() {
     assert_eq!(list("-bi --sort id"), "1\n2\n3\n9\n10\n");
     assert_eq!(list("-bi --sort weight"), "9\n2\n3\n10\n1\n");
     assert_eq!(list("-t --tag cli --tag auth --project /app"), "ship\n");
-    assert_eq!(
-        list("-i --project / --state question --state draft"),
-        "9\n2\n"
-    );
+    assert_eq!(list("-i --project / --type question --type task"), "9\n2\n");
+    // the status of a job is no answer to what is open: it is listed only when asked for
+    assert_eq!(list("-i --state todo"), "10\n9\n");
+    assert_eq!(list("-i --type job"), "6\n");
+    assert_eq!(list("-i --state done --type job"), "");
     assert_eq!(list("-i --state all --link 1"), "2\n3\n4\n5\n6\n");
     assert_eq!(list("-i --state all --link >1"), "4\n5\n6\n");
     assert_eq!(list("-i --link <1"), "2\n");
@@ -98,18 +99,21 @@ fn filters() {
     assert_eq!(list("-i --scope all -r secret"), "10\n");
 }
 #[test]
-fn a_bug_is_an_open_task() {
-    let data =
-        "## [todo] ship\n`3`\\\n`<2`\n\n## [bug] it breaks\n`2` `cli`\n\n## [done] old\n`1`\n";
+fn the_type_and_the_status_are_two_filters() {
+    let data = "## [todo] ship\n`3`\\\n`<2`\n\n## [todo] it breaks\n`2` `!bug` `cli`\n\n\
+                ## [done] broke\n`1` `!bug`\n";
     let list = |args: &str| run(data, &format!("list {args}"), 0);
-    // it is listed with the open tasks, by its own state, and it blocks as an open task does
+    // an open bug is listed with the open tasks, and it blocks as an open task does
     assert_eq!(list("-i"), "3\n2\n");
-    assert_eq!(list("-i --state bug"), "2\n");
-    assert_eq!(list("-i --state todo"), "3\n");
+    assert_eq!(list("-i --type bug"), "2\n");
+    assert_eq!(list("-i --type task"), "3\n");
+    assert_eq!(list("-i --type bug --state done"), "1\n");
+    assert_eq!(list("-i --type bug --state all"), "2\n1\n");
     assert_eq!(list("--next -i"), "2\n");
-    assert_eq!(run(data, "deps 3", 0), "2[bug]->*3[todo]*\n");
-    assert!(list("").contains("[bug] 2 [cli] it breaks"));
-    run(data, "list --state bugs", 2);
+    assert_eq!(run(data, "deps 3", 0), "2[todo !bug]->*3[todo]*\n");
+    assert!(list("").contains("[todo] 2 [!bug cli] it breaks"));
+    run(data, "list --type bugs", 2);
+    run(data, "list --state bug", 2);
 }
 #[test]
 fn graph() {
@@ -132,7 +136,7 @@ fn output() {
     );
     assert_eq!(
         list("--full --id 10"),
-        DATA.split("## [question]")
+        DATA.split("## [todo] unrelated")
             .next()
             .unwrap()
             .trim_end()

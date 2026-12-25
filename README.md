@@ -12,7 +12,7 @@ your llm: while the agent works, you plan the next moves.
 
 - **Code-first.** One plain-text file in your repo. It reads well in any editor, diffs cleanly.
   The format is written down in `skill/base.md`, not hidden in a tool.
-- **You control the llm.** The agent takes only the first open task (`[todo]`, `[bug]`, `[question]` or `[draft]`) and the tasks
+- **You control the llm.** The agent takes only the first open task (`[todo]` or `[draft]`) and the tasks
   it is blocked by, plans before it changes anything and asks about what the task leaves open. The
   `[backlog]` backlog is never touched unless a plan promotes a task.
 - **Human-first.** You write tasks in your own words; the agent records what it did and why.
@@ -90,7 +90,7 @@ folder holds the current folder with the longest path, else `~/.tf`. Under a `.t
 registered (a fresh clone, a copy) they fail and say to run `tf init` there, so that a task never
 lands in another file in silence. The agent uses them so that every agent does the same thing:
 
-* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]`
+* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b] [-q|--bug]`
   writes a task with a fresh id (`[todo]` with `--agent`, which the agent always passes; without it a `[draft]`
   draft, a task of the owner that is not prepared: the agent proposes its title, its description
   and its tags in its plan, and they are written at the approval; `-t`
@@ -99,8 +99,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   with `-b`); `--first` puts it before the first task of the group instead. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
-  ids and cycles are refused), `-b` creates the task in the backlog, `-q` as a question and `--bug`
-  as a bug (`[bug]`);
+  ids and cycles are refused), `-b` creates the task in the backlog; `-q` makes it a question
+  (`!question`) and `--bug` a bug (`!bug`), in whatever status;
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
   same options and no description, the first title first of them;
 * `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]`
@@ -108,10 +108,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   (each made from the other when the draft has only one of them), the first tags and the first links both ways (what blocks it, what
   it blocks), and the cli keeps your original words in an `A:` note. The plan may change or extend that mapping later. The id, the projects, the
   notes and the place in the file stay; a task that is not a draft is refused;
-* `tf todo|bug|backlog|done|rip <id>...` moves tasks to a state and to its group (a task that is in
+* `tf todo|backlog|done|rip <id>...` moves tasks to a status and to its group (a task that is in
   that group already keeps its place); `rip` strikes the title, `done` refuses while a `<` task is
-  open, `bug` marks an open task as a bug (`[bug]`) and `todo` makes it a plain task again, a `[job]` job never
-  changes;
+  open, a job (`!job`) never changes. The type of a task stays: a bug that is done is still a bug;
+* `tf type task|bug|question <id>...` sets the type of tasks, in any status, and moves nothing;
 * `tf list` lists and filters tasks, see [list](#list) below.
 * `tf deps <id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]` shows the deps of a task, see `## deps`
   below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
@@ -226,7 +226,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   line (exit 3 on a timeout, none by default), and the agent runs it in the background; when the live
   stops it connects again by itself, in silence. A play goes to an agent of
   the project of the task, the first that waits there; a multiselect over several projects is split,
-  each agent gets the tasks of its project. A play takes only an open task (`[todo]`, `[bug]`, `[question]`, `[draft]`), the set
+  each agent gets the tasks of its project. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
   that waits to be taken, is locked (`· locked` on its card). The button says why it is off, and of
   a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
@@ -260,9 +260,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects and the chips make one filtered set: the
-  tasks of the states whose chips are on (of every state when none is), that the search finds. The
-  chips stand in two rows, the status and the type (bug, question, job), and any chip that is on
-  is enough.
+  tasks the chips let through, that the search finds. The chips stand in two rows, the status and
+  the type (bug, question, job). Any chip that is on in a row is enough for that row, a row with
+  none on lets every task through, and a task has to pass both: `bug` shows the bugs, open and
+  closed, `bug` with `done` the closed ones. A job shows with `job`, or with no chip on. A card has
+  the colour of the status, and beside the id a mark of the type in a colour of its own.
   Every search box, of the sessions too, takes several values as chips: enter keeps a typed text,
   and what you type counts at once. The switch at the right of a box says how its values go
   together: `or` (any of them, the default) or `and` (all of them). The boxes narrow each other.
@@ -305,7 +307,7 @@ A file that does not parse cleanly is never written.
 ### list
 
 `tf list` reads the nearest task file on disk. Each result starts with the relative path and
-one-based heading line for editor navigation. The default shows open goals (`[todo]` `[bug]` `[question]` `[draft]`) in file order.
+one-based heading line for editor navigation. The default shows open goals (`[todo]` `[draft]`, no jobs) in file order.
 `--all` reads the file of every registered `.tf`, in the order of `tf roots`, and `--root <path>`
 the one with that home folder; a row then starts with the absolute path of its `tf.md`.
 
@@ -321,12 +323,13 @@ tf list --all --tag cli
 tf list --root ~/dev/backend --state all -r auth
 ```
 
-* `--state` accepts `todo`, `bug`, `question`, `draft`, `backlog`, `done`, `rip`, `job` or `all`.
-  `-b` / `--backlog` adds backlog. Exact `--id` queries default to all states.
+* `--state` accepts `todo`, `draft`, `backlog`, `done`, `rip` or `all`, and `--type` accepts `task`,
+  `bug`, `question` or `job`; they combine (`--type bug --state done`: the closed bugs). Jobs are
+  listed only with `--type job`, `--state all` or `--id`. `-b` / `--backlog` adds backlog. Exact `--id` queries default to all states.
 * `--project` matches an exact chip (`/` for no project), `--tag` an exact tag.
   `--link 123` matches direct neighbors on either side. Quote `'<123'` for tasks that
   depend on 123 or `'>123'` for tasks that 123 depends on. Either end can declare the edge.
-  Combine filters to narrow results. Repeated states, projects and IDs give alternatives.
+  Combine filters to narrow results. Repeated states, types, projects and IDs give alternatives.
   Repeated tags and links must all match.
 * `-r` / `--regex` uses Rust regex syntax, case sensitive unless you add `(?i)`.
   `--scope header` searches the raw heading and chips (default), `text` the title and
@@ -357,8 +360,9 @@ following the `<` links of either side (a link written on one side is enough). A
 not a line: it branches where a task has several blockers and rejoins where two tasks share one.
 `tf deps <id>` prints it as one line in the order of the work: every task stands after all the
 tasks that block it, siblings in the order of the chips, and the asked task is last. Each task is
-`id[state]` (`todo`, `bug`, `question`, `draft`, `backlog`, `done`, `rip`, `job`), the asked task is marked with
-`*`. Without `-f` only the open tasks (`[todo]` `[bug]` `[question]` `[draft]` `[backlog]`) are shown. The agent plans exactly this set, in
+`id[status]` (`todo`, `draft`, `backlog`, `done`, `rip`), with the type after it if it has one
+(`12[todo !bug]`), the asked task is marked with
+`*`. Without `-f` only the open tasks (`[todo]` `[draft]` `[backlog]`) are shown. The agent plans exactly this set, in
 this order, and a branching cone has more than one valid order: the one printed is the one tf uses.
 The cone follows a link into another registered `.tf`: such a task has the home folder of its `.tf`
 after an `@`, relative to `~` (`20[todo]@dev/app`). `tf done` waits for an open blocker there too,
@@ -426,20 +430,20 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 | You type | The agent |
 |---|---|
 | `tf` | opens the live view (`tf live`, one for every project, the browser tab is named `tf live`) and waits: for a message in the agent, or for a play on the live page (a task or a multiselect). It picks nothing by itself: this is the entry of the tf session mode. |
-| `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (`[todo]`, `[bug]`, `[question]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the live page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A `[job]` job is never closed: its run counter goes up. |
+| `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (`[todo]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the live page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
-| `tf -j <ref>` | runs the `[job]` job with that id or description, following its description (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |
+| `tf -j <ref>` | runs the job (`!job`) with that id or description, following its description (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |
 
 After the first `tf` the session is a tf session: you just write. The agent decides whether a message is a
 question, a new task, a job or a follow-up, and records it (asking in one line when unclear); every task of
 the session shows in `tf live`.
 
-Edit `tf.md` yourself whenever you like. Add tasks, move them between the states by changing the
+Edit `tf.md` yourself whenever you like. Add tasks, move them between the statuses by changing the
 pic, write the description under the header and add `C:` comments. The agent answers in `A:`
 notes and re-reads the file every time. The file is plain GFM markdown, so GitHub, GitLab or any previewer renders it as it
-is. The tasks stay grouped by state: `[todo]`, `[bug]`, `[question]` and `[draft]` first, then `[backlog]`, then `[done]` and `[rip]`, then `[job]`.
+is. The tasks stay grouped by status: `[todo]` and `[draft]` first, then `[backlog]`, then `[done]` and `[rip]`, then the jobs.
 
 ## Example
 
@@ -469,9 +473,11 @@ A: Root cause: the auth callback ignored `next`. It now checks `next` against th
 </details>
 ```
 
-The states are pics in the heading: `[draft]` draft (open, not prepared yet), `[todo]` open, `[bug]` open bug (worked as a task, the root cause first), `[question]` open question (answered, not implemented), `[done]` done,
-`[rip]` rip (cancelled; the title is struck through), `[backlog]` backlog and `[job]` job. The first header line is the
-id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the tags in backticks (areas of work, chosen by the agent);
+The status is the pic in the heading: `[draft]` draft (open, not prepared yet), `[todo]` open, `[done]` done,
+`[rip]` rip (cancelled; the title is struck through) and `[backlog]` backlog. The first header line is the
+id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the type, if it is no plain task: `!bug` (worked as a task,
+the root cause first), `!question` (answered, not implemented) or `!job`. The type stays when the
+status changes. Then come the tags in backticks (areas of work, chosen by the agent);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
 A done task has a last line with the session: the UUID of the Claude Code session that closed it,
 which `tf done` writes by itself (`claude --resume <uuid>` opens it), and the commits of the work after
@@ -496,7 +502,7 @@ blocked by.
 * a task lists only the tasks directly behind it; the deeper ones are reached through them;
 * `tf` takes the first `[todo]` and follows its `<` chips back: the plan covers every open task behind
   it, the deepest first, in the order of the chips, and the task itself is closed last;
-* `[done]` no longer blocks; `[rip]` does not block either and is named in the plan; a `[job]` job never blocks, a
+* `[done]` no longer blocks; `[rip]` does not block either and is named in the plan; a job never blocks, a
   `<` to it means "run it"; a `[backlog]` task is promoted in the plan.
 
 Three tasks in a line; `tf` on 857 plans 123, then 345, then 857:

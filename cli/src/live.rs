@@ -25,7 +25,7 @@ use crate::live_assets;
 use crate::plan::{self, Plan};
 use crate::store::{self, Store};
 use crate::tfmd::graph::{Dir, Graph};
-use crate::tfmd::parser::{is_session_id, Document, Pic, Task};
+use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
 use crate::transcript::{self, Entry};
 use crate::version;
 use std::collections::VecDeque;
@@ -142,7 +142,7 @@ fn projects(t: &Task, root: &Path, home: Option<&Path>) -> Vec<String> {
 /// first, trees of the same size in the order of their first task (the order of the sources, then
 /// of the file), and in that order inside a tree; the ui lays the trees out in that order. The
 /// edges are sorted, each from the blocking task to the blocked one. Without `all` only the trees
-/// that hold an open task ([todo] [question] [backlog]) are given: the closed tasks nothing waits
+/// that hold an open task ([todo] [draft] [backlog], no job) are given: the closed tasks nothing waits
 /// on are history, not the picture of the work.
 ///
 /// Each node has `root` (the home folder of its `.tf`, relative to `home`), `projects`
@@ -161,8 +161,10 @@ fn tilde(path: &Path, home: Option<&Path>) -> String {
 /// and for `POST /play`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NoPlay {
-    /// It is not open: a play is worked as `tf -t`, which takes [todo], [bug], [question] and [draft] only.
+    /// It is not open: a play is worked as `tf -t`, which takes [todo] and [draft] only.
     Pic(Pic),
+    /// It is a job: `tf -j` runs it.
+    Job,
     /// It is a task of the running session of that goal: an agent plans or works it.
     Session(u64),
     /// It is in a play that waits for the agent of its project to take it.
@@ -170,9 +172,12 @@ enum NoPlay {
 }
 
 impl NoPlay {
-    /// The reason of the task `id` of pic `pic`, None when a play takes it. `sessions` are the
+    /// The reason of the task `id` of status `pic` and type `kind`, None when a play takes it. `sessions` are the
     /// sessions of the server and `queued` the tasks of the plays nobody took yet.
-    fn of(pic: Pic, id: u64, sessions: &[Session], queued: &[u64]) -> Option<NoPlay> {
+    fn of(pic: Pic, kind: Kind, id: u64, sessions: &[Session], queued: &[u64]) -> Option<NoPlay> {
+        if kind == Kind::Job {
+            return Some(NoPlay::Job);
+        }
         if pic.group() != 0 {
             return Some(NoPlay::Pic(pic));
         }
@@ -185,12 +190,13 @@ impl NoPlay {
 
     /// A task that an agent has: it is locked until the session ends or the play is taken.
     fn locked(self) -> bool {
-        !matches!(self, NoPlay::Pic(_))
+        !matches!(self, NoPlay::Pic(_) | NoPlay::Job)
     }
 
     fn text(self) -> String {
         match self {
             NoPlay::Pic(p) => format!("{}: only an open task is played", p.name()),
+            NoPlay::Job => "job: only an open task is played".into(),
             NoPlay::Session(goal) => format!("locked: a task of the running session {goal}"),
             NoPlay::Queued => "locked: played already, it waits for the agent".into(),
         }
@@ -273,7 +279,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
     }
     let mut trees: Vec<Vec<usize>> = trees
         .into_values()
-        .filter(|t| all || t.iter().any(|&i| tasks[i].1.is_open()))
+        .filter(|t| all || t.iter().any(|&i| tasks[i].2.is_open()))
         .collect();
     trees.sort_by_key(|t| (std::cmp::Reverse(t.len()), t[0]));
     let quoted = |v: &[String]| -> String {
@@ -297,16 +303,13 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 .iter()
                 .map(|(k, text)| format!("{{\"k\":\"{k}\",\"text\":\"{}\"}}", escape(text)))
                 .collect();
-            let blocked = g
-                .next(*id, Dir::BlockedBy)
-                .iter()
-                .any(|b| g.pic(*b).is_some_and(Pic::is_open));
+            let blocked = g.next(*id, Dir::BlockedBy).iter().any(|b| g.is_open(*b));
             // an open task a running session holds is in progress, with that session; a done
             // task has the session its chip names. Only the page knows the state `in progress`
             let holder = sessions
                 .iter()
                 .find(|s| s.ended.is_none() && s.tasks.iter().any(|(t, _)| t == id))
-                .filter(|_| pic.group() == 0);
+                .filter(|_| t.group() == 0);
             let (state, session) = match (holder, &t.session) {
                 (Some(s), _) => ("inprogress", s.claude.clone().map(|c| (c, s.run, &s.root))),
                 (None, Some(c)) => (pic.name(), Some((c.clone(), None, home_of))),
@@ -321,11 +324,16 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 )
             });
             let commits = commits_json(&t.commits);
-            let noplay = NoPlay::of(*pic, *id, sessions, queued);
+            // the type, whatever the state; left out for a plain task
+            let kind = match t.kind {
+                Kind::Task => String::new(),
+                k => format!(",\"type\":\"{}\"", k.name()),
+            };
+            let noplay = NoPlay::of(*pic, t.kind, *id, sessions, queued);
             let locked = noplay.is_some_and(NoPlay::locked);
             let noplay = noplay.map_or(String::new(), NoPlay::text);
             nodes.push(format!(
-                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\",\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}{commits}{session}}}",
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"{kind},\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}{commits}{session}}}",
                 escape(&t.title),
                 state,
                 quoted(&t.tags),
@@ -469,8 +477,13 @@ fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
         .drafts
         .iter()
         .map(|d| {
+            // left out when the draft keeps the type it has
+            let kind = match d.kind {
+                Kind::Task => String::new(),
+                k => format!(",\"type\":\"{}\"", k.name()),
+            };
             format!(
-                "{{\"id\":{},\"title\":\"{}\",\"tags\":{},\"after\":{},\"before\":{},\"desc\":\"{}\"}}",
+                "{{\"id\":{},\"title\":\"{}\"{kind},\"tags\":{},\"after\":{},\"before\":{},\"desc\":\"{}\"}}",
                 d.id,
                 escape(&d.title),
                 list(&d.tags),
@@ -1043,8 +1056,9 @@ impl State {
     /// Why a play does not take the task `id`; None when it does, and for an id no file has.
     fn noplay(&self, id: u64) -> Option<NoPlay> {
         let tasks = self.sources.iter().flat_map(|s| &s.doc.tasks);
-        let pic = tasks.filter(|t| t.id == Some(id)).find_map(|t| t.pic)?;
-        NoPlay::of(pic, id, &self.sessions, &self.queued())
+        let of = |t: &Task| t.pic.map(|p| (p, t.kind));
+        let (pic, kind) = tasks.filter(|t| t.id == Some(id)).find_map(of)?;
+        NoPlay::of(pic, kind, id, &self.sessions, &self.queued())
     }
 
     /// Whether the page may end the session of the goal: only the one of an agent the server
@@ -2883,7 +2897,7 @@ fn restart(opts: Opts) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::transcript::Kind;
+    use crate::transcript::Kind as Said;
 
     const DOC: &str = "## [done] first \"one\"\n`1` `t`\\\n`>2`\n\n## [todo] second\n`2`\\\n`<1` `>99`\n\n## [done] lone\n`3`\n\n## [todo] small\n`4`\\\n`>5`\n\n## [todo] end\n`5`\n\n## [done] big a\n`6`\\\n`>7`\n\n## [todo] big b\n`7`\\\n`>8`\n\n## [todo] big c\n`8`\n";
     /// The home of the tests, and the home folder of the one project most of them have.
@@ -3032,7 +3046,7 @@ mod tests {
             "11111111-2222-4333-8444-555555555555",
         );
         let doc = format!(
-            "## [todo] held\n`1`\n\n## [bug] also held\n`2`\n\n## [todo] free\n`3`\n\n## [backlog] later\n`4`\n\n## [done] closed\n`5`\\\n`{v}`\n\n## [done] no chip\n`6`\n"
+            "## [todo] held\n`1`\n\n## [todo] also held\n`2` `!bug`\n\n## [todo] free\n`3`\n\n## [backlog] later\n`4`\n\n## [done] closed\n`5`\\\n`{v}`\n\n## [done] no chip\n`6`\n"
         );
         let mut s = session(
             1,
@@ -3220,7 +3234,7 @@ mod tests {
         let file = store::TempDb::new("log");
         let mut st = State::new(vec![src(P, DOC)], None, no_start());
         st.keep_in(Store::open(&file.0).unwrap()).unwrap();
-        let entry = |pos: u64, at: u64, kind: Kind, text: &str| Entry {
+        let entry = |pos: u64, at: u64, kind: Said, text: &str| Entry {
             pos,
             at,
             kind,
@@ -3236,24 +3250,24 @@ mod tests {
         st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
         // what was said while the session planned is there after it: nothing is ever cleared
         let plan = [
-            entry(1, 10, Kind::Owner, "plan a"),
-            entry(2, 11, Kind::Plan, "the plan"),
-            entry(3, 12, Kind::Agent, "done"),
+            entry(1, 10, Said::Owner, "plan a"),
+            entry(2, 11, Said::Plan, "the plan"),
+            entry(3, 12, Said::Agent, "done"),
         ];
         st.log(CLAUDE, &plan);
         st.end(2).unwrap();
         st.sessions[0].ended = Some(20);
-        st.log(CLAUDE, &[entry(4, 21, Kind::Agent, "my report")]);
+        st.log(CLAUDE, &[entry(4, 21, Said::Agent, "my report")]);
         assert_eq!(texts(&st, 2), ["plan a", "the plan", "done", "my report"]);
         // the next session of the conversation starts at the next message of the owner; what is
         // read twice is kept once
-        st.log(CLAUDE, &[entry(5, 30, Kind::Owner, "now b")]);
+        st.log(CLAUDE, &[entry(5, 30, Said::Owner, "now b")]);
         st.begin(&[5], None, None, Some(CLAUDE)).unwrap();
         st.log(
             CLAUDE,
             &[
-                entry(5, 30, Kind::Owner, "now b"),
-                entry(6, 31, Kind::Agent, "I look"),
+                entry(5, 30, Said::Owner, "now b"),
+                entry(6, 31, Said::Agent, "I look"),
             ],
         );
         assert_eq!(texts(&st, 2).len(), 4);
@@ -3263,7 +3277,7 @@ mod tests {
         // another conversation has none of it, and what no session has is not kept
         st.log(
             "11111111-2222-4333-8444-555555555555",
-            &[entry(1, 1, Kind::Owner, "x")],
+            &[entry(1, 1, Said::Owner, "x")],
         );
         assert_eq!(st.logged(), [(CLAUDE.to_string(), Some(6))]);
         // a server that starts again has the same logs
@@ -3480,12 +3494,12 @@ mod tests {
         let port = server(vec![src(P, "## [draft] raw\n`1`\n\n## [todo] open\n`2`\n")]);
         call(port, "POST", "/session", "1");
         let body =
-            |id: u64| format!("task: {id}\nstate: todo\ntitle: clear\ntag: live\nafter: 2\n\nwhat");
+            |id: u64| format!("task: {id}\ntype: bug\ntitle: clear\ntag: live\nafter: 2\n\nwhat");
         assert!(call(port, "POST", "/plan/1/prepare", &body(1)).starts_with("HTTP/1.1 200"));
         assert!(call(port, "POST", "/plan/1/prepare", &body(2)).starts_with("HTTP/1.1 400"));
         assert!(call(port, "POST", "/plan/1/prepare", &body(9)).starts_with("HTTP/1.1 400"));
         let g = get(port, "/graph?all=1");
-        let want = "\"drafts\":[{\"id\":1,\"title\":\"clear\",\"tags\":[\"live\"],\"after\":[\"2\"],\"before\":[],\"desc\":\"what\"}]";
+        let want = "\"drafts\":[{\"id\":1,\"title\":\"clear\",\"type\":\"bug\",\"tags\":[\"live\"],\"after\":[\"2\"],\"before\":[],\"desc\":\"what\"}]";
         assert!(g.contains(want), "{g}");
         // the task itself is as the owner typed it, and so it is when the plan is forgotten
         assert!(g.contains("{\"id\":1,\"title\":\"raw\""), "{g}");
@@ -3797,13 +3811,17 @@ mod tests {
     #[test]
     fn a_play_takes_only_the_open_tasks() {
         // of the pics only the open ones are played: the set `tf -t` takes
-        for pic in [Pic::Draft, Pic::Todo, Pic::Bug, Pic::Question] {
-            assert_eq!(NoPlay::of(pic, 1, &[], &[]), None, "{pic:?}");
+        for kind in [Kind::Task, Kind::Bug, Kind::Question] {
+            for pic in [Pic::Draft, Pic::Todo] {
+                assert_eq!(NoPlay::of(pic, kind, 1, &[], &[]), None, "{pic:?}");
+            }
+            for pic in [Pic::Backlog, Pic::Done, Pic::Rip] {
+                let why = NoPlay::of(pic, kind, 1, &[], &[]).unwrap();
+                assert_eq!((why, why.locked()), (NoPlay::Pic(pic), false));
+            }
         }
-        for pic in [Pic::Backlog, Pic::Done, Pic::Rip, Pic::Job] {
-            let why = NoPlay::of(pic, 1, &[], &[]).unwrap();
-            assert_eq!((why, why.locked()), (NoPlay::Pic(pic), false));
-        }
+        let job = NoPlay::of(Pic::Todo, Kind::Job, 1, &[], &[]).unwrap();
+        assert_eq!((job, job.locked()), (NoPlay::Job, false));
         assert_eq!(
             NoPlay::Pic(Pic::Rip).text(),
             "rip: only an open task is played"

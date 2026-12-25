@@ -1,25 +1,25 @@
 ---
 name: tf-task
-description: Work a question (`[question]`), a draft (`[draft]`), a task (`[todo]`) or a bug (`[bug]`) of tf.md of the nearest .tf picked by `tf <n>`, with the open tasks it is blocked by. Loaded by the tf skill.
+description: Work a question (`!question`), a draft (`[draft]`), a task or a bug (`!bug`) of tf.md of the nearest .tf picked by `tf <n>`, with the open tasks it is blocked by. Loaded by the tf skill.
 ---
 
 # tf-task
 
 Rule numbers refer to the numbered rules of the skill `tf` (rules 6 and 8 are in `tf-followup`).
 
-## Question (`[question]`)
+## Question (`!question`)
 
-2. Question (`[question]`): investigate and answer in chat, without changing the project. Then
+2. Question (`!question`): investigate and answer in chat, without changing the project. Then
    ask (rule 2) to record the answer; on approval add an `A:` note with the short
    answer, turn the pic to `[done]` and move the task to the top of the `[done]` group.
 
-## Task (`[todo]`) or bug (`[bug]`)
+## Task or bug (`!bug`)
 
 Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to the branch. They
 are discovered first: if `tf skills` was not run in this session yet, run it now, before plan mode
 and before reading the code; the plan names the custom skills it applies, or says none was found.
 
-3. Task (`[todo]`) or bug (`[bug]`; find its root cause first, and name it in the plan before the fix): its
+3. Task or bug (`!bug`; find its root cause first, and name it in the plan before the fix): its
    description and its `C:` are the spec (`A:` holds earlier agent notes). Project files are
    changed only as `## projects` says: on the session branch in the project folder, or, only when
    the task spans several repositories, in the task's
@@ -43,7 +43,7 @@ and before reading the code; the plan names the custom skills it applies, or say
 ## Draft (`[draft]`)
 
 A draft is a task the owner typed (`tf new` without `--agent`): it has no tags, its words are
-raw, and its links and projects were not looked at. It is worked as a task (`[todo]`) above, and
+raw, and its links and projects were not looked at. It is worked as a task above, and
 the first step of its plan, before the code is read, is the preparation:
 
 * the title and the description, reworked: a draft is typed in a hurry, so the plan shows a clear
@@ -74,13 +74,9 @@ the first step of its plan, before the code is read, is the preparation:
   options instead. A project chip is written by hand after it. A plan that is discarded leaves the
   draft as it was.
 
-A draft that is a question is turned to `[question]` (`-q`) by the owner's wording: ask. A draft
-whose words describe something that works wrong is a bug: the plan says so, and it is turned to
-`[bug]` (`--bug`).
-
-A bug with no tags (`[bug]`, `tf new --bug` typed by the owner) is prepared by hand (`tf prepare` takes
-a draft only): the plan
-proposes its tags, links and projects, and it stays `[bug]`.
+The type of a draft (`!bug`, `!question`) is kept when the plan says no other. A draft with no type
+that is a question by the owner's wording gets `!question` (`-q`): ask. A draft whose words describe
+something that works wrong is a bug: the plan says so, and it gets `!bug` (`--bug`).
 
 ## After the push
 

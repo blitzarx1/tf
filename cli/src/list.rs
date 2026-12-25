@@ -5,7 +5,7 @@ use crate::index;
 use crate::tfmd::{
     self,
     graph::{Dir, Graph},
-    parser::{Document, Pic, Task},
+    parser::{Document, Kind, Pic, Task},
     Others, World,
 };
 use regex::Regex;
@@ -21,7 +21,9 @@ pub const USAGE: &str =
   Default: open goals of the nearest .tf in file order, with relative path and heading line.
   --all            the tasks of every registered .tf, in the order of `tf roots`
   --root PATH      the tasks of the registered .tf with that home folder (a line of `tf roots`)
-  --state STATE    todo, bug, question, draft, backlog, done, rip, job or all
+  --state STATE    todo, draft, backlog, done, rip or all
+  --type TYPE      task, bug, question or job; a job is listed only with `--type job`,
+                   `--state all` or --id
   -b, --backlog    add backlog to the selected states
   --id ID          exact ID (defaults to all states)
   --project PATH   exact project chip, / for the home folder
@@ -29,7 +31,7 @@ pub const USAGE: &str =
   --link ID        direct neighbor, '<ID' for a prerequisite, '>ID' for a dependent
                    (a link may name a task of another registered .tf: its state counts for
                    --ready, --blocked and --sort graph, and --next may return it, with its file)
-  Repeat states, IDs, projects or roots for alternatives, tags or links to require each.
+  Repeat states, types, IDs, projects or roots for alternatives, tags or links to require each.
   With --all or --root the rows of a file follow those of the file before it, each row starts
   with the absolute path of its tf.md, the other filters and --sort work inside each file, and
   --limit counts the whole output; --next takes one file (no --all, one --root at most).
@@ -56,6 +58,7 @@ enum Output {
 #[derive(Default)]
 struct Query<'a> {
     states: Vec<&'a str>,
+    kinds: Vec<Kind>,
     ids: Vec<u64>,
     projects: Vec<&'a str>,
     /// `--all`: every registered `.tf`.
@@ -121,21 +124,15 @@ fn parse(args: &[String]) -> Result<Query<'_>, String> {
                 }
                 "--state" => {
                     let v = value()?;
-                    if !matches!(
-                        v,
-                        "all"
-                            | "todo"
-                            | "bug"
-                            | "question"
-                            | "draft"
-                            | "backlog"
-                            | "done"
-                            | "rip"
-                            | "job"
-                    ) {
+                    if !matches!(v, "all" | "todo" | "draft" | "backlog" | "done" | "rip") {
                         return Err(format!("unknown state {v}"));
                     }
                     q.states.push(v)
+                }
+                "--type" => {
+                    let v = value()?;
+                    q.kinds
+                        .push(Kind::named(v).ok_or_else(|| format!("unknown type {v}"))?)
                 }
                 "--backlog" => q.backlog = true,
                 // which files are read is no selection of tasks: `--next` takes one of them
@@ -204,7 +201,7 @@ fn blockers(g: &Graph, id: u64) -> impl DoubleEndedIterator<Item = u64> + '_ {
     g.next(id, Dir::BlockedBy)
         .iter()
         .copied()
-        .filter(|&b| g.pic(b).is_some_and(Pic::is_open))
+        .filter(|&b| g.is_open(b))
 }
 impl Query<'_> {
     fn matches(&self, t: &Task, g: &Graph) -> bool {
@@ -212,14 +209,20 @@ impl Query<'_> {
             return false;
         };
         if self.next {
-            return pic.group() == 0;
+            return t.group() == 0;
         }
+        let all = self.states.contains(&"all");
         let state = if self.states.is_empty() {
             !self.ids.is_empty() || pic.group() == 0
         } else {
-            self.states.contains(&"all") || self.states.contains(&pic.name())
+            all || self.states.contains(&pic.name())
         };
+        // the status of a job says nothing: it is given only when asked for
+        let job =
+            t.kind != Kind::Job || all || !self.ids.is_empty() || self.kinds.contains(&Kind::Job);
         (state || self.backlog && pic == Pic::Backlog)
+            && job
+            && (self.kinds.is_empty() || self.kinds.contains(&t.kind))
             && (self.ids.is_empty() || self.ids.contains(&id))
             && (self.projects.is_empty()
                 || self.projects.iter().any(|&p| {
@@ -237,7 +240,7 @@ impl Query<'_> {
             })
             && self
                 .ready
-                .is_none_or(|ready| pic.is_open() && blockers(g, id).next().is_none() == ready)
+                .is_none_or(|ready| t.is_open() && blockers(g, id).next().is_none() == ready)
             && self.pattern.as_ref().is_none_or(|r| match self.scope {
                 "text" => r.is_match(&t.title) || r.is_match(&t.description()),
                 "all" => r.is_match(&t.lines.join("\n")),
@@ -329,10 +332,11 @@ fn render(
             Output::Title => t.title.clone(),
             Output::Full => t.lines.join("\n"),
             Output::Header => {
-                let mut chips = t.tags.clone();
+                let mut chips: Vec<String> = t.kind.chip().into_iter().collect();
+                chips.extend(t.tags.iter().cloned());
                 chips.extend(t.projects.iter().cloned());
                 let pic = t.pic.unwrap();
-                if (q.sort == "graph" || q.ready.is_some()) && pic.is_open() {
+                if (q.sort == "graph" || q.ready.is_some()) && t.is_open() {
                     let pending = blockers(&g, id).map(|b| b.to_string()).collect::<Vec<_>>();
                     chips.push(if pending.is_empty() {
                         "ready".into()

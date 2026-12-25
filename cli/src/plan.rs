@@ -9,7 +9,7 @@
 
 use crate::session;
 use crate::task::{self, NewTask};
-use crate::tfmd::parser::Pic;
+use crate::tfmd::parser::{Kind, Pic};
 use std::process::ExitCode;
 
 pub const USAGE: &str =
@@ -82,8 +82,8 @@ pub struct Rework {
     pub before: Vec<String>,
     /// Empty: the draft keeps its own.
     pub desc: String,
-    /// What it becomes: `todo`, `bug` or `question`.
-    pub pic: Pic,
+    /// The type it gets; a plain task: the draft keeps its own.
+    pub kind: Kind,
 }
 
 /// An answer a question offers.
@@ -314,7 +314,7 @@ impl Plan {
             out.push_str(&format!(
                 "d\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 d.id,
-                d.pic.name(),
+                d.kind.name(),
                 esc(&d.title),
                 d.tags.join(","),
                 d.after.join(","),
@@ -352,8 +352,8 @@ impl Plan {
                     desc: unesc(desc),
                     declined: *state == "declined",
                 }),
-                ["d", id, pic, title, tags, after, before, desc] => {
-                    if let (Ok(id), Some(pic)) = (id.parse(), pic_of(pic)) {
+                ["d", id, kind, title, tags, after, before, desc] => {
+                    if let (Ok(id), Some(kind)) = (id.parse(), kind_of(kind)) {
                         plan.drafts.push(Rework {
                             id,
                             title: unesc(title),
@@ -361,7 +361,7 @@ impl Plan {
                             after: list(after),
                             before: list(before),
                             desc: unesc(desc),
-                            pic,
+                            kind,
                         });
                     }
                 }
@@ -388,11 +388,9 @@ fn good_tags(tags: &[String]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// What a prepared draft can become, by its name.
-fn pic_of(name: &str) -> Option<Pic> {
-    [Pic::Todo, Pic::Bug, Pic::Question]
-        .into_iter()
-        .find(|p| p.name() == name)
+/// The type a prepared draft can get, by its name.
+fn kind_of(name: &str) -> Option<Kind> {
+    Kind::named(name).filter(|k| *k != Kind::Job)
 }
 
 fn esc(s: &str) -> String {
@@ -463,13 +461,13 @@ pub fn parse_add(body: &str) -> Result<Event, &'static str> {
     })
 }
 
-/// A request body of `prepare`: header lines `task:`, `state:`, `title:`, `tag:`, `after:`,
+/// A request body of `prepare`: header lines `task:`, `type:`, `title:`, `tag:`, `after:`,
 /// `before:`, a blank line, the description.
 pub fn prepare_body(d: &Rework) -> String {
     let mut out = format!(
-        "task: {}\nstate: {}\ntitle: {}\n",
+        "task: {}\ntype: {}\ntitle: {}\n",
         d.id,
-        d.pic.name(),
+        d.kind.name(),
         d.title
     );
     for (name, values) in [("tag", &d.tags), ("after", &d.after), ("before", &d.before)] {
@@ -492,13 +490,13 @@ pub fn parse_prepare(body: &str) -> Result<Rework, &'static str> {
         after: vec![],
         before: vec![],
         desc: desc.to_string(),
-        pic: Pic::Todo,
+        kind: Kind::Task,
     };
     for l in head.lines() {
         match l.split_once(": ") {
             Some(("task", v)) => id = v.parse().ok(),
-            Some(("state", v)) => {
-                d.pic = pic_of(v).ok_or("a draft becomes todo, bug or question")?
+            Some(("type", v)) => {
+                d.kind = kind_of(v).ok_or("a draft becomes a task, a bug or a question")?
             }
             Some(("title", v)) => title = Some(v.to_string()),
             Some(("tag", v)) => d.tags.push(v.to_string()),
@@ -570,17 +568,17 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                 after: vec![],
                 before: vec![],
                 desc: String::new(),
-                pic: Pic::Todo,
+                kind: Kind::Task,
             };
             // a list takes every word up to the next option, as in `tf prepare`
             let (mut opt, mut words): (&str, Vec<&str>) = ("", vec![]);
             for w in rest {
                 match *w {
-                    "--bug" | "-q" if d.pic != Pic::Todo => {
+                    "--bug" | "-q" if d.kind != Kind::Task => {
                         return Err("--bug and -q do not combine".into())
                     }
-                    "--bug" => (d.pic, opt) = (Pic::Bug, ""),
-                    "-q" => (d.pic, opt) = (Pic::Question, ""),
+                    "--bug" => (d.kind, opt) = (Kind::Bug, ""),
+                    "-q" => (d.kind, opt) = (Kind::Question, ""),
                     "--title" | "-d" | "-t" | "--after" | "--before" => opt = w,
                     w if task::is_flag(w) => return Err(format!("unknown option `{w}`")),
                     w => match opt {
@@ -659,6 +657,7 @@ pub fn write(
             after: resolve(&p.after, &made)?,
             before: vec![],
             pic: Pic::Todo,
+            kind: Kind::Task,
             first: false,
         };
         let id = task::new_task(doc, &p.title, &n, now, others)?;
@@ -699,7 +698,8 @@ pub fn write(
             desc: d.desc.clone(),
             after: links(&d.after)?,
             before: links(&d.before)?,
-            pic: d.pic,
+            pic: Pic::Todo,
+            kind: d.kind,
             first: false,
         };
         task::prepare(doc, d.id, &d.title, &n, others)?;
@@ -1046,7 +1046,7 @@ mod tests {
             after: vec![],
             before: vec![],
             desc: String::new(),
-            pic: Pic::Todo,
+            kind: Kind::Task,
         }
     }
 
@@ -1063,7 +1063,7 @@ mod tests {
             after: vec!["p1".into(), "p2".into()],
             before: vec!["12".into()],
             desc: "tab\there".into(),
-            pic: Pic::Bug,
+            kind: Kind::Bug,
             ..rework(10, "the thing")
         };
         p.step(Event::Prepare(last.clone())).unwrap();
@@ -1091,7 +1091,7 @@ mod tests {
         );
         let text = doc.render();
         assert!(
-            text.contains("## [bug] the thing\n`10` `live`\\\n`<100` `>12`\n"),
+            text.contains("## [todo] the thing\n`10` `!bug` `live`\\\n`<100` `>12`\n"),
             "{text}"
         );
         assert!(text.contains("A: Original wording: teh thing"), "{text}");
@@ -1132,7 +1132,7 @@ mod tests {
         };
         assert_eq!(path, "/plan/5/prepare");
         let d = parse_prepare(&body).unwrap();
-        assert_eq!((d.id, d.title.as_str(), d.pic), (7, "a b", Pic::Bug));
+        assert_eq!((d.id, d.title.as_str(), d.kind), (7, "a b", Kind::Bug));
         assert_eq!(
             (d.tags, d.before),
             (vec!["x".into(), "y".into()], vec!["3".into()])

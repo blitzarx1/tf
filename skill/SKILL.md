@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the `[job]` job with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the job (`!job`) with that id or description), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -31,13 +31,13 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    you work. Read `base.md` and that `tf.md` from disk, even if you read them earlier in the
    session: the owner edits them between commands, so a remembered state is stale. Use fresh `tf
    list` queries for the nearest file. Load only the relevant entries into context. List available
-   jobs with `tf list --state job`.
+   jobs with `tf list --type job`.
 
    * For `tf <n>` use `tf list --limit <n>` (`tf 1`: `--limit 1`). These are goals
      in file order. `tf list --next` gives the first work item, which may be a prerequisite.
      Always plan the goal with its dependencies in `tf deps` order.
    * For rule 5, use `tf list --id <id>` and verify the state, or narrow candidates with
-     `tf list --scope text -r <pattern>` (add `--state job` for jobs). Escape literal regex
+     `tf list --scope text -r <pattern>` (add `--type job` for jobs). Escape literal regex
      characters and broaden the search as needed before deciding a reference is unique.
    * Read each selected task or job in full with `tf list --full --id <id>` (repeat
      `--id` for several). Include the open prerequisites, directly linked tasks from either
@@ -74,8 +74,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
 5. Flags `-t <ref>` and `-j <ref>` of `tf` pick an item. `<ref>` is
    a task or job id, or natural-language words. An id matches exactly; words are matched against
-   the headings and descriptions of the candidates (`-t`: open tasks, `[todo]`, `[bug]`, `[question]` and `[draft]`; `-j`: the `[job]`
-   jobs). Name the one match in the plan; if several or none match, ask. Several ids after `-t`
+   the headings and descriptions of the candidates (`-t`: open tasks, `[todo]` and `[draft]` of any type but `!job`; `-j`: the
+   jobs, `!job`). Name the one match in the plan; if several or none match, ask. Several ids after `-t`
    (`tf -t <id> <id>`: the tasks of one play of the live page) are worked together, as `tf <n>`
    works its tasks. They don't combine
    with `tf <n>` or `tf <description>` (say so). The text after `-j` may also hold
@@ -87,12 +87,12 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    later owner message is judged by the agent, the owner never says what kind it is. By its
    nature:
 
-   * a question about the project: answer it as `tf-task` says (`[question]`), recorded when the owner
+   * a question about the project: answer it as `tf-task` says (`!question`), recorded when the owner
      approves;
    * work to do (a change, a bug, an idea): a new task, worked as `tf <description>` says: plan
      mode (rule 3), the agent picks the tags, links and projects from the context and the words,
      and keeps the owner's wording in the description; something that works wrong is written as
-     a bug (`[bug]`, `tf new --agent --bug`);
+     a bug (`!bug`, `tf new --agent --bug`);
    * the words of a job (`-j`): `tf-job`;
    * about the task just worked: a follow-up (rule 6);
    * a command of `tf` typed again (`tf <n>`, `-t`; a bare `tf` only says the view is open): worked as the command says, in the same
@@ -122,15 +122,16 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> --agent
    [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...]
-   [-b|-q|--bug]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
-   todo|bug|backlog|done|rip <id>...`. `tf new --batch <title>...` makes one task of each quoted
+   [-b] [-q|--bug]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
+   todo|backlog|done|rip <id>...`, `tf type task|bug|question <id>...`. `tf new --batch <title>...` makes one task of each quoted
    title, with no description (several pieces of work at once). A new task goes to the end of its
    group, as in a queue (the owner's priority is the order of the file, and what is typed later
    waits its turn); `--first` puts it before the first task of the group, and the agent passes it
    only for a task the session works at once (`tf <description>`, rule 7). The state commands move the task to its group (a
    task that is in it already keeps its place), strike a rip title and refuse a `done` while a `<`
-   task is open. `--bug` writes a bug (`[bug]`), `tf bug <id>` marks an open task as one and `tf todo
-   <id>` makes it a plain task ([todo]) again. An agent always passes `--agent`: without it
+   task is open. `--bug` writes a bug (`!bug`) and `-q` a question (`!question`); `tf type` sets the type of
+   a task that exists, in any status. The type is no status: a state command never changes it, and a
+   closed bug stays a bug (`base.md`, `## task type`). An agent always passes `--agent`: without it
    the cli writes a `[draft]` draft, which is what a task typed by the owner is. `-t` writes the tags it is
    given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
    owner who knows what they are doing may pass `-t` too. Rule 2 still holds: ask before running
@@ -202,7 +203,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     each (with no session yet, `tf session start <id>...`). A task of a running session is locked
     on the page: it has no play, so nobody plays it a second time while you plan. Then plan mode
     (rule 3), the plan in `tf deps` order, and `--add` after the approval for the tasks the plan
-    grows by. The page plays only the open tasks (`[todo]`, `[bug]`, `[question]`, `[draft]`) that no session has; a play you
+    grows by. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no session has; a play you
     get holds no other. While you work send `tf session update
     <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session
     update <goal> --add <id>` for a task the plan grows by. The close of the last task ends it: `tf
@@ -267,7 +268,7 @@ that block it, directly or through others. Whenever you work a task (`tf`, `tf <
 chips by hand; it is the way to know what comes before the task and what the task affects.
 
 * the dependencies, what must be done first: `tf deps <id>` prints the open tasks behind it
-  (`[todo]` `[bug]` `[question]` `[draft]` `[backlog]`) in a valid order, the task last and marked `*`; `tf deps -f <id>` adds the closed
+  (`[todo]` `[draft]` `[backlog]`; a type stands after the status, `123[todo !bug]`) in a valid order, the task last and marked `*`; `tf deps -f <id>` adds the closed
   ones, for the picture. Run it at the start of the plan;
 * the impact, what the task affects: `tf deps -r <id>` prints the tasks it blocks, directly or
   through others, the task first (`-f` for the closed ones too). Name them in the plan: what waits
@@ -288,11 +289,11 @@ chips by hand; it is the way to know what comes before the task and what the tas
 
 For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 
-* every open task behind it (`[todo]`, `[bug]`, `[question]`, `[draft]` or `[backlog]`) is planned in the same plan, in the order of the
+* every open task behind it (`[todo]`, `[draft]` or `[backlog]`) is planned in the same plan, in the order of the
   output, the deepest first, then the task itself. The plan says so explicitly and names every task
   it covers and the order;
 * a `[rip]` task among them (`tf deps -f`) is named in the plan: it unblocks, but the task it blocked
-  may make no sense any more; a `[backlog]` task is named as promoted by the plan; a `<` to a `[job]` job means
+  may make no sense any more; a `[backlog]` task is named as promoted by the plan; a `<` to a job (`!job`) means
   the job is run as part of the work (`tf-job`);
 * each task of the plan is closed on its own (`tf-followup`), and never before all its `<` tasks
   are `[done]`;
@@ -319,27 +320,27 @@ task is picked, nothing is planned.
 Work the open task `-t` names (rule 5), or run the job `-j` names.
 
 1. Rule 11: the custom skills first (`tf skills`), before anything else but `tf live`. Then take
-   the open task (`[todo]`, `[bug]`, `[question]` or `[draft]`) that `<ref>` names. With `-j`, go to `tf-job` instead. Never
-   pick a `[backlog]` or `[job]` task otherwise. Work it with the tasks behind it, as `## deps` says.
+   the open task (`[todo]` or `[draft]`) that `<ref>` names. With `-j`, go to `tf-job` instead. Never
+   pick a `[backlog]` task or a job otherwise. Work it with the tasks behind it, as `## deps` says.
 
-Then, by the pic:
+Then, by the type (`tf list` prints it as the first chip) and the status:
 
-* `[question]` a question: load `tf-task`; it is answered, not implemented;
-* `[todo]` a task: load `tf-task`;
-* `[bug]` a bug: load `tf-task`, it finds the root cause first;
-* `[draft]` a draft of the owner, not prepared: load `tf-task`, its plan proposes the title, the description and the tags (`## Draft`);
+* `!question` a question: load `tf-task`; it is answered, not implemented;
+* no type, a task: load `tf-task`;
+* `!bug` a bug: load `tf-task`, it finds the root cause first;
+* `[draft]`, of any type, a draft of the owner, not prepared: load `tf-task`, its plan proposes the title, the description and the tags (`## Draft`);
 * `-j <ref>`: load `tf-job`;
 * when the work is finished: load `tf-followup`, it closes the item and handles later messages.
 
 ### `tf <n>`
 
 Work the first `<n>` open tasks together (`tf 1` is the first one). Pick them in file order:
-the tasks that are `[todo]`, `[bug]`, `[question]` or `[draft]` (not `[done]`, `[rip]`, `[backlog]` or `[job]`); every open task of the loaded `tf.md` counts,
+the tasks that are `[todo]` or `[draft]` (not `[done]`, `[rip]` or `[backlog]`, and no job); every open task of the loaded `tf.md` counts,
 there is no filter by the current folder. The tasks behind them (`## deps`) are part of their plans
 and are not counted. If fewer are open, take those and say so; if none, say so and stop.
 
 0. Rule 11: the custom skills first (`tf skills`), before anything else but `tf live`.
-1. Questions (`[question]`) among them: answer in the same reply and close them as `tf-task` and `tf-followup`
+1. Questions (`!question`) among them: answer in the same reply and close them as `tf-task` and `tf-followup`
    say.
 2. Tasks: one plan (plan mode, rule 3) for all of them, with a section per task in file order,
    plus what they share (common files, the order the links give, conflicts between their specs).
@@ -358,7 +359,7 @@ The new task is not picked from the file; it is made by this command.
    `tf skills`). Read the tasks that look connected, and propose links in the plan (rule 9).
 2. Enter plan mode (rule 3) and investigate. Propose the task with `tf plan add - ...` (rule 13)
    as soon as its title is clear. The first item of the plan is always "create the
-   task": the heading with `[todo]` (or `[bug]` for a bug, `[question]` for a question), the title, the tags it picks (`base.md`, `## tags`) (one sentence, lowercase start), the
+   task": the heading with `[todo]`, the title, the type (`!bug` for a bug, `!question` for a question), the tags it picks (`base.md`, `## tags`) (one sentence, lowercase start), the
    id (a unix timestamp, unique in the file), the header lines that differ from the default and the
    description with the owner's words kept as they are; a job is not created this way. It also names the `.tf`
    that gets it and its projects (`## projects`), and puts it first of the open tasks (`tf new

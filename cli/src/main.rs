@@ -26,11 +26,11 @@ commands:
   init    create the .tf folder of the current project and register it in the index of ~/.tf
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
-  new     create a task, last of its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b|-q|--bug]
+  new     create a task, last of its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b] [-q|--bug]
   prepare rewrite a draft as an open task and keep its original words in a note: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
-  todo|bug|backlog|done|rip <task_id>...
-          move tasks to a state (done refuses while a blocking task is open; bug marks an open
-          task as a bug, todo makes it a plain task again)
+  todo|backlog|done|rip <task_id>...
+          move tasks to a status (done refuses while a blocking task is open); the type stays
+  type    set the type of tasks, in any status: tf type task|bug|question <task_id>...
   list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   live    open the one live graph of every registered .tf: tf live [stop|restart] [--port <n>] [--no-open]
@@ -48,7 +48,7 @@ commands:
 /// The commands that have a help text of their own.
 #[cfg(test)]
 const COMMANDS: [&str; 20] = [
-    "init", "sync", "roots", "new", "prepare", "todo", "bug", "backlog", "done", "rip", "list",
+    "init", "sync", "roots", "new", "prepare", "todo", "backlog", "done", "rip", "type", "list",
     "deps", "live", "session", "plan", "hook", "host", "skills", "update", "version",
 ];
 
@@ -60,10 +60,11 @@ fn help(cmd: &str) -> Option<String> {
         "roots" => index::ROOTS_USAGE.to_string(),
         "new" => task::NEW_USAGE.to_string(),
         "prepare" => task::PREPARE_USAGE.to_string(),
-        "todo" | "bug" | "backlog" | "done" | "rip" => format!(
-            "usage: tf {cmd} <task_id>...\n  moves the tasks to the state `{cmd}`, to its group of the file (a task that is in that group\n  already keeps its place); a rip title is struck through; `done` refuses while a task it is\n  blocked by is open; `bug` marks an open task as a bug ([bug]) and refuses a closed one, `todo`\n  makes a bug a plain task ([todo]) again\n{}",
+        "todo" | "backlog" | "done" | "rip" => format!(
+            "usage: tf {cmd} <task_id>...\n  moves the tasks to the status `{cmd}`, to its group of the file (a task that is in that group\n  already keeps its place); a rip title is struck through; `done` refuses while a task it is\n  blocked by is open; the type of a task (`tf type`) stays, whatever its status\n{}",
             task::STATE_USAGE
         ),
+        "type" => task::TYPE_USAGE.to_string(),
         "list" => list::USAGE.to_string(),
         "deps" => deps::USAGE.to_string(),
         "live" => live::USAGE.to_string(),
@@ -144,10 +145,10 @@ fn main() -> ExitCode {
         Some("hook") => hook::run(&args[1..]),
         Some("host") => host::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
-        Some(c @ ("todo" | "bug" | "backlog" | "done" | "rip")) => {
+        Some("type") => task::run_type(&args[1..]),
+        Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
             let state = match c {
                 "todo" => task::State::Todo,
-                "bug" => task::State::Bug,
                 "backlog" => task::State::Backlog,
                 "done" => task::State::Done,
                 _ => task::State::Rip,
@@ -176,7 +177,7 @@ mod tests {
             assert!(h.starts_with(&format!("usage: tf {c}")), "{c}: {h}");
             assert!(
                 USAGE.contains(&format!("\n  {c}"))
-                    || ["todo", "bug", "backlog", "done", "rip"].contains(&c),
+                    || ["todo", "backlog", "done", "rip"].contains(&c),
                 "{c} is not in the usage"
             );
         }

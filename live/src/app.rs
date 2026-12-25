@@ -2458,7 +2458,7 @@ impl App {
         let Some(plan) = plan else { return };
         let muted = colors().muted;
         ui.label(
-            RichText::new(format!("{}  {}", card.key, task.state.name()))
+            RichText::new(format!("{}  {}", card.key, task.status().0))
                 .color(task.color())
                 .monospace(),
         );
@@ -2652,8 +2652,8 @@ impl App {
                 ui.label(line);
                 let mut states: BTreeMap<&str, (Color32, usize)> = BTreeMap::new();
                 for t in &tasks {
-                    let of = states.entry(t.state.name());
-                    of.or_insert((t.state.color(), 0)).1 += 1;
+                    let (name, color) = t.status();
+                    states.entry(name).or_insert((color, 0)).1 += 1;
                 }
                 ui.horizontal_wrapped(|ui| {
                     for (name, (color, n)) in states {
@@ -2935,8 +2935,8 @@ impl App {
             egui::Id::new(SEARCH_ID),
         );
         self.group_search_ui(ui);
-        // one row says how far a task is, the other what it is. They are one filter: a task has one
-        // state, and passes when any chip that is on is of it
+        // one row says how far a task is, the other what it is: a task passes when both let it
+        // through
         let c = &mut self.filters.chips;
         let status = [
             (&mut c.draft, model::State::Draft),
@@ -2946,12 +2946,14 @@ impl App {
             (&mut c.backlog, model::State::Backlog),
             (&mut c.done, model::State::Done),
             (&mut c.rip, model::State::Rip),
-        ];
+        ]
+        .map(|(on, s)| (on, s.name(), s.color()));
         let kind = [
-            (&mut c.bug, model::State::Bug),
-            (&mut c.question, model::State::Question),
-            (&mut c.job, model::State::Job),
-        ];
+            (&mut c.bug, model::Kind::Bug),
+            (&mut c.question, model::Kind::Question),
+            (&mut c.job, model::Kind::Job),
+        ]
+        .map(|(on, k)| (on, k.name(), k.color().unwrap_or(colors().muted)));
         chip_row(ui, "status", status);
         chip_row(ui, "type", kind);
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
@@ -3013,9 +3015,12 @@ impl App {
             return;
         }
         let reworked = task.reworked;
-        let (id, title, state, tags) = (task.id, task.title.clone(), task.state, task.tags.clone());
+        let (id, title, tags) = (task.id, task.title.clone(), task.tags.clone());
         let projects = task.projects.clone();
-        let color = task.color();
+        let (status, color) = task.status();
+        // the type stands beside the status; the one of a job is its status already
+        let kind = Some(task.kind).filter(|k| k.name() != status);
+        let kind = kind.and_then(|k| Some((k.name(), k.color()?)));
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let task_session = (task.session.clone(), task.resume.clone());
         let task_commits = task.commits.clone();
@@ -3045,11 +3050,15 @@ impl App {
                         self.session_id_ui(ui, &s.claude, &s.resume);
                     }
                 }
-                ui.label(
-                    RichText::new(format!("{id}  {}", state.name()))
-                        .color(color)
-                        .monospace(),
-                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let text = |t: String, c: Color32| RichText::new(t).color(c).monospace();
+                    ui.label(text(format!("{id}  {status}"), color));
+                    if let Some((name, color)) = kind {
+                        ui.label(text(" · ".into(), colors().muted));
+                        ui.label(text(name.into(), color));
+                    }
+                });
                 if reworked {
                     let text = "a draft as the plan reworks it: `tf.md` gets it at the approval";
                     ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
@@ -3633,13 +3642,14 @@ fn session_counts(input: &Input) -> BTreeMap<&str, usize> {
     out
 }
 
-/// A row of the chips of the states, after its name.
-fn chip_row<const N: usize>(ui: &mut egui::Ui, name: &str, chips: [(&mut bool, model::State); N]) {
+/// A row of the chips of the statuses or of the types, after its name.
+fn chip_row<const N: usize>(ui: &mut egui::Ui, name: &str, chips: [(&mut bool, &str, Color32); N]) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(name).small().weak());
-        let hint = "show the tasks of any state that is on, of both rows; with none on, every task";
-        for (on, state) in chips {
-            filter_chip(ui, on, state.name(), state.color(), hint);
+        let hint = "show the tasks of any value that is on in this row; a row with none on lets \
+                    every task through, and a task passes both rows";
+        for (on, text, color) in chips {
+            filter_chip(ui, on, text, color, hint);
         }
     });
 }
@@ -3678,11 +3688,11 @@ mod tests {
     use super::*;
 
     const TWO: &str = r#"{"nodes":[{"id":1,"title":"a","state":"todo"},
-        {"id":2,"title":"b","state":"bug"}],"edges":[[1,2]]}"#;
+        {"id":2,"title":"b","state":"backlog","type":"bug"}],"edges":[[1,2]]}"#;
 
     /// 1 (todo) blocks 2 (bug), which blocks 3 (done); 4 (todo) is alone.
     const FOUR: &str = r#"{"nodes":[{"id":1,"title":"a","state":"todo"},
-        {"id":2,"title":"b","state":"bug"},{"id":3,"title":"c","state":"done"},
+        {"id":2,"title":"b","state":"backlog","type":"bug"},{"id":3,"title":"c","state":"done"},
         {"id":4,"title":"d","state":"todo"}],"edges":[[1,2],[2,3]]}"#;
 
     /// The focused task, when there is one.
@@ -4817,7 +4827,7 @@ mod tests {
         app.filters.chips.todo = true;
         assert!(app.grow());
         assert_eq!(places(&app), BTreeMap::from([(1, (400, 0))]));
-        app.filters.chips.bug = true;
+        app.filters.chips.backlog = true;
         assert!(app.grow());
         assert_eq!(places(&app), BTreeMap::from([(1, (400, 0)), (2, (800, 0))]));
         // a task that was never drawn comes with the data: its tree is drawn again from its
@@ -5145,7 +5155,7 @@ mod tests {
         app.filters.chips.todo = true;
         assert!(app.grow());
         assert_eq!(app.graph.nodes_iter().count(), 1);
-        app.filters.chips.bug = true;
+        app.filters.chips.backlog = true;
         assert!(app.grow());
         assert!(app.sim.as_ref().unwrap().at_rest());
         let more = TWO.replace("}],", r#"},{"id":3,"title":"c","state":"todo"}],"#);

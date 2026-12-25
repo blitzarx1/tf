@@ -14,19 +14,15 @@ use petgraph::{
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// The state of a task as the cli names it.
+/// The status of a task as the cli names it: how far it is. What it is, is its type (`Kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
     Draft,
     Todo,
-    /// An open bug.
-    Bug,
-    Question,
     Done,
     Rip,
     Backlog,
-    Job,
     /// An open task a running session holds: a state of the live only, never in `tf.md`.
     InProgress,
     /// A task an agent proposes in plan mode: a state of the live only, never in `tf.md`.
@@ -38,12 +34,9 @@ impl State {
         match self {
             State::Draft => "draft",
             State::Todo => "todo",
-            State::Bug => "bug",
-            State::Question => "question",
             State::Done => "done",
             State::Rip => "rip",
             State::Backlog => "backlog",
-            State::Job => "job",
             State::InProgress => "in progress",
             State::Planned => "planned",
         }
@@ -54,15 +47,53 @@ impl State {
         match self {
             State::Draft => c.lime,
             State::Todo => c.blue,
-            State::Bug => c.red,
-            State::Question => c.question,
             State::Done => c.green,
             State::Rip => c.rip,
             State::Backlog => c.violet,
-            State::Job => c.teal,
             State::InProgress => c.magenta,
             State::Planned => c.sky,
         }
+    }
+}
+
+/// The type of a task as the cli names it. It stays the same whatever the status is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// A plain task: the live leaves it out, and no mark says it.
+    #[default]
+    Task,
+    Bug,
+    Question,
+    Job,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Task => "task",
+            Kind::Bug => "bug",
+            Kind::Question => "question",
+            Kind::Job => "job",
+        }
+    }
+
+    /// The colour of its mark; None for a plain task, which has none.
+    pub fn color(self) -> Option<Color32> {
+        let c = theme::colors();
+        match self {
+            Kind::Task => None,
+            Kind::Bug => Some(c.red),
+            Kind::Question => Some(c.question),
+            Kind::Job => Some(c.teal),
+        }
+    }
+
+    /// The type a mark of the id line of a card names (`label`), if it names one.
+    pub fn of_mark(mark: &str) -> Option<Kind> {
+        [Kind::Bug, Kind::Question, Kind::Job]
+            .into_iter()
+            .find(|k| k.name() == mark)
     }
 }
 
@@ -238,6 +269,8 @@ pub struct Task {
     pub id: u64,
     pub title: String,
     pub state: State,
+    #[serde(default, rename = "type")]
+    pub kind: Kind,
     #[serde(default)]
     pub tags: Vec<String>,
     /// The home folder of the `.tf` that holds the task, relative to `~` (`~` for the home itself):
@@ -317,9 +350,19 @@ impl Task {
         }
     }
 
-    /// The colour of the card: the one of the state.
+    /// What the page writes as its status, and the colour of the card. The status says nothing
+    /// about a job, nor about a question of a plan, which is no task: these have the name and the
+    /// colour of their type.
+    pub fn status(&self) -> (&'static str, Color32) {
+        let own = self.kind == Kind::Job || self.plan.is_some();
+        match self.kind.color().filter(|_| own) {
+            Some(color) => (self.kind.name(), color),
+            None => (self.state.name(), self.state.color()),
+        }
+    }
+
     pub fn color(&self) -> Color32 {
-        self.state.color()
+        self.status().1
     }
 }
 
@@ -381,6 +424,9 @@ pub struct PlanProposal {
 pub struct Rework {
     pub id: u64,
     pub title: String,
+    /// The type it gets; a plain task: the draft keeps its own.
+    #[serde(default, rename = "type")]
+    pub kind: Kind,
     #[serde(default)]
     pub tags: Vec<String>,
     /// The links to add, ids or keys of proposals: what blocks it and what it blocks.
@@ -455,6 +501,7 @@ pub fn with_plans(mut input: Input) -> Input {
             id,
             title: title.to_string(),
             state,
+            kind: Kind::Task,
             tags: Vec::new(),
             root: root.clone(),
             projects: Some(root.clone())
@@ -498,7 +545,8 @@ pub fn with_plans(mut input: Input) -> Input {
         for q in plan.questions.iter().filter(|q| !q.ends) {
             // the title of a card is one line; the bar has the text as it was asked
             let line = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let mut t = card(q.card, &q.key, &line, State::Question);
+            let mut t = card(q.card, &q.key, &line, State::Planned);
+            t.kind = Kind::Question;
             if let Some(p) = t.plan.as_mut() {
                 p.awaits = q.awaits;
             }
@@ -512,6 +560,9 @@ pub fn with_plans(mut input: Input) -> Input {
             continue;
         };
         t.reworked = true;
+        if d.kind != Kind::Task {
+            t.kind = d.kind;
+        }
         let was = std::mem::replace(&mut t.title, d.title);
         let mut said = format!("Original wording: {was}");
         if !d.desc.is_empty() {
@@ -610,21 +661,22 @@ pub fn label(t: &Task, title_chars: usize) -> String {
         title.push('…');
     }
     if let Some(p) = &t.plan {
-        let what = match (t.state, p.awaits) {
-            (State::Planned, _) => "planned",
+        let what = match (t.kind, p.awaits) {
+            (Kind::Task, _) => "planned",
             (_, Awaits::Page) => "awaiting answer",
             (_, Awaits::Terminal) => "answer in the terminal",
             (_, Awaits::No) => "answered question",
         };
         return format!("{}  · {what}\n{title}\n{}", p.key, t.tags.join(" "));
     }
-    // the id line of the card says what a draft and a bug are: the card has no icon font
+    // the id line of the card says what a draft is and names the type, in every status: the card
+    // has no icon font (`card.rs` draws the name of a type in its colour)
     let mut marks = String::new();
     if t.state == State::Draft {
         marks.push_str("  · draft");
     }
-    if t.state == State::Bug {
-        marks.push_str("  · bug");
+    if t.kind != Kind::Task {
+        marks.push_str(&format!("  · {}", t.kind.name()));
     }
     if t.blocked && t.state != State::Done && t.state != State::Rip {
         marks.push_str("  · blocked");
@@ -883,57 +935,62 @@ pub fn replay_delay(gap: u64) -> f64 {
     (gap as f64 * SECS_PER_ID).clamp(MIN_DELAY, MAX_DELAY)
 }
 
-/// The chips of the panel but `all` and `match`: the states. With every chip off
-/// (the default) they filter nothing.
+/// The chips of the panel but `all` and `match`: a row of the statuses and a row of the types. A
+/// task passes when both rows let it through; a row with every chip off (the default) filters
+/// nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Chips {
-    /// Group of the state: `draft`, `todo`, `bug`, `question`, `in progress`, `backlog`, `done`,
-    /// `rip`, `job`: a chip for every state.
+    /// The statuses: `draft`, `todo`, `in progress`, `planned`, `backlog`, `done`, `rip`.
     pub draft: bool,
     pub todo: bool,
-    pub bug: bool,
-    pub question: bool,
     pub backlog: bool,
     pub done: bool,
     pub rip: bool,
-    pub job: bool,
     /// Only the live knows it: an open task a running session holds.
     pub in_progress: bool,
     /// Only the live knows it: a task an agent proposes in plan mode.
     pub planned: bool,
+    /// The types; a plain task has no chip.
+    pub bug: bool,
+    pub question: bool,
+    pub job: bool,
 }
 
 impl Chips {
-    /// No chip of the states is on: the row lets every state through.
+    /// No chip of the statuses is on: the row lets every status through.
     pub fn any_state(&self) -> bool {
         ![
             self.draft,
             self.todo,
-            self.bug,
-            self.question,
             self.backlog,
             self.done,
             self.rip,
-            self.job,
             self.in_progress,
             self.planned,
         ]
         .contains(&true)
     }
 
-    pub fn shows(&self, state: State) -> bool {
-        if self.any_state() {
-            return true;
-        }
+    /// Whether the chips let through a task of the status `state` and the type `kind`. The status
+    /// of a job says nothing, so a chip of a status shows a job only with the one of the jobs.
+    pub fn shows(&self, state: State, kind: Kind) -> bool {
+        let of_kind = match kind {
+            _ if !(self.bug || self.question || self.job) => kind != Kind::Job || self.any_state(),
+            Kind::Task => false,
+            Kind::Bug => self.bug,
+            Kind::Question => self.question,
+            Kind::Job => self.job,
+        };
+        of_kind && (self.any_state() || self.of_state(state))
+    }
+
+    fn of_state(&self, state: State) -> bool {
         match state {
             State::Draft => self.draft,
             State::Todo => self.todo,
-            State::Bug => self.bug,
-            State::Question => self.question,
             State::Backlog => self.backlog,
             State::Done => self.done,
             State::Rip => self.rip,
-            State::Job => self.job,
             State::InProgress => self.in_progress,
             State::Planned => self.planned,
         }
@@ -1002,9 +1059,9 @@ impl View {
     }
 }
 
-/// The ids of the tasks whose state the chips show.
+/// The ids of the tasks the chips show.
 pub fn by_state(input: &Input, chips: Chips) -> HashSet<u64> {
-    let shown = input.nodes.iter().filter(|t| chips.shows(t.state));
+    let shown = input.nodes.iter().filter(|t| chips.shows(t.state, t.kind));
     shown.map(|t| t.id).collect()
 }
 
@@ -1623,8 +1680,6 @@ mod tests {
         Chips {
             draft: true,
             todo: true,
-            bug: true,
-            question: true,
             backlog: true,
             ..Chips::default()
         }
@@ -1643,7 +1698,6 @@ mod tests {
         let every = Chips {
             done: true,
             rip: true,
-            job: true,
             ..open()
         };
         assert_eq!(by_state(&i, every).nodes.len(), i.nodes.len());
@@ -1701,19 +1755,21 @@ mod tests {
     }
 
     #[test]
-    fn the_job_chip_hides_the_jobs() {
+    fn a_job_is_shown_with_its_own_chip_and_with_no_chip_of_a_status() {
         let mut i = input();
-        i.nodes[0].state = State::Job;
-        let on = by_state(
-            &i,
-            Chips {
-                job: true,
-                ..open()
-            },
-        );
-        assert!(on.nodes.iter().any(|t| t.state == State::Job));
-        let off = by_state(&i, open());
-        assert!(off.nodes.iter().all(|t| t.state != State::Job));
+        (i.nodes[0].kind, i.nodes[0].state) = (Kind::Job, State::Todo);
+        let id = i.nodes[0].id;
+        let shows_job = |chips: Chips| super::by_state(&i, chips).contains(&id);
+        assert!(shows_job(Chips::default()));
+        assert!(!shows_job(open()), "it is none of the open tasks");
+        let job = Chips {
+            job: true,
+            ..Chips::default()
+        };
+        assert!(shows_job(job));
+        // its card has the name and the colour of the type
+        assert_eq!(i.nodes[0].status().0, "job");
+        assert_eq!(Some(i.nodes[0].color()), Kind::Job.color());
     }
 
     #[test]
@@ -1761,27 +1817,51 @@ mod tests {
     }
 
     #[test]
-    fn a_bug_has_its_own_chip_colour_and_mark() {
-        let mut i = input();
-        i.nodes[0].state = State::Bug;
-        i.nodes[1].state = State::Todo;
-        assert!(label(&i.nodes[0], 64).starts_with(&format!("{}  · bug\n", i.nodes[0].id)));
-        assert_ne!(State::Bug.color(), State::Todo.color());
-        // it is shown with the open chips, and its chip alone hides it
-        assert!(by_state(&i, open())
-            .nodes
-            .iter()
-            .any(|t| t.state == State::Bug));
-        let off = Chips {
-            bug: false,
-            ..open()
+    fn the_type_is_a_mark_beside_every_status_and_a_filter_of_its_own() {
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[{"id":1,"title":"a","state":"todo","type":"bug"},
+                {"id":2,"title":"b","state":"done","type":"bug"},
+                {"id":3,"title":"c","state":"inprogress","type":"bug"},
+                {"id":4,"title":"d","state":"done"},
+                {"id":5,"title":"e","state":"todo","type":"question"}]}"#,
+        )
+        .unwrap();
+        for t in &i.nodes[..3] {
+            assert_eq!(label(t, 64), format!("{}  · bug\n{}", t.id, t.title));
+            // the colour of the card is the one of the status
+            assert_eq!(t.status(), (t.state.name(), t.state.color()));
+        }
+        assert_eq!(label(&i.nodes[3], 64), "4\nd");
+        assert_eq!(Kind::of_mark("bug"), Some(Kind::Bug));
+        assert_eq!(Kind::of_mark("blocked"), None);
+        let ids = |chips: Chips| {
+            let mut ids: Vec<u64> = super::by_state(&i, chips).into_iter().collect();
+            ids.sort();
+            ids
         };
-        let kept = by_state(&i, off);
-        assert!(kept.nodes.iter().all(|t| t.state != State::Bug));
-        assert!(kept.nodes.iter().any(|t| t.state == State::Todo));
-        let input: Input =
-            serde_json::from_str(r#"{"nodes":[{"id":1,"title":"a","state":"bug"}]}"#).unwrap();
-        assert_eq!(input.nodes[0].state, State::Bug);
+        let bug = Chips {
+            bug: true,
+            ..Chips::default()
+        };
+        // the type alone: open and closed; so the page asks for the closed ones
+        assert_eq!(ids(bug), [1, 2, 3]);
+        assert!(bug.may_show_closed());
+        // both rows narrow, the chips of one row add up
+        let done = |c: Chips| Chips { done: true, ..c };
+        assert_eq!(ids(done(bug)), [2]);
+        assert_eq!(ids(done(Chips::default())), [2, 4]);
+        let either = Chips {
+            question: true,
+            ..bug
+        };
+        assert_eq!(ids(either), [1, 2, 3, 5]);
+        let todo = Chips {
+            todo: true,
+            ..either
+        };
+        assert_eq!(ids(todo), [1, 5]);
+        assert!(!todo.may_show_closed());
+        assert_eq!(ids(Chips::default()), [1, 2, 3, 4, 5]);
     }
 
     #[test]
@@ -1829,52 +1909,30 @@ mod tests {
     }
 
     #[test]
-    fn every_state_has_a_chip_of_its_own() {
-        // no two states share a colour
+    fn every_state_and_type_has_a_colour_of_its_own() {
+        // no two of them share a colour
         let states = [
             State::Draft,
             State::Todo,
-            State::Bug,
-            State::Question,
             State::Backlog,
             State::Done,
             State::Rip,
-            State::Job,
             State::InProgress,
             State::Planned,
         ];
-        for (n, a) in states.iter().enumerate() {
-            for b in &states[n + 1..] {
-                assert_ne!(a.color(), b.color(), "{a:?} {b:?}");
+        let mut all = states.map(|s| (s.name(), s.color())).to_vec();
+        let kinds = [Kind::Bug, Kind::Question, Kind::Job];
+        all.extend(kinds.map(|k| (k.name(), k.color().unwrap())));
+        for (n, a) in all.iter().enumerate() {
+            for b in &all[n + 1..] {
+                assert_ne!(a.1, b.1, "{} {}", a.0, b.0);
             }
             // gold is the border of the focus only
-            assert_ne!(a.color(), theme::colors().gold, "{a:?}");
+            assert_ne!(a.1, theme::colors().gold, "{}", a.0);
         }
         for m in [Mode::Planning, Mode::Ready, Mode::Implementing] {
             assert_ne!(m.color(), theme::colors().gold, "{m:?}");
         }
-        let mut i = input();
-        i.nodes[0].state = State::Question;
-        i.nodes[1].state = State::Todo;
-        // a question is shown with the open chips; its chip hides it and leaves the todo, and the other way
-        assert!(by_state(&i, open())
-            .nodes
-            .iter()
-            .any(|t| t.state == State::Question));
-        let no_question = Chips {
-            question: false,
-            ..open()
-        };
-        let kept = by_state(&i, no_question);
-        assert!(kept.nodes.iter().all(|t| t.state != State::Question));
-        assert!(kept.nodes.iter().any(|t| t.state == State::Todo));
-        let no_todo = Chips {
-            todo: false,
-            ..open()
-        };
-        let kept = by_state(&i, no_todo);
-        assert!(kept.nodes.iter().any(|t| t.state == State::Question));
-        assert!(kept.nodes.iter().all(|t| t.state != State::Todo));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The graph of links. A link needs to be written on one side only: `<A` on B and `>B` on A are
 //! the same edge, so the graph is the union of both.
 
-use super::parser::{Document, Pic};
+use super::parser::{Document, Kind, Pic};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +16,9 @@ pub struct Graph {
     blocked_by: HashMap<u64, Vec<u64>>,
     blocking: HashMap<u64, Vec<u64>>,
     pics: HashMap<u64, Pic>,
+    kinds: HashMap<u64, Kind>,
+    /// The tasks that hold back the ones they block (`Task::is_open`).
+    open: HashSet<u64>,
 }
 
 fn push(map: &mut HashMap<u64, Vec<u64>>, key: u64, value: u64) {
@@ -33,12 +36,18 @@ impl Graph {
             blocked_by: HashMap::new(),
             blocking: HashMap::new(),
             pics: HashMap::new(),
+            kinds: HashMap::new(),
+            open: HashSet::new(),
         };
         // Own chips first, so that the order of the chips of a task is kept.
         for t in &doc.tasks {
             let Some(id) = t.id else { continue };
             if let Some(p) = t.pic {
                 g.pics.insert(id, p);
+            }
+            g.kinds.insert(id, t.kind);
+            if t.is_open() {
+                g.open.insert(id);
             }
             for &b in t.blocked_by.iter().filter(|b| ids.contains(b)) {
                 push(&mut g.blocked_by, id, b);
@@ -69,6 +78,15 @@ impl Graph {
 
     pub fn pic(&self, id: u64) -> Option<Pic> {
         self.pics.get(&id).copied()
+    }
+
+    pub fn kind(&self, id: u64) -> Kind {
+        self.kinds.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Whether the task holds back the ones it blocks (`Task::is_open`).
+    pub fn is_open(&self, id: u64) -> bool {
+        self.open.contains(&id)
     }
 
     /// The cone of `start` in the order of the work, `start` included. `BlockedBy` is the upper
@@ -240,7 +258,7 @@ mod tests {
     fn filter_stops_the_cone() {
         let d = doc();
         let g = Graph::new(&d);
-        let open = |id| g.pic(id).is_some_and(Pic::is_open);
+        let open = |id| g.is_open(id);
         assert_eq!(g.cone(3, Dir::BlockedBy, open).0, [2, 3]);
     }
 
