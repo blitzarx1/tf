@@ -1,3 +1,6 @@
+## [draft] i created several bugs today, but none of them displayed as bug in live. looks like they are some transient status and not task types, which should be preserved. status and type should be separate task header properties.
+`1798211266`
+
 ## [draft] live: instead of fading the `plan` button where it can not be used, just do not show it
 `1798209308`
 
@@ -178,6 +181,39 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] panning the graph is slow since the areas behind the trees of a project
+`1798210868` `live` `graph`\
+`<1798203764` `<1797603641`\
+`1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@7726dd9`
+
+The owner's words: after adding the ares background highlight to tree view the graph became working
+slower, when panning the effect is noticable. can we optimize it somehow?
+
+<details><summary>A</summary>
+
+A: Panning is fast again: an area is painted once in a frame, not ten times.
+
+   The cause was the soft edge of an area, made of 10 transparent layers over most of the view. The
+   page also had little time left in a frame. What changed:
+
+   * an area is one shape with a soft edge (`draw_area`), in the areas view too;
+   * the filters give the ids of the tasks and copy no task (`filtered`, `shown_ids`);
+   * a card out of view is not drawn (`Card::shapes`).
+
+   Per frame, on a copy of the owner's graph: the CPU from 6.2 to 3.4 ms (near), 6.5 to 3.9 ms
+   (middle) and 7.1 to 4.8 ms (far); the GPU from 3.6 to 1.4 ms (near) and from about 5 to 2.5 ms
+   (far). The GPU at the middle zoom was too noisy to tell.
+
+   Committed in 7726dd9; the owner chose: close, commit, push, merge into main and push. Merge
+   request: https://github.com/blitzarx1/tf/compare/background-agent-asks-with-options?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: the tints of the areas changed a little. The layers had rounding errors; the colour is now
+   the real one of the project.
+
+</details>
 
 ## [done] a plan that ends with no approval asked is sent back to the model, and every question has options
 `1798209371` `cli` `skill` `dynamic-plan-mode`\
