@@ -3,7 +3,8 @@
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{commit_of, is_session_id, Document, Kind, Pic, Task};
 use crate::tfmd::wrap::{markdown, markdown_to, wrap_words, WIDTH};
-use crate::tfmd::{self, Others};
+use crate::tfmd::{self, Others, World};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -524,38 +525,42 @@ pub(crate) fn edit_file(
     cmd: &str,
     edit: impl FnOnce(&mut Document, &Others) -> Result<String, String>,
 ) -> ExitCode {
-    // the writers of one file queue: the lock is held from the read to the save
-    let _lock = match std::env::current_dir()
+    let path = std::env::current_dir()
         .map_err(|e| e.to_string())
-        .and_then(|d| tfmd::find_tf_md(&d))
-        .and_then(|p| tfmd::lock(&p))
-    {
-        Ok(l) => l,
-        Err(e) => return fail(&format!("tf {cmd}: {e}")),
-    };
-    let (path, mut doc, others) = match tfmd::load_all(cmd, None) {
-        Ok(x) => x,
-        Err(e) => return fail(&e),
-    };
+        .and_then(|d| tfmd::find_tf_md(&d));
+    match path.and_then(|p| Ok((edit_path(cmd, &p, edit)?, p))) {
+        Ok((msg, path)) => {
+            println!("{msg}\nupdated {}", path.display());
+            ExitCode::SUCCESS
+        }
+        // an error of a read names the command already
+        Err(e) if e.starts_with("tf ") => fail(&e),
+        Err(e) => fail(&format!("tf {cmd}: {e}")),
+    }
+}
+
+/// `edit_file` on the `tf.md` at `path`, for a caller whose stdout is not for people: returns the
+/// message of the edit.
+pub(crate) fn edit_path(
+    cmd: &str,
+    path: &Path,
+    edit: impl FnOnce(&mut Document, &Others) -> Result<String, String>,
+) -> Result<String, String> {
+    // the writers of one file queue: the lock is held from the read to the save
+    let _lock = tfmd::lock(path)?;
+    let mut doc = tfmd::load_path(cmd, path, None)?;
     if !doc.diagnostics.is_empty() {
         for d in &doc.diagnostics {
             eprintln!("{}:{}: {}", path.display(), d.line, d.message);
         }
-        return fail(&format!(
-            "tf {cmd}: {} has problems; nothing written",
-            path.display()
-        ));
+        return Err(format!("{} has problems; nothing written", path.display()));
     }
-    match edit(&mut doc, &others) {
-        Ok(msg) => match tfmd::save(&path, &doc) {
-            Ok(()) => {
-                println!("{msg}\nupdated {}", path.display());
-                ExitCode::SUCCESS
-            }
-            Err(e) => fail(&format!("tf {cmd}: {}: {e}", path.display())),
-        },
-        Err(e) => fail(&format!("tf {cmd}: {e}")),
-    }
+    let world = World::load(cmd);
+    world.warn_duplicates(cmd);
+    let others = world.others(path, &doc);
+    let msg = edit(&mut doc, &others)?;
+    tfmd::save(path, &doc).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(msg)
 }
 
 pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b] [-q|--bug]

@@ -831,41 +831,93 @@ pub fn run(args: &[String]) -> ExitCode {
             Err(e) => fail(e),
         },
         Cmd::Commit(g) => {
-            // the lock is held from the read of tf.md to its save; the plan is read inside it, so
-            // what the owner answered until then is in the batch
-            let mut written = vec![];
-            let mut sent: Result<(), String> = Ok(());
-            let code = task::edit_file("plan commit", |doc, others| {
-                let (goal, plan) = match ask("GET", format!("/plan/{g}"), String::new())? {
-                    Some((200, text)) => (goal_of(&text), Plan::decode(&text)),
-                    Some((code, text)) => {
-                        return Err(format!("the live view answered {code}: {text}"))
-                    }
-                    None => return Err(NO_LIVE.into()),
-                };
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                let (msg, ids) = write(doc, others, &plan, goal, now)?;
-                written = ids;
-                Ok(msg)
+            let cwd = std::env::current_dir().map_err(|e| e.to_string());
+            let path = cwd.and_then(|d| crate::tfmd::find_tf_md(&d));
+            let written = path.and_then(|path| {
+                let w = commit(&path, &g, "plan commit", &ask)?;
+                println!("{}\nupdated {}", w.msg, path.display());
+                let ids: Vec<String> = w.ids.iter().map(u64::to_string).collect();
+                Ok(ids.join(" "))
             });
-            if code != ExitCode::SUCCESS {
-                return code;
-            }
-            let ids: Vec<String> = written.iter().map(u64::to_string).collect();
-            match ask("POST", format!("/plan/{g}/committed"), ids.join(" ")) {
-                Ok(Some((200, _))) => {}
-                Ok(Some((code, text))) => {
-                    sent = Err(format!("the live view answered {code}: {text}"))
-                }
-                Ok(None) => {}
-                Err(e) => sent = Err(e),
-            }
-            match sent {
-                Ok(()) => ExitCode::SUCCESS,
+            let ids = match written {
+                Ok(ids) => ids,
+                Err(e) => return fail(e),
+            };
+            match ask("POST", format!("/plan/{g}/committed"), ids) {
+                Ok(Some((200, _)) | None) => ExitCode::SUCCESS,
+                Ok(Some((code, text))) => fail(format!(
+                    "written, but the live view was not told: it answered {code}: {text}"
+                )),
                 Err(e) => fail(format!("written, but the live view was not told: {e}")),
             }
+        }
+    }
+}
+
+/// What the commit of a plan wrote: the message, the ids, and the id of each proposal by its key.
+#[derive(Default)]
+struct Written {
+    msg: String,
+    ids: Vec<u64>,
+    keys: Vec<(String, u64)>,
+}
+
+/// One request to the live: the method, the path and the body; None when no live runs.
+type Ask<'a> = dyn Fn(&'static str, String, String) -> Result<Option<(u16, String)>, String> + 'a;
+
+/// Writes the plan of the session `g` to the `tf.md` at `path`. The lock is held from the read of
+/// the file to its save, and the plan is read inside it, so what the owner answered until then is
+/// in the batch.
+fn commit(path: &std::path::Path, g: &str, cmd: &str, ask: &Ask) -> Result<Written, String> {
+    let mut out = Written::default();
+    let msg = task::edit_path(cmd, path, |doc, others| {
+        let (goal, plan) = match ask("GET", format!("/plan/{g}"), String::new())? {
+            Some((200, text)) => (goal_of(&text), Plan::decode(&text)),
+            Some((code, text)) => return Err(format!("the live view answered {code}: {text}")),
+            None => return Err(NO_LIVE.into()),
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let (msg, ids) = write(doc, others, &plan, goal, now)?;
+        // the proposals that stand are written first, in their order
+        let keys = plan.standing().into_iter().map(|p| p.key.clone());
+        out.keys = keys.zip(ids.iter().copied()).collect();
+        out.ids = ids;
+        Ok(msg)
+    })?;
+    out.msg = msg;
+    Ok(out)
+}
+
+/// `save as plan`, which the owner chose on the page: the plan of the Claude Code session `claude`
+/// is written to the `tf.md` at `path` as `tf plan commit` does, and the live keeps its text. The
+/// process that holds the plan runs it (`tf hook`, `tf host`): the server writes no `tf.md`, and
+/// the model has no part in it.
+pub fn save(port: u16, path: &std::path::Path, claude: &str) -> Result<(), String> {
+    let root = path.parent().and_then(std::path::Path::parent);
+    let root = root.ok_or("no project")?;
+    let ask = |method: &'static str, path: String, body: String| {
+        let wait = 0;
+        let r = session::Request {
+            method,
+            path,
+            body,
+            wait,
+        };
+        session::send_as(port, &r, root, Some(claude))
+    };
+    let w = commit(path, "-", "plan save", &ask)?;
+    let keys = w.keys.iter().map(|(k, id)| format!("{k} {id}\n"));
+    let ids: Vec<String> = w.ids.iter().map(u64::to_string).collect();
+    let body = format!("{}\n{}", ids.join(" "), keys.collect::<String>());
+    match ask("POST", "/plan/-/saved".into(), body)? {
+        Some((200, _)) => Ok(()),
+        Some((code, text)) => Err(format!(
+            "the tasks are written, but the live view did not keep the plan: {code}: {text}"
+        )),
+        None => {
+            Err("the tasks are written, but the live view is gone: the plan is not kept".into())
         }
     }
 }

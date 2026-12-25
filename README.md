@@ -139,7 +139,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   speaks to the new server; the layout of the page is kept there too, and the log of each session:
   what you and the agent said, read from the transcript Claude Code keeps in `~/.claude/projects`
   (no tool calls, no output of them, no thinking). It goes with its session, and never leaves the
-  machine. The file holds nothing about a task: deleting it loses the sessions, the layout and no
+  machine. The text of the saved plans is kept there as well. The file holds nothing about a task:
+  deleting it loses the sessions, the layout, the saved plans and no
   task (the logs of sessions that are gone with it are not read again). An agent the server had started and that still planned when the server stopped is
   shown as `failed` (its plan has nobody to approve it), and one that implemented as `stopped` (it
   may still work), with the line that resumes it.
@@ -203,9 +204,16 @@ lands in another file in silence. The agent uses them so that every agent does t
     while the rest scrolls. It is no card of the graph;
   * the session view shows the plan open while it waits for your approval and folded after it, with
     the log of the session under it;
-  * a plan that waits has `start implementation`, `keep planning` (with what to change) and `answer in
-    terminal` in the session card. After `start implementation` Claude Code is in its manual mode:
+  * a plan that waits has `start implementation`, `save as plan`, `keep planning` (with what to
+    change) and `answer in terminal` in the session card. After `start implementation` Claude Code is in its manual mode:
     it asks for each edit in its terminal, unless your settings allow them.
+
+  * `save as plan` keeps the plan for later. Its tasks are written to `tf.md` at once, as at an
+    approval, the agent ends its turn, and the plan stands in the section `planned` of the sessions
+    bar with its text and its log; its open tasks have the state `planned` and no `▶ plan` button.
+    A change of any of its tasks (or of their notes) makes the plan outdated, and the card names
+    them. `plan again` plans the tasks anew, `discard` forgets the plan and leaves the tasks. A
+    session that works one of the tasks in another way ends the plan too.
 
   While the page has a question, the terminal waits. It asks by itself, as without tf, when no live
   runs, when no page is open, when you say so on the page, and after 10 minutes. Questions outside

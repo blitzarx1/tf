@@ -190,7 +190,9 @@ impl Tail {
         let words = [crate::hook::KEEP_WORDS, "the user said:\n"]
             .iter()
             .find_map(|m| Some(why.split_once(m)?.1.trim().to_string()));
-        let mut out = vec![(Kind::Plan, "not approved".into(), text)];
+        let saved = why.contains(crate::hook::SAVED);
+        let head = if saved { "saved" } else { "not approved" };
+        let mut out = vec![(Kind::Plan, head.into(), text)];
         out.extend(words.map(|w| (Kind::Owner, String::new(), w)));
         out
     }

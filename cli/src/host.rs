@@ -8,6 +8,7 @@
 //! the page, however long it takes. Every other call is denied: there is nobody to ask.
 
 use crate::hook::{self, Reply};
+use crate::index;
 use crate::session::{self, Request};
 use crate::tfmd::parser::is_session_id;
 use serde_json::{json, Value};
@@ -42,6 +43,12 @@ fn decision(input: &Value, reply: &Reply) -> Value {
                 json!([{"type": "setMode", "mode": "auto", "destination": "session"}]);
         }
         Reply::Answers(_) => out["updatedInput"]["answers"] = reply.json()["answers"].clone(),
+        Reply::Save => {
+            return json!({"behavior": "deny", "message": hook::SAVED, "interrupt": true});
+        }
+        Reply::Unsaved(why) => {
+            return json!({"behavior": "deny", "message": hook::unsaved(why)});
+        }
         Reply::Keep(text) => return json!({"behavior": "deny", "message": hook::keep(text)}),
         Reply::Terminal => {
             return json!({"behavior": "deny", "message": OVER, "interrupt": true});
@@ -66,9 +73,10 @@ fn ask(session: &str, call: &Value) -> Option<Reply> {
         wait: LONGEST / 1000,
     };
     let root = session::root().ok()?;
-    let (code, reply) =
-        session::send_as(session::port()?, &request, &root, Some(session)).ok()??;
-    (code == 200).then(|| Reply::decode(&reply))
+    let port = session::port()?;
+    let (code, reply) = session::send_as(port, &request, &root, Some(session)).ok()??;
+    let reply = (code == 200).then(|| Reply::decode(&reply))?;
+    Some(hook::act(reply, port, &index::tf_md(&root), session))
 }
 
 /// The answer to one message of Claude Code; None for a notification, which has none. `ask` gives
@@ -173,6 +181,16 @@ mod tests {
         assert_eq!(keep["behavior"], "deny");
         assert!(keep["message"].as_str().unwrap().ends_with("\nsmaller"));
         assert_eq!(keep["interrupt"], Value::Null);
+        // a saved plan ends the turn, one that could not be saved does not
+        let saved = call("ExitPlanMode", plan.clone(), Some(Reply::Save));
+        assert_eq!(saved["interrupt"], true);
+        assert_eq!(saved["message"], hook::SAVED);
+        let not = call(
+            "ExitPlanMode",
+            plan.clone(),
+            Some(Reply::Unsaved("no disk".into())),
+        );
+        assert_eq!(not["interrupt"], Value::Null);
         // the owner goes on in a terminal, or the live is gone: the turn ends
         for reply in [Some(Reply::Terminal), None] {
             let over = call("ExitPlanMode", plan.clone(), reply);

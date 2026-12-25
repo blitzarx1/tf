@@ -156,6 +156,14 @@ pub struct Document {
 }
 
 impl Task {
+    /// A mark of the whole entry as it is written: another one means that the task was changed
+    /// (FNV-1a, the same in every version of the cli).
+    pub fn mark(&self) -> String {
+        let step = |h: u64, b: u8| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        let bytes = self.lines.iter().flat_map(|l| l.bytes().chain([b'\n']));
+        format!("{:016x}", bytes.fold(0xcbf2_9ce4_8422_2325, step))
+    }
+
     /// Parses the lines of one task; `line` is the 1-based line of its heading.
     pub fn parse(line: usize, mut lines: Vec<String>, diags: &mut Vec<Diagnostic>) -> Task {
         while lines.last().is_some_and(|l| l.trim().is_empty()) {

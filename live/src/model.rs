@@ -152,6 +152,9 @@ pub struct Session {
     /// The plan waits for the owner: the page may approve it.
     #[serde(default)]
     pub approve: bool,
+    /// The owner saved its plan, and it waits for its start.
+    #[serde(default)]
+    pub saved: Option<SavedPlan>,
     /// The text of the plan (markdown), once it is ready.
     #[serde(default)]
     pub plan: String,
@@ -163,6 +166,14 @@ pub struct Session {
     #[serde(default)]
     pub log: usize,
     pub tasks: Vec<SessionTask>,
+}
+
+/// What the live says of a saved plan.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct SavedPlan {
+    /// The tasks that were changed since it was saved: with one of them the plan is outdated.
+    #[serde(default)]
+    pub changed: Vec<u64>,
 }
 
 /// How far the plan of a Claude Code session is.
@@ -389,7 +400,10 @@ pub struct Input {
     pub edges: Vec<(u64, u64)>,
     #[serde(default)]
     pub sessions: Vec<Session>,
-    /// The ended sessions the server keeps, the newest first.
+    /// The sessions whose plan the owner saved, the newest first.
+    #[serde(default)]
+    pub planned: Vec<Session>,
+    /// The other ended sessions the server keeps, the newest first.
     #[serde(default)]
     pub history: Vec<Session>,
     /// The projects (`Task::root`) where an agent waits for a play (`tf session wait`) or a session
@@ -638,6 +652,14 @@ pub struct LogEntry {
     #[serde(default)]
     pub head: String,
     pub text: String,
+}
+
+impl Input {
+    /// Every session the live has: the running ones, the saved plans, the history.
+    pub fn all_sessions(&self) -> impl Iterator<Item = &Session> {
+        let rest = self.planned.iter().chain(&self.history);
+        self.sessions.iter().chain(rest)
+    }
 }
 
 /// The cards of a session: its tasks the graph has, and what its plan proposes and asks.
@@ -1061,6 +1083,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
             .copied()
             .collect(),
         sessions: input.sessions.clone(),
+        planned: input.planned.clone(),
         history: input.history.clone(),
         listening: input.listening.clone(),
         waiting: input.waiting.clone(),

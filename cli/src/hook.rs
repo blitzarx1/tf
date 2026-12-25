@@ -12,7 +12,7 @@
 //! update` run it. Everything else in that file stays.
 
 use crate::index;
-use crate::plan::{Choice, Question};
+use crate::plan::{self, Choice, Question};
 use crate::session::{self, Request};
 use crate::tfmd::{self, parser::is_session_id};
 use serde_json::{json, Map, Value};
@@ -130,6 +130,11 @@ pub enum Reply {
     Terminal,
     /// The plan is approved.
     Start,
+    /// The plan is approved for later: it is kept, and nothing is implemented now. The process that
+    /// gets it writes the tasks of the plan (`plan::save`).
+    Save,
+    /// `Save` went wrong, and why: never said by the live, only by that process to the model.
+    Unsaved(String),
     /// The plan is not approved, with what the owner says.
     Keep(String),
     /// The text of each question and its answer.
@@ -141,6 +146,8 @@ impl Reply {
         match self {
             Reply::Terminal => Value::Null,
             Reply::Start => json!({"start": true}),
+            Reply::Save => json!({"save": true}),
+            Reply::Unsaved(why) => json!({ "unsaved": why }),
             Reply::Keep(text) => json!({ "keep": text }),
             Reply::Answers(list) => {
                 let map: Map<String, Value> = list
@@ -161,6 +168,8 @@ impl Reply {
         let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
         if v["start"] == true {
             Reply::Start
+        } else if v["save"] == true {
+            Reply::Save
         } else if let Some(said) = v["keep"].as_str() {
             Reply::Keep(said.into())
         } else if let Some(map) = v["answers"].as_object() {
@@ -176,6 +185,27 @@ impl Reply {
 /// What stands before the words of an owner who does not approve a plan; the log finds them by it.
 pub const KEEP_WORDS: &str = "Their words, from the tf live page:\n";
 
+/// What the model is told when the owner saves the plan. The turn is stopped as well; a model that
+/// goes on all the same has nothing to do.
+pub const SAVED: &str = "The owner saves this plan for later (`save as plan` on the tf live page). Its tasks are written to tf.md and the plan is kept: another agent implements it when the owner starts it. Do nothing more for it, and end the turn.";
+
+/// What the model is told when the plan was not saved.
+pub fn unsaved(why: &str) -> String {
+    format!("The owner chose to save this plan for later, and it could not be saved: {why}. Tell them, and call ExitPlanMode again once it is solved.")
+}
+
+/// The reply with what it asks this process to do done: `Save` writes the tasks of the plan of the
+/// session `claude` to the `tf.md` at `path` and has the live keep the plan.
+pub fn act(reply: Reply, port: u16, path: &Path, claude: &str) -> Reply {
+    match reply {
+        Reply::Save => match plan::save(port, path, claude) {
+            Ok(()) => Reply::Save,
+            Err(e) => Reply::Unsaved(e),
+        },
+        other => other,
+    }
+}
+
 /// What the model is told when the owner does not approve the plan and says `text`.
 pub fn keep(text: &str) -> String {
     match text.trim() {
@@ -186,15 +216,15 @@ pub fn keep(text: &str) -> String {
 
 /// The decision of the hook for the tool call `input`, from the reply of the live; None when the
 /// hook has nothing to say. The input goes back whole: Claude Code takes the decision only with it.
-fn decision(input: &Value, reply: &str) -> Option<Value> {
+fn decision(input: &Value, reply: &Reply) -> Option<Value> {
     let allow = |input: Value| json!({"permissionDecision": "allow", "updatedInput": input});
-    let reply = Reply::decode(reply);
-    let mut out = match &reply {
+    let deny = |why: &str| json!({"permissionDecision": "deny", "permissionDecisionReason": why});
+    let mut out = match reply {
         Reply::Terminal => return None,
         Reply::Start => allow(input.clone()),
-        Reply::Keep(said) => {
-            json!({"permissionDecision": "deny", "permissionDecisionReason": keep(said)})
-        }
+        Reply::Keep(said) => deny(&keep(said)),
+        Reply::Save => deny(SAVED),
+        Reply::Unsaved(why) => deny(&unsaved(why)),
         Reply::Answers(_) => {
             let mut input = input.clone();
             input["answers"] = reply.json()["answers"].clone();
@@ -202,7 +232,13 @@ fn decision(input: &Value, reply: &str) -> Option<Value> {
         }
     };
     out["hookEventName"] = "PreToolUse".into();
-    Some(json!({ "hookSpecificOutput": out }))
+    let mut out = json!({ "hookSpecificOutput": out });
+    // a plan that is saved ends the turn here: the model has nothing left to say
+    if *reply == Reply::Save {
+        out["continue"] = false.into();
+        out["stopReason"] = "tf: the plan is saved, start it on the live page".into();
+    }
+    Some(out)
 }
 
 /// What the model is told when it ends its turn in plan mode.
@@ -267,6 +303,7 @@ fn tell(v: &Value) -> Option<String> {
     if code != 200 {
         return None;
     }
+    let reply = act(Reply::decode(&reply), port, &tf_md, claude);
     decision(&v["tool_input"], &reply).map(|d| d.to_string())
 }
 
@@ -479,9 +516,17 @@ mod tests {
     #[test]
     fn a_reply_becomes_the_decision_of_the_hook() {
         let input = ask()["tool_input"].clone();
-        let of = |r: Reply| decision(&input, &r.encode()).map(|v| v["hookSpecificOutput"].clone());
+        let of = |r: Reply| decision(&input, &r).map(|v| v["hookSpecificOutput"].clone());
         assert_eq!(of(Reply::Terminal), None);
-        assert_eq!(decision(&input, ""), None);
+        // a saved plan stops the turn, one that could not be saved does not
+        let saved = decision(&input, &Reply::Save).unwrap();
+        assert_eq!(saved["continue"], false);
+        assert_eq!(saved["hookSpecificOutput"]["permissionDecision"], "deny");
+        let not = decision(&input, &Reply::Unsaved("no disk".into())).unwrap();
+        assert_eq!(not["continue"], Value::Null);
+        let why = not["hookSpecificOutput"]["permissionDecisionReason"].clone();
+        assert!(why.as_str().unwrap().contains("no disk"));
+        assert_eq!(decision(&input, &Reply::Terminal), None);
         let start = of(Reply::Start).unwrap();
         assert_eq!(start["permissionDecision"], "allow");
         assert_eq!(start["hookEventName"], "PreToolUse");

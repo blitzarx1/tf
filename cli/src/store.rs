@@ -1,7 +1,9 @@
 //! The store of the live view: `$HOME/.tf/.tf.db`, a SQLite file. It holds the state of the live
 //! view only, which no `tf.md` has: the sessions and the agents the server started for them, the logs
-//! of the sessions (`transcript`), and the layout the owner made on the page. It holds nothing about a task, so deleting it loses no
-//! task. The live server is its only writer.
+//! of the sessions (`transcript`), the plans the owner saved, and the layout the owner made on the
+//! page. It holds nothing about a task: the tasks of a saved plan are in `tf.md`, and the store has
+//! the text of the plan and a mark of each. So deleting it loses the saved plans and no task. The
+//! live server is its only writer.
 //!
 //! The layout goes in and out as lines of text, applied in order (the page has the same format in
 //! `live/src/layout.rs`): `view <view> <zoom> <pan x> <pan y>`, `card <view> <task> <x> <y>` and
@@ -11,7 +13,7 @@
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
 
-use crate::live::{Run, RunState, Session, Status};
+use crate::live::{Run, RunState, Saved, Session, Status};
 use crate::transcript::{Entry, Kind};
 use rusqlite::{params, Connection};
 use std::ops::Range;
@@ -32,6 +34,17 @@ CREATE TABLE IF NOT EXISTS session_task (
     pos     INTEGER NOT NULL,  -- the place in the plan
     task    INTEGER NOT NULL,
     status  TEXT NOT NULL,     -- pending, working, blocked, done
+    PRIMARY KEY (session, pos)
+);
+CREATE TABLE IF NOT EXISTS saved (
+    session INTEGER PRIMARY KEY, -- the session whose plan the owner saved
+    text    TEXT NOT NULL       -- the plan (markdown)
+);
+CREATE TABLE IF NOT EXISTS saved_task (
+    session INTEGER NOT NULL,
+    pos     INTEGER NOT NULL,
+    task    INTEGER NOT NULL,
+    mark    TEXT NOT NULL,      -- the mark of its entry when the plan was saved (`Task::mark`)
     PRIMARY KEY (session, pos)
 );
 CREATE TABLE IF NOT EXISTS run (
@@ -145,6 +158,12 @@ impl Store {
         let mut tasks = self
             .db
             .prepare("SELECT task, status FROM session_task WHERE session = ?1 ORDER BY pos")?;
+        let mut texts = self
+            .db
+            .prepare("SELECT text FROM saved WHERE session = ?1")?;
+        let mut marks = self
+            .db
+            .prepare("SELECT task, mark FROM saved_task WHERE session = ?1 ORDER BY pos")?;
         let mut rows = self
             .db
             .prepare("SELECT id, root, at, ended, run, claude FROM session ORDER BY pos")?;
@@ -157,6 +176,7 @@ impl Store {
                 ended: r.get::<_, Option<i64>>(3)?.map(|t| t as u64),
                 run: r.get::<_, Option<i64>>(4)?.map(|n| n as u64),
                 claude: r.get(5)?,
+                saved: None,
             })
         })?;
         let mut sessions = Vec::new();
@@ -170,6 +190,16 @@ impl Store {
                 // a status this version does not know is a task that waits
                 s.tasks
                     .push((task, Status::named(&status).unwrap_or(Status::Pending)));
+            }
+            let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
+            if let Some(text) = of.last() {
+                let of = marks.query_map([s.id as i64], |r| {
+                    Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
+                })?;
+                s.saved = Some(Saved {
+                    text: text?,
+                    marks: of.collect::<rusqlite::Result<_>>()?,
+                });
             }
             sessions.push(s);
         }
@@ -199,7 +229,10 @@ impl Store {
 
     fn write(&mut self, sessions: &[Session], runs: &[Run]) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute_batch("DELETE FROM session; DELETE FROM session_task; DELETE FROM run;")?;
+        tx.execute_batch(
+            "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
+             DELETE FROM saved; DELETE FROM saved_task;",
+        )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
                 "INSERT INTO session (id, pos, root, at, ended, run, claude) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -217,6 +250,21 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_task (session, pos, task, status) VALUES (?1, ?2, ?3, ?4)",
                     params![s.id as i64, at as i64, *task as i64, status.name()],
+                )?;
+            }
+        }
+        for (id, saved) in sessions
+            .iter()
+            .filter_map(|s| Some((s.id, s.saved.as_ref()?)))
+        {
+            tx.execute(
+                "INSERT INTO saved (session, text) VALUES (?1, ?2)",
+                params![id as i64, saved.text],
+            )?;
+            for (at, (task, mark)) in saved.marks.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO saved_task (session, pos, task, mark) VALUES (?1, ?2, ?3, ?4)",
+                    params![id as i64, at as i64, *task as i64, mark],
                 )?;
             }
         }
@@ -413,6 +461,10 @@ mod tests {
                 ended: Some(140),
                 run: None,
                 claude: None,
+                saved: Some(Saved {
+                    text: "# do\n\nit's".into(),
+                    marks: vec![(7, "0a".into()), (20, "ff".into())],
+                }),
             },
             Session {
                 id: 5,
@@ -422,6 +474,7 @@ mod tests {
                 ended: None,
                 run: Some(1798000000),
                 claude: Some("d746a8bc-01a1-4548-94b5-e74de1e25e00".into()),
+                saved: None,
             },
         ];
         let runs = vec![Run {

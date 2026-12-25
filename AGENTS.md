@@ -22,7 +22,9 @@ before you plan, naming the value; the owner decides. A higher value wins over a
    for the user (at most for extensions). It gives security and speed. The result of a command is
    the same with the cache and without it. The state of the live view (the sessions and their logs, the
    layout of the page) is not in `tf.md`: it lives in `$HOME/.tf/.tf.db`, written by the live server only; it
-   holds nothing about a task, and deleting it loses no task.
+   holds nothing about a task, and deleting it loses no task. A plan the owner saved for later is there
+   too: its text only, for its tasks are written to `tf.md` when it is saved, so deleting the file loses
+   the saved plans and no task.
 
 ## before 1.0.0
 
