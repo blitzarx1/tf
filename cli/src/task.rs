@@ -232,19 +232,20 @@ pub fn add_note(task: &mut Task, letter: char, text: &str) {
 }
 
 /// Prepares the draft `id`: writes the title and the description the agent made of the words of the
-/// owner, and keeps those words in an `A:` note. `n` has the tags and the links to add, the
-/// description (empty: the one of the draft stays) and the pic the draft gets. The id, the tags,
+/// owner, and keeps those words in an `A:` note. `title` None keeps the one of the draft; `n` has
+/// the tags and the links to add, the description (empty: the one of the draft stays) and the pic
+/// the draft gets. What stays as it was is not in the note. The id, the tags,
 /// the projects, the links, the notes and the place in the file stay. Changes `doc` only when all
 /// is right.
 pub fn prepare(
     doc: &mut Document,
     id: u64,
-    title: &str,
+    title: Option<&str>,
     n: &NewTask,
     others: &Others,
 ) -> Result<(), String> {
-    let title = title.trim();
-    if title.is_empty() || title.contains('\n') {
+    let title = title.map(str::trim);
+    if title.is_some_and(|t| t.is_empty() || t.contains('\n')) {
         return Err("the title is one non-empty line".into());
     }
     let at = doc.find(id).ok_or_else(|| match others.file.get(&id) {
@@ -278,7 +279,11 @@ pub fn prepare(
         &joined(&old.blocked_by, &n.after),
         &joined(&old.blocking, &n.before),
     );
-    let mut lines = vec![format!("## {} {title}", n.pic.mark())];
+    let mut lines = vec![format!(
+        "## {} {}",
+        n.pic.mark(),
+        title.unwrap_or(&old.title)
+    )];
     lines.extend(header.iter().flat_map(|h| h.lines()).map(str::to_string));
     let body = &old.lines[old.header().len()..];
     let fold = body
@@ -286,7 +291,11 @@ pub fn prepare(
         .position(|l| old.has_fold && l.starts_with("<details>"))
         .unwrap_or(body.len());
     let desc = markdown(&n.desc);
-    let mut original = format!("Original wording: {}", old.title);
+    let mut original: Vec<&str> = vec![];
+    if title.is_some_and(|t| t != old.title) {
+        original.push(&old.title);
+    }
+    let said = body[..fold].join("\n");
     if desc.is_empty() {
         lines.extend_from_slice(body);
     } else {
@@ -296,18 +305,17 @@ pub fn prepare(
             lines.push(String::new());
             lines.extend_from_slice(&body[fold..]);
         }
-        original.push_str("\n\n");
         // the lines as the owner wrote them, code blocks included
-        original.push_str(body[..fold].join("\n").trim());
+        original.push(said.trim());
     }
+    original.retain(|o| !o.is_empty());
     let mut diags = vec![];
     let mut task = Task::parse(old.line, lines, &mut diags);
-    // the note hangs at column 3
-    add_note(
-        &mut task,
-        'A',
-        &markdown_to(WIDTH - 3, &original).join("\n"),
-    );
+    if !original.is_empty() {
+        let note = format!("Original wording: {}", original.join("\n\n"));
+        // the note hangs at column 3
+        add_note(&mut task, 'A', &markdown_to(WIDTH - 3, &note).join("\n"));
+    }
     let mut work = doc.clone();
     work.tasks[at] = task;
     if Graph::new(&others.with(&work))
@@ -660,16 +668,16 @@ pub fn run_new(args: &[String]) -> ExitCode {
     })
 }
 
-pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
+pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> [--title <title>] [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
   Prepares a draft ([draft]): the agent rewrites the words of the owner, and the cli keeps the
   original title and description in an `A:` note of the task. The draft becomes an open task
   ([todo]) and keeps its id, its projects, its notes and its place in the file. Any other task is
   refused.
-  --title   the new title, one line
+  --title   the new title, one line; without it the one of the draft stays
   -d        the new description (markdown); `-d -` reads it from stdin; without it the one of the
             draft stays
   -t, --after, --before
-            the tags and the links to add, as in `tf new`
+            the first tags and links, both ways (what blocks it, what it blocks), as in `tf new`
   --bug     it becomes a bug ([bug])
   -q        it becomes a question ([question])";
 
@@ -677,39 +685,37 @@ pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d
 fn parse_prepare(
     args: &[String],
     stdin: impl FnOnce() -> Result<String, String>,
-) -> Result<(u64, String, NewTask), String> {
+) -> Result<(u64, Option<String>, NewTask), String> {
     let (first, rest) = args.split_first().ok_or("the task id is missing")?;
     let id = first
         .parse::<u64>()
         .map_err(|_| format!("`{first}` is not a task id"))?;
-    let mut new = vec!["--agent".to_string()];
-    match rest.iter().position(|a| a == "--title") {
-        // the title goes first: a word of `tf new` that follows no option is the title
-        Some(at) => {
-            let end = rest[at + 1..]
-                .iter()
-                .position(|a| is_flag(a))
-                .map_or(rest.len(), |n| at + 1 + n);
-            new.extend_from_slice(&rest[at + 1..end]);
-            if new.len() == 1 {
-                return Err("the title is missing".into());
-            }
-            if rest.first().is_some_and(|a| !is_flag(a)) {
-                return Err(format!("unexpected `{}`", rest[0]));
-            }
-            new.extend_from_slice(&rest[..at]);
-            new.extend_from_slice(&rest[end..]);
-        }
-        None => return Err("--title is missing".into()),
+    if rest.first().is_none_or(|a| !is_flag(a)) {
+        return Err("say what to write: a title, a description, tags or links".into());
     }
-    if let Some(a) = new[1..]
+    if let Some(a) = rest
         .iter()
         .find(|a| matches!(a.as_str(), "--agent" | "--batch" | "--first" | "-b"))
     {
         return Err(format!("unknown option `{a}`"));
     }
+    // `tf new` takes its title from the words before the options: they are put there, and the id
+    // stands for a title that is not given
+    let at = rest.iter().position(|a| a == "--title");
+    let (mut title, mut options) = (vec![], rest.to_vec());
+    if let Some(at) = at {
+        let words = rest[at + 1..].iter().take_while(|a| !is_flag(a)).count();
+        title = options.drain(at..=at + words).skip(1).collect();
+        if title.is_empty() {
+            return Err("the title is missing".into());
+        }
+    }
+    let given = !title.is_empty();
+    let mut new = vec!["--agent".to_string()];
+    new.extend(if given { title } else { vec![first.clone()] });
+    new.extend(options);
     let (titles, n) = parse_new(&new, stdin)?;
-    Ok((id, titles.join(" "), n))
+    Ok((id, given.then(|| titles.join(" ")), n))
 }
 
 pub fn run_prepare(args: &[String]) -> ExitCode {
@@ -718,7 +724,7 @@ pub fn run_prepare(args: &[String]) -> ExitCode {
         Err(e) => return fail(&format!("tf prepare: {e}\n{PREPARE_USAGE}")),
     };
     edit_file("prepare", |doc, others| {
-        prepare(doc, id, &title, &n, others)?;
+        prepare(doc, id, title.as_deref(), &n, others)?;
         Ok(format!("prepared {id}"))
     })
 }
@@ -1312,7 +1318,7 @@ mod tests {
             before: vec![3],
             ..NewTask::default()
         };
-        prepare(&mut d, 2, "fix the thing", &n, &Others::default()).unwrap();
+        prepare(&mut d, 2, Some("fix the thing"), &n, &Others::default()).unwrap();
         assert_eq!(order(&d), [1, 2, 3], "the place stays");
         let want =
             "## [todo] fix the thing\n`2` `old` `cli`\\\n`/app`\\\n`<1` `>3`\n\nIt is broken.\n\n\
@@ -1327,20 +1333,47 @@ mod tests {
             ..NewTask::default()
         };
         let mut d = Document::parse("## [draft] x\n`1`\n\nBody.\n");
-        prepare(&mut d, 1, "y", &bug, &Others::default()).unwrap();
+        prepare(&mut d, 1, Some("y"), &bug, &Others::default()).unwrap();
         let task = &d.tasks[0];
         assert_eq!(
             (task.pic, task.description()),
             (Some(Pic::Bug), "Body.".into())
         );
         assert_eq!(task.notes(), [('A', "Original wording: x".to_string())]);
+        // and without a title the one of the draft stays: the note has what was replaced only
+        let desc = NewTask {
+            desc: "New.".into(),
+            ..NewTask::default()
+        };
+        for (src, notes) in [
+            (
+                "## [draft] x\n`1`\n\nBody.\n",
+                vec!["Original wording: Body."],
+            ),
+            ("## [draft] x\n`1`\n", vec![]),
+        ] {
+            let mut d = Document::parse(src);
+            prepare(&mut d, 1, None, &desc, &Others::default()).unwrap();
+            let task = &d.tasks[0];
+            assert_eq!(task.lines[0], "## [todo] x");
+            assert_eq!(task.description(), "New.");
+            let have: Vec<String> = task.notes().into_iter().map(|n| n.1).collect();
+            assert_eq!(have, notes);
+        }
     }
 
     #[test]
     fn a_long_original_is_wrapped_inside_the_width() {
         let long = "word ".repeat(60);
         let mut d = Document::parse(&format!("## [draft] {long}\n`1`\n"));
-        prepare(&mut d, 1, "short", &NewTask::default(), &Others::default()).unwrap();
+        prepare(
+            &mut d,
+            1,
+            Some("short"),
+            &NewTask::default(),
+            &Others::default(),
+        )
+        .unwrap();
         let all = &d.tasks[0].lines;
         assert!(all.iter().all(|l| l.chars().count() <= WIDTH), "{all:?}");
         let note = d.tasks[0].notes()[0].1.replace('\n', " ");
@@ -1353,7 +1386,7 @@ mod tests {
         let mut d = Document::parse(src);
         let none = NewTask::default();
         let mut run = |id, title: &str, n: &NewTask| {
-            let e = prepare(&mut d, id, title, n, &Others::default()).unwrap_err();
+            let e = prepare(&mut d, id, Some(title), n, &Others::default()).unwrap_err();
             assert_eq!(d.render(), Document::parse(src).render());
             e
         };
@@ -1376,7 +1409,10 @@ mod tests {
         let none = || Err("no stdin".to_string());
         let (id, title, n) =
             parse_prepare(&args("7 -t a b --title new words --after 3 --bug"), none).unwrap();
-        assert_eq!((id, title.as_str(), n.pic), (7, "new words", Pic::Bug));
+        assert_eq!(
+            (id, title.as_deref(), n.pic),
+            (7, Some("new words"), Pic::Bug)
+        );
         assert_eq!(
             (n.tags, n.after),
             (vec!["a".to_string(), "b".into()], vec![3])
@@ -1384,6 +1420,11 @@ mod tests {
         assert_eq!(
             parse_prepare(&args("7 --title t"), none).unwrap().2.pic,
             Pic::Todo
+        );
+        let (_, title, n) = parse_prepare(&args("7 -d some text --before 4"), none).unwrap();
+        assert_eq!(
+            (title, n.desc.as_str(), n.before),
+            (None, "some text", vec![4])
         );
         for bad in [
             "",

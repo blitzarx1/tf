@@ -48,10 +48,16 @@ preparation, which the owner approves with the plan (rule 2):
 * the title and the description, reworked: a draft is typed in a hurry, so the plan shows a clear
   title (one sentence, lowercase start) and a description that says what is wanted and why, in
   full. They say what the owner said, better: nothing is added that the owner did not ask for, and
-  what is unclear is a question of the plan, not a guess;
-* the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the
+  what is unclear is a question of the plan, not a guess. A draft often has only one of the two: a
+  description is made from a long title, which gets short, and a title that says nothing is made
+  from the description;
+* the first mapping, never left out: the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the
   vocabulary, a new tag named as new; a link of the task is a hint only;
-* the links (rule 9: every obvious one, with its reason) and the projects the agent spots;
+* the links of the first mapping, both ways: what blocks the task (`--after`) and what it unblocks
+  (`--before`), found by the search of rule 9, each with its reason; and the projects the agent
+  spots. When nothing is found the plan says what was searched. The mapping is a start: the planning
+  that follows may change it or add to it, and the task gets the one of the approved plan (after
+  `tf prepare` its chips are edited in the header by hand);
 * when the plan is approved, before the work, the agent writes them with one command, which turns
   the draft to `[todo]` and keeps the original title and description in an `A:` note by itself (never
   copy them by hand; a project chip is written by hand after it):
