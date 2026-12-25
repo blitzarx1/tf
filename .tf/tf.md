@@ -172,6 +172,38 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] the trees of one project do not stand together in the tree view when a layout is stored
+`1798207082` `live` `graph`\
+`<1798203301` `<1798203764`\
+`449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@6299545`
+
+The owner's words: tree ordering is not working. check the screenshot. first area is tf, second -
+swaps, then tf again. i want all tfs be together. same for any other project areas
+
+<details><summary>A</summary>
+
+A: The trees of a project always stand together in the tree view, with one area for each project.
+
+   Root cause: the trees were grouped only in a layout made from nothing. With stored places every
+   card went back to where it was, so the order from before 1798203301 stayed.
+
+   * The page groups them when it opens, when tasks or links change, and when a dragged card is
+     dropped (`group` in `live/src/tree.rs`). The projects go in the order of their first tree.
+   * Whole trees move; when the projects are together already, nothing does.
+   * Only the whole picture is grouped: not with a filter or a replay, which show parts of trees.
+
+   Committed in 6299545 on the branch `trees-of-a-project-together`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/trees-of-a-project-together?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+   Note: a tree dragged among the trees of another project goes back to its own.
+
+</details>
+
 ## [done] the log of the session view is a collapsible section
 `1798206514` `live`\
 `<1798202626`\
