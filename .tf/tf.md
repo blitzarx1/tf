@@ -130,6 +130,25 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] the live server resets a request it refuses, and two of its tests fail now and then
+`1798239619` `!bug` `cli` `live`\
+`<1797603623`\
+`ba92928d-3836-4207-bdb8-f31c929da8a3` `@4c5ec82`
+
+`only_this_server_and_its_own_page_are_answered` and
+`a_play_nobody_takes_starts_the_agent_and_gives_the_line_that_resumes_it` fail now and then, more
+often under load. The first shows a bug of the server: a refused request may end in a reset
+connection and not in the 403.
+
+## [done] a `tf plan` command with `-` says what is wrong when the live view has no plan of the session
+`1798239620` `!bug` `cli` `dynamic-plan-mode`\
+`<1798036576`\
+`ba92928d-3836-4207-bdb8-f31c929da8a3` `@70e328d`
+
+After a restart of the live server its plans are gone, and `tf plan discard -` fails with `400: bad
+session id`. It should say that the live has no plan of this session and what to do. To forget a
+plan that is not there is no failure.
+
 ## [done] a plan saved with `save as plan` looks like a hook error in the terminal
 `1798229480` `!bug` `cli` `dynamic-plan-mode`\
 `<1798225694`\
