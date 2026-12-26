@@ -140,6 +140,25 @@ picture until it ends, saying so on the page.
 often under load. The first shows a bug of the server: a refused request may end in a reset
 connection and not in the 403.
 
+<details><summary>A</summary>
+
+A: Done in 4c5ec82 on the branch `live-refusals-and-unstable-tests`: the server reads the body of a
+   request before it answers 403 or 405, so the answer always arrives.
+
+   The second test was wrong, not the server: it resumed an agent that could still be planning. It
+   waits for all three to end now.
+
+   Under load (12 at a time, 180 runs) the tests failed 28 and 79 times before, and never after.
+
+   Note: a body over the limit (413) is still not read, so that client may see a reset connection.
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/live-refusals-and-unstable-tests?expand=1
+
+</details>
+
 ## [done] a `tf plan` command with `-` says what is wrong when the live view has no plan of the session
 `1798239620` `!bug` `cli` `dynamic-plan-mode`\
 `<1798036576`\
@@ -148,6 +167,21 @@ connection and not in the 403.
 After a restart of the live server its plans are gone, and `tf plan discard -` fails with `400: bad
 session id`. It should say that the live has no plan of this session and what to do. To forget a
 plan that is not there is no failure.
+
+<details><summary>A</summary>
+
+A: Done in 70e328d on the branch `live-refusals-and-unstable-tests`: every `tf plan` command with
+   `-` says that the live has no plan of this session, why, and to propose it again. `discard`
+   prints `no plan to forget` and succeeds.
+
+   The command itself was not broken: the live had been restarted a second before.
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
+   https://github.com/blitzarx1/tf/compare/live-refusals-and-unstable-tests?expand=1
+
+</details>
 
 ## [done] a plan saved with `save as plan` looks like a hook error in the terminal
 `1798229480` `!bug` `cli` `dynamic-plan-mode`\
