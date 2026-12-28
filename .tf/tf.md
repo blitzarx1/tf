@@ -1,8 +1,22 @@
+## [draft] in log always show when agent call the `tf` cli command with its collapsible output as a code block; we should see all the `tf` commands agent does for debug and improvement of tf usage for reducing amount of spend tokens
+`1798450328`
+
+## [draft] now answered questions in plan mode are disappearing afte start implementation. we need to preserve them in tf.md we have all the machinery for it: task type, title, description, even filter for  them in tf live... why do we drop them?
+`1798450499`
+
+## [draft] add filter for `task` type in tf live. it is missing now
+`1798450531`
+
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
 
-## [draft] tags description: agent formulates summary description for the tag 10 - 30 words. searchable in tags search. on every addition task to tag agent check the summary for correctness. if the task does not match description it creates separate tag for the task; the next task is blocked by it; the next task: tree graph of tags. (metagraph where nodes are tags, and node`s card on the right sidebar has tag name and description)
-`1798449930`
+## [todo] live: a graph of the tags, with the description and the number of tasks of each
+`1798450581` `live` `graph`\
+`<1798449930`
+
+A tree graph of the tags: a metagraph where the nodes are tags. The card of a node on the right
+sidebar has the name of the tag, its description and the number of tasks in the tag. The node shows
+this number too.
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -135,6 +149,54 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] every tag has a description of 10 to 30 words, kept true by the agent and found by the search
+`1798449930` `format` `cli` `skill` `live`\
+`<1797427479` `<1798206057`\
+`8a109bd4-ea3e-4b42-8f82-a2b95982d939` `@c74948d`
+
+The agent formulates a summary description for each tag, 10 to 30 words long. The descriptions are
+searchable in the search of the tags.
+
+Every time a task is added to a tag, the agent checks the description of the tag for correctness.
+When the task does not match the description, the agent makes a separate tag for the task.
+
+<details><summary>A · C · A</summary>
+
+A: Original wording: tags description: agent formulates summary description for the tag 10 - 30
+   words. searchable in tags search. on every addition task to tag agent check the summary for
+   correctness. if the task does not match description it creates separate tag for the task; the
+   next task is blocked by it; the next task: tree graph of tags. (metagraph where nodes are tags,
+   and node`s card on the right sidebar has tag name and description)
+
+   Also the tag's card should show the number of tasks in the tag. the tags node also should have
+   this number
+
+C: Q: Task 1798449930: where do the tag descriptions live? `tf.md` is a flat list of tasks with no sections, and tags are not registered anywhere today. A description is written by an agent, so it is a source and not a cache: it cannot go only to `.tf.db`.
+   A: `.tf/tags.md` (Recommended)
+
+   Q: Task 1798449930: how strict is the cli when an agent (`--agent`, `tf prepare`, `tf plan`) gives a task a tag that has no description? Whether a task fits a description is always the judgement of the agent; the cli can only check that a description exists and has 10 to 30 words.
+   A: Print and remind (Recommended)
+
+A: Each tag has a description of 10 to 30 words in `.tf/tags.md`, beside `tf.md`.
+
+   * `tf tags` lists the tags with the number of their tasks and what each means, `--search` finds
+     one by its name or its description, `tf tags set` writes a description and checks its length;
+   * `tf new --agent`, `tf prepare`, `tf plan add` and `tf plan prepare` print the descriptions of
+     the tags they write, and refuse nothing; the skills tell the agent to compare the task each time;
+   * the tag box of the live page searches the descriptions, the hover of a tag shows them;
+   * the 13 tags of this project are described.
+
+   Tests pass, and the search, the hover and the reload were checked in a browser; the hover in the
+   details of a task was not.
+
+   Committed in c74948d on the branch `tag-descriptions`, pushed and merged into `main` (the option
+   "close, commit, push, merge into main and push"). Merge request link:
+   https://github.com/blitzarx1/tf/compare/tag-descriptions?expand=1
+
+   Deploy: run `tf update`, then `tf live restart`, to get the command and the new live page.
+
+</details>
 
 ## [done] the link under the task counts says the reverse of what it should
 `1798449378` `!bug` `live`\
