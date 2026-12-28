@@ -1857,6 +1857,14 @@ impl State {
                     }
                 }
             }
+            // `start implementation` was said on the page for the plan that waited last: `Exit`
+            // makes a new plan wait again
+            Event::Permit => {
+                let p = self.planner(claude)?;
+                if p.mode == Mode::Implementing {
+                    return self.sends_back(claude, Reply::Start);
+                }
+            }
             Event::Approved => self.approved(claude),
             // the owner dropped the plan: the agent cannot leave plan mode by itself, and with
             // nothing of the session on the page it is over. Its next word makes a new one
@@ -4751,6 +4759,10 @@ mod tests {
         let _page = page(port);
         call_as(port, "POST", "/session", "2", &me());
         assert!(call(port, "POST", "/plan/2/start", "").starts_with("HTTP/1.1 400"));
+        // the permission request of the plan is allowed only after an approval on the page
+        const PERMIT: &str = r#"{"hook_event_name":"PermissionRequest","permission_mode":"plan","tool_name":"ExitPlanMode","tool_input":{"plan":"do it"}}"#;
+        let permit = || hooked(port, PERMIT).join().unwrap();
+        assert_eq!(permit(), "null");
         let hook = hooked(port, EXIT);
         let g = until(port, "\"approve\":true");
         assert!(
@@ -4760,6 +4772,7 @@ mod tests {
         call(port, "POST", "/plan/2/keep", "make it smaller");
         assert_eq!(hook.join().unwrap(), r#"{"keep":"make it smaller"}"#);
         until(port, "\"mode\":\"planning\"");
+        assert_eq!(permit(), "null");
         let hook = hooked(port, EXIT);
         until(port, "\"approve\":true");
         // a page of another site approves nothing
@@ -4768,6 +4781,14 @@ mod tests {
         call(port, "POST", "/plan/2/start", "");
         assert_eq!(hook.join().unwrap(), r#"{"start":true}"#);
         assert!(shown(port).1.contains("\"mode\":\"implementing\""));
+        assert_eq!(permit(), r#"{"start":true}"#);
+        // the next plan is another one: the terminal asks for it
+        let hook = hooked(port, EXIT);
+        until(port, "\"approve\":true");
+        assert_eq!(permit(), "null");
+        call(port, "POST", "/plan/2/terminal", "");
+        assert_eq!(hook.join().unwrap(), "null");
+        assert_eq!(permit(), "null");
     }
 
     #[test]

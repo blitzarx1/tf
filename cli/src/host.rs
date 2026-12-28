@@ -39,8 +39,7 @@ fn decision(input: &Value, reply: &Reply) -> Value {
     match reply {
         // nobody is there to approve each edit: the auto mode of Claude Code reviews them
         Reply::Start => {
-            out["updatedPermissions"] =
-                json!([{"type": "setMode", "mode": "auto", "destination": "session"}]);
+            out["updatedPermissions"] = hook::auto_mode();
         }
         Reply::Answers(_) => out["updatedInput"]["answers"] = reply.json()["answers"].clone(),
         Reply::Save => {

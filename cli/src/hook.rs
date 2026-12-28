@@ -5,6 +5,11 @@
 //! hook. With nothing to say (no live view, no page open, `answer in terminal`, no answer in time)
 //! it prints nothing, and Claude Code asks in the terminal as it does without tf.
 //!
+//! A plan approved on the page always goes on in the auto mode. The hook that waits (`PreToolUse`)
+//! cannot name a mode: a plan it allowed would go on in the mode from before the planning, often the
+//! manual one. So it stays silent on an approval, and the hook of the permission request that
+//! follows (`PermissionRequest`) allows the plan and sets the mode.
+//!
 //! When the model ends its turn in plan mode, the hook sends it back once (`sent_back`): a plan that
 //! is only text in the chat cannot be approved, on the page or in the terminal.
 //!
@@ -27,7 +32,8 @@ pub const USAGE: &str = "usage: tf hook
   model and the plan that waits for its approval: the owner answers on the page, and the command
   gives the answer to Claude Code. With no live view, with no page open, after `answer in terminal`
   on the page and after 10 minutes with no answer it prints nothing: the question is asked in the
-  terminal, as without tf. Questions outside plan mode go to the page only for a session it shows.
+  terminal, as without tf. A plan approved on the page goes on in the auto mode; one approved in
+  the terminal goes on in the mode chosen there. Questions outside plan mode go to the page only for a session it shows.
   A turn that ends in plan mode with no approval asked is sent back to the model, once.
   --install  write the hooks into ~/.claude/settings.json; everything else in the file stays";
 
@@ -50,6 +56,9 @@ pub enum Event {
     },
     /// The plan is ready and waits for its approval: the live may give it.
     Exit { text: String },
+    /// Claude Code is about to ask in the terminal for the approval of the plan: the owner may have
+    /// given it on the page already.
+    Permit,
     /// Questions were answered, wherever: the text of each and its answer.
     Answered(Vec<(String, String)>),
     /// The plan was approved, wherever.
@@ -90,6 +99,7 @@ impl Event {
                     .map(question)
                     .collect(),
             },
+            ("PermissionRequest", "ExitPlanMode") => Event::Permit,
             ("PostToolUse", "ExitPlanMode") => Event::Approved,
             ("PostToolUse", "AskUserQuestion") => {
                 let said = [&v["tool_response"]["answers"], &input["answers"]];
@@ -251,14 +261,33 @@ pub fn keep(text: &str) -> String {
     }
 }
 
+/// The change of the permission mode that comes with an approval: the auto mode, for this session.
+pub fn auto_mode() -> Value {
+    json!([{"type": "setMode", "mode": "auto", "destination": "session"}])
+}
+
+/// The decision on the permission request of the plan `input`: allowed, in the auto mode, when the
+/// owner approved it on the page; None when the terminal has to ask.
+fn permit(input: &Value, reply: &Reply) -> Option<Value> {
+    (*reply == Reply::Start).then(|| {
+        json!({"hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {
+                "behavior": "allow",
+                "updatedInput": input,
+                "updatedPermissions": auto_mode(),
+            },
+        }})
+    })
+}
+
 /// The decision of the hook for the tool call `input`, from the reply of the live; None when the
-/// hook has nothing to say. The input goes back whole: Claude Code takes the decision only with it.
+/// hook has nothing to say. An approved plan is allowed by `permit`, which can set the mode. The input goes back whole: Claude Code takes the decision only with it.
 fn decision(input: &Value, reply: &Reply) -> Option<Value> {
     let allow = |input: Value| json!({"permissionDecision": "allow", "updatedInput": input});
     let deny = |why: &str| json!({"permissionDecision": "deny", "permissionDecisionReason": why});
     let mut out = match reply {
-        Reply::Terminal => return None,
-        Reply::Start => allow(input.clone()),
+        Reply::Terminal | Reply::Start => return None,
         Reply::Keep(said) => deny(&keep(said)),
         Reply::Save => deny(SAVED),
         Reply::NoCause => deny(NO_CAUSE),
@@ -335,7 +364,7 @@ fn tell(v: &Value) -> Option<String> {
         return None;
     }
     // for an agent the live started `tf host` asks: it waits as long as the owner needs
-    if event.waits() && std::env::var_os("TF_AGENT").is_some() {
+    if (event.waits() || event == Event::Permit) && std::env::var_os("TF_AGENT").is_some() {
         return None;
     }
     let claude = v["session_id"].as_str().filter(|s| is_session_id(s))?;
@@ -353,7 +382,11 @@ fn tell(v: &Value) -> Option<String> {
         return None;
     }
     let reply = act(Reply::decode(&reply), port, &tf_md, claude);
-    decision(&v["tool_input"], &reply).map(|d| d.to_string())
+    let said = match v["hook_event_name"].as_str() {
+        Some("PermissionRequest") => permit(&v["tool_input"], &reply),
+        _ => decision(&v["tool_input"], &reply),
+    };
+    said.map(|d| d.to_string())
 }
 
 /// The command of the hooks, as the shell of Claude Code runs it.
@@ -361,7 +394,7 @@ const COMMAND: &str = "\"$HOME/.tf/bin/tf\" hook";
 
 /// The hooks tf needs: the event, the matcher of the tools, the timeout and what the terminal says
 /// while the hook waits.
-const HOOKS: [(&str, &str, u64, &str); 5] = [
+const HOOKS: [(&str, &str, u64, &str); 6] = [
     ("UserPromptSubmit", "", 10, ""),
     (
         "PreToolUse",
@@ -369,6 +402,7 @@ const HOOKS: [(&str, &str, u64, &str); 5] = [
         TIMEOUT,
         "tf live: waits for you on the page (`answer in terminal` there asks here)",
     ),
+    ("PermissionRequest", "ExitPlanMode", 10, ""),
     ("PostToolUse", "ExitPlanMode|AskUserQuestion", 10, ""),
     ("Stop", "", 10, ""),
     ("SessionEnd", "", 1, ""),
@@ -518,6 +552,10 @@ mod tests {
             "tool_input": {"plan": "do it"}});
         let text = "do it".to_string();
         assert_eq!(of(exit), Some(Event::Exit { text }));
+        let permit =
+            |tool: &str| of(json!({"hook_event_name": "PermissionRequest", "tool_name": tool}));
+        assert_eq!(permit("ExitPlanMode"), Some(Event::Permit));
+        assert_eq!(permit("Bash"), None);
         let done = json!({"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion",
             "tool_input": {}, "tool_response": {"answers": {"Which?": "A"}}});
         let said = vec![("Which?".to_string(), "A".to_string())];
@@ -600,10 +638,18 @@ mod tests {
         let why = not["hookSpecificOutput"]["permissionDecisionReason"].clone();
         assert!(why.as_str().unwrap().contains("no disk"));
         assert_eq!(decision(&input, &Reply::Terminal), None);
-        let start = of(Reply::Start).unwrap();
-        assert_eq!(start["permissionDecision"], "allow");
-        assert_eq!(start["hookEventName"], "PreToolUse");
-        assert_eq!(start["updatedInput"], input);
+        // an approval is said to the permission request that follows: only there the mode is set
+        assert_eq!(of(Reply::Start), None);
+        let start = permit(&input, &Reply::Start).unwrap()["hookSpecificOutput"].clone();
+        assert_eq!(start["hookEventName"], "PermissionRequest");
+        assert_eq!(start["decision"]["behavior"], "allow");
+        assert_eq!(start["decision"]["updatedInput"], input);
+        let mode = &start["decision"]["updatedPermissions"][0];
+        assert_eq!(
+            (&mode["type"], &mode["mode"]),
+            (&"setMode".into(), &"auto".into())
+        );
+        assert_eq!(permit(&input, &Reply::Terminal), None);
         let keep = of(Reply::Keep("smaller".into())).unwrap();
         assert_eq!(keep["permissionDecision"], "deny");
         let why = keep["permissionDecisionReason"].as_str().unwrap();

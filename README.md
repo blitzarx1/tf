@@ -242,8 +242,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   * the session view shows the plan open while it waits for your approval and folded after it, with
     the log of the session under it;
   * a plan that waits has `start implementation`, `save as plan`, `keep planning` (with what to
-    change) and `answer in terminal` in the session card. After `start implementation` Claude Code is in its manual mode:
-    it asks for each edit in its terminal, unless your settings allow them.
+    change) and `answer in terminal` in the session card. After `start implementation` Claude Code
+    works in its auto mode, whatever mode it was in before the planning. A plan you approve in the
+    terminal goes on in the mode you choose there.
 
   * `save as plan` keeps the plan for later. Its tasks are written to `tf.md` at once, as at an
     approval, the agent ends its turn, and the plan stands in the section `planned` of the sessions
