@@ -3232,7 +3232,7 @@ impl App {
         chip_row(ui, "status", status);
         chip_row(ui, "type", kind);
         if let Some(axis) = self.axis.filter(|(first, last)| first < last) {
-            time_row(ui, &mut self.filters.span, axis);
+            time_row(ui, &mut self.filters.span, axis, now_secs());
         }
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
@@ -3989,8 +3989,9 @@ fn chip_row<const N: usize>(ui: &mut egui::Ui, name: &str, chips: [(&mut bool, &
 }
 
 /// The row of the time filter: the start and the end of the interval as two sliders that share the
-/// width, each over the whole `axis`, and under them the interval as text.
-fn time_row(ui: &mut egui::Ui, span: &mut model::Span, axis: (u64, u64)) {
+/// width, each over the whole `axis`, under them the interval as text, and the chips that set it to
+/// a usual one, counted from the time `now`.
+fn time_row(ui: &mut egui::Ui, span: &mut model::Span, axis: (u64, u64), now: u64) {
     fn slider(at: &mut u64, axis: (u64, u64)) -> egui::Slider<'_> {
         egui::Slider::new(at, axis.0..=axis.1)
             .show_value(false)
@@ -4014,9 +4015,25 @@ fn time_row(ui: &mut egui::Ui, span: &mut model::Span, axis: (u64, u64)) {
             span.set_to(axis, to);
         }
     });
-    let (from, to) = span.ends(axis);
+    // the interval that is set, also where it is outside the axis
+    let from = span.from.unwrap_or(axis.0);
+    let to = span.to.unwrap_or(axis.1.max(from));
     let text = format!("{} - {}", model::utc(from), model::utc(to));
     ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
+    ui.horizontal_wrapped(|ui| {
+        for preset in model::PRESETS {
+            let own = preset.span(now);
+            let was = *span == own;
+            let mut on = was;
+            let hint =
+                "show the tasks made in these days, counted in UTC; a click on the one that \
+                        is on takes the limits off";
+            filter_chip(ui, &mut on, preset.name, colors().grey, hint);
+            if on != was {
+                *span = if on { own } else { model::Span::default() };
+            }
+        }
+    });
 }
 
 /// A switch in the panel: filled when on, an outline when off; a click flips it. `hint` says what
@@ -4275,10 +4292,71 @@ mod tests {
         assert!(text(&mut app(FOUR)).contains("1970-01-01 00:00 UTC - 1970-01-01 00:00 UTC"));
         drawn_text(|ui| {
             let room = ui.max_rect().width();
-            let row = ui.scope(|ui| time_row(ui, &mut model::Span::default(), (1, 4)));
+            let row = ui.scope(|ui| time_row(ui, &mut model::Span::default(), (1, 4), 9));
             let has = row.response.rect.width();
             assert!(has <= room, "{has} in {room}");
         });
+    }
+
+    /// Draws `draw` in a page, clicks the text `text` in it and draws it again. Returns the
+    /// texts of the last frame with their places.
+    fn click_text(text: &str, mut draw: impl FnMut(&mut egui::Ui)) -> Vec<(String, egui::Rect)> {
+        let ctx = egui::Context::default();
+        let mut show = |events: Vec<egui::Event>| {
+            let size = egui::vec2(400.0, 2000.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| draw(ui));
+            out.textures_delta.clear();
+            let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.visual_bounding_rect()))
+                }
+                _ => None,
+            });
+            texts.collect::<Vec<_>>()
+        };
+        let drawn = show(Vec::new());
+        let at = drawn.iter().find(|(t, _)| t == text);
+        let pos = at
+            .unwrap_or_else(|| panic!("no `{text}` in {drawn:?}"))
+            .1
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        show(vec![egui::Event::PointerMoved(pos)]);
+        show(vec![button(true)]);
+        show(vec![button(false)]);
+        show(Vec::new())
+    }
+
+    #[test]
+    fn a_click_on_a_preset_sets_the_interval_and_on_the_one_that_is_on_clears_it() {
+        // 2026-10-18 11:00 UTC; the last task is of the day before
+        let now = 1792321200;
+        let axis = (now - 40 * 86400, now - 86400);
+        for preset in model::PRESETS {
+            let mut span = model::Span::default();
+            let texts = click_text(preset.name, |ui| time_row(ui, &mut span, axis, now));
+            assert_eq!(span, preset.span(now), "{}", preset.name);
+            let line = texts.iter().find(|(t, _)| t.contains(" - ")).unwrap();
+            assert_eq!(line.0.matches("UTC").count(), 2);
+            click_text(preset.name, |ui| time_row(ui, &mut span, axis, now));
+            assert_eq!(span, model::Span::default(), "{}", preset.name);
+        }
+        // the sliders stand at the border for today: drawing them moves no end
+        let mut span = model::PRESETS[0].span(now);
+        let was = span;
+        drawn_text(|ui| time_row(ui, &mut span, axis, now));
+        assert_eq!(span, was);
+        assert!(!span.holds(axis.1), "no task of today");
     }
 
     #[test]

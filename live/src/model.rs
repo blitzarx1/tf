@@ -1082,9 +1082,11 @@ impl Span {
         self.from.is_none_or(|from| from <= at) && self.to.is_none_or(|to| at <= to)
     }
 
-    /// The two ends on `axis`: an end with no limit stands at its border.
+    /// The two ends on `axis`: an end with no limit stands at its border, and so does one that is
+    /// outside of it (a preset may set it there).
     pub fn ends(self, axis: (u64, u64)) -> (u64, u64) {
-        (self.from.unwrap_or(axis.0), self.to.unwrap_or(axis.1))
+        let on = |end: Option<u64>, border: u64| end.unwrap_or(border).clamp(axis.0, axis.1);
+        (on(self.from, axis.0), on(self.to, axis.1))
     }
 
     /// Moves the start to `at`: not past the end, and no limit at the first task.
@@ -1097,6 +1099,52 @@ impl Span {
     pub fn set_to(&mut self, axis: (u64, u64), at: u64) {
         let at = at.max(self.ends(axis).0);
         self.to = (at < axis.1).then_some(at);
+    }
+}
+
+/// A usual interval of the time filter, in whole days of UTC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preset {
+    pub name: &'static str,
+    /// How many days before today it starts.
+    back: u64,
+    /// It ends before today; else it has no end, and a new task is in it.
+    past: bool,
+}
+
+pub const PRESETS: [Preset; 4] = [
+    Preset {
+        name: "today",
+        back: 0,
+        past: false,
+    },
+    Preset {
+        name: "yesterday",
+        back: 1,
+        past: true,
+    },
+    // today is one of the days
+    Preset {
+        name: "last 7d",
+        back: 6,
+        past: false,
+    },
+    Preset {
+        name: "last 30d",
+        back: 29,
+        past: false,
+    },
+];
+
+impl Preset {
+    /// The interval at the time `now`.
+    pub fn span(self, now: u64) -> Span {
+        const DAY: u64 = 86400;
+        let today = now - now % DAY;
+        Span {
+            from: Some(today.saturating_sub(self.back * DAY)),
+            to: self.past.then(|| today.saturating_sub(1)),
+        }
     }
 }
 
@@ -1352,6 +1400,37 @@ mod tests {
         let holds = |from, to| Span { from, to }.holds(TRANSIENT + 2);
         assert!(holds(None, None) && holds(Some(1790000000), None));
         assert!(!holds(None, Some(1790000000)));
+    }
+
+    #[test]
+    fn a_preset_is_an_interval_of_whole_days_in_utc() {
+        let of = |now: u64| {
+            PRESETS.map(|p| {
+                let s = p.span(now);
+                (p.name, utc(s.from.unwrap()), s.to.map(utc))
+            })
+        };
+        // 2027-01-01, its first second and its last one: the days go over the end of the year
+        let day = 1798761600;
+        let at = |d: &str| format!("{d} 00:00 UTC");
+        let want = [
+            ("today", at("2027-01-01"), None),
+            (
+                "yesterday",
+                at("2026-12-31"),
+                Some("2026-12-31 23:59 UTC".to_string()),
+            ),
+            ("last 7d", at("2026-12-26"), None),
+            ("last 30d", at("2026-12-03"), None),
+        ];
+        assert_eq!(of(day), want);
+        assert_eq!(of(day + 86399), want);
+        // yesterday ends with its last second
+        assert!(PRESETS[1].span(day).holds(day - 1) && !PRESETS[1].span(day).holds(day));
+        // on an axis that ends before it the interval stands at the border
+        let today = PRESETS[0].span(day);
+        assert_eq!(today.ends((10, 50)), (50, 50));
+        assert!(!today.holds(50));
     }
 
     #[test]

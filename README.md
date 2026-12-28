@@ -307,6 +307,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   is one more filter: a task passes when it was made in the interval (its id is the time). A slider
   at its border sets no limit, so a new task is not left out by an end you did not move; the
   proposals of a plan count as newer than every task.
+  The chips under the interval set it at once: `today`, `yesterday`, `last 7d` and `last 30d` (today
+  is one of their days), in days of UTC; a click on the one that is on takes the limits off.
   Every search box, of the sessions too, takes several values as chips: enter keeps a typed text,
   and what you type counts at once. The switch at the right of a box says how its values go
   together: `or` (any of them, the default) or `and` (all of them). The boxes narrow each other.
