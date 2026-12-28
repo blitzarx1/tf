@@ -1,8 +1,8 @@
+## [draft] instead of showing on the card in the explorer task id, show the timestamp it represents, with copy icon to copy the id
+`1798467778`
+
 ## [draft] agent should use session id and commit sha attached to tasks if it could help optimize the token usage by uploading the corresponding commit or session into the context
 `1798466932`
-
-## [draft] when cycling links with up and down arrows during naviation the order cycling should match the relative socket location of the link what we see on the screen. now it has some different order which make it non-intuitive
-`1798465705`
 
 ## [draft] check logs of last 5 tasks. the tf usage print is not what i expected
 `1798465390`
@@ -148,6 +148,114 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [rip] ~~when cycling links with up and down arrows during naviation the order cycling should match the relative socket location of the link what we see on the screen. now it has some different order which make it non-intuitive~~
+`1798465705`
+
+## [done] the buttons on the links that leave the view are removed
+`1798467659` `live` `graph`\
+`<1798447446` `<1798447447`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@2d851a8`
+
+Remove the scaling with the buttons on the links, and everything connected with it. It complicates
+everything and is not needed at this stage.
+
+<details><summary>A</summary>
+
+A: The two buttons on a link that leaves the view are gone, with the file `live/src/exits.rs` and
+   the flights of the view that only they used. The view flies for a focus only.
+
+   Committed in 2d851a8.
+
+   The owner chose: close, commit, push, merge into main and push. Branch `simpler-graph`. Merge
+   request: https://github.com/blitzarx1/tf/compare/simpler-graph?expand=1
+
+   Deploy: run `tf live stop`, `tf update` and `tf live`, then reload the page.
+
+</details>
+
+## [done] a hover lights the whole cones of the task by default, and ctrl has no part in it
+`1798467658` `live` `graph`\
+`<1798464593` `<1798195584`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@d0bfb49` `@ccc618a`
+
+Remove everything connected with the ctrl highlights. The default behaviour of a hover is to light
+all the cones, with no key.
+
+<details><summary>A</summary>
+
+A: A hover of a card, of a task link and of a session card lights the whole cones with no key and
+   fades the rest. Ctrl has no part in it. Ctrl, cmd or shift click still picks several tasks, and
+   ctrl with the wheel still zooms.
+
+   Committed in d0bfb49.
+
+   The owner chose: close, commit, push, merge into main and push. Branch `simpler-graph`. Merge
+   request: https://github.com/blitzarx1/tf/compare/simpler-graph?expand=1
+
+   Deploy: run `tf live stop`, `tf update` and `tf live`, then reload the page.
+
+A: Follow-up: a selection and a focus light their whole cones too, whatever the filters say.
+
+   The owner's words: "focus and selection should ignore the filters and lit all the cones every
+   time, but not ignore matched conditions".
+
+   * with every task drawn nothing in a cone is faded, also in the layer of a focus. It replaces the
+     choice of `1798464932` (all N generations, others faded);
+   * with only the `matched` tasks drawn the hidden ones stay hidden, now in the layer too;
+   * space and the `fit` box fit the whole cones.
+
+   Committed in ccc618a.
+
+   Note: with `matched` on and chips that let no closed task pass, a hover alone may miss tasks that
+   are linked only through a closed one; a click on the task shows them.
+
+</details>
+
+## [done] the navigation with the arrow keys and tab is removed
+`1798467657` `live` `graph`\
+`<1798462691` `<1798467660`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@7be86b7`
+
+Remove the walk along the links with the arrows and tab, and everything connected with it. It
+complicates everything and is not needed at this stage.
+
+<details><summary>A</summary>
+
+A: The arrow keys and tab do nothing in the graph any more: the walk along the links, its rings and
+   the golden link are gone, with the file `live/src/walk.rs`. `[`, `]`, `r`, space and Esc stay.
+
+   The draft `1798465705` was about this navigation only and is cancelled, as the owner chose in
+   `1798467660`.
+
+   Committed in 7be86b7.
+
+   The owner chose: close, commit, push, merge into main and push. Branch `simpler-graph`. Merge
+   request: https://github.com/blitzarx1/tf/compare/simpler-graph?expand=1
+
+   Deploy: run `tf live stop`, `tf update` and `tf live`, then reload the page.
+
+</details>
+
+## [done] what should happen to the draft 1798465705, when the key navigation it is about is removed?
+`1798467660` `!question` `live` `graph`\
+`^1798462691`
+
+1798467657 removes the navigation with the arrow keys and tab. Your open draft 1798465705 (up and
+down should go through the links in the order they have on the screen) is about that navigation only.
+What should happen to the draft? (from ^1798462691)
+
+* Cancel it (Recommended): I mark it [rip] when 1798467657 is closed. It stays in tf.md, struck
+  through, in case the navigation comes back.
+* Move it to the backlog: It waits there for the day the key navigation is made again.
+* Leave it as it is: It stays an open draft among the first tasks, though there is nothing left for
+  it to change.
+
+<details><summary>C</summary>
+
+C: Cancel it (Recommended)
+
+</details>
 
 ## [done] a session whose plan was dropped leaves the page at the end of the turn
 `1798466968` `!bug` `live` `cli` `skill` `dynamic-plan-mode`\
