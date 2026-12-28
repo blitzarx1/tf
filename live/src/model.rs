@@ -1047,12 +1047,9 @@ pub fn label(t: &Task, title_chars: usize) -> String {
         };
         return format!("{}  · {what}{kind}\n{title}\n{}", p.key, t.tags.join(" "));
     }
-    // the id line of the card says what a draft is and names the type, in every status: the card
-    // has no icon font (`card.rs` draws the name of a type as a badge)
+    // the first line of the card has the time of the task, for its id says nothing to a reader, and names
+    // the type, in every status: the card has no icon font (`card.rs` draws the type as a badge)
     let mut marks = String::new();
-    if t.state == State::Draft {
-        marks.push_str("  · draft");
-    }
     if t.kind != Kind::Task {
         marks.push_str(&format!("  · {}", t.kind.name()));
     }
@@ -1063,7 +1060,11 @@ pub fn label(t: &Task, title_chars: usize) -> String {
     if t.locked && t.state != State::InProgress {
         marks.push_str("  · locked");
     }
-    let mut out = format!("{}{marks}\n{title}", t.id);
+    // the last one, for the colour of the card says it too when there is no room
+    if t.state == State::Draft {
+        marks.push_str("  · draft");
+    }
+    let mut out = format!("{}{marks}\n{title}", utc(t.id));
     // the tags are the third line of the card: they hold no spaces and no newlines
     if !t.tags.is_empty() {
         out.push('\n');
@@ -1863,8 +1864,11 @@ mod tests {
                 {"id":3,"title":"c","state":"done","blocked":true}]}"#,
         )
         .unwrap();
-        assert_eq!(label(&input.nodes[0], 64), "2  · blocked\nb");
-        assert_eq!(label(&input.nodes[1], 64), "3\nc");
+        assert_eq!(
+            label(&input.nodes[0], 64),
+            "1970-01-01 00:00 UTC  · blocked\nb"
+        );
+        assert_eq!(label(&input.nodes[1], 64), "1970-01-01 00:00 UTC\nc");
     }
 
     #[test]
@@ -2136,9 +2140,12 @@ mod tests {
     }
 
     #[test]
-    fn label_is_id_and_cut_title() {
+    fn label_is_the_time_and_the_cut_title() {
         let i = input();
-        assert_eq!(label(&i.nodes[0], TITLE_CHARS), "1\nfirst\nt");
+        assert_eq!(
+            label(&i.nodes[0], TITLE_CHARS),
+            "1970-01-01 00:00 UTC\nfirst\nt"
+        );
         assert!(label(&i.nodes[2], TITLE_CHARS).ends_with('…'));
     }
 
@@ -2147,9 +2154,14 @@ mod tests {
         let i = input();
         let mut t = i.nodes[0].clone();
         t.tags = vec!["a".into(), "b".into()];
-        assert_eq!(label(&t, TITLE_CHARS), "1\nfirst\na b");
+        assert_eq!(label(&t, TITLE_CHARS), "1970-01-01 00:00 UTC\nfirst\na b");
         t.tags.clear();
-        assert_eq!(label(&t, TITLE_CHARS), "1\nfirst");
+        assert_eq!(label(&t, TITLE_CHARS), "1970-01-01 00:00 UTC\nfirst");
+        // a draft says it last: its colour says it too
+        t.id = 1_798_467_778;
+        (t.state, t.blocked) = (State::Draft, true);
+        let first = "2026-12-28 14:22 UTC  · blocked  · draft\nfirst";
+        assert_eq!(label(&t, TITLE_CHARS), first);
     }
 
     #[test]
@@ -2564,11 +2576,11 @@ mod tests {
         )
         .unwrap();
         for t in &i.nodes[..3] {
-            assert_eq!(label(t, 64), format!("{}  · bug\n{}", t.id, t.title));
+            assert_eq!(label(t, 64), format!("{}  · bug\n{}", utc(t.id), t.title));
             // the colour of the card is the one of the status
             assert_eq!(t.status(), (t.state.name(), t.state.color()));
         }
-        assert_eq!(label(&i.nodes[3], 64), "4\nd");
+        assert_eq!(label(&i.nodes[3], 64), "1970-01-01 00:00 UTC\nd");
         assert_eq!(Kind::of_mark("bug"), Some(Kind::Bug));
         assert_eq!(Kind::of_mark("blocked"), None);
         let ids = |chips: Chips| {
@@ -2630,7 +2642,7 @@ mod tests {
         );
         assert_ne!(State::InProgress.color(), State::Todo.color());
         assert!(
-            label(held, 40).starts_with("1\n"),
+            label(held, 40).starts_with(&format!("{}\n", utc(1))),
             "the colour says it, no word does"
         );
         // its chip lets it through, and only it; with no state chip every state passes

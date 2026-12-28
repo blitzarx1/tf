@@ -1928,6 +1928,44 @@ impl App {
         }
     }
 
+    /// Says what the icon and the badge of the card under the pointer are. Returns the task whose icon
+    /// is there: a click copies its id, and is no click on the card.
+    fn spot_ui(&self, ui: &egui::Ui, graph: &egui::Response, meta: &MetadataFrame) -> Option<u64> {
+        let at = graph.hover_pos()?;
+        let front = self.front();
+        let node = front.hovered_node().and_then(|i| front.node(i))?;
+        let id = node.payload().0;
+        let z = meta.canvas_to_screen_size(1.0);
+        let middle = meta.canvas_to_screen_pos(node.location());
+        let size = egui::Vec2::from(card::size()) * z;
+        let rect = egui::Rect::from_center_size(middle, size);
+        match card::spot(ui.ctx(), rect, z, id, at)? {
+            card::Spot::Copy => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+                let hint = format!("copy the id {id}");
+                graph.clone().on_hover_text_at_pointer(hint);
+                Some(id)
+            }
+            card::Spot::Badge => {
+                let task = self.input.nodes.iter().find(|t| t.id == id)?;
+                if task.kind != model::Kind::Task {
+                    graph.clone().on_hover_text_at_pointer(task.kind.name());
+                }
+                None
+            }
+        }
+    }
+
+    /// The task whose id was copied a moment ago, if one was.
+    fn copied_task(&self, ctx: &egui::Context) -> Option<u64> {
+        let now = ctx.input(|i| i.time);
+        let copied = self.copied.borrow();
+        let (what, _) = copied.as_ref().filter(|(_, at)| now - at < 1.5)?;
+        // a frame with no input takes the check mark off
+        ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        what.parse().ok()
+    }
+
     /// Hands a change of the picks to the page, which sends it to the server.
     fn publish_picks(&mut self) {
         let now = self.picks();
@@ -4312,6 +4350,7 @@ impl eframe::App for App {
             return;
         }
         self.paint();
+        card::set_copied(self.copied_task(ui.ctx()));
         egui::CentralPanel::default().show(ui, |ui| {
             // the zoom and the pan of the tab, as the owner left them
             let corner = ui.max_rect().left_top();
@@ -4395,10 +4434,16 @@ impl eframe::App for App {
             }
             let mut clicked = false;
             let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+            let copies = self.spot_ui(ui, &out.response, &drawn);
             for c in &out.changes {
                 if let GraphChange::NodeClicked { node } = c {
                     clicked = true;
-                    if let Some(id) = self.front().node(*node).map(|n| n.payload().0) {
+                    if let Some(id) = copies {
+                        ui.ctx().copy_text(id.to_string());
+                        let now = ui.input(|i| i.time);
+                        *self.copied.borrow_mut() = Some((id.to_string(), now));
+                        ui.ctx().request_repaint();
+                    } else if let Some(id) = self.front().node(*node).map(|n| n.payload().0) {
                         self.click(id, add);
                     }
                 }

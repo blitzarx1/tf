@@ -1,5 +1,6 @@
-//! The node of the page: a card with the id and the title of a task, in the colour of its status;
-//! a mark beside the id names its type, in the colour of the type.
+//! The node of the page: a card with the title of a task and the time it was made, in the colour of its
+//! status. An icon beside the time copies the id; a badge with one letter names the type, in the colour
+//! of the type (`spot` says what of them is under the pointer).
 //! A faded card comes with a colour of low alpha, a selected one with the mark of the library,
 //! see `model::paint`; the focused ones are named by `set_focused`. A card of a plan has a dashed
 //! border: it is no task yet; a question that waits for its answer has a mark that breathes.
@@ -8,7 +9,8 @@ use crate::model::{transient, Kind, Payload};
 use crate::theme::{self, colors};
 use eframe::egui::{
     epaint::{shape_transform::adjust_colors, text::LayoutJob, RectShape, TextShape},
-    Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
+    Color32, Context, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind,
+    Vec2,
 };
 use egui_graphs::{DisplayNode, DrawContext, NodeProps};
 use petgraph::{
@@ -17,6 +19,9 @@ use petgraph::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// What parts the marks of the first line of a card (`model::label`).
+const DOT: &str = "  · ";
 
 /// The default size of a card in the canvas units; the layout spaces the nodes by it.
 pub const W: f32 = 240.0;
@@ -27,6 +32,7 @@ thread_local! {
     static FOCUSED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static REWORKED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static AWAITING: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
+    static COPIED: Cell<Option<u64>> = const { Cell::new(None) };
     static SEEN: RefCell<BTreeMap<u64, f32>> = const { RefCell::new(BTreeMap::new()) };
 }
 
@@ -43,6 +49,11 @@ pub fn set_reworked(ids: BTreeSet<u64>) {
 /// Names the questions that wait for an answer.
 pub fn set_awaiting(ids: BTreeSet<u64>) {
     AWAITING.with(|f| *f.borrow_mut() = ids);
+}
+
+/// Names the task whose id was copied a moment ago: its icon is a check mark.
+pub fn set_copied(id: Option<u64>) {
+    COPIED.with(|c| c.set(id));
 }
 
 /// Says how much of a card is seen, 0 (not drawn) to 1, for the cards that are not wholly there.
@@ -115,9 +126,64 @@ fn dimmed(c: Color32) -> bool {
     c.a() < 200
 }
 
+/// A place on a card that is more than the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    /// The icon that copies the id.
+    Copy,
+    /// The badge of the type.
+    Badge,
+}
+
+/// The font of the first line of a card at the zoom `z`.
+fn line_font(z: f32) -> FontId {
+    FontId::new(11.0 * z, FontFamily::Monospace)
+}
+
+/// Where the badge of the type is on the card that has `rect` of the screen, at the zoom `z`.
+fn badge_place(rect: Rect, z: f32) -> Rect {
+    let size = Vec2::splat(18.0 * z);
+    let corner = rect.right_top() + Vec2::new(-6.0, 4.0) * z;
+    Rect::from_min_size(corner - Vec2::new(size.x, 0.0), size)
+}
+
+/// Where the icon that copies the id is: after the time.
+fn copy_place(ctx: &Context, rect: Rect, z: f32) -> Rect {
+    let time = crate::model::utc(0).chars().count() as f32;
+    let one = ctx.fonts_mut(|f| f.glyph_width(&line_font(z), '0'));
+    let at = rect.left_top() + Vec2::new(18.0 * z + time * one + 5.0 * z, 6.0 * z);
+    Rect::from_min_size(at, Vec2::splat(13.0 * z))
+}
+
+/// What is under the pointer at `at` on the card of the task `id` that has `rect` of the screen. The
+/// badge is there only for a task with a type: the caller knows it.
+pub fn spot(ctx: &Context, rect: Rect, z: f32, id: u64, at: Pos2) -> Option<Spot> {
+    // a small icon is hit from a little beside it too
+    if !transient(id) && copy_place(ctx, rect, z).expand(2.0 * z).contains(at) {
+        return Some(Spot::Copy);
+    }
+    badge_place(rect, z).contains(at).then_some(Spot::Badge)
+}
+
+/// The icon that copies, two sheets of paper, or a check mark once it did.
+fn copy_icon(at: Rect, z: f32, done: bool, color: Color32, paper: Color32) -> Vec<Shape> {
+    let line = Stroke::new(1.2 * z, color);
+    if done {
+        let p = |x: f32, y: f32| at.min + Vec2::new(x, y) * at.size();
+        let check = vec![p(0.1, 0.55), p(0.4, 0.85), p(0.95, 0.15)];
+        return vec![Shape::line(check, Stroke::new(1.8 * z, color))];
+    }
+    let round = CornerRadius::same((1.5 * z).clamp(0.0, 20.0) as u8);
+    let size = at.size() * 0.68;
+    let sheet = |min: Pos2| {
+        let rect = Rect::from_min_size(min, size);
+        RectShape::new(rect, round, paper, line, StrokeKind::Inside).into()
+    };
+    vec![sheet(at.min), sheet(at.max - size)]
+}
+
 /// The id line of a card without the mark of the type, and that type: it is drawn as a badge.
 fn id_line(line: &str) -> (String, Option<Kind>) {
-    const DOT: &str = "  · ";
     let kind = line.split(DOT).find_map(Kind::of_mark);
     let rest = line.split(DOT).filter(|mark| Kind::of_mark(mark).is_none());
     (rest.collect::<Vec<_>>().join(DOT), kind)
@@ -291,10 +357,10 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         if let Some((kind, color)) = kind.and_then(|k| Some((k, k.color()?))) {
             let font = FontId::new(14.0 * z, FontFamily::Proportional);
             let ink = fade(colors().ink);
-            let name = kind.name().to_string();
+            // one letter: the time needs the room, and the pointer on it says the word
+            let name = kind.name().chars().take(1).collect();
             let galley = ctx.ctx.fonts_mut(|f| f.layout_no_wrap(name, font, ink));
-            let size = Vec2::new(galley.size().x + 10.0 * z, 18.0 * z);
-            let badge = Rect::from_min_size(Pos2::new(right - size.x, rect.top() + 4.0 * z), size);
+            let badge = badge_place(rect, z);
             let round = CornerRadius::same((9.0 * z) as u8);
             shapes.push(RectShape::filled(badge, round, fade(color)).into());
             let pos = badge.center() - galley.size() / 2.0;
@@ -306,15 +372,37 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
             shapes.push(dot);
             right -= 16.0 * z;
         }
-        let id_galley = ctx.ctx.fonts_mut(|f| {
-            let font = FontId::new(12.0 * z, FontFamily::Monospace);
-            let mut job = LayoutJob::simple(id, font, fade(colors().muted), right - x);
-            job.wrap.max_rows = 1;
-            job.wrap.break_anywhere = true;
-            job.wrap.overflow_character = Some('…');
-            f.layout_job(job)
-        });
+        let one_line = |text: String, room: f32| {
+            ctx.ctx.fonts_mut(|f| {
+                let mut job = LayoutJob::simple(text, line_font(z), fade(colors().muted), room);
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                job.wrap.overflow_character = Some('…');
+                f.layout_job(job)
+            })
+        };
+        // the time, the icon and the marks; a card of a plan has a key, and nothing to copy
+        let (id, marks) = match id.split_once(' ').filter(|_| !transient(self.id)) {
+            Some(_) => match id.split_once(DOT) {
+                Some((time, marks)) => (time.to_string(), marks.to_string()),
+                None => (id, String::new()),
+            },
+            None => (id, String::new()),
+        };
+        let id_galley = one_line(id, right - x);
         let id_pos = Pos2::new(x, rect.top() + 7.0 * z);
+        if !transient(self.id) {
+            let at = copy_place(ctx.ctx, rect, z);
+            let done = COPIED.with(Cell::get) == Some(self.id);
+            let color = fade(if done { colors().green } else { colors().muted });
+            shapes.extend(copy_icon(at, z, done, color, fill));
+            let from = at.right() + 6.0 * z;
+            if !marks.is_empty() && right - from > 10.0 * z {
+                let marks = one_line(marks, right - from);
+                let pos = Pos2::new(from, id_pos.y);
+                shapes.push(TextShape::new(pos, marks, colors().muted).into());
+            }
+        }
         let title_pos = Pos2::new(x, id_pos.y + id_galley.size().y + 3.0 * z);
         // the title gets the rows that fit above the chips (or above the bottom edge without
         // tags); the rest is cut with `…`
@@ -356,6 +444,27 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_icon_and_the_badge_are_apart_and_on_the_card_at_every_zoom() {
+        let ctx = Context::default();
+        for z in [0.2, 0.7, 1.0, 2.5] {
+            // the fonts are there after the first frame
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                let rect = Rect::from_min_size(Pos2::new(40.0, 30.0), Vec2::new(W, H) * z);
+                let (copy, badge) = (copy_place(ui.ctx(), rect, z), badge_place(rect, z));
+                assert!(rect.contains_rect(copy) && rect.contains_rect(badge), "{z}");
+                assert!(copy.right() < badge.left(), "{z}: {copy} {badge}");
+                let at = |id, p| spot(ui.ctx(), rect, z, id, p);
+                assert_eq!(at(1, copy.center()), Some(Spot::Copy));
+                assert_eq!(at(1, badge.center()), Some(Spot::Badge));
+                assert_eq!(at(1, rect.center()), None);
+                // a card of a plan has no id to copy
+                assert_eq!(at(crate::model::TRANSIENT, copy.center()), None);
+            });
+            out.textures_delta.clear();
+        }
+    }
 
     #[test]
     fn the_type_leaves_the_id_line_for_its_badge() {
