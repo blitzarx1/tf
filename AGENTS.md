@@ -32,3 +32,8 @@ Versions before 1.0.0 (the first stable version) carry no backward-compatible co
 code: no shims, no migrations, no removal of files of earlier versions, no support for old formats.
 Exception: the task explicitly requires it. A one-time cleanup or migration is done manually, or by
 an agent once, and is not written into the cli, the installer or the skills.
+
+## times
+
+Every time shown in any interface (the live page, the cli, the skills) is in UTC and ends with `UTC`,
+each one by itself: `2026-10-18 11:00 UTC`. An age (`5m ago`) has no zone.

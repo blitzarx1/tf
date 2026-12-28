@@ -134,23 +134,16 @@ fn now_secs() -> u64 {
     }
 }
 
-/// `14:05`, and `10-18 14:05` on another day: a unix time by the clock of the browser.
-fn clock(secs: u64) -> String {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let at = |s: u64| js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(s as f64 * 1000.0));
-        let (d, now) = (at(secs), at(now_secs()));
-        let time = format!("{:02}:{:02}", d.get_hours(), d.get_minutes());
-        let day = |d: &js_sys::Date| (d.get_full_year(), d.get_month(), d.get_date());
-        if day(&d) == day(&now) {
-            return time;
-        }
-        format!("{:02}-{:02} {time}", d.get_month() + 1, d.get_date())
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        format!("{:02}:{:02}", secs / 3600 % 24, secs / 60 % 60)
-    }
+/// `14:05 UTC`, and `10-18 14:05 UTC` when `now` is on another day: a unix time (`model::utc`).
+fn clock(secs: u64, now: u64) -> String {
+    let (at, today) = (model::utc(secs), model::utc(now));
+    let day = "2026-10-18".len();
+    let from = if at[..day] == today[..day] {
+        day + 1
+    } else {
+        "2026-".len()
+    };
+    at[from..].to_string()
 }
 
 /// `5s`, `3m`, `2h`: how long ago, in the biggest whole unit.
@@ -3001,7 +2994,9 @@ impl App {
                             };
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(who).small().strong().color(color));
-                                ui.label(RichText::new(clock(e.at)).small().color(muted));
+                                ui.label(
+                                    RichText::new(clock(e.at, now_secs())).small().color(muted),
+                                );
                             });
                             let cache = &mut self.markdown;
                             match e.kind {
@@ -4020,7 +4015,7 @@ fn time_row(ui: &mut egui::Ui, span: &mut model::Span, axis: (u64, u64)) {
         }
     });
     let (from, to) = span.ends(axis);
-    let text = format!("{} - {} UTC", model::utc(from), model::utc(to));
+    let text = format!("{} - {}", model::utc(from), model::utc(to));
     ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
 }
 
@@ -4264,11 +4259,20 @@ mod tests {
     }
 
     #[test]
+    fn a_time_of_the_log_is_in_utc_and_has_the_day_only_when_it_is_another_one() {
+        // 2026-10-18 11:00 UTC
+        let now = 1792321200;
+        assert_eq!(clock(now - 60, now), "10:59 UTC");
+        assert_eq!(clock(now - 11 * 3600, now), "00:00 UTC");
+        assert_eq!(clock(now - 11 * 3600 - 1, now), "10-17 23:59 UTC");
+    }
+
+    #[test]
     fn the_time_row_needs_two_tasks_and_fits_the_bar() {
         let text = |app: &mut App| drawn_text(|ui| app.filters_ui(ui));
         let alone = r#"{"nodes":[{"id":1792321201,"title":"a","state":"todo"}]}"#;
         assert!(!text(&mut app(alone)).contains("UTC"));
-        assert!(text(&mut app(FOUR)).contains("1970-01-01 00:00 - 1970-01-01 00:00 UTC"));
+        assert!(text(&mut app(FOUR)).contains("1970-01-01 00:00 UTC - 1970-01-01 00:00 UTC"));
         drawn_text(|ui| {
             let room = ui.max_rect().width();
             let row = ui.scope(|ui| time_row(ui, &mut model::Span::default(), (1, 4)));

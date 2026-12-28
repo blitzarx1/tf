@@ -1113,7 +1113,8 @@ pub fn axis(input: &Input) -> Option<(u64, u64)> {
     Some((ids().min()?, ids().max()?))
 }
 
-/// `2026-10-18 11:00`: a unix time in UTC, the same on every machine.
+/// `2026-10-18 11:00 UTC`: a unix time, the same on every machine. Every time the page shows is made
+/// by it, so every one is in UTC and says so.
 pub fn utc(secs: u64) -> String {
     let leap = |y: u64| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
     let mut days = secs / 86400;
@@ -1132,7 +1133,10 @@ pub fn utc(secs: u64) -> String {
         month += 1;
     }
     let (hour, minute) = (secs / 3600 % 24, secs / 60 % 60);
-    format!("{year}-{month:02}-{:02} {hour:02}:{minute:02}", days + 1)
+    format!(
+        "{year}-{month:02}-{:02} {hour:02}:{minute:02} UTC",
+        days + 1
+    )
 }
 
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
@@ -1373,7 +1377,7 @@ mod tests {
             (1735689599, "2024-12-31 23:59"),
             (1792321201, "2026-10-18 11:00"),
         ] {
-            assert_eq!(utc(secs), text);
+            assert_eq!(utc(secs), format!("{text} UTC"));
         }
     }
 
