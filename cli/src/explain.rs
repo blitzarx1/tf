@@ -55,10 +55,12 @@ impl Args {
     }
 }
 
-/// `task 1`, `tasks 1 and 2`, `5 tasks`: up to three are named.
+/// `task 1`, `tasks 1 and 2`, `5 tasks`: up to three are named; `each task` for a `$i`.
 fn tasks(ids: &[&str]) -> String {
     match ids {
         [] => "a task".into(),
+        // a variable of the shell: the call stands in a loop
+        [one] if one.starts_with('$') => "each task".into(),
         [one] => format!("task {one}"),
         [a, b] => format!("tasks {a} and {b}"),
         [a, b, c] => format!("tasks {a}, {b} and {c}"),
@@ -111,6 +113,7 @@ fn deps(a: &Args) -> String {
         all.any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(c))
     };
     match short('r') || short('v') {
+        true if a.ids().len() > 1 => format!("what {of} block"),
         true => format!("what {of} blocks"),
         false => format!("what must be done before {of}"),
     }
@@ -263,7 +266,8 @@ mod tests {
                 "search the tasks for \"a | b\", at most 12",
             ),
             ("tf deps -r 5", "what task 5 blocks"),
-            ("tf deps $i", "what must be done before task $i"),
+            ("tf deps -r 5 6", "what tasks 5 and 6 block"),
+            ("tf deps $i", "what must be done before each task"),
             (
                 "tf context 1 2 3 4 --level tags --limit 30",
                 "the tasks that share a tag with 4 tasks",
