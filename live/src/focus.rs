@@ -15,8 +15,8 @@ use eframe::egui::{Pos2, Rect, Vec2};
 
 /// How long a phase takes, in seconds.
 pub const PHASE_SECS: f64 = 0.5;
-/// How many links away from the task the last phase zooms in on, by default.
-pub const GENERATIONS: usize = 10;
+/// How many links away from the task, on each side, the last phase zooms in on, by default.
+pub const GENERATIONS: usize = 3;
 /// The free room a fit leaves around the cards, both sides together, in points.
 const MARGIN: f32 = 80.0;
 /// A fit never zooms out further than this.

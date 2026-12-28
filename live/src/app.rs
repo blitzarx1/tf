@@ -350,6 +350,8 @@ pub struct App {
     fitted_for: FitKey,
     /// The card in the hand: its id and where it sits against the pointer (canvas coordinates).
     grab: Option<(u64, egui::Vec2)>,
+    /// Where the picture started, across, when that card was taken.
+    grab_top: Option<f32>,
     replay: Option<Replay>,
     /// The open tab: the layout of the cards.
     view: View,
@@ -403,11 +405,14 @@ pub struct App {
     /// The tasks of a multiselect (ctrl, cmd or shift click); empty while one task is selected.
     multi: BTreeSet<u64>,
     /// The focused tasks: the one a link or a middle click named, or the ones of the session whose
-    /// card was clicked. They are focused while they are the selection.
+    /// card was clicked. They are focused while they are the selection and the owner does not take
+    /// the view in the hand.
     focus: BTreeSet<u64>,
+    /// Where the cards of the focus were in the last frame: when one moves, the view follows.
+    focus_at: BTreeMap<u64, egui::Pos2>,
     /// The flight of the view to the focused tasks, while it runs.
     flight: Option<Flight>,
-    /// How many links away from the focused task the flight zooms in on.
+    /// How many links away from the focused task, on each side, the flight zooms in on.
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
@@ -483,6 +488,7 @@ impl App {
             fit: false,
             fitted_for: (Vec::new(), None),
             grab: None,
+            grab_top: None,
             view: View::Tree,
             areas: areas::Params::default(),
             gradient: true,
@@ -507,6 +513,7 @@ impl App {
             selected: None,
             multi: BTreeSet::new(),
             focus: BTreeSet::new(),
+            focus_at: BTreeMap::new(),
             flight: None,
             focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
@@ -581,7 +588,7 @@ impl App {
             self.rebuild();
             let shown = self.shown();
             self.redraw(&shown, &a, &[]);
-            self.group_projects();
+            self.group_projects(None);
             let shown = self.shown();
             model::relabel(&mut self.graph, &shown, self.settings.title_chars);
             return;
@@ -639,6 +646,7 @@ impl App {
         }
         self.view = next;
         self.flight = None;
+        self.focus_at.clear();
         // the collapsed settings of the new tab start closed
         self.epoch += 1;
         self.rebuild();
@@ -722,7 +730,7 @@ impl App {
         // a card that was never drawn belongs to a tree: the tree is drawn again with it
         if !areas {
             self.redraw(shown, &fresh, &fresh);
-            self.group_projects();
+            self.group_projects(None);
         }
     }
 
@@ -748,11 +756,21 @@ impl App {
                 let block = tree::Block {
                     key: t.ids[0],
                     project: t.project,
+                    root: t.root,
                     extent: tree::Extent { along, across },
                 };
                 (block, t.ids)
             })
             .collect()
+    }
+
+    /// Where the first tree of the picture starts, across.
+    fn top(&self) -> Option<f32> {
+        let blocks = self.blocks();
+        blocks
+            .iter()
+            .map(|(b, _)| b.extent.across.0)
+            .reduce(f32::min)
     }
 
     /// The room between two trees.
@@ -764,11 +782,13 @@ impl App {
         }
     }
 
-    /// Puts the trees of each project together (`tree::group`), whatever places are kept. Only on
+    /// Puts the trees of each project together, the newest first (`tree::group`), whatever places
+    /// are kept. Only on
     /// the whole picture: a filter, a replay and a graph without the closed tasks show parts of
     /// trees, and the places of the rest are kept too. Not with a card in the hand, and not before
-    /// the first layout, which goes by project itself.
-    fn group_projects(&mut self) {
+    /// the first layout, which goes by project itself. The picture starts at `top`, or where its
+    /// first tree does.
+    fn group_projects(&mut self, top: Option<f32>) {
         let drawn = self.built_for.len() == self.input.nodes.len();
         if self.view != View::Tree
             || !self.input.all
@@ -781,7 +801,7 @@ impl App {
         }
         let trees = self.blocks();
         let blocks: Vec<tree::Block> = trees.iter().map(|(b, _)| b.clone()).collect();
-        let shifts = tree::group(&blocks, self.gaps());
+        let shifts = tree::group(&blocks, top, self.gaps());
         if shifts.is_empty() {
             return;
         }
@@ -847,8 +867,11 @@ impl App {
             if done.contains(&id) || !at.contains_key(&id) {
                 continue;
             }
-            let Some(model::Tree { project, ids: tree }) =
-                forest.iter().find(|t| t.ids.contains(&id)).cloned()
+            let Some(model::Tree {
+                project,
+                root,
+                ids: tree,
+            }) = forest.iter().find(|t| t.ids.contains(&id)).cloned()
             else {
                 continue;
             };
@@ -865,8 +888,9 @@ impl App {
                 .map(|(_, p)| *p)
                 .collect();
             let (a0, c0) = if kept.is_empty() {
-                // a tree of new cards only: under the last tree of its project, or under the rest
-                // when none is drawn, at the beginning of the levels
+                // a tree of new cards only, at the beginning of the levels: at the place of the
+                // first tree of its project with an older root, which makes room for it; under the
+                // last one when none is older, or under the rest when none is drawn
                 let a = others.iter().map(|p| p.0).fold(f32::MAX, f32::min);
                 let c = others.iter().map(|p| p.1).fold(f32::MIN, f32::max);
                 let own = forest
@@ -877,8 +901,16 @@ impl App {
                     .filter_map(|t| at.get(t))
                     .map(|p| p.1)
                     .reduce(f32::max);
-                match own {
-                    Some(c) => (a, c + step_across),
+                let older = forest
+                    .iter()
+                    .filter(|t| t.project == project && t.root < root)
+                    .filter(|t| t.ids.iter().all(|t| done.contains(t) || !fresh.contains(t)))
+                    .flat_map(|t| &t.ids)
+                    .filter_map(|t| at.get(t))
+                    .map(|p| p.1)
+                    .reduce(f32::min);
+                match older.or(own.map(|c| c + step_across)) {
+                    Some(c) => (a, c),
                     None if others.is_empty() => (0.0, 0.0),
                     None => (a, c + size_across + gaps.other),
                 }
@@ -914,6 +946,7 @@ impl App {
             let block = |t: &model::Tree| tree::Block {
                 key: t.ids[0],
                 project: t.project.clone(),
+                root: t.root,
                 extent: extent(&t.ids, &at),
             };
             let rest = forest.iter().filter(|t| t.ids[0] != tree[0]);
@@ -925,6 +958,7 @@ impl App {
                 key: tree[0],
                 extent: extent(&tree, &at),
                 project,
+                root,
             };
             let shifts = tree::clear(&fixed, &boxes, gaps);
             for t in &forest {
@@ -1176,12 +1210,17 @@ impl App {
         self.session_focus = Some(id);
     }
 
-    /// The session of the card that was clicked goes on: what it adds joins the focus, with no
-    /// flight. One that is gone (or got its goal, and with it another id) ends the focus.
+    /// The session of the card that was clicked goes on: what it adds joins the selection, and the
+    /// focus while it lasts, with no flight. One that is gone (or got its goal, and with it another
+    /// id) ends the focus.
     fn follow_session(&mut self) {
         let Some(id) = self.session_focus else { return };
         if self.session(id).is_some() {
+            let focused = self.focus == self.picks();
             self.pick_session(id);
+            if !focused {
+                self.focus.clear();
+            }
         } else {
             self.session_focus = None;
         }
@@ -1199,10 +1238,15 @@ impl App {
     }
 
     /// The tasks are focused while they are the selection: when the selection changes, the focus
-    /// and its flight end.
+    /// and its flight end. So does the clicked session, whose summary outlives a focus the owner
+    /// ended by a pan.
     fn hold_focus(&mut self) {
-        if self.picks() != self.focus {
+        let picks = self.picks();
+        if picks != self.focus {
             self.focus.clear();
+        }
+        let other = |id| self.session_cards(id) != picks;
+        if self.session_focus.is_some_and(other) {
             self.session_focus = None;
         }
         if self.focus.is_empty() {
@@ -1210,10 +1254,11 @@ impl App {
         }
     }
 
-    /// The owner takes the view in the hand: a press, the wheel or a pinch over the graph, or
-    /// space, `r` and Esc end the flight where it is.
-    fn cancel_flight(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        if self.flight.is_none() {
+    /// The owner takes the view in the hand: the wheel or a pinch over the graph, or space, `r` and
+    /// Esc end the focus (`end_focus`; a drag of the canvas does it too, see `ui`). A press only
+    /// ends the flight where it is: it may take a card, which does not move the view.
+    fn take_view(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        if self.focus.is_empty() {
             return;
         }
         let keys = !ui.ctx().egui_wants_keyboard_input()
@@ -1222,14 +1267,48 @@ impl App {
                     .iter()
                     .any(|k| i.key_pressed(*k))
             });
-        let hand = ui.input(|i| {
-            i.pointer.hover_pos().is_some_and(|p| rect.contains(p))
-                && (i.pointer.any_pressed()
-                    || i.smooth_scroll_delta != egui::Vec2::ZERO
-                    || i.zoom_delta() != 1.0)
+        let (press, zoom) = ui.input(|i| {
+            let over = i.pointer.hover_pos().is_some_and(|p| rect.contains(p));
+            let zoom = i.smooth_scroll_delta != egui::Vec2::ZERO || i.zoom_delta() != 1.0;
+            (over && i.pointer.any_pressed(), over && zoom)
         });
-        if keys || hand {
+        if press {
             self.flight = None;
+        }
+        if keys || zoom {
+            self.end_focus(ui.ctx());
+        }
+    }
+
+    /// The focused tasks are only selected from now on: the view does not follow them any more.
+    fn end_focus(&mut self, ctx: &egui::Context) {
+        if !self.focus.is_empty() {
+            self.focus.clear();
+            self.flight = None;
+            // the golden border goes with the next frame
+            ctx.request_repaint();
+        }
+    }
+
+    /// The view follows the focused tasks: when the card of one has moved since the last frame
+    /// (the trees went in another order, a link came), a flight to them starts at the time `now`.
+    /// Not to a card in the hand, not in the areas and in a replay, where the cards move all the
+    /// time, and not with `fit` on, which follows the cards itself.
+    fn follow(&mut self, now: f64) {
+        let at: BTreeMap<u64, egui::Pos2> = self
+            .graph
+            .nodes_iter()
+            .map(|(_, n)| (n.payload().0, n.location()))
+            .filter(|(id, _)| self.focus.contains(id))
+            .collect();
+        let was = std::mem::replace(&mut self.focus_at, at);
+        let moved = self
+            .focus_at
+            .iter()
+            .any(|(id, p)| was.get(id).is_some_and(|w| w.distance(*p) > 0.5));
+        let still = self.view == View::Tree && self.replay.is_none() && self.grab.is_none();
+        if moved && still && !self.fit {
+            self.flight = Some(Flight::new(now));
         }
     }
 
@@ -1307,6 +1386,7 @@ impl App {
             });
             if let Some((index, id, offset)) = hit {
                 self.grab = Some((id, offset));
+                self.grab_top = self.top();
                 if let Some(n) = self.graph.node_mut(index) {
                     n.set_dragged(true);
                 }
@@ -1329,7 +1409,9 @@ impl App {
             if let Some(n) = self.graph.node_mut(index) {
                 n.set_dragged(false);
             }
-            self.group_projects();
+            // the first tree may be the one that was dragged: the others stay where they are
+            let top = self.grab_top.take();
+            self.group_projects(top);
         } else if let Some(at) = at {
             if let Some(n) = self.graph.node_mut(index) {
                 n.set_location((at + offset).to_pos2());
@@ -2064,7 +2146,7 @@ impl App {
                 .on_hover_text("lay the cards out again and fit the view (key `r`)")
                 .clicked();
         });
-        ui.add(egui::Slider::new(&mut self.focus_gens, 1..=30).text("focus generations"))
+        ui.add(egui::Slider::new(&mut self.focus_gens, 1..=30).text("focus generations each side"))
             .on_hover_text(
                 "a click on a task of a session card flies the view to it: how many links away \
                  from the task the view zooms in on",
@@ -3382,7 +3464,7 @@ impl eframe::App for App {
             if restore {
                 self.put_frame(ui, corner);
             }
-            self.cancel_flight(ui, ui.max_rect());
+            self.take_view(ui, ui.max_rect());
             self.wheel_zoom(ui);
             match self.view {
                 View::Areas => self.draw_areas(ui, ui.max_rect()),
@@ -3416,6 +3498,10 @@ impl eframe::App for App {
                 self.put_frame(ui, corner);
                 ui.ctx().request_repaint();
             }
+            // a drag that has no card in the hand pans the view
+            if self.grab.is_none() && out.response.drag_delta() != egui::Vec2::ZERO {
+                self.end_focus(ui.ctx());
+            }
             // the flight has the view while it runs: the `fit` box waits for its end
             if self.fit && self.flight.is_none() {
                 self.fit_moved(ui, out.response.rect);
@@ -3437,6 +3523,7 @@ impl eframe::App for App {
                 // the next frame shows it, also when the pointer stands still
                 ui.ctx().request_repaint();
             }
+            self.follow(ui.input(|i| i.time));
             self.step_flight(ui, out.response.rect);
             self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
@@ -4681,8 +4768,148 @@ mod tests {
     }
 
     #[test]
+    fn the_view_follows_a_focused_task_whose_card_moves() {
+        let mut app = app(FOUR);
+        keep(&mut app);
+        app.focus_on(1, 5.0);
+        app.hold_focus();
+        app.follow(5.0);
+        app.flight = None;
+        app.follow(6.0);
+        assert_eq!(app.flight, None, "it stays");
+        // a newer tree comes first and pushes the one of 1
+        let more = FOUR.replace("}],", r#"},{"id":5,"title":"e","state":"todo"}],"#);
+        app.apply(serde_json::from_str(&more).unwrap());
+        app.hold_focus();
+        app.follow(7.0);
+        assert_eq!(app.flight, Some(Flight::new(7.0)), "a new order");
+        app.flight = None;
+        // the task gets a link: 5 blocks it now
+        let linked = more.replace("[[1,2]", "[[5,1],[1,2]");
+        app.apply(serde_json::from_str(&linked).unwrap());
+        app.hold_focus();
+        app.follow(8.0);
+        assert_eq!(app.flight, Some(Flight::new(8.0)), "a new link");
+        app.flight = None;
+        // in the hand of the owner it is only noted where the card is
+        let move_to = |app: &mut App, y: f32| {
+            let card = app.graph.nodes_iter().find(|(_, n)| n.payload().0 == 1);
+            let i = card.unwrap().0;
+            let node = app.graph.node_mut(i).unwrap();
+            node.set_location(egui::pos2(0.0, y));
+        };
+        app.grab = Some((1, egui::Vec2::ZERO));
+        move_to(&mut app, 900.0);
+        app.follow(9.0);
+        app.grab = None;
+        app.follow(10.0);
+        assert_eq!(app.flight, None, "in the hand");
+        // a task that is only selected is not followed
+        app.end_focus(&egui::Context::default());
+        app.hold_focus();
+        assert_eq!((app.selected, one(&app)), (Some(1), None));
+        move_to(&mut app, 1200.0);
+        app.follow(11.0);
+        assert_eq!(app.flight, None, "not focused");
+        app.focus_on(1, 12.0);
+        app.follow(12.0);
+        app.flight = None;
+        move_to(&mut app, 1500.0);
+        app.follow(13.0);
+        assert_eq!(app.flight, Some(Flight::new(13.0)), "focused again");
+    }
+
+    /// Shows the page for one frame, with `events`.
+    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_pan_and_a_zoom_by_hand_leave_the_task_selected_and_not_focused() {
+        let at = |x: f32| egui::pos2(x, 700.0);
+        let button = |x: f32, pressed: bool| egui::Event::PointerButton {
+            pos: at(x),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 30.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::default(),
+        };
+        let space = egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        };
+        let pan = vec![
+            vec![button(800.0, true)],
+            vec![egui::Event::PointerMoved(at(850.0))],
+            vec![egui::Event::PointerMoved(at(900.0))],
+        ];
+        for (name, hand) in [
+            ("pan", pan),
+            ("wheel", vec![vec![wheel]]),
+            ("space", vec![vec![space]]),
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = app(FOUR);
+            for _ in 0..3 {
+                frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at(800.0))]);
+            }
+            app.focus_on(2, 0.0);
+            frame(&mut app, &ctx, Vec::new());
+            assert_eq!(one(&app), Some(2), "{name}");
+            for events in hand {
+                frame(&mut app, &ctx, events);
+            }
+            assert_eq!((one(&app), app.selected), (None, Some(2)), "{name}");
+            assert_eq!(app.flight, None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_session_keeps_its_summary_when_a_pan_ends_its_focus() {
+        let mut app = planning();
+        app.focus_session(1, 5.0);
+        app.end_focus(&egui::Context::default());
+        app.hold_focus();
+        assert!(app.focus.is_empty() && app.shown_session().is_some());
+        // what the plan adds is selected, and not focused
+        let mut next = serde_json::from_str::<Input>(TWO).unwrap();
+        next.sessions = app.input.sessions.clone();
+        next.plans = app.input.plans.clone();
+        next.plans[0].proposals[2].declined = false;
+        app.apply(next);
+        app.hold_focus();
+        assert!(app.picks().contains(&(model::TRANSIENT + 6)));
+        assert!(app.focus.is_empty() && app.shown_session().is_some());
+        // another selection ends it
+        app.click(1, false);
+        app.hold_focus();
+        assert!(app.shown_session().is_none());
+    }
+
+    #[test]
     fn a_focus_selects_its_task_and_ends_when_the_selection_changes() {
         let mut app = app(FOUR);
+        assert_eq!(app.focus_gens, 3, "on each side");
         app.focus_on(2, 5.0);
         app.hold_focus();
         assert_eq!((one(&app), app.selected), (Some(2), Some(2)));
@@ -5072,7 +5299,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_tree_draws_under_the_rest_and_a_grown_one_pushes_only_what_it_meets() {
+    fn a_new_tree_draws_above_the_older_ones_and_a_grown_one_pushes_only_what_it_meets() {
         let mut app = app(FOUR);
         keep(&mut app);
         app.selected = Some(2);
@@ -5080,17 +5307,15 @@ mod tests {
         app.fit_once = 0;
         let before = places(&app);
         let frame = app.layout.of(app.view).frame;
-        // an unlinked task: under the lowest card, at the first level
+        // an unlinked task: at the first place, at the first level; the tree it meets makes room
         let more = FOUR.replace("}],", r#"},{"id":5,"title":"e","state":"todo"}],"#);
         app.apply(serde_json::from_str(&more).unwrap());
         let at = places(&app);
-        assert!(
-            at[&5].1 > before.values().map(|p| p.1).max().unwrap(),
-            "{at:?}"
-        );
-        for id in [1, 2, 3, 4] {
-            assert_eq!(at[&id].1, before[&id].1, "{id} stays across");
+        assert_eq!(at[&5], before[&1], "{at:?}");
+        for id in [1, 2, 3] {
+            assert_eq!(at[&id], (before[&id].0, before[&id].1 + 136), "{id}");
         }
+        assert_eq!(at[&4], before[&4], "it does not meet the new one");
         // the owner's view is not touched
         assert_eq!(app.selected, Some(2));
         assert_eq!(app.multi, BTreeSet::from([2, 4]));
@@ -5114,17 +5339,17 @@ mod tests {
     }
 
     #[test]
-    fn a_new_tree_goes_under_the_last_one_of_its_project_and_pushes_the_next_project() {
+    fn a_new_tree_goes_first_in_its_project_and_pushes_the_rest_and_the_next_project() {
         let task = |id: u64, p: &str| {
             format!(r#"{{"id":{id},"title":"t","state":"draft","projects":["{p}"]}}"#)
         };
         let graph = |t: &[String]| format!(r#"{{"nodes":[{}],"edges":[]}}"#, t.join(","));
         let mut nodes = vec![task(1, "b"), task(2, "a"), task(3, "b")];
         let mut app = App::blank();
-        // the order of the first layout: `a`, then `b`
+        // the order of the first layout: `a`, then `b`, in it the newest first
         app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
         let ids: Vec<u64> = app.graph.nodes_iter().map(|(_, n)| n.payload().0).collect();
-        assert_eq!(ids, [2, 1, 3]);
+        assert_eq!(ids, [2, 3, 1]);
         app.layout = Layout::parse(
             "view tree 1 0 0\ncard tree 2 0 0\ncard tree 1 0 272\ncard tree 3 0 544\n",
         );
@@ -5132,7 +5357,7 @@ mod tests {
         nodes.push(task(4, "a"));
         app.apply(serde_json::from_str(&graph(&nodes)).unwrap());
         let at = places(&app);
-        assert_eq!((at[&2], at[&4]), ((0, 0), (0, 136)), "under its project");
+        assert_eq!((at[&4], at[&2]), ((0, 0), (0, 136)), "first in its project");
         // `b` goes just clear of it, and what it does not meet stays
         let below = 136 + (card::H + PROJECT_GAP) as i32;
         assert_eq!((at[&1], at[&3]), ((0, below), (0, 544)));
@@ -5241,8 +5466,8 @@ mod tests {
         let app = mixed(true);
         let at = places(&app);
         let below = 136 + (card::H + PROJECT_GAP) as i32;
-        // `b` was first and stays first; the tree of `a` moves as a whole
-        assert_eq!((at[&1], at[&3]), ((0, 0), (0, 136)), "{at:?}");
+        // `b` was first and stays first, its newer tree on top; the tree of `a` moves as a whole
+        assert_eq!((at[&3], at[&1]), ((0, 0), (0, 136)), "{at:?}");
         assert_eq!((at[&2], at[&4]), ((0, below), (350, below + 68)), "{at:?}");
         let areas = app.project_areas();
         let names: Vec<&str> = areas.iter().map(|(p, _)| p.as_str()).collect();
@@ -5261,31 +5486,36 @@ mod tests {
         app.input.all = true;
         assert!(app.grow());
         assert_eq!(places(&app).len(), 3);
-        app.group_projects();
+        app.group_projects(None);
         assert_eq!(places(&app)[&2], (0, 272));
         // the filter goes: it is the whole picture again
         app.filters.show = Show::All;
         assert!(app.grow());
-        assert_eq!(places(&app)[&3], (0, 136));
+        assert_eq!((places(&app)[&3], places(&app)[&1]), ((0, 0), (0, 136)));
     }
 
     #[test]
-    fn a_tree_dropped_in_another_project_goes_back_to_its_own() {
-        let mut app = mixed(true);
-        let before = places(&app);
-        let last = app.graph.nodes_iter().find(|(_, n)| n.payload().0 == 3);
-        let i = last.unwrap().0;
-        app.graph
-            .node_mut(i)
-            .unwrap()
-            .set_location(egui::pos2(0.0, 2000.0));
-        app.grab = Some((3, egui::Vec2::ZERO));
-        app.group_projects();
-        assert_eq!(places(&app)[&3], (0, 2000), "in the hand");
-        // the button is up in this frame
-        drawn_text(|ui| app.grab_card(ui, ui.max_rect()));
-        assert!(app.grab.is_none());
-        assert_eq!(places(&app), before);
+    fn a_tree_dropped_out_of_its_order_goes_back_and_the_others_stay() {
+        // 3 is the first tree of the first project, 1 the second: in another project, past the
+        // whole picture, and past each other
+        for (id, across) in [(3, 2000.0), (3, 200.0), (1, -500.0), (1, 2000.0)] {
+            let mut app = mixed(true);
+            let before = places(&app);
+            app.grab_top = app.top();
+            let card = app.graph.nodes_iter().find(|(_, n)| n.payload().0 == id);
+            let i = card.unwrap().0;
+            app.graph
+                .node_mut(i)
+                .unwrap()
+                .set_location(egui::pos2(0.0, across));
+            app.grab = Some((id, egui::Vec2::ZERO));
+            app.group_projects(None);
+            assert_eq!(places(&app)[&id], (0, across as i32), "in the hand");
+            // the button is up in this frame
+            drawn_text(|ui| app.grab_card(ui, ui.max_rect()));
+            assert!(app.grab.is_none());
+            assert_eq!(places(&app), before, "{id} at {across}");
+        }
     }
 
     #[test]

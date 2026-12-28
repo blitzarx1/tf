@@ -12,6 +12,7 @@ use petgraph::{
     Directed,
 };
 use serde::Deserialize;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The status of a task as the cli names it: how far it is. What it is, is its type (`Kind`).
@@ -1164,6 +1165,9 @@ pub struct Tree {
     /// The project most of its tasks have; of several, the first by name. Empty when no task of it
     /// names one.
     pub project: String,
+    /// The id that orders it among the trees of its project: the largest of its roots, the tasks
+    /// that no other task of the tree blocks. Of all its tasks when it has no root (a cycle).
+    pub root: u64,
     /// Its tasks, ascending.
     pub ids: Vec<u64>,
 }
@@ -1174,8 +1178,12 @@ pub fn forest(input: &Input, keep: impl Fn(u64) -> bool) -> Vec<Tree> {
     let nodes: Vec<&Task> = input.nodes.iter().filter(|t| keep(t.id)).collect();
     let index: HashMap<u64, usize> = nodes.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
     let mut near = vec![Vec::new(); nodes.len()];
+    let mut blocked = HashSet::new();
     for (a, b) in &input.edges {
         if let (Some(&a), Some(&b)) = (index.get(a), index.get(b)) {
+            if a != b {
+                blocked.insert(nodes[b].id);
+            }
             near[a].push(b);
             near[b].push(a);
         }
@@ -1201,10 +1209,13 @@ pub fn forest(input: &Input, keep: impl Fn(u64) -> bool) -> Vec<Tree> {
             }
         }
         ids.sort_unstable();
+        let last = ids[ids.len() - 1];
+        let root = ids.iter().rfind(|id| !blocked.contains(id));
         let most = count.values().max().copied();
         let project = count.into_iter().find(|(_, n)| Some(*n) == most);
         out.push(Tree {
             project: project.map_or(String::new(), |(p, _)| p.to_string()),
+            root: root.copied().unwrap_or(last),
             ids,
         });
     }
@@ -1217,11 +1228,12 @@ pub fn trees(input: &Input) -> usize {
 }
 
 /// `input` with the trees of one project together, the projects by name; inside a project the
-/// order stays. The library lays the trees out in the order of their first task.
+/// trees go by their root, the newest first. The library lays the trees out in the order of their first task.
 pub fn by_project(mut input: Input) -> Input {
-    let mut of: HashMap<u64, String> = HashMap::new();
+    let mut of: HashMap<u64, (String, Reverse<u64>)> = HashMap::new();
     for tree in forest(&input, |_| true) {
-        of.extend(tree.ids.iter().map(|id| (*id, tree.project.clone())));
+        let key = (tree.project, Reverse(tree.root));
+        of.extend(tree.ids.iter().map(|id| (*id, key.clone())));
     }
     input.nodes.sort_by(|a, b| of[&a.id].cmp(&of[&b.id]));
     input
@@ -1902,7 +1914,35 @@ mod tests {
         ];
         assert_eq!(trees, want.map(|(p, ids)| (p.to_string(), ids)));
         let ids: Vec<u64> = by_project(i).nodes.iter().map(|t| t.id).collect();
-        assert_eq!(ids, [7, 4, 1, 2, 3, 5, 6]);
+        // in `b` the tree of the root 5 is newer than the one of the root 3
+        assert_eq!(ids, [7, 4, 5, 6, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_root_of_a_tree_is_the_newest_of_the_tasks_nothing_blocks() {
+        let mut i = input();
+        i.nodes = (1..=9)
+            .map(|id| Task {
+                id,
+                ..i.nodes[0].clone()
+            })
+            .collect();
+        // 1 -> 5; 2 and 4 -> 6; 3 and 7 block each other, 7 -> 8; 9 blocks itself; 99 is no task
+        i.edges = vec![
+            (1, 5),
+            (2, 6),
+            (4, 6),
+            (3, 7),
+            (7, 3),
+            (7, 8),
+            (9, 9),
+            (99, 1),
+        ];
+        let roots: Vec<(u64, u64)> = forest(&i, |_| true)
+            .iter()
+            .map(|t| (t.ids[0], t.root))
+            .collect();
+        assert_eq!(roots, [(1, 1), (2, 4), (3, 8), (9, 9)]);
     }
 
     #[test]

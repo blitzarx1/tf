@@ -3,6 +3,7 @@
 //! (the levels: a blocker stands before the task it blocks) and `across` (inside a level); the app
 //! maps them to x and y. The same input gives the same places.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 
 /// The level and the slot of every task of one tree. The level is the longest chain of blockers
@@ -84,13 +85,18 @@ impl Extent {
     }
 }
 
-/// A tree in the picture: its key, the project it is of and where it is.
+/// A tree in the picture: its key, the project it is of, the root that orders it there
+/// (`model::Tree`) and where it is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
     pub key: u64,
     pub project: String,
+    pub root: u64,
     pub extent: Extent,
 }
+
+/// Two trees that start closer than this start at the same place: the kept places are rounded.
+const SAME_PLACE: f32 = 0.5;
 
 /// The gaps across between two trees: of one project, and of two.
 #[derive(Debug, Clone, Copy)]
@@ -113,6 +119,7 @@ pub fn clear(fixed: &Block, others: &[Block], gaps: Gaps) -> BTreeMap<u64, f32> 
         key,
         project,
         extent,
+        ..
     } in order
     {
         let mut shift = 0.0_f32;
@@ -150,11 +157,12 @@ pub fn clear(fixed: &Block, others: &[Block], gaps: Gaps) -> BTreeMap<u64, f32> 
     shifts
 }
 
-/// How far each tree moves across so that the trees of a project stand together, by the key of the
-/// tree. When they do already nothing moves. Else the projects go one under the other, in the order
-/// of their first tree across; inside a project the trees keep their order, each at the first free
-/// place that is not before the tree it follows.
-pub fn group(trees: &[Block], gaps: Gaps) -> BTreeMap<u64, f32> {
+/// How far each tree moves across so that the trees of a project stand together, the one with the
+/// newest root first, by the key of the tree. When they do already nothing moves. Else the projects
+/// go one under the other, in the order of their first tree across; inside a project each tree goes
+/// to the first free place that is not before the tree it follows. The picture starts at `top`, or
+/// where its first tree does.
+pub fn group(trees: &[Block], top: Option<f32>, gaps: Gaps) -> BTreeMap<u64, f32> {
     let runs = project_areas(trees.to_vec());
     // the projects in the order of their first tree
     let mut projects: Vec<&str> = Vec::new();
@@ -163,14 +171,25 @@ pub fn group(trees: &[Block], gaps: Gaps) -> BTreeMap<u64, f32> {
             projects.push(project);
         }
     }
+    let projects: Vec<Vec<&Block>> = projects
+        .into_iter()
+        .map(|project| {
+            let mut own: Vec<&Block> = trees.iter().filter(|t| t.project == project).collect();
+            own.sort_by_key(|t| (Reverse(t.root), t.key));
+            own
+        })
+        .collect();
+    let start = |t: &Block| t.extent.across.0;
+    let sorted = |own: &Vec<&Block>| {
+        own.windows(2)
+            .all(|w| start(w[0]) <= start(w[1]) + SAME_PLACE)
+    };
     let mut shifts = BTreeMap::new();
-    if projects.len() == runs.len() {
+    if projects.len() == runs.len() && projects.iter().all(sorted) {
         return shifts;
     }
-    let mut from = runs[0].1.across.0;
-    for project in projects {
-        let mut own: Vec<&Block> = trees.iter().filter(|t| t.project == project).collect();
-        own.sort_by(|a, b| in_order(a, b));
+    let mut from = top.unwrap_or(runs[0].1.across.0);
+    for own in projects {
         let mut placed: Vec<Extent> = Vec::new();
         for t in own {
             let size = t.extent.across.1 - t.extent.across.0;
@@ -275,6 +294,8 @@ mod tests {
         Block {
             key,
             project: project.into(),
+            // the smaller the key, the newer the tree
+            root: 100 - key,
             extent,
         }
     }
@@ -323,7 +344,7 @@ mod tests {
             block(6, "swaps", row(1000.0, 1200.0)),
             block(7, "", row(1300.0, 1400.0)),
         ];
-        for (key, by) in group(&trees, GAPS) {
+        for (key, by) in group(&trees, None, GAPS) {
             let t = trees.iter_mut().find(|t| t.key == key).unwrap();
             t.extent.across = (t.extent.across.0 + by, t.extent.across.1 + by);
         }
@@ -341,15 +362,55 @@ mod tests {
         let areas = project_areas(trees.clone());
         let names: Vec<&str> = areas.iter().map(|(p, _)| p.as_str()).collect();
         assert_eq!(names, ["tf", "swaps", ""]);
-        assert!(group(&trees, GAPS).is_empty(), "a second time");
-        assert!(group(&[], GAPS).is_empty());
+        assert!(group(&trees, None, GAPS).is_empty(), "a second time");
+        assert!(group(&[], None, GAPS).is_empty());
         // together, but not where the grouping would put them: they stay
         let loose = [
             block(1, "a", row(0.0, 100.0)),
             block(2, "a", row(900.0, 1000.0)),
             block(3, "b", row(1010.0, 1100.0)),
         ];
-        assert!(group(&loose, GAPS).is_empty());
+        assert!(group(&loose, None, GAPS).is_empty());
+    }
+
+    #[test]
+    fn the_trees_of_a_project_go_by_their_root_the_newest_first() {
+        let row = |from: f32| ext((0.0, 100.0), (from, from + 100.0));
+        let tree = |root: u64, project: &str, from: f32| Block {
+            root,
+            ..block(root, project, row(from))
+        };
+        let moved = |trees: &[Block]| -> Vec<(u64, f32)> {
+            let shifts = group(trees, None, GAPS);
+            let by = |t: &Block| shifts.get(&t.key).copied().unwrap_or(0.0);
+            let mut at: Vec<_> = trees
+                .iter()
+                .map(|t| (t.key, t.extent.across.0 + by(t)))
+                .collect();
+            at.sort_by(|a, b| a.1.total_cmp(&b.1));
+            at
+        };
+        // the projects stand together, the trees of `b` in the wrong order; `b` stays the first
+        let trees = [
+            tree(1, "b", 0.0),
+            tree(2, "b", 140.0),
+            tree(4, "b", 300.0),
+            tree(3, "a", 600.0),
+        ];
+        assert_eq!(
+            moved(&trees),
+            [(4, 0.0), (2, 140.0), (1, 280.0), (3, 460.0)]
+        );
+        // in the right order they stay, whatever the gaps; a rounded place is no other place
+        let loose = [
+            tree(4, "b", 0.0),
+            tree(2, "b", 900.0),
+            Block {
+                extent: ext((200.0, 300.0), (899.9, 950.0)),
+                ..tree(1, "b", 0.0)
+            },
+        ];
+        assert!(group(&loose, None, GAPS).is_empty());
     }
 
     #[test]

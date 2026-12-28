@@ -271,10 +271,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   does a click on a task named in the details of the right bar (under `blocked by` and `blocks`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
   selected, its card has a golden border, and the view flies to it in two steps (a zoom out until the task is on the screen, none when it is
-  there already; a fit to the task and its cones up to 10 generations, which zooms in or out
-  and pans so that they take the room of the screen; the slider `focus generations` of `visual`
-  changes the 10). Taking the view in the hand ends the flight; another selection ends the
-  focus. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
+  there already; a fit to the task and its cones up to 3 generations on each side, which zooms in or out
+  and pans so that they take the room of the screen; the slider `focus generations each side` of
+  `visual` changes the 3). While the task is focused the view follows it: when its card moves
+  (the trees went in another order, the task got a link), the view flies to it again. A pan or a
+  zoom by hand (space, `r` and Esc too) ends the focus and leaves the task selected; another
+  selection ends it too. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected and the right bar shows its details while it stays
   there (so does a task link of a session card); only with ctrl (the ctrl key on a Mac too) it also
@@ -316,9 +318,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   drops them. In the details of a task its tags and its paths are chips, as on its card: a click
   on one makes it the only tag, or the only project, of the search, and so closes the details.
   The tree lays the trees out by project, the projects by name (a tree is of the project most of its
-  tasks have), with an area behind the trees of each project (`project areas` of `visual`). A new
-  tree goes under the last one of its project; the trees of a project always stand together:
-  a tree you drag among those of another project goes back.
+  tasks have), with an area behind the trees of each project (`project areas` of `visual`). The
+  trees of a project always stand together, the newest first: a tree is as new as its root, the
+  leftmost task, which nothing blocks (of several, the one with the largest id). So a new task with
+  no links comes first in its project, and one linked to an old task joins the tree of that task. A
+  tree you drag out of this order goes back.
   The page applies the updates in place (the filters and the layout stay).
   The button beside the logo switches between a dark (the default) and a light theme; the choice is
   kept with the layout.
@@ -327,8 +331,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   opens or closes do not move them, and they are the same after a reload of the page and after
   `tf live restart`: the page sends a change to the server once the layout has rested
   for half a second, and the server keeps it in `~/.tf/.tf.db`. A new card gets a place beside
-  the cards it is linked to, the others stay. The view is fitted only when the owner asks (space,
-  the `fit` box, a focus): space and the `fit` box fit the selected or focused tasks with their
+  the cards it is linked to, the others stay, but for the trees that make room
+  or go to their place in the order. The view moves only when the owner asks (space, the `fit` box, a
+  focus, which follows its task): space and the `fit` box fit the selected or focused tasks with their
   lit cones, or every card when nothing is picked; `r` and a new tab fit every card and the cards are laid out again only when the owner asks (`r`, `reset`,
   `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
   no layout yet. Two open pages do not follow each other's layout: the last change wins, and a
