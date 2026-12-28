@@ -130,6 +130,114 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] the view follows a focused task whose card moves
+`1798444828` `live` `graph`\
+`<1798030828` `<1798444596`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
+
+When a task is focused and its card changes its place, because the trees are ordered again or
+because the task gets new links, the view of the focus follows it to the new place.
+
+When the owner pans or zooms away by hand the view does not follow: the task is left selected and is
+no longer focused. When it is focused again, the view follows it again.
+
+<details><summary>A · A</summary>
+
+A: Original wording: when task is focused and changes the location, due to tree reordering, or it is
+   connected with new links and changes place the focus view should follow it
+
+A: When the card of a focused task moves, the view flies to it again.
+
+   * A pan or a zoom by hand, space, `r` and Esc end the focus and leave the task selected.
+   * A clicked session keeps its summary in the right bar after a pan.
+   * Only in the tree view, not in a replay, and not with the `fit` box on, which follows the cards
+     itself.
+
+   Committed in 055b4e0 on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the trees of a project are ordered by their root, the newest first
+`1798444596` `live` `graph`\
+`<1798207082`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
+
+Inside the section of a project in the tree view the trees are ordered by the id of their root (its
+date and time), descending. A tree with several roots is ordered by the largest id of them. So a new
+task appears at the top of the section of its project.
+
+<details><summary>A · A</summary>
+
+A: Original wording: new trees ordering inside project section: make trees in the section be ordered
+   by the root id (datetime) desc. if multiple roots order by max id. to make new tasks appear at
+   the top of the project section
+
+A: The trees of a project go by their root, the newest first, in the first layout and in a kept one.
+
+   * The root is the leftmost task, which nothing blocks: a new task with no links goes to the top,
+     one linked to an old task stays in the tree of that task.
+   * A new tree takes its place in the order at once, also under a filter; the trees already there
+     are sorted only on the whole picture.
+   * A tree dragged out of the order goes back, and the others stay. One that is still in the order
+     stays where it was dropped.
+
+   Committed in 055b4e0 on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+   Note: when the trees are sorted again, the loose gaps the owner left between them close.
+
+</details>
+
+## [done] a focus shows three generations on each side of the task
+`1798444410` `live` `graph`\
+`<1798030828`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
+
+The view that flies to a focused task shows a small part of its cones: 6 generations around the
+task, that is 3 of its back cone (what blocks it), the task itself, and 3 of its forward cone (what
+it blocks). Now it is 10 on each side.
+
+<details><summary>A · C · A</summary>
+
+A: Original wording: Make N for the focused view equall to 6, meaning only 6 generations to be
+   present in the screen (3 back cone, 1 the task, 3 forward cone)
+
+C: Q: Task 1798444596 (order of the trees): what is the root whose id orders a tree? In the tree view the leftmost tasks are the ones nothing blocks. Agents link most new tasks to older done ones, so such a task joins an old tree, and that tree keeps its old place if the leftmost task decides.
+   A: Leftmost task (Recommended)
+
+   Q: Task 1798444596 (order of the trees): the page keeps the places of the cards as you left them. When does the new order apply to trees that already have a place?
+   A: Always (Recommended)
+
+   Q: Task 1798444828 (the view follows a focused task): you focus a task, then pan or zoom away by hand while the task stays focused. Its card then moves. Should the view fly back to it?
+   A: lets not follow in this case, just leave the task selected and not focused. when it is focused again, then follow
+
+A: A focus fits the task with its cones up to 3 generations on each side, in place of 10. The slider
+   `focus generations each side` of `visual` changes it.
+
+   Committed in 055b4e0 on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+   Note: a generation is a link, not a column: a direct blocker that stands several columns away is
+   still taken into view.
+
+</details>
+
 ## [done] highlight the current syntax of tf.md in the emacs config
 `1798444276` `emacs` `format`\
 `<1798110404` `<1798211266` `<1798035981` `<1798195585`\
