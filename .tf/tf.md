@@ -1,3 +1,6 @@
+## [draft] agent should use session id and commit sha attached to tasks if it could help optimize the token usage by uploading the corresponding commit or session into the context
+`1798466932`
+
 ## [draft] when cycling links with up and down arrows during naviation the order cycling should match the relative socket location of the link what we see on the screen. now it has some different order which make it non-intuitive
 `1798465705`
 
@@ -145,6 +148,66 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a session whose plan was dropped leaves the page at the end of the turn
+`1798466968` `!bug` `live` `cli` `skill` `dynamic-plan-mode`\
+`<1798209371` `^1798191988`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@cfdabd7`
+
+When the owner drops the plan and nothing is left to approve, the session stays on the live page as
+`planning`.
+
+The owner's words: when there was nothing to approve (no plan) the session hanged, untill i
+terminated it with end button.
+
+<details><summary>A</summary>
+
+A: The live hears the end of a turn in plan mode (the `Stop` hook). A session with no task and with
+   nothing left of its plan leaves the page then; the next prompt in plan mode brings it back.
+
+   The cause: an agent cannot leave plan mode without an approval, and the live did not know that
+   its turn was over. The skill `tf` says now what an agent does when the plan is dropped: `tf plan
+   discard`, and `tf session end` when the session has a goal.
+
+   Committed in cfdabd7 on the branch `dropped-plan-and-empty-session`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/dropped-plan-and-empty-session?expand=1
+
+   Deploy: `tf live stop`, `tf update`, `tf live`, then reload the page.
+
+   Note: a turn that is interrupted with Esc runs no `Stop` hook, so its session stays until the
+   next prompt or `end`. Found on the way and not fixed: a proposal that comes and is dropped leaves
+   the graph about one row lower; `r` fits it again.
+
+</details>
+
+## [done] the card of a clicked session has the golden border also when the session has no tasks
+`1798466967` `!bug` `live`\
+`<1798191991` `^1798449059`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@8b3c270`
+
+A session with no task shows no border when its card is clicked, though the right bar has its
+summary.
+
+The owner's words: while it was hanged and it was selected there was no focus highlighte for the
+session and it was impossible to say wheter session card is selected or not
+
+<details><summary>A</summary>
+
+A: A clicked session with no task has the golden border too. Esc and `r` take it off and leave the
+   summary; its first task or proposal gets the focus when it comes.
+
+   The cause: the border was drawn only while the session had focused tasks.
+
+   Committed in 8b3c270 on the branch `dropped-plan-and-empty-session`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/dropped-plan-and-empty-session?expand=1
+
+   Deploy: `tf live stop`, `tf update`, `tf live`, then reload the page.
+
+</details>
 
 ## [done] the change between the focused and the unfocused graph is smooth and animated
 `1798464917` `live` `graph`\
