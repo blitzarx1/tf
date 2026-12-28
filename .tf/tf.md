@@ -1,3 +1,9 @@
+## [draft] usage of arrows and tabs for selected/focused tasks: if task is selected with up/down select link for navigation, with left right select upper or lower cone, with doble tap right/left navigate the next task by selecting/focusing it. if multifocus/multiselect use tab to cycle tasks, shift+tab to cycle back. the navigations should be remembered for navigation session for replay until the selection/focus is cancelled. replay is done by double tapping the opposite direction, meaning it will travel the same link backward which it travelled forward to get to this task.
+`1798462691`
+
+## [draft] add usage delta in dollars for the session stats.
+`1798462187`
+
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
 
@@ -132,6 +138,141 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the type of a task is a filled badge on its card, so a question is as easy to see as a bug
+`1798462066` `live` `graph`\
+`<1798211266`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@794b525`
+
+also questions should have the recognisable badge, like bugs have. because now u dont see question
+if it is done, as the question word is just gray and not readbale ffrom the big scale, but bug is
+readable. could you make it more reognisable? but make it consistent with filters and other places
+
+<details><summary>A</summary>
+
+A: A bug, a question and a job have a filled badge in the corner of the card, and before their name in the
+   bars, in the look and the color of the filter chips. Committed in 794b525.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/caused-by-links?expand=1
+
+</details>
+
+## [done] the live page draws the link `caused by` apart from the links that block, the same while a plan is made and after it
+`1798462064` `live` `graph`\
+`<1798462063`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@b389f07`
+
+The page shows the parent of a question and of a bug, and it looks different from what blocks a
+task.
+
+<details><summary>A</summary>
+
+A: The page draws `^` as a dashed wire in the color of the type, a question between its cause and the task it
+   unblocks, the same before and after the approval. The details list `caused by` and `caused`. Committed in b389f07.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/caused-by-links?expand=1
+
+</details>
+
+## [done] a question and a bug name the task they came from, with a link of its own: `^123`, caused by
+`1798462063` `format` `cli` `skill`\
+`<1798450499` `<1796901675` `<1798462067` `<1798462068` `<1798462069`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@0b02fd1`
+
+i see questions, but they are not blocked by anything. i expected them to have some parent... maybe
+we can use some different connection type for parent and for bug? for example it could be caused by
+for both, and outgoing link the same type - unblocks. what do u think?
+
+<details><summary>A</summary>
+
+A: `^123` in the links of a task says that it came from task 123; it orders nothing. `--cause` writes it,
+   `tf list --link '^123'` and `tf context` find it. A question of a plan names its cause in its text, and
+   the hook sends one without it back to the agent before the owner sees it. Committed in 0b02fd1.
+
+   The old links were converted once, by the agent: 36 questions and 14 bugs, here and in `swaps`.
+
+   Deploy: `tf update`, `tf live restart` once no background agent works, a new Claude Code session.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/caused-by-links?expand=1
+
+</details>
+
+## [done] the answers given to a background agent while it plans are not written to `tf.md`
+`1798462065` `!bug` `live` `cli` `dynamic-plan-mode`\
+`^1798450499`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@7b2dd7a`
+
+A question that an agent of the live asks in plan mode comes through `tf host`, which always says
+`permission_mode: default`. The live takes it for a question about the session, and `tf plan commit`
+leaves its answer out. So the answers of the owner are lost for every plan of a background agent.
+
+<details><summary>A</summary>
+
+A: The answers given to a background agent while it plans are written with the plan. `tf host` cannot say
+   the permission mode, so its questions counted as ones about the session (since 1798450499); the live
+   now knows by itself that the agent plans. Committed in 7b2dd7a.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/caused-by-links?expand=1
+
+</details>
+
+## [done] which links should such a question get?
+`1798462069` `!question` `format` `cli` `skill`\
+`^1798450499`
+
+p1: You ask for a parent and an outgoing `unblocks` link. Most questions are about one task, so the
+parent and the task they unblock are the same one. Which links should such a question get?
+
+* Only the parent (Recommended): The question hangs after its task, as it does while I plan. It gets
+  an `unblocks` link only to another task: a new one of the plan that waited for the answer. No
+  arrows in a circle.
+* Both links: Task -> question (caused by) and question -> task (unblocks). It says everything, but
+  every question draws two opposite arrows with its task.
+
+<details><summary>C</summary>
+
+C: Both links
+
+</details>
+
+## [done] what should happen to the links that exist: 33 question tasks (29 here, 4 in swaps) and 15 bugs?
+`1798462068` `!question` `format` `cli` `skill`\
+`^1798462063`
+
+p1: What should happen to the links that exist: 33 question tasks (29 here, 4 in swaps) and 15 bugs?
+
+* Convert both (Recommended): Once, by me. Questions: by the rule you choose above. Bugs: I read
+  each one and turn `<` into `^` where that task caused the bug; the plan lists every link.
+* Only the questions: The bugs keep their `<` links; only new bugs get `^`.
+* Only new ones: Nothing in tf.md is changed; the questions you see now stay without a parent.
+
+<details><summary>C</summary>
+
+C: Convert both (Recommended)
+
+</details>
+
+## [done] which tasks may have a `caused by` link?
+`1798462067` `!question` `format` `cli` `skill`\
+`^1798462063`
+
+p1: Which tasks may have a `caused by` link?
+
+* Any task, used for two (Recommended): The cli accepts `^` on every task. The skills tell the agent
+  to write it for questions and bugs. A follow-up task could use it later with no change of the
+  format.
+* Questions and bugs only: The cli refuses it on any other task. Stricter, but changing the type of
+  a task can then make its link wrong.
+
+<details><summary>C</summary>
+
+C: Any task, used for two (Recommended)
+
+</details>
 
 ## [done] the log of a session shows every `tf` command of the agent, with its output folded
 `1798450328` `live` `cli`\
@@ -279,7 +420,7 @@ A: A click on `plan` lists the terminal sessions that wait for work, the last us
 
 ## [done] the resume command of a session opens a second agent beside the one the live runs
 `1798453990` `!bug` `live` `cli`\
-`<1797843336` `<1798209370` `<1798035982` `<1798450329`\
+`<1797843336` `<1798209370` `<1798450329` `^1798035982`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@06ae085`
 
 A click on the session id copies a command such as `cd '<project>' && TF_AGENT_RUN=<n> claude
@@ -347,7 +488,8 @@ A: The row of the types in the filter starts with a chip `task`: a plain task, w
 </details>
 
 ## [done] how should a session of the live open in your terminal?
-`1798450329` `!question` `live` `cli`
+`1798450329` `!question` `live` `cli`\
+`^1798035982`
 
 Task 1798453990 (two agents): how should a session of the live open in your terminal? Today the live
 runs its agent as a background `claude -p`, and the copied `claude --resume` starts a second process
@@ -360,7 +502,8 @@ C: Hand over to terminal (Recommended)
 </details>
 
 ## [done] what should a click on `plan` do when terminal sessions are open?
-`1798450330` `!question` `live` `cli` `skill`
+`1798450330` `!question` `live` `cli` `skill`\
+`^1797603623`
 
 Task 1798453063 (`plan` offers terminal sessions): the live can hand work only to a terminal session
 that listens, that is one where tf was used (`tf session wait` runs there). What should a click on
@@ -373,7 +516,8 @@ C: List, last used on top (Recommended)
 </details>
 
 ## [done] which answered questions of the notes become `!question` tasks?
-`1798450331` `!question` `live` `cli` `format` `skill` `dynamic-plan-mode`
+`1798450331` `!question` `live` `cli` `format` `skill` `dynamic-plan-mode`\
+`^1798036576`
 
 Task 1798450499 (answered questions as tasks): 26 answered questions are in notes of this project
 and 4 in `~/dev/exness/swaps`. Which ones should I turn into `!question` tasks and remove from the
@@ -421,7 +565,8 @@ A: The live page has a tab `tags`: the graph of the tags, a tree of columns for 
 </details>
 
 ## [done] what makes the tree of tags?
-`1798450582` `!question` `live` `graph`
+`1798450582` `!question` `live` `graph`\
+`^1798450581`
 
 Task 1798450581: what makes the tree of tags? Nothing in tf says that one tag is under another, so a
 rule has to derive it. Tags of this project share tasks a lot (33 pairs of 13 tags); links between
@@ -438,7 +583,8 @@ C: the task tree should appear naturallyh from the connections of the tasks insi
 </details>
 
 ## [done] how should the tags graph treat projects?
-`1798450583` `!question` `live` `graph`
+`1798450583` `!question` `live` `graph`\
+`^1797603642`
 
 Task 1798450581: the live page shows every project, and a tag such as `cli` may exist in several.
 How should the tags graph treat projects?
@@ -450,7 +596,8 @@ C: A tree per project (Recommended)
 </details>
 
 ## [done] which tasks does the number on a tag count, and what do the filters do in the tags graph?
-`1798450584` `!question` `live` `graph`
+`1798450584` `!question` `live` `graph`\
+`^1798450581`
 
 Task 1798450581: which tasks does the number on a tag count, and what do the filters of the page do
 in the tags graph?
@@ -462,7 +609,8 @@ C: Only the filtered tasks
 </details>
 
 ## [done] in which column of the tags graph does a tag stand?
-`1798450585` `!question` `live` `graph`
+`1798450585` `!question` `live` `graph`\
+`^1798450581`
 
 Task 1798450581: in which column does a tag stand? With all tasks of this project 12 of the 13 tags
 are linked in loops, so I need the exact rule. In both options an arrow goes from tag A to tag B
@@ -475,7 +623,8 @@ C: Longest chain
 </details>
 
 ## [done] do two tags connect when both tasks of a link have both of them?
-`1798450586` `!question` `live` `graph`
+`1798450586` `!question` `live` `graph`\
+`^1798450581`
 
 Task 1798450581: a task tagged `live cli` blocks another task tagged `live cli`. Does that connect
 the two tags?
@@ -529,7 +678,8 @@ A: Each tag has a description of 10 to 30 words in `.tf/tags.md`, beside `tf.md`
 </details>
 
 ## [done] where do the tag descriptions live?
-`1798449931` `!question` `format` `cli` `skill` `live`
+`1798449931` `!question` `format` `cli` `skill` `live`\
+`^1798449930`
 
 Task 1798449930: where do the tag descriptions live? `tf.md` is a flat list of tasks with no
 sections, and tags are not registered anywhere today. A description is written by an agent, so it is
@@ -542,7 +692,8 @@ C: `.tf/tags.md` (Recommended)
 </details>
 
 ## [done] how strict is the cli when an agent gives a task a tag that has no description?
-`1798449932` `!question` `format` `cli` `skill` `live`
+`1798449932` `!question` `format` `cli` `skill` `live`\
+`^1797417985`
 
 Task 1798449930: how strict is the cli when an agent (`--agent`, `tf prepare`, `tf plan`) gives a
 task a tag that has no description? Whether a task fits a description is always the judgement of the
@@ -556,7 +707,7 @@ C: Print and remind (Recommended)
 
 ## [done] the link under the task counts says the reverse of what it should
 `1798449378` `!bug` `live`\
-`<1798448138`\
+`^1798448138`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@e2786dc`
 
 The words `all` and `matched` are the wrong way round. When nothing is hidden, the link is expected
@@ -675,7 +826,8 @@ A: The chips `today`, `yesterday`, `last 7d` and `last 30d` stand under the inte
 </details>
 
 ## [done] which days do the presets `last week` and `last month` cover?
-`1798446575` `!question` `live`
+`1798446575` `!question` `live`\
+`^1798446574`
 
 Time presets: which days do `last week` and `last month` cover?
 
@@ -686,7 +838,8 @@ C: last 7 days and last 30 days (lets rename button accodrincgly last 7d, last 3
 </details>
 
 ## [done] where does a day of the time presets start?
-`1798446576` `!question` `live`
+`1798446576` `!question` `live`\
+`^1798229089`
 
 Time presets: where does a day start? The line under the sliders shows UTC today.
 
@@ -790,7 +943,7 @@ A: A link of a focused or selected task whose other card is out of the view has 
 
 ## [done] a generation of a focus is a column of the tree, not a link
 `1798447445` `!bug` `live` `graph`\
-`<1798444410` `<1798447448` `<1798447449`\
+`<1798447448` `<1798447449` `^1798444410`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@509d93e`
 
 Owner's words: check last 2 screenshot. this are actual and expected. i see much more than 3
@@ -823,7 +976,8 @@ A: A focus shows the task with 3 columns of the tree on each side.
 </details>
 
 ## [done] which tasks get a ghost card in a focus?
-`1798447448` `!question` `live` `graph`
+`1798447448` `!question` `live` `graph`\
+`^1798444410`
 
 Ghost cards (p2): a focus will show 3 columns on each side, and a linked task further away gets a
 dashed ghost at the left or right side of the screen. Which tasks get a ghost?
@@ -835,7 +989,8 @@ C: Direct links of the focused task (Recommended)
 </details>
 
 ## [done] when are the ghost cards shown?
-`1798447449` `!question` `live` `graph`
+`1798447449` `!question` `live` `graph`\
+`^1798444410`
 
 Ghost cards (p2): when are the ghosts shown?
 
@@ -847,7 +1002,7 @@ C: Focused or selected (Recommended)
 
 ## [done] a focused session loses its focus when its status changes
 `1798445672` `!bug` `live` `dynamic-plan-mode`\
-`<1798191991` `<1798444828`\
+`<1798444828` `^1798191991`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@a77c21c`
 
 A click on a session card focuses the session: the right bar shows it and its tasks are focused.
@@ -918,7 +1073,7 @@ A: Follow-up: merged into `main` and pushed, as the owner asked.
 
 ## [done] the view follows a focused task whose card moves
 `1798444828` `live` `graph`\
-`<1798030828` `<1798444596`\
+`<1798030828` `<1798444596` `<1798444413`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
 
 When a task is focused and its card changes its place, because the trees are ordered again or
@@ -951,7 +1106,7 @@ A: When the card of a focused task moves, the view flies to it again.
 
 ## [done] the trees of a project are ordered by their root, the newest first
 `1798444596` `live` `graph`\
-`<1798207082`\
+`<1798207082` `<1798444411` `<1798444412`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
 
 Inside the section of a project in the tree view the trees are ordered by the id of their root (its
@@ -987,7 +1142,7 @@ A: The trees of a project go by their root, the newest first, in the first layou
 
 ## [done] a focus shows three generations on each side of the task
 `1798444410` `live` `graph`\
-`<1798030828` `<1798444411` `<1798444412` `<1798444413`\
+`<1798030828`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
 
 The view that flies to a focused task shows a small part of its cones: 6 generations around the
@@ -1016,7 +1171,8 @@ A: A focus fits the task with its cones up to 3 generations on each side, in pla
 </details>
 
 ## [done] what is the root whose id orders a tree?
-`1798444411` `!question` `live` `graph`
+`1798444411` `!question` `live` `graph`\
+`^1798203301`
 
 Task 1798444596 (order of the trees): what is the root whose id orders a tree? In the tree view the
 leftmost tasks are the ones nothing blocks. Agents link most new tasks to older done ones, so such a
@@ -1029,7 +1185,8 @@ C: Leftmost task (Recommended)
 </details>
 
 ## [done] when does the new order apply to trees that already have a place?
-`1798444412` `!question` `live` `graph`
+`1798444412` `!question` `live` `graph`\
+`^1798207082`
 
 Task 1798444596 (order of the trees): the page keeps the places of the cards as you left them. When
 does the new order apply to trees that already have a place?
@@ -1041,7 +1198,8 @@ C: Always (Recommended)
 </details>
 
 ## [done] should the view fly back to a focused task you moved away from by hand?
-`1798444413` `!question` `live` `graph`
+`1798444413` `!question` `live` `graph`\
+`^1798444828`
 
 Task 1798444828 (the view follows a focused task): you focus a task, then pan or zoom away by hand
 while the task stays focused. Its card then moves. Should the view fly back to it?
@@ -1086,7 +1244,8 @@ A: `~/.config/emacs/init.el` highlights the current syntax of `tf.md`: the statu
 </details>
 
 ## [done] where should the task for the emacs highlighting be written?
-`1798444277` `!question` `emacs` `format`
+`1798444277` `!question` `emacs` `format`\
+`^1798444276`
 
 Where should the task p1 (highlight the current syntax of tf.md in the emacs config) be written?
 ~/.config/emacs has its own .tf/tf.md, but it isn't registered in the tf index and is still in the
@@ -1099,7 +1258,8 @@ C: dev/tf (Recommended)
 </details>
 
 ## [done] what happens to the uncommitted changes of the emacs `init.el`?
-`1798444278` `!question` `emacs` `format`
+`1798444278` `!question` `emacs` `format`\
+`^1798444276`
 
 ~/.config/emacs/init.el has uncommitted changes on main that aren't part of this task:
 compilation-max-output-line-length, line numbers in prog-mode, the dumb-jump xref hook and ediff.
@@ -1142,7 +1302,7 @@ A: Done in 4c5ec82 on the branch `live-refusals-and-unstable-tests`: the server 
 
 ## [done] a `tf plan` command with `-` says what is wrong when the live view has no plan of the session
 `1798239620` `!bug` `cli` `dynamic-plan-mode`\
-`<1798036576`\
+`^1798036576`\
 `ba92928d-3836-4207-bdb8-f31c929da8a3` `@70e328d`
 
 After a restart of the live server its plans are gone, and `tf plan discard -` fails with `400: bad
@@ -1166,7 +1326,7 @@ A: Done in 70e328d on the branch `live-refusals-and-unstable-tests`: every `tf p
 
 ## [done] a plan saved with `save as plan` looks like a hook error in the terminal
 `1798229480` `!bug` `cli` `dynamic-plan-mode`\
-`<1798225694`\
+`^1798225694`\
 `ba92928d-3836-4207-bdb8-f31c929da8a3` `@cbf48b8`
 
 `save as plan` on the live page works, but the terminal of the planning agent shows it as a red
@@ -1301,7 +1461,8 @@ A: Done, as the five tasks behind it: `planning` and `planned`, `save as plan`, 
 </details>
 
 ## [done] what happens to proposed tasks and reworked drafts when you press `save as plan`?
-`1798204224` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+`1798204224` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
+`^1798020751`
 
 p2, `save as plan`: a plan holds proposed tasks and reworked drafts. Keeping those only in
 `~/.tf/.tf.db` contradicts the core value Local (`the db holds nothing about a task, deleting it
@@ -1314,7 +1475,8 @@ C: Write tasks at save (Recommended)
 </details>
 
 ## [done] how should two implementations in the same repository be kept apart?
-`1798204225` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+`1798204225` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
+`^1797498943`
 
 p4, parallel implementations: tasks whose cones do not meet can still change the same files, and
 today all sessions of one repository share one working tree and its checked out branch. How should
@@ -1327,7 +1489,8 @@ C: One per repository
 </details>
 
 ## [done] may the same task be in two plans at once?
-`1798204226` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+`1798204226` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
+`^1797603750`
 
 p4, `plans allowed to parallel run without constraints`: may the same task be in two plans at once?
 Today a task of a running session is locked and has no play.
@@ -1339,7 +1502,8 @@ C: Different tasks only (Recommended)
 </details>
 
 ## [done] how far should the session go after you approve the plan of `save as plan`?
-`1798204227` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+`1798204227` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
+`^1798204223`
 
 The two tasks became seven pieces of work. How far should this session go after you approve the
 plan?
@@ -1540,7 +1704,7 @@ A: The `plan` button is not drawn where it can plan nothing; the line with the r
 
 ## [done] the type of a task is lost when its status changes: status and type are separate header properties
 `1798211266` `!bug` `format` `cli` `live` `skill`\
-`<1797952707` `<1798110404` `<1798203506` `<1798211267` `<1798211268` `<1798211269` `<1798211270`\
+`<1798110404` `<1798203506` `<1798211267` `<1798211268` `<1798211269` `<1798211270` `^1797952707`\
 `fd3afaee-01e7-4e96-94df-0440d4ab06b2` `@24195c8`
 
 Several bugs were created today, but none of them is displayed as a bug in the live view. `[bug]` is
@@ -1582,7 +1746,8 @@ A: A task keeps its type through every status: a closed bug is still a bug.
 </details>
 
 ## [done] how is the type written in the header of a task?
-`1798211267` `!question` `format` `cli` `live` `skill`
+`1798211267` `!question` `format` `cli` `live` `skill`\
+`^1798110404`
 
 Task 1798211266: how is the type written in the header of a task, now that the heading (`[todo]`,
 `[done]`, ...) holds only the status?
@@ -1594,7 +1759,8 @@ C: Chip `!bug` after the id (Recommended)
 </details>
 
 ## [done] what happens to jobs when the heading holds only the status?
-`1798211268` `!question` `format` `cli` `live` `skill`
+`1798211268` `!question` `format` `cli` `live` `skill`\
+`^1798110404`
 
 Task 1798211266: `[job]` stands in the same place as the statuses. What happens to jobs?
 
@@ -1605,7 +1771,8 @@ C: Job becomes a type too
 </details>
 
 ## [done] how does a card on the live page show a bug, given that one card has one colour?
-`1798211269` `!question` `format` `cli` `live` `skill`
+`1798211269` `!question` `format` `cli` `live` `skill`\
+`^1798211266`
 
 Task 1798211266: how does a card on the live page show a bug, given that one card has one colour?
 
@@ -1616,7 +1783,8 @@ C: Status colour, red bug mark (Recommended)
 </details>
 
 ## [done] do the 8 closed tasks that lost their type get it back?
-`1798211270` `!question` `format` `cli` `live` `skill`
+`1798211270` `!question` `format` `cli` `live` `skill`\
+`^1798211266`
 
 Task 1798211266: the git history of this tf.md shows 7 closed tasks of today that were bugs and lost
 the type (1798202626, 1798202746, 1798207082, 1798207713, 1798209370, 1798209371, 1798210868) and
@@ -1630,7 +1798,7 @@ C: Yes, these 8 (Recommended)
 
 ## [done] panning the graph is slow since the areas behind the trees of a project
 `1798210868` `!bug` `live` `graph`\
-`<1798203764` `<1797603641`\
+`<1797603641` `^1798203764`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@7726dd9`
 
 The owner's words: after adding the ares background highlight to tree view the graph became working
@@ -1691,7 +1859,7 @@ A: A turn that ends in plan mode with no approval asked is sent back to the mode
 
 ## [done] an agent the live started asks with options and waits for `start implementation` on the page
 `1798209370` `!bug` `live` `cli` `skill` `dynamic-plan-mode`\
-`<1798191989` `<1798191993` `<1797603623` `<1798209372` `<1798209373`\
+`<1798191989` `<1798191993` `<1798209372` `<1798209373` `^1797603623`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@f64f04d`
 
 The live starts its agent with `claude -p` and no permission host, so Claude Code gives it neither
@@ -1725,7 +1893,8 @@ A: A background agent asks with options, and its plan has `start implementation`
 </details>
 
 ## [done] how should a background agent do the work after `start implementation`?
-`1798209372` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+`1798209372` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
+`^1797603623`
 
 p1: when you click `start implementation` for an agent the live started in the background, how
 should it do the work? There is no terminal there to approve its edits and commands.
@@ -1737,7 +1906,8 @@ C: Background, auto mode (Recommended)
 </details>
 
 ## [done] how long should a background agent wait for your answer or approval on the page?
-`1798209373` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+`1798209373` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
+`^1798191989`
 
 p1: how long should a background agent wait for your answer or approval on the page? The current
 limit is 10 minutes, after which the question goes to a terminal, which a background agent does not
@@ -1751,7 +1921,7 @@ C: Until I answer (Recommended)
 
 ## [done] a switch from `or` to `and` makes the details bar grow without end
 `1798207713` `!bug` `live`\
-`<1798203607` `<1798196485`\
+`<1798196485` `^1798203607`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@d4cbb5f`
 
 The owner's words: clicking switchin or to and start uncontrollable expansion of the details
@@ -1785,7 +1955,7 @@ A: Both bars keep their width whatever the switches say and whatever is in them.
 
 ## [done] the trees of one project do not stand together in the tree view when a layout is stored
 `1798207082` `!bug` `live` `graph`\
-`<1798203301` `<1798203764`\
+`<1798203764` `^1798203301`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@6299545`
 
 The owner's words: tree ordering is not working. check the screenshot. first area is tf, second -
@@ -2086,7 +2256,7 @@ A: `tf prepare` rewrites a draft and keeps the original wording in an `A:` note.
 
 ## [done] due to log not visible or some late change i do not see options to finish the session in the session view
 `1798202746` `!bug` `live`\
-`<1798195587`\
+`^1798195587`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@46f3071`
 
 <details><summary>A</summary>
@@ -2108,7 +2278,7 @@ A: The options that end a session stay on top of the session view while the rest
 
 ## [done] log is not visible on the session view. maybe add scroll to the view?
 `1798202626` `!bug` `live`\
-`<1798195586`\
+`^1798195586`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@46f3071`
 
 <details><summary>A</summary>
