@@ -516,8 +516,8 @@ pub fn parse_prepare(body: &str) -> Result<Rework, &'static str> {
 /// What the cli asks the live to do.
 #[derive(Debug, PartialEq)]
 enum Cmd {
-    /// A request to the server: method, path, body.
-    Send(&'static str, String, String),
+    /// A request to the server: method, path, body, and the tags it gives to a task.
+    Send(&'static str, String, String, Vec<String>),
     Commit(String),
     Changes(u64),
     Show(u64),
@@ -561,6 +561,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                 "POST",
                 format!("/plan/{g}/add"),
                 add_body(&title, &tags, &after, &desc),
+                tags,
             ))
         }
         ["prepare", g, id, rest @ ..] => {
@@ -604,12 +605,14 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                 "POST",
                 format!("/plan/{g}/prepare"),
                 prepare_body(&d),
+                d.tags,
             ))
         }
         ["list", g] | ["answers", g] => Ok(Cmd::Send(
             "GET",
             format!("/plan/{}", goal(g)?),
             a[0].to_string(),
+            vec![],
         )),
         ["changes", since] => Ok(Cmd::Changes(
             since.parse().map_err(|_| "`since` is a number")?,
@@ -620,6 +623,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
             "DELETE",
             format!("/plan/{}", goal(g)?),
             String::new(),
+            vec![],
         )),
         _ => Err("bad arguments".into()),
     }
@@ -794,7 +798,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ExitCode::FAILURE
     };
     match cmd {
-        Cmd::Send(method, path, body) => {
+        Cmd::Send(method, path, body, tags) => {
             let view = (method == "GET").then(|| body.clone());
             let body = if view.is_some() { String::new() } else { body };
             match ask(method, path, body) {
@@ -829,7 +833,10 @@ pub fn run(args: &[String]) -> ExitCode {
                                 );
                             }
                         }
-                        None => println!("{}", text.trim()),
+                        None => {
+                            println!("{}", text.trim());
+                            crate::tags::remind(&tags);
+                        }
                     }
                     ExitCode::SUCCESS
                 }
@@ -1232,17 +1239,18 @@ mod tests {
     fn the_arguments_become_commands() {
         let no = || Ok(String::new());
         let c = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), no);
-        let Cmd::Send(m, path, body) =
+        let Cmd::Send(m, path, body, tags) =
             c(&["add", "5", "a title", "-t", "live", "--after", "p1"]).unwrap()
         else {
             panic!()
         };
         assert_eq!((m, path.as_str()), ("POST", "/plan/5/add"));
         assert_eq!(body, "title: a title\ntag: live\nafter: p1\n\n");
+        assert_eq!(tags, ["live"]);
         assert_eq!(c(&["commit", "5"]).unwrap(), Cmd::Commit("5".into()));
         // before there is a goal: the plan of the Claude Code session
         assert_eq!(c(&["commit", "-"]).unwrap(), Cmd::Commit("-".into()));
-        let Cmd::Send(_, path, body) = c(&[
+        let Cmd::Send(_, path, body, _) = c(&[
             "prepare", "5", "7", "--title", "a b", "-t", "x", "y", "--before", "3", "--bug",
         ])
         .unwrap() else {

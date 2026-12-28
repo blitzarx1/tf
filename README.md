@@ -113,6 +113,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   open, a job (`!job`) never changes. The type of a task stays: a bug that is done is still a bug;
 * `tf type task|bug|question <id>...` sets the type of tasks, in any status, and moves nothing;
 * `tf list` lists and filters tasks, see [list](#list) below.
+* `tf tags [--tag <tag>]... [--search <text>]` lists the tags of the nearest `.tf`, the ones with most
+  tasks first: the tag, the number of its tasks in every status, and its description;
+  `--search` finds a tag by its name (fuzzy) or by a piece of its description.
+  `tf tags set <tag> <description>|-` writes a description, 10 to 30 words, to `.tf/tags.md`. The
+  agent keeps them: `tf new --agent`, `tf prepare`, `tf plan add` and `tf plan prepare` print what
+  each tag they write means, the agent compares the task with it, and a task that does not match gets
+  another tag;
 * `tf context <id>... [--level cones|tags|project|all] [--limit <n>]` prints the headers around the
   tasks you name, level by level, see [context](#context) below.
 * `tf deps <id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]` shows the deps of a task, see `## deps`
@@ -315,7 +322,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   together: `or` (any of them, the default) or `and` (all of them). The boxes narrow each other.
   The searches are fuzzy: the letters typed stand in the title (or
   the name of a tag, a project) in order, not next to each other (`ssrch` finds `session search`); the
-  description and the ids match as typed.
+  description and the ids match as typed. The box of the tags also finds a tag by a piece of its
+  description, after the ones found by name; the pointer on a tag there, or in the details of a task,
+  shows the description.
   The link under the task counts names what a click on it draws: `matched`, only the filtered set, while
   every task is drawn (the page opens so), and `all`, every task, while only the filtered set is. Among the drawn tasks the ones outside the filtered set are faded. A
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
@@ -546,7 +555,8 @@ The status is the pic in the heading: `[draft]` draft (open, not prepared yet), 
 `[rip]` rip (cancelled; the title is struck through) and `[backlog]` backlog. The first header line is the
 id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the type, if it is no plain task: `!bug` (worked as a task,
 the root cause first), `!question` (answered, not implemented) or `!job`. The type stays when the
-status changes. Then come the tags in backticks (areas of work, chosen by the agent);
+status changes. Then come the tags in backticks (areas of work, chosen by the agent;
+what each means is in `.tf/tags.md`, see `tf tags`);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
 A done task has a last line with the session: the UUID of the Claude Code session that closed it,
 which `tf done` writes by itself (`claude --resume <uuid>` opens it), and the commits of the work after
@@ -697,6 +707,7 @@ curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 | File | What |
 |---|---|
 | `tf.md` | Your tasks |
+| `tags.md` | What the tags of these tasks mean, a description each, written by the agent with `tf tags set` |
 | `skill/base.md` | The format, the states and the links (tf's; replaced by updates) |
 | `skill/AGENTS.md` | Points the agent to `skill/base.md` and `tf.md` |
 | `skill/SKILL.md` | The `tf` skill, the original: the commands and the shared rules; `~/.claude/skills/tf` links to it |

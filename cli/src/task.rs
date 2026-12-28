@@ -1,5 +1,6 @@
 //! `tf new`, `tf type` and the state commands `tf todo|backlog|done|rip`: the deterministic edits of `tf.md`.
 
+use crate::tags;
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{commit_of, is_session_id, Document, Kind, Pic, Task};
 use crate::tfmd::wrap::{markdown, markdown_to, wrap_words, WIDTH};
@@ -14,7 +15,7 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn check_tag(tag: &str) -> Result<(), String> {
+pub(crate) fn check_tag(tag: &str) -> Result<(), String> {
     let bad = tag.is_empty()
         || tag.chars().all(|c| c.is_ascii_digit())
         || is_session_id(tag)
@@ -670,7 +671,7 @@ fn parse_new(
     Ok((titles, n))
 }
 
-fn read_stdin() -> Result<String, String> {
+pub(crate) fn read_stdin() -> Result<String, String> {
     let mut s = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)
         .map_err(|e| format!("stdin: {e}"))?;
@@ -682,11 +683,16 @@ pub fn run_new(args: &[String]) -> ExitCode {
         Ok(x) => x,
         Err(e) => return fail(&format!("tf new: {e}\n{NEW_USAGE}")),
     };
-    edit_file("new", |doc, others| {
+    let code = edit_file("new", |doc, others| {
         let ids = new_tasks(doc, &titles, &n, unix_now(), others)?;
         let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
         Ok(format!("created {}", ids.join(" ")))
-    })
+    });
+    // the agent compares the task with what its tags mean; the owner knows what they typed
+    if code == ExitCode::SUCCESS && args.iter().any(|a| a == "--agent") {
+        tags::remind(&n.tags);
+    }
+    code
 }
 
 pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
@@ -743,10 +749,14 @@ pub fn run_prepare(args: &[String]) -> ExitCode {
         Ok(x) => x,
         Err(e) => return fail(&format!("tf prepare: {e}\n{PREPARE_USAGE}")),
     };
-    edit_file("prepare", |doc, others| {
+    let code = edit_file("prepare", |doc, others| {
         prepare(doc, id, &title, &n, others)?;
         Ok(format!("prepared {id}"))
-    })
+    });
+    if code == ExitCode::SUCCESS {
+        tags::remind(&n.tags);
+    }
+    code
 }
 
 pub const TYPE_USAGE: &str = "usage: tf type task|bug|question <task_id>...

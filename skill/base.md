@@ -262,12 +262,34 @@ The tags are the agent's domain. The cli never derives or invents a tag: `tf new
 it is given, and the agent decides what that is (an owner who knows what they are doing may pass it
 too). To decide, the agent:
 
-1. reads the tags already in use in `tf.md` as the vocabulary, and prefers an existing tag;
+1. runs `tf tags`: the tags already in use, how many tasks each has and what it means. They are the
+   vocabulary, and an existing tag is preferred (`tf tags --search <text>` finds one by its name or
+   by its description);
 2. picks the areas the task is about (all of them, usually one to three), from its title and
-   description, and looks at similar tasks (by words, or by tag) for the habit of the file;
-3. adds a new tag only when no area fits, and says in the plan that it is new;
-4. for a task of the owner (`[draft]`) proposes the tags in the plan; when a task is
+   description, by the descriptions of the tags;
+3. compares the task with the description of every tag it picked, each time a task gets a tag. When
+   the task does not match, the tag is not for it: another one is, or a new one. A description is
+   never widened to make a task fit. It is corrected only when it is wrong about the tasks the tag
+   already has;
+4. adds a new tag only when no area fits, says in the plan that it is new, and describes it;
+5. for a task of the owner (`[draft]`) proposes the tags in the plan; when a task is
    written by the agent (`tf new --agent -t ...`), the tags are in the task from the start.
+
+What a tag means is its description, 10 to 30 words that summarise the area. The descriptions are in
+`tags.md` beside `tf.md`, so each `.tf` describes its own tags; a heading and a text
+for each, by name:
+
+```
+## `db`
+
+The database of the backend: the schema, the migrations, the queries and how long they take.
+```
+
+The agent writes one with `tf tags set <tag> <description>`, which checks its length; the owner may
+edit the file by hand. The commands an agent gives a tag with (`tf new --agent`, `tf prepare`,
+`tf plan add`, `tf plan prepare`) print the description of each tag, or `no description`: they
+refuse nothing, the agent compares, corrects the tags, and describes a tag that has none from the
+tasks it has.
 
 ## jobs
 
@@ -315,7 +337,8 @@ Steps:
 
 A `.tf` is a folder `.tf` with a `tf.md` in it. Its `home folder` is the folder that contains
 it, and it serves the file tree of that folder: a project has its own `.tf` (`<project>/.tf`), and
-`$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds `tf.md` and, if the owner wants, `skill/` (`## custom skills`).
+`$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds `tf.md`,
+`tags.md` (`## tags`) and, if the owner wants, `skill/` (`## custom skills`).
 The service files of tf (`skill/`, `bin/`), the index and the worktrees live in `$HOME/.tf`
 only.
 

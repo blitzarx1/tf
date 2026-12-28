@@ -54,7 +54,8 @@ the first step of its plan, before the code is read, is the preparation:
   description is made from a long title, which gets short, and a title that says nothing is made
   from the description;
 * the first mapping, never left out: the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the
-  vocabulary, a new tag named as new; a link of the task is a hint only;
+  vocabulary with their descriptions (`tf tags`), a new tag named as new and described in the plan; a
+  link of the task is a hint only;
 * the links of the first mapping, both ways: what blocks the task (`--after`) and what it unblocks
   (`--before`), found by the search of rule 9, each with its reason; and the projects the agent
   spots. When nothing is found the plan says what was searched. The mapping is a start: the

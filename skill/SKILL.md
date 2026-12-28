@@ -22,6 +22,7 @@ every time, and what it answers costs no reasoning.
 |-|-|-|
 | levels of context (rule 1) | `tf context <id>...`, then wider only when needed | reading a project to find the few tasks that matter |
 | the index | `tf list` with its filters, `tf deps`, `tf skills`, `tf roots` | opening files, following links by hand, guessing an order |
+| the tags (`base.md`, `## tags`) | `tf tags`, `tf tags --search <text>` | reading tasks to guess what a tag means |
 | saved plans (rule 13) | write the plan so that it is enough by itself; `tf -p <goal>` implements it | the conversation of the planning, which the implementation does not carry; investigating twice |
 | parallel sessions (rule 12) | plan what the play names and nothing more; end your session | waiting: other plans go on beside yours, and the live keeps implementations apart |
 
@@ -71,9 +72,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
      until you need one of them.
    * For rule 9 go by the levels above: the cones, `--level tags`, then `--search` with the words
      of the task. `tf list --state all --scope all -r <pattern>` finds an exact pattern in the
-     notes too (a file name, a commit). The tags in the headers you have are the vocabulary; look
-     for one more with `tf list --state all --tag <tag> --limit 3`. Recheck affected entries before
-     edits. Report query errors instead of treating them as empty results.
+     notes too (a file name, a commit). `tf tags` is the vocabulary: the
+     tags and what each means; `tf list --state all --tag <tag> --limit 3` shows tasks of
+     one. Recheck affected entries before edits. Report query errors instead of treating them as empty results.
    * For the tasks of other projects never open their `tf.md` by hand: add `--all` (every
      registered `.tf`, in the order of `tf roots`) or `--root <path>` (one of them, a line of
      `tf roots`) to any of the queries above; each row then starts with the path of its `tf.md`.
@@ -163,7 +164,11 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    closed bug stays a bug (`base.md`, `## task type`). An agent always passes `--agent`: without it
    the cli writes a `[draft]` draft, which is what a task typed by the owner is. `-t` writes the tags it is
    given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
-   owner who knows what they are doing may pass `-t` too. Rule 2 still holds: ask before running
+   owner who knows what they are doing may pass `-t` too. With `-t` the commands print what each tag
+   means: compare the task with it every time, give a task that does not match another tag, and
+   describe a tag that has no description (`tf tags set <tag> <description>`, 10 to 30 words).
+   The plan names every description it writes or corrects, with its text; approving the plan approves them, and
+   they are written right after `tf plan commit`. Rule 2 still holds: ask before running
    them on `tf.md`. A draft is reworked in the plan (rule 13) and written by `tf plan
    commit`, or with no live view by `tf prepare <id> --title <title> [-d -] [-t <tag>...]
    [--after <id>...] [--before <id>...] [--bug|-q]` (`tf-task`, `## Draft`).

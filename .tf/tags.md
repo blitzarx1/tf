@@ -1,0 +1,64 @@
+## `cli`
+
+The commands of the `tf` binary: their arguments, output and errors, and the code behind them that
+reads and writes `tf.md`.
+
+## `context`
+
+What an agent loads before it works, and how tf keeps that small: the levels of context and the
+index.
+
+## `docs`
+
+Texts for people and for developers of tf: `README.md`, `AGENTS.md`, examples and the policies of
+the project.
+
+## `dynamic-plan-mode`
+
+Planning together with the owner on the live page: proposals, questions, approval, saved plans and
+starting their implementation.
+
+## `emacs`
+
+The Emacs mode for the task file: highlighting, folding, navigation and the keys that create or
+change a task.
+
+## `epic`
+
+Epics, the former way to split a big task into subtasks; removed from the format, kept for the
+closed tasks.
+
+## `format`
+
+How a task is written in `tf.md`: the heading, the status, the type, the header chips, the body and
+the notes.
+
+## `git`
+
+Branches, commits, pushes, merges and worktrees: how the work of a session reaches a repository, and
+what tf reads from git.
+
+## `graph`
+
+How tasks and links are laid out and drawn as a picture: trees, areas, wires, focus, zoom and
+movement of the view.
+
+## `install`
+
+How tf gets on a machine and stays current: the installer, `tf update`, the dependencies and the
+files they place.
+
+## `jobs`
+
+Work that is repeated: the job type, its parameters, its script and run counter, and the jobs this
+project has.
+
+## `live`
+
+The live page and its server: what the owner sees and clicks in the browser, the sessions bar, the
+details and the filters.
+
+## `skill`
+
+The instructions an agent follows: the shipped skills, their rules and steps, and how custom skills
+of the owner refine them.

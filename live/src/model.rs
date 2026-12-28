@@ -419,6 +419,36 @@ pub struct Input {
     /// server only): nothing of them is in `tf.md` before the approval.
     #[serde(default)]
     pub plans: Vec<PlanView>,
+    /// What the tags mean.
+    #[serde(default)]
+    pub tags: Vec<Tag>,
+}
+
+/// The description of a tag in one project: two projects may describe the same tag, each its own way.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Tag {
+    pub name: String,
+    /// The project, as `Task::root`.
+    pub root: String,
+    pub desc: String,
+}
+
+/// The descriptions of the tag `name`, a line each, for the search.
+pub fn described(tags: &[Tag], name: &str) -> String {
+    let of = tags.iter().filter(|t| t.name == name);
+    of.map(|t| t.desc.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// The same for the eye: each after its project when there are several.
+pub fn tag_hint(tags: &[Tag], name: &str) -> String {
+    let of: Vec<&Tag> = tags.iter().filter(|t| t.name == name).collect();
+    match of[..] {
+        [one] => one.desc.clone(),
+        _ => {
+            let lines = of.iter().map(|t| format!("{}: {}", t.root, t.desc));
+            lines.collect::<Vec<_>>().join("\n")
+        }
+    }
 }
 
 /// A task an agent proposes in plan mode.
@@ -1208,6 +1238,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         history: input.history.clone(),
         waiting: input.waiting.clone(),
         plans: input.plans.clone(),
+        tags: input.tags.clone(),
     }
 }
 

@@ -2069,6 +2069,7 @@ impl App {
             ui,
             &mut self.filters.tags,
             &tags,
+            &self.input.tags,
             "tag",
             "search",
             theme::tag,
@@ -2077,6 +2078,7 @@ impl App {
             ui,
             &mut self.filters.projects,
             &projects,
+            &[],
             "project",
             "search",
             theme::project,
@@ -2338,6 +2340,7 @@ impl App {
             ui,
             &mut self.session_projects,
             &counts,
+            &[],
             "project",
             "sessions",
             theme::project,
@@ -3357,7 +3360,9 @@ impl App {
                 if !tags.is_empty() {
                     ui.horizontal_wrapped(|ui| {
                         for tag in &tags {
-                            let hint = "search by this tag only";
+                            let mean = model::tag_hint(&self.input.tags, tag);
+                            let hint = format!("{mean}\n\nsearch by this tag only");
+                            let hint = hint.trim_start();
                             if ui
                                 .add(chip(tag, theme::tag(tag)))
                                 .on_hover_text(hint)
@@ -3847,20 +3852,31 @@ fn mode_width(ui: &egui::Ui) -> f32 {
     (text + 2.0 * ui.spacing().button_padding.x).ceil()
 }
 
+/// `text` on the hover of `r`; no text is no hover.
+fn hover(r: egui::Response, text: &str) -> egui::Response {
+    if text.is_empty() {
+        return r;
+    }
+    r.on_hover_text(text)
+}
+
 /// The box of a search with its switch at the right: `or` finds what matches any of the values,
-/// `and` what matches all of them. The chosen values are chips over it; a click takes one out.
+/// `and` what matches all of them. The chosen values are chips over it; a click takes one out, and
+/// a hover says what it means (`mean`), when there is something to say.
 fn box_ui(
     ui: &mut egui::Ui,
     pick: &mut Pick,
     hint: &str,
     id: egui::Id,
     color: impl Fn(&str) -> Color32,
+    mean: impl Fn(&str) -> String,
 ) -> egui::Response {
     let mut remove = None;
     if !pick.sel.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for name in &pick.sel {
-                if ui.add(chip(&format!("{name} ×"), color(name))).clicked() {
+                let r = ui.add(chip(&format!("{name} ×"), color(name)));
+                if hover(r, &mean(name)).clicked() {
                     remove = Some(name.clone());
                 }
             }
@@ -3901,7 +3917,7 @@ fn box_ui(
 /// What is typed counts as a value before that too.
 fn text_ui(ui: &mut egui::Ui, pick: &mut Pick, hint: &str, id: egui::Id) {
     let grey = colors().grey;
-    let r = box_ui(ui, pick, hint, id, |_| grey)
+    let r = box_ui(ui, pick, hint, id, |_| grey, |_| String::new())
         .on_hover_text("enter keeps the text as a value, so that you can add another");
     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
         pick.take_text();
@@ -3910,18 +3926,21 @@ fn text_ui(ui: &mut egui::Ui, pick: &mut Pick, hint: &str, id: egui::Id) {
 }
 
 /// One box of the search by a group: the chosen names as chips, a box, and the five names that fit
-/// the text, as chips of their colour with the number of their tasks. `what` names the group, and
+/// the text, as chips of their colour with the number of their tasks. `tags` has what the names mean,
+/// for the search and the hover (nothing for a group that is no tag). `what` names the group, and
 /// `salt` tells apart two boxes of the same group.
 fn pick_ui(
     ui: &mut egui::Ui,
     pick: &mut Pick,
     count: &BTreeMap<&str, usize>,
+    tags: &[model::Tag],
     what: &str,
     salt: &str,
     color: fn(&str) -> Color32,
 ) {
     let id = egui::Id::new((what, salt));
-    let resp = box_ui(ui, pick, &format!("search {what}"), id, color);
+    let mean = |name: &str| model::tag_hint(tags, name);
+    let resp = box_ui(ui, pick, &format!("search {what}"), id, color, mean);
     if resp.has_focus() {
         pick.open = true;
     }
@@ -3930,11 +3949,12 @@ fn pick_ui(
     }
     let mut list_rect = resp.rect;
     if pick.open {
-        let fit = fit(count, &pick.sel, &pick.query);
+        let fit = fit(count, tags, &pick.sel, &pick.query);
         let mut chosen = None;
         ui.horizontal_wrapped(|ui| {
             for (name, n) in fit.iter().take(5) {
                 let r = ui.add(chip(&format!("{name} {n}"), color(name)));
+                let r = hover(r, &mean(name));
                 list_rect = list_rect.union(r.rect);
                 if r.clicked() {
                     chosen = Some(name.to_string());
@@ -3959,17 +3979,22 @@ fn pick_ui(
     }
 }
 
-/// The names of a group that fit the text of its box and are not chosen yet: a fuzzy match
-/// (`tf_search::fuzzy`), the closest first, then the one with more tasks, then by name.
+/// The names of a group that fit the text of its box and are not chosen yet, as a task is found
+/// (`tf_search::task`): a fuzzy match of the name, the closest first, then the text as it is typed
+/// in what the tag means; then the one with more tasks, then by name.
 fn fit<'a>(
     count: &BTreeMap<&'a str, usize>,
+    tags: &[model::Tag],
     chosen: &BTreeSet<String>,
     query: &str,
 ) -> Vec<(&'a str, usize)> {
-    let mut fit: Vec<(u32, &str, usize)> = count
+    let mut fit: Vec<(tf_search::Match, &str, usize)> = count
         .iter()
         .filter(|(g, _)| !chosen.contains(**g))
-        .filter_map(|(g, n)| tf_search::fuzzy(query, g).map(|score| (score, *g, *n)))
+        .filter_map(|(g, n)| {
+            let score = tf_search::task(query, "", g, &model::described(tags, g))?;
+            Some((score, *g, *n))
+        })
         .collect();
     fit.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.cmp(&a.2)).then(a.1.cmp(b.1)));
     fit.into_iter().map(|(_, g, n)| (g, n)).collect()
@@ -5722,7 +5747,10 @@ mod tests {
         let count = BTreeMap::from([("live", 3), ("cli", 9), ("delivery", 1), ("docs", 5)]);
         let none = BTreeSet::new();
         let names = |q: &str, chosen: &BTreeSet<String>| -> Vec<&str> {
-            fit(&count, chosen, q).into_iter().map(|(g, _)| g).collect()
+            fit(&count, &[], chosen, q)
+                .into_iter()
+                .map(|(g, _)| g)
+                .collect()
         };
         // no text: every name, the busiest first
         assert_eq!(names("", &none), ["cli", "docs", "live", "delivery"]);
@@ -5734,6 +5762,37 @@ mod tests {
             names("lv", &BTreeSet::from(["live".to_string()])),
             ["delivery"]
         );
+    }
+
+    #[test]
+    fn a_tag_is_found_by_what_it_means_after_the_ones_found_by_name() {
+        let json = r#"{"nodes":[],"tags":[
+            {"name":"live","root":"dev/a","desc":"The page in a browser."},
+            {"name":"docs","root":"dev/a","desc":"Texts, also of the cli."},
+            {"name":"live","root":"dev/b","desc":"The running site."}]}"#;
+        let input: Input = serde_json::from_str(json).unwrap();
+        let count = BTreeMap::from([("live", 3), ("cli", 1), ("docs", 5)]);
+        let names = |q: &str| -> Vec<&str> {
+            let fit = fit(&count, &input.tags, &BTreeSet::new(), q);
+            fit.into_iter().map(|(g, _)| g).collect()
+        };
+        assert_eq!(names("cli"), ["cli", "docs"]);
+        assert_eq!(names("BROWSER"), ["live"]);
+        // the description of any project
+        assert_eq!(names("running"), ["live"]);
+        // the hover names the projects only when there are several
+        assert_eq!(
+            model::tag_hint(&input.tags, "docs"),
+            "Texts, also of the cli."
+        );
+        assert_eq!(
+            model::tag_hint(&input.tags, "live"),
+            "dev/a: The page in a browser.\ndev/b: The running site."
+        );
+        assert_eq!(model::tag_hint(&input.tags, "cli"), "");
+        // a graph with no descriptions is read too
+        let none: Input = serde_json::from_str(r#"{"nodes":[]}"#).unwrap();
+        assert!(none.tags.is_empty());
     }
 
     #[test]

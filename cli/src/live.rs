@@ -25,6 +25,7 @@ use crate::index;
 use crate::live_assets;
 use crate::plan::{self, Plan};
 use crate::store::{self, Store};
+use crate::tags;
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
 use crate::transcript::{self, Entry};
@@ -111,11 +112,14 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// One registered `.tf` as a poll read it: its home folder and the document on the disk.
+/// One registered `.tf` as a poll read it: its home folder, the document and the descriptions of the
+/// tags on the disk.
 #[derive(Clone)]
 struct Source {
     root: PathBuf,
     doc: Document,
+    /// What its tags mean (`tags.md`).
+    tags: tags::Descriptions,
 }
 
 /// The projects of a task for the page: its project chips, each as a path relative to `home`
@@ -146,6 +150,8 @@ fn projects(t: &Task, root: &Path, home: Option<&Path>) -> Vec<String> {
 /// edges are sorted, each from the blocking task to the blocked one. Without `all` only the trees
 /// that hold an open task ([todo] [draft] [backlog], no job) are given: the closed tasks nothing waits
 /// on are history, not the picture of the work.
+///
+/// `tags` has what the tags mean, one entry for each `.tf` that describes the tag.
 ///
 /// Each node has `root` (the home folder of its `.tf`, relative to `home`), `projects`
 /// (`projects`), `blocked` (it has an open blocker),
@@ -554,6 +560,15 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let set: BTreeSet<String> = roots.iter().map(|r| index::label(r, home)).collect();
         quoted(&set.into_iter().collect::<Vec<_>>())
     };
+    let described = |s: &Source| {
+        let root = escape(&index::label(&s.root, home));
+        let one = |(tag, desc): (&String, &String)| {
+            let (tag, desc) = (escape(tag), escape(desc));
+            format!("{{\"name\":\"{tag}\",\"root\":\"{root}\",\"desc\":\"{desc}\"}}")
+        };
+        s.tags.iter().map(one).collect::<Vec<_>>()
+    };
+    let tags: Vec<String> = sources.iter().flat_map(described).collect();
     let plans: Vec<String> = plans
         .iter()
         .filter(|(g, p)| !p.is_empty() && sessions.iter().any(|s| s.id == *g && s.ended.is_none()))
@@ -563,8 +578,9 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         })
         .collect();
     format!(
-        "{{\"all\":{all},\"plans\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],\"waiting\":[{}]}}",
+        "{{\"all\":{all},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],\"waiting\":[{}]}}",
         plans.join(","),
+        tags.join(","),
         nodes.join(","),
         edges.join(","),
         running.join(","),
@@ -2993,6 +3009,10 @@ impl Reader {
                     continue;
                 }
             };
+            let tags = tags::read(&path).unwrap_or_else(|e| {
+                notes.insert(format!("tf live: {e}"));
+                Default::default()
+            });
             let old = self.cache.get(&root);
             let changed = old.is_none_or(|c| c.text != text);
             let doc = match old {
@@ -3002,6 +3022,7 @@ impl Reader {
             out.push(Source {
                 root: root.clone(),
                 doc: doc.clone(),
+                tags,
             });
             self.cache.insert(root, Cached { text, doc });
         }
@@ -3317,7 +3338,19 @@ mod tests {
         Source {
             root: PathBuf::from(root),
             doc: Document::parse(text),
+            tags: Default::default(),
         }
+    }
+
+    #[test]
+    fn the_descriptions_of_the_tags_go_with_their_project() {
+        let mut a = src("/h/dev/a", "## [todo] a\n`1` `cli`\n");
+        a.tags.insert("cli".into(), "says \"this\"".into());
+        let mut b = src("/h/dev/b", "");
+        b.tags.insert("cli".into(), "that".into());
+        let json = graph(&[a, b], &[], true);
+        let want = r#""tags":[{"name":"cli","root":"dev/a","desc":"says \"this\""},{"name":"cli","root":"dev/b","desc":"that"}],"#;
+        assert!(json.contains(want), "{json}");
     }
 
     /// The graph of some sources, with nobody waiting.
