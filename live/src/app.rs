@@ -184,8 +184,6 @@ const WHEEL_ZOOM_SPEED: f32 = 0.002;
 /// before they existed.
 #[derive(Clone, Debug, PartialEq)]
 struct Settings {
-    /// Levels go top to bottom instead of left to right.
-    vertical: bool,
     /// The gap between two levels, card edge to card edge.
     level_gap: f32,
     /// The gap between two cards of a level.
@@ -204,7 +202,6 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            vertical: false,
             level_gap: 110.0,
             row_gap: 40.0,
             card_w: card::W,
@@ -223,14 +220,12 @@ impl Settings {
     /// Whether a change from `old` moves the cards, so the layout is made again.
     fn relayouts(&self, old: &Settings) -> bool {
         (
-            self.vertical,
             self.level_gap,
             self.row_gap,
             self.card_w,
             self.card_h,
             self.title_chars,
         ) != (
-            old.vertical,
             old.level_gap,
             old.row_gap,
             old.card_w,
@@ -747,17 +742,14 @@ impl App {
             .map(|t| {
                 let points: Vec<egui::Pos2> = t.ids.iter().map(|id| at[id]).collect();
                 let r = egui::Rect::from_points(&points).expand2(half);
-                let (x, y) = ((r.min.x, r.max.x), (r.min.y, r.max.y));
-                let (along, across) = if self.settings.vertical {
-                    (y, x)
-                } else {
-                    (x, y)
-                };
                 let block = tree::Block {
                     key: t.ids[0],
                     project: t.project,
                     root: t.root,
-                    extent: tree::Extent { along, across },
+                    extent: tree::Extent {
+                        along: (r.min.x, r.max.x),
+                        across: (r.min.y, r.max.y),
+                    },
                 };
                 (block, t.ids)
             })
@@ -810,7 +802,6 @@ impl App {
             .filter_map(|(b, ids)| shifts.get(&b.key).map(|by| (ids, *by)))
             .flat_map(|(ids, by)| ids.iter().map(move |id| (*id, by)))
             .collect();
-        let vertical = self.settings.vertical;
         let nodes: Vec<_> = self
             .graph
             .nodes_iter()
@@ -818,12 +809,7 @@ impl App {
             .collect();
         for (i, id) in nodes {
             if let (Some(n), Some(&by)) = (self.graph.node_mut(i), of.get(&id)) {
-                let by = if vertical {
-                    egui::vec2(by, 0.0)
-                } else {
-                    egui::vec2(0.0, by)
-                };
-                n.set_location(n.location() + by);
+                n.set_location(n.location() + egui::vec2(0.0, by));
             }
         }
         self.wires_for = None;
@@ -839,28 +825,15 @@ impl App {
             return;
         }
         let s = &self.settings;
-        let (size_along, size_across) = if s.vertical {
-            (s.card_h, s.card_w)
-        } else {
-            (s.card_w, s.card_h)
-        };
+        // along the levels is x, across them is y
+        let (size_along, size_across) = (s.card_w, s.card_h);
         let (step_along, step_across) = (size_along + s.level_gap, size_across + s.row_gap);
-        let vertical = s.vertical;
         let gaps = self.gaps();
         let forest = model::forest(shown, |_| true);
-        // (along, across) of the centre of a card, and back
-        let axes = move |p: egui::Pos2| if vertical { (p.y, p.x) } else { (p.x, p.y) };
-        let point = move |a: f32, c: f32| {
-            if vertical {
-                egui::pos2(c, a)
-            } else {
-                egui::pos2(a, c)
-            }
-        };
         let mut at: HashMap<u64, (f32, f32)> = self
             .graph
             .nodes_iter()
-            .map(|(_, n)| (n.payload().0, axes(n.location())))
+            .map(|(_, n)| (n.payload().0, n.location().into()))
             .collect();
         let mut done: HashSet<u64> = HashSet::new();
         for &id in touched {
@@ -978,7 +951,7 @@ impl App {
             .collect();
         for (i, id) in nodes {
             if let (Some(n), Some((a, c))) = (self.graph.node_mut(i), at.get(&id)) {
-                let to = point(*a, *c);
+                let to = egui::pos2(*a, *c);
                 if n.location() != to {
                     n.set_location(to);
                 }
@@ -1020,45 +993,25 @@ impl App {
                 }
             };
         }
-        // (along, across): along the levels, across inside a level
-        let (to, from, step_along, step_across): (
-            fn(egui::Pos2) -> (f32, f32),
-            fn(f32, f32) -> egui::Pos2,
-            f32,
-            f32,
-        ) = if s.vertical {
-            (
-                |p| (p.y, p.x),
-                |a, c| egui::pos2(c, a),
-                s.card_h + s.level_gap,
-                s.card_w + s.row_gap,
-            )
-        } else {
-            (
-                |p| (p.x, p.y),
-                |a, c| egui::pos2(a, c),
-                s.card_w + s.level_gap,
-                s.card_h + s.row_gap,
-            )
-        };
-        let mean = |v: &[egui::Pos2]| v.iter().map(|p| to(*p).1).sum::<f32>() / v.len() as f32;
+        // along the levels is x, across them is y
+        let (step_along, step_across) = (s.card_w + s.level_gap, s.card_h + s.row_gap);
+        let mean = |v: &[egui::Pos2]| v.iter().map(|p| p.y).sum::<f32>() / v.len() as f32;
         let (along, base) = if !preds.is_empty() {
-            let a = preds.iter().map(|p| to(*p).0).fold(f32::MIN, f32::max);
+            let a = preds.iter().map(|p| p.x).fold(f32::MIN, f32::max);
             (a + step_along, mean(&preds))
         } else if !succs.is_empty() {
-            let a = succs.iter().map(|p| to(*p).0).fold(f32::MAX, f32::min);
+            let a = succs.iter().map(|p| p.x).fold(f32::MAX, f32::min);
             (a - step_along, mean(&succs))
         } else if at.is_empty() {
             (0.0, 0.0)
         } else {
-            let a = at.values().map(|p| to(*p).0).fold(f32::MAX, f32::min);
-            let c = at.values().map(|p| to(*p).1).fold(f32::MIN, f32::max);
+            let a = at.values().map(|p| p.x).fold(f32::MAX, f32::min);
+            let c = at.values().map(|p| p.y).fold(f32::MIN, f32::max);
             (a, c + step_across)
         };
         let free = |c: f32| {
             at.values().all(|p| {
-                let (pa, pc) = to(*p);
-                (pa - along).abs() >= step_along * 0.5 || (pc - c).abs() >= step_across * 0.99
+                (p.x - along).abs() >= step_along * 0.5 || (p.y - c).abs() >= step_across * 0.99
             })
         };
         let across = (0..400)
@@ -1068,7 +1021,7 @@ impl App {
             })
             .find(|c| free(*c))
             .unwrap_or(base);
-        from(along, across)
+        egui::pos2(along, across)
     }
 
     /// Puts the zoom and the pan of the open tab back as the owner left them, when it has them.
@@ -1791,11 +1744,7 @@ impl App {
             self.wires_for = None;
         } else if self.wires_for.as_ref() != Some(&at) {
             let edges = self.input_edges();
-            self.wires = if self.settings.vertical {
-                route::route_vertical(&cards, &edges)
-            } else {
-                route::route(&cards, &edges)
-            };
+            self.wires = route::route(&cards, &edges);
             self.wires_for = Some(at);
         }
     }
@@ -2073,17 +2022,12 @@ impl App {
 
     /// The project of every area of the tree view and the bounds of its cards, on the canvas.
     fn project_areas(&self) -> Vec<(String, egui::Rect)> {
-        let vertical = self.settings.vertical;
         let blocks = self.blocks().into_iter().map(|(b, _)| b).collect();
         tree::project_areas(blocks)
             .into_iter()
             .filter(|(project, _)| !project.is_empty())
             .map(|(project, e)| {
-                let (x, y) = if vertical {
-                    (e.across, e.along)
-                } else {
-                    (e.along, e.across)
-                };
+                let (x, y) = (e.along, e.across);
                 (project, egui::Rect::from_x_y_ranges(x.0..=x.1, y.0..=y.1))
             })
             .collect()
@@ -2164,11 +2108,6 @@ impl App {
             .show(ui, |ui| {
                 self.fit_ui(ui);
                 let s = &mut self.settings;
-                ui.horizontal(|ui| {
-                    ui.label("layout");
-                    ui.selectable_value(&mut s.vertical, false, "horizontal");
-                    ui.selectable_value(&mut s.vertical, true, "vertical");
-                });
                 ui.add(
                     egui::Slider::new(&mut s.level_gap, 20.0..=400.0).text("gap between levels"),
                 );
@@ -3428,27 +3367,14 @@ impl eframe::App for App {
         if self.relayout {
             // the work reads left to right: a blocking task stands left of the one it blocks
             let s = &self.settings;
-            // `row_dist` is the step between levels, `col_dist` the step inside a level
-            let (row_dist, col_dist, orientation) = if s.vertical {
-                (
-                    s.card_h + s.level_gap,
-                    s.card_w + s.row_gap,
-                    LayoutHierarchicalOrientation::TopDown,
-                )
-            } else {
-                (
-                    s.card_w + s.level_gap,
-                    s.card_h + s.row_gap,
-                    LayoutHierarchicalOrientation::LeftRight,
-                )
-            };
             let state = LayoutStateLayered {
                 // it runs once, for cards with no kept place; the areas view moves the cards
                 // itself, a replay places each new card
                 triggered: !self.auto || self.view == View::Areas || self.replay.is_some(),
-                row_dist,
-                col_dist,
-                orientation,
+                // the step between levels, and the step inside a level
+                row_dist: s.card_w + s.level_gap,
+                col_dist: s.card_h + s.row_gap,
+                orientation: LayoutHierarchicalOrientation::LeftRight,
             };
             set_layout_state(ui, state, None);
             self.relayout = false;

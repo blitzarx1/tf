@@ -1,7 +1,7 @@
 //! The redraw of one tree of the tree view: the layered layout of the tasks of a single tree, and
 //! the shift of the other trees that its new size pushes into. Pure functions on two axes, `along`
-//! (the levels: a blocker stands before the task it blocks) and `across` (inside a level); the app
-//! maps them to x and y. The same input gives the same places.
+//! (the levels, left to right: a blocker stands before the task it blocks; x on the page) and
+//! `across` (inside a level; y on the page). The same input gives the same places.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
