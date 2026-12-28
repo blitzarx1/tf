@@ -1,22 +1,31 @@
+## [draft] open the latest screenshot: this is what i see when i call command copied by clicking the session id. for example \'cd \'/Users/dmitrii.samsonov/dev/tf\' && TF_AGENT_RUN=1798452944 claude --resume a993a36e-22d7-4d0e-a8e0-1f3ae4593832\'
+`1798453990` `!bug`
+
+It should open the session without terminating its work.
+
+## [draft] inremental statistics per session. tokens, time run sliced by of total, planning and implementation
+`1798453733`
+
+should be displayed in session card and in the `header` of session view
+
 ## [draft] in log always show when agent call the `tf` cli command with its collapsible output as a code block; we should see all the `tf` commands agent does for debug and improvement of tf usage for reducing amount of spend tokens
 `1798450328`
 
 ## [draft] now answered questions in plan mode are disappearing afte start implementation. we need to preserve them in tf.md we have all the machinery for it: task type, title, description, even filter for  them in tf live... why do we drop them?
 `1798450499`
 
+Now existing questions are stored in follow ups, with the new approach we do not need them and this mechanic. Remove the mechanic and extract current questions follow upds into questions tasks.
+
 ## [draft] add filter for `task` type in tf live. it is missing now
 `1798450531`
 
+## [draft] plan action: should advice list of opened session in terminal to choose from. right now it creats new session evevery time i press plan. it should try to stick to the latest used terminal session and recommend it top1
+`1798453063`
+
+Also clicking plan shoul create session right away and focus it. Even if it is not synced with the real session, just create placeholder with focus.
+
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
-
-## [todo] live: a graph of the tags, with the description and the number of tasks of each
-`1798450581` `live` `graph`\
-`<1798449930`
-
-A tree graph of the tags: a metagraph where the nodes are tags. The card of a node on the right
-sidebar has the name of the tag, its description and the number of tasks in the tag. The node shows
-this number too.
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -149,6 +158,56 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] live: a graph of the tags, with the description and the number of tasks of each
+`1798450581` `live` `graph`\
+`<1798449930` `<1798203764`\
+`a993a36e-22d7-4d0e-a8e0-1f3ae4593832` `@fe41360`
+
+A tree graph of the tags: a metagraph where the nodes are tags. The card of a node on the right
+sidebar has the name of the tag, its description and the number of tasks in the tag. The node shows
+this number too.
+
+<details><summary>C · A</summary>
+
+C: Q: Task 1798450581: what makes the tree of tags? Nothing in tf says that one tag is under another, so a rule has to derive it. Tags of this project share tasks a lot (33 pairs of 13 tags); links between tasks, lifted to their tags, give 80 edges, 66 of them in both directions, so that is no tree.
+   A: the task tree should appear naturallyh from the connections  of the tasks inside tags. i understand that this is not a tree, that we have arrows which are going backwards. lets just use tree layout, no problem with arrows going backward. the layout is formed by true tree levels. if there are no true tree, the level can be chosen as parent by the oldest task in tag. ask questuins on details if needed
+
+   Q: Task 1798450581: the live page shows every project, and a tag such as `cli` may exist in several. How should the tags graph treat projects?
+   A: A tree per project (Recommended)
+
+   Q: Task 1798450581: which tasks does the number on a tag count, and what do the filters of the page do in the tags graph?
+   A: Only the filtered tasks
+
+   Q: Task 1798450581: in which column does a tag stand? With all tasks of this project 12 of the 13 tags are linked in loops, so I need the exact rule. In both options an arrow goes from tag A to tag B when a task of A blocks a task of B, and the arrows that do not fit just go backward.
+   A: Longest chain
+
+   Q: Task 1798450581: a task tagged `live cli` blocks another task tagged `live cli`. Does that connect the two tags?
+   A: No, only a change of area (Recommended)
+
+A: The live page has a tab `tags`: the graph of the tags, a tree of columns for each project.
+
+   * the card of a tag has the number of its tasks; the right sidebar shows its name, that number,
+     the project and the description;
+   * an arrow goes from a tag to another when a task of the first blocks a task of the second; a tag
+     that both tasks have makes none. The columns go by the longest chain; in a loop the tag with the
+     older task stands first and the other arrows go backward;
+   * everything is counted from the tasks the filters let through;
+   * a click keeps the tag and the ones it is joined to lit.
+
+   The graph is built in `live/src/tags.rs`. Tests pass, and the tab was checked in a browser on a
+   copy of the tasks; the switch to `tree` for a focused task has only a test.
+
+   Committed in fe41360 on the branch `live-tags-graph`; the owner chose "close, commit, push, merge into
+   main and push". Merge request link:
+   https://github.com/blitzarx1/tf/compare/live-tags-graph?expand=1
+
+   Deploy: run `tf update`, then `tf live restart`, and reload the open page.
+
+   Note: the places of the tags follow from the tasks, so a card is not dragged; only the zoom and
+   the pan are kept.
+
+</details>
 
 ## [done] every tag has a description of 10 to 30 words, kept true by the agent and found by the search
 `1798449930` `format` `cli` `skill` `live`\
