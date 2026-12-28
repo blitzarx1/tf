@@ -218,7 +218,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   the memory of an agent:
   * a session in plan mode has its card at once, before it has a task (`plan mode · planning`, then
     `plan ready`, `implementing`). A session with no task leaves the page when it leaves plan mode
-    with nothing proposed, or ends; it is never stored;
+    with nothing proposed, when its turn ends with nothing left of the plan (you dropped it), or
+    when it ends; it is never stored, and the next prompt in plan mode brings it back;
   * what the plan proposes and asks is a card with a dashed border in the graph, selected, focused
     and searched like a task, and in no `tf.md`. The details of a proposal rename or decline it; the
     session card restores a declined one;

@@ -54,6 +54,8 @@ pub enum Event {
     Answered(Vec<(String, String)>),
     /// The plan was approved, wherever.
     Approved,
+    /// The turn ended in plan mode, and nothing waits for the owner.
+    Rest,
     /// The session ended.
     Over,
 }
@@ -75,6 +77,7 @@ impl Event {
         Some(match (event, v["tool_name"].as_str().unwrap_or("")) {
             ("UserPromptSubmit", _) => Event::Prompt { plan },
             ("SessionEnd", _) => Event::Over,
+            ("Stop", _) if plan => Event::Rest,
             ("PreToolUse", "EnterPlanMode") => Event::Enter,
             ("PreToolUse", "ExitPlanMode") => Event::Exit {
                 text: text(input, "plan"),
@@ -263,16 +266,20 @@ const ASK_FOR_IT: &str = "The turn ends in plan mode, and nothing waits for the 
 /// The background command that waits for a play as long as a session lasts: no work of the plan.
 const WAITS_FOR_A_PLAY: &str = "tf session wait";
 
+/// Whether something the model started in the background works on after its turn.
+fn works_on(v: &Value) -> bool {
+    let mut tasks = v["background_tasks"].as_array().into_iter().flatten();
+    tasks.any(|t| !text(t, "command").contains(WAITS_FOR_A_PLAY))
+}
+
 /// Whether the end of the turn is sent back to the model: in plan mode, once a turn, and not while
 /// something it started in the background works for the plan.
 fn sent_back(v: &Value) -> bool {
-    let tasks = v["background_tasks"].as_array().into_iter().flatten();
-    let mut works = tasks.filter(|t| !text(t, "command").contains(WAITS_FOR_A_PLAY));
     v["hook_event_name"] == "Stop"
         && v["permission_mode"] == "plan"
         && v["stop_hook_active"] != true
         && !v["agent_id"].is_string()
-        && works.next().is_none()
+        && !works_on(v)
 }
 
 /// What of the event the live gets: nothing of the prompt, of the transcript and of the paths.
@@ -301,6 +308,10 @@ fn tell(v: &Value) -> Option<String> {
         return Some(json!({"decision": "block", "reason": ASK_FOR_IT}).to_string());
     }
     let event = Event::read(v)?;
+    // the plan waits for that work: the turn is no rest
+    if event == Event::Rest && works_on(v) {
+        return None;
+    }
     // for an agent the live started `tf host` asks: it waits as long as the owner needs
     if event.waits() && std::env::var_os("TF_AGENT").is_some() {
         return None;
@@ -520,6 +531,24 @@ mod tests {
             "background_tasks",
             task("tf session wait")
         )));
+    }
+
+    #[test]
+    fn a_turn_that_ends_in_plan_mode_is_a_rest() {
+        let stop = json!({"hook_event_name": "Stop", "permission_mode": "plan",
+            "stop_hook_active": true, "background_tasks": [{"type": "shell", "command": "tf session wait"}]});
+        assert_eq!(Event::read(&stop), Some(Event::Rest));
+        // the live reads it from what it gets
+        assert_eq!(Event::read(&sent(&stop)), Some(Event::Rest));
+        assert!(!sent_back(&stop) && !works_on(&stop));
+        let mut busy = stop.clone();
+        busy["background_tasks"] = json!([{"type": "shell", "command": "make test"}]);
+        assert!(works_on(&busy) && tell(&busy).is_none());
+        for (key, value) in [("permission_mode", "auto"), ("agent_id", "a1")] {
+            let mut other = stop.clone();
+            other[key] = value.into();
+            assert_eq!(Event::read(&other), None, "{key}");
+        }
     }
 
     #[test]

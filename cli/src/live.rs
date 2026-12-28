@@ -1841,6 +1841,14 @@ impl State {
                 }
             }
             Event::Approved => self.approved(claude),
+            // the owner dropped the plan: the agent cannot leave plan mode by itself, and with
+            // nothing of the session on the page it is over. Its next word makes a new one
+            Event::Rest => {
+                let has_plan = |id| self.plans.iter().any(|(g, p)| *g == id && !p.is_empty());
+                if let Some(id) = session.filter(|id| plan::transient(*id) && !has_plan(*id)) {
+                    let _ = self.end(id);
+                }
+            }
             Event::Over => match session {
                 Some(id) if plan::transient(id) => {
                     let _ = self.end(id);
@@ -4441,6 +4449,35 @@ mod tests {
         let id = s.strip_prefix("{\"id\":").unwrap_or("");
         let id = id.chars().take_while(char::is_ascii_digit).collect();
         (id, s)
+    }
+
+    #[test]
+    fn a_session_with_nothing_left_of_its_plan_goes_at_the_end_of_the_turn() {
+        const STOP: &str = r#"{"hook_event_name":"Stop","permission_mode":"plan"}"#;
+        let port = server(vec![src(P, DOC)]);
+        let say = |body: &str| call_as(port, "POST", "/hook", body, &me());
+        say(PROMPT);
+        let id = shown(port).0;
+        // something of the plan is on the page: the session stays with it
+        let add = "title: a proposal\n\n";
+        assert!(call_as(port, "POST", "/plan/-/add", add, &me()).ends_with("p1"));
+        say(STOP);
+        assert_eq!(shown(port).0, id);
+        // the owner dropped it
+        assert!(call_as(port, "DELETE", "/plan/-", "", &me()).ends_with("ok"));
+        assert_eq!(shown(port).0, id, "the turn goes on");
+        say(STOP);
+        assert_eq!(shown(port).0, "");
+        assert!(get(port, "/graph?all=1").contains("\"history\":[]"));
+        // a second end of a turn has nothing to end, and the next prompt plans again
+        say(STOP);
+        assert_eq!(shown(port).0, "");
+        say(PROMPT);
+        assert!(plan::transient(shown(port).0.parse().unwrap()));
+        // a session with a goal holds tasks: only its agent ends it
+        assert!(call_as(port, "POST", "/session", "2 4", &me()).ends_with("2"));
+        say(STOP);
+        assert_eq!(shown(port).0, "2");
     }
 
     #[test]

@@ -313,6 +313,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner's words), a `<` link of the task it is about and with `^` for its cause: never write the answers anywhere else. The
     decisions behind a task are read there later (`tf context <id>` lists them);
     the approval of the plan is the approval of that edit. `tf plan discard <goal>` forgets the plan.
+    When the owner drops the plan and nothing is left to approve, run it, end the session when it has a
+    goal (`tf session end <goal>`), say so in chat and end the turn: no `ExitPlanMode` for a plan of nothing.
+    A session with no goal leaves the page by itself.
     The plan lives in the memory of the live server only: a restart loses it, and you propose it
     again. With no live view the commands print nothing and succeed, and only `commit` says so and
     fails: write the tasks with `tf new` and the drafts with `tf prepare`, as the plan says.
