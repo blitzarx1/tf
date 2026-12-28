@@ -10,6 +10,7 @@ pub mod card;
 pub mod exits;
 pub mod focus;
 pub mod layout;
+pub mod lift;
 pub mod model;
 pub mod route;
 pub mod tags;

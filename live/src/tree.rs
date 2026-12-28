@@ -15,16 +15,46 @@ pub fn layers(
     edges: &[(u64, u64)],
     prior: &HashMap<u64, f32>,
 ) -> BTreeMap<u64, (usize, f32)> {
-    let edges: Vec<(u64, u64)> = edges
-        .iter()
-        .filter(|(a, b)| a != b && ids.contains(a) && ids.contains(b))
-        .copied()
-        .collect();
+    let edges = within(ids, edges);
+    slots(&levels(ids, &edges), &edges, prior)
+}
+
+/// As `layers`, but a task goes to the last level that is still before everything it blocks: a
+/// blocker with a short chain before it stands beside what it blocks, not at the start of the tree.
+pub fn close_layers(
+    ids: &[u64],
+    edges: &[(u64, u64)],
+    prior: &HashMap<u64, f32>,
+) -> BTreeMap<u64, (usize, f32)> {
+    let edges = within(ids, edges);
+    let mut level = levels(ids, &edges);
+    // from the last level back: what a task blocks has its place before the task gets one
+    let mut order: Vec<u64> = ids.to_vec();
+    order.sort_by_key(|id| Reverse((level[id], *id)));
+    for id in order {
+        let after = edges.iter().filter(|(a, _)| *a == id);
+        if let Some(first) = after.map(|(_, b)| level[b]).min() {
+            // in a cycle a task may stand after what it blocks: it stays
+            let close = first.saturating_sub(1).max(level[&id]);
+            level.insert(id, close);
+        }
+    }
+    slots(&level, &edges, prior)
+}
+
+/// The links between two of the tasks `ids`.
+fn within(ids: &[u64], edges: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let own = |(a, b): &&(u64, u64)| a != b && ids.contains(a) && ids.contains(b);
+    edges.iter().filter(own).copied().collect()
+}
+
+/// The longest chain of blockers before each task.
+fn levels(ids: &[u64], edges: &[(u64, u64)]) -> BTreeMap<u64, usize> {
     let mut level: BTreeMap<u64, usize> = ids.iter().map(|id| (*id, 0)).collect();
     // a cycle cannot be worked, but it must not hang the page: the passes are bounded
     for _ in 0..ids.len() {
         let mut moved = false;
-        for (a, b) in &edges {
+        for (a, b) in edges {
             let want = level[a] + 1;
             if level[b] < want && want < ids.len() {
                 level.insert(*b, want);
@@ -35,6 +65,15 @@ pub fn layers(
             break;
         }
     }
+    level
+}
+
+/// The slot of every task across, in its level.
+fn slots(
+    level: &BTreeMap<u64, usize>,
+    edges: &[(u64, u64)],
+    prior: &HashMap<u64, f32>,
+) -> BTreeMap<u64, (usize, f32)> {
     let depth = level.values().copied().max().map_or(0, |d| d + 1);
     let mut out: BTreeMap<u64, (usize, f32)> = BTreeMap::new();
     for l in 0..depth {

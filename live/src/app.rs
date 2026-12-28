@@ -4,7 +4,8 @@
 //! faded. A click on a task selects it, a click on the background clears the selection; a click
 //! on a task named in a bar (of a session card on the left; in the details on the right, a task
 //! it is linked to or a picked one), or a click of the middle button on a card, focuses the
-//! task: it is selected and the view flies to it (`focus`). A click on a session card does it with
+//! task: it is selected, its card and its generations go up to a layer of their own above the
+//! graph (`lift`), and the view flies to it (`focus`). A click on a session card does it with
 //! all its tasks at once, and a hover of it gives them the look of a selection. What an agent
 //! proposes and asks in plan mode is a card with a dashed border among the others
 //! (`model::with_plans`): no task yet, but selected, focused and searched as one.
@@ -32,6 +33,7 @@ use crate::card;
 use crate::exits::{self, What};
 use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
+use crate::lift;
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::route;
 use crate::tags::{self, Tags};
@@ -41,9 +43,9 @@ use crate::walk::{self, Side, Step, Walk};
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{
-    set_layout_state, GraphChange, GraphView, GraphViewResponse, LayoutHierarchicalOrientation,
-    LayoutLayered, LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation,
-    SettingsStyle,
+    set_layout_state, DisplayNode, DrawContext, GraphChange, GraphView, GraphViewResponse,
+    LayoutHierarchicalOrientation, LayoutLayered, LayoutStateLayered, MetadataFrame,
+    SettingsInteraction, SettingsNavigation, SettingsStyle,
 };
 use model::Values;
 use std::cell::{Cell, RefCell};
@@ -458,6 +460,10 @@ pub struct App {
     /// again whatever the positions are (an empty list is the positions of a graph with no card).
     wires: Vec<route::Wire>,
     wires_for: Option<Vec<(u64, i32, i32)>>,
+    /// The layer of the focus above the graph, when there is one.
+    lift: Option<Lift>,
+    /// The library lays the first picture of the ground out in this frame.
+    unlaid: bool,
 }
 
 /// What the tab `tags` draws.
@@ -474,6 +480,26 @@ struct TagView {
     /// project and its name: the ids change with the filters.
     selected: Option<(String, String)>,
     hover: Option<(String, String)>,
+}
+
+/// The layer a focus lifts above the graph (`lift`).
+struct Lift {
+    /// What it was made for.
+    key: LiftKey,
+    /// The place of every lifted card.
+    at: HashMap<u64, egui::Pos2>,
+    /// Its cards, as `App::graph` has the ones of the ground.
+    graph: TaskGraph,
+    wires: Vec<route::Wire>,
+}
+
+/// What the layer depends on.
+#[derive(Clone, PartialEq)]
+struct LiftKey {
+    updates: u64,
+    focus: BTreeSet<u64>,
+    generations: usize,
+    settings: Settings,
 }
 
 /// The drawn cards, each once, are the tasks of `want`, whatever their order.
@@ -579,6 +605,8 @@ impl App {
             markdown: CommonMarkCache::default(),
             wires: Vec::new(),
             wires_for: None,
+            lift: None,
+            unlaid: false,
         }
     }
 
@@ -748,9 +776,12 @@ impl App {
     }
 
     /// Whether the closed tasks are asked for: the server gives them only then. With every
-    /// task drawn they are; else the chips say whether a closed one can pass.
+    /// task drawn they are, and with a focus, whose layer has the closed ones too; else the chips
+    /// say whether a closed one can pass.
     fn asks_all(&self) -> bool {
-        self.filters.show != Show::Match || self.filters.chips.may_show_closed()
+        self.filters.show != Show::Match
+            || self.filters.chips.may_show_closed()
+            || !self.focus.is_empty()
     }
 
     /// A change of the drawn set (a filter, a search, a replay, new tasks) is made in the graph in
@@ -1195,15 +1226,15 @@ impl App {
 
     /// What space and the `fit` box fit: None (every card) when nothing is picked, else the picks
     /// (the selection, the multiselect, the focus; never a hover) and their cones that stay lit:
-    /// the filters cut the cones as they do in `lit`. In the tab `tags` it is the selected tag and
-    /// the ones it is joined to.
+    /// the filters cut the cones as they do in `lit`. With a layer it is None: all of the layer. In
+    /// the tab `tags` it is the selected tag and the ones it is joined to.
     fn fit_ids(&self) -> Option<HashSet<u64>> {
         if self.view == View::Tags {
             let v = &self.tag_view;
             return self.tag(&v.selected).map(|n| v.tags.near(n.id));
         }
         let picks = self.picks();
-        if picks.is_empty() {
+        if picks.is_empty() || self.lift.is_some() {
             return None;
         }
         let mut out = model::cones(&self.input, &picks);
@@ -1393,7 +1424,7 @@ impl App {
             return;
         }
         let at: BTreeMap<u64, egui::Pos2> = self
-            .graph
+            .front()
             .nodes_iter()
             .map(|(_, n)| (n.payload().0, n.location()))
             .filter(|(id, _)| self.focus.contains(id))
@@ -1410,20 +1441,96 @@ impl App {
         }
     }
 
-    /// The places of the drawn cards on the canvas: of the tasks, or of the tags in their tab.
-    fn cards(&self) -> HashMap<u64, egui::Rect> {
-        let size = egui::Vec2::from(card::size());
-        let graph = match self.view {
-            View::Tags => &self.tag_view.graph,
-            View::Tree | View::Areas => &self.graph,
+    /// Makes the layer of the focus, or takes it away with the focus. It is made again when what it
+    /// depends on changes; then the focused cards stay where they are, and a new focus starts from
+    /// their places on the ground. The ground, `graph`, never changes by it. A replay has no layer,
+    /// and the first layout of the ground comes before one.
+    fn raise(&mut self, now: f64) {
+        if self.focus.is_empty() || self.view == View::Tags || self.replay.is_some() || self.unlaid
+        {
+            self.lift = None;
+            return;
+        }
+        let key = LiftKey {
+            updates: self.updates,
+            focus: self.focus.clone(),
+            generations: self.focus_gens,
+            settings: self.settings.clone(),
         };
-        graph
+        if self.lift.as_ref().is_some_and(|l| l.key == key) {
+            return;
+        }
+        let members = lift::members(&self.input, &self.focus, self.focus_gens);
+        if members.is_empty() {
+            self.lift = None;
+            return;
+        }
+        let layer = model::only(&self.input, &members);
+        let ground: HashMap<u64, egui::Pos2> = self
+            .graph
             .nodes_iter()
-            .map(|(_, n)| {
-                let card = egui::Rect::from_center_size(n.location(), size);
-                (n.payload().0, card)
-            })
-            .collect()
+            .map(|(_, n)| (n.payload().0, n.location()))
+            .collect();
+        let s = &self.settings;
+        let step = egui::vec2(s.card_w + s.level_gap, s.card_h + s.row_gap);
+        let mut at = lift::places(&layer, &ground, step);
+        let was = self.lift.take();
+        // the focused cards of the layer that was there, when it had one of them in focus too
+        let stay = |l: &Lift| -> HashMap<u64, egui::Pos2> {
+            let both = l.key.focus.intersection(&self.focus);
+            both.filter_map(|id| Some((*id, *l.at.get(id)?))).collect()
+        };
+        let mut fixed = was.as_ref().map(stay).unwrap_or_default();
+        if fixed.is_empty() {
+            let own = self.focus.iter();
+            fixed = own.filter_map(|id| Some((*id, *ground.get(id)?))).collect();
+        }
+        lift::anchor(&mut at, &fixed);
+        let mut graph = model::build(&layer, self.settings.title_chars);
+        let nodes: Vec<_> = graph
+            .nodes_iter()
+            .map(|(i, n)| (i, n.payload().0))
+            .collect();
+        for (i, id) in nodes {
+            if let Some(n) = graph.node_mut(i) {
+                n.set_location(at[&id]);
+            }
+        }
+        let cards = route_cards(&placed(&graph));
+        let wires = self.tree_wires(&cards, &members);
+        // the owner changed the picture of the layer: the view is fitted to it again
+        let same = |k: &LiftKey| k.updates == key.updates && k.focus == key.focus;
+        let changed = was.is_some_and(|l| same(&l.key) && l.at != at);
+        self.lift = Some(Lift {
+            key,
+            at,
+            graph,
+            wires,
+        });
+        if changed {
+            self.fly(Goal::Focus, now);
+        }
+        // the ground has no pointer over it while the layer is there
+        if let Some(i) = self.graph.hovered_node() {
+            if let Some(n) = self.graph.node_mut(i) {
+                n.set_hovered(false);
+            }
+            self.graph.set_hovered_node(None);
+        }
+    }
+
+    /// The graph the owner looks at and clicks: the layer of a focus, else the ground.
+    fn front(&self) -> &TaskGraph {
+        self.lift.as_ref().map_or(&self.graph, |l| &l.graph)
+    }
+
+    /// The places of the drawn cards on the canvas: of the tasks (of the layer, when a focus has
+    /// one), or of the tags in their tab.
+    fn cards(&self) -> HashMap<u64, egui::Rect> {
+        placed(match self.view {
+            View::Tags => &self.tag_view.graph,
+            View::Tree | View::Areas => self.front(),
+        })
     }
 
     /// The bounds the flight to the goal goes by: of what must be on the screen first, and of what
@@ -1442,34 +1549,21 @@ impl App {
             }
             Goal::Cones => {
                 let picks = of(&mut self.picks().into_iter())?;
-                Some((picks, of(&mut self.fit_ids()?.into_iter())?))
+                let cones = self.fit_ids();
+                let cones = cones.unwrap_or_else(|| cards.keys().copied().collect());
+                Some((picks, of(&mut cones.into_iter())?))
             }
         }
     }
 
-    /// The bounds of the focused tasks, and of these with their cones up to `focus_gens`
-    /// generations. In the tree a generation is a column: a link may cross many of them, and a task
-    /// further than that is left out however few links away it is.
+    /// The bounds of the focused tasks, and of these with their generations: of the layer.
     fn focus_bounds(&self, cards: &HashMap<u64, egui::Rect>) -> Option<(egui::Rect, egui::Rect)> {
-        // half a column of tolerance: a card may be dragged a little
-        let column = self.settings.card_w + self.settings.level_gap;
-        let reach = (self.focus_gens as f32 + 0.5) * column;
-        let areas = self.view == View::Areas;
-        let mut bounds: Option<(egui::Rect, egui::Rect)> = None;
-        for id in &self.focus {
-            let Some(own) = cards.get(id) else { continue };
-            let near = model::near(&self.input, *id, self.focus_gens);
-            let close = near
-                .iter()
-                .filter_map(|id| cards.get(id))
-                .filter(|c| areas || (c.center().x - own.center().x).abs() <= reach)
-                .fold(*own, |b, c| b.union(*c));
-            bounds = Some(match bounds {
-                Some((task, all)) => (task.union(*own), all.union(close)),
-                None => (*own, close),
-            });
-        }
-        bounds
+        let of = |ids: &mut dyn Iterator<Item = &u64>| {
+            let cards = ids.filter_map(|id| cards.get(id).copied());
+            cards.reduce(|a, b| a.union(b))
+        };
+        let near = lift::members(&self.input, &self.focus, self.focus_gens);
+        Some((of(&mut self.focus.iter())?, of(&mut near.iter())?))
     }
 
     /// Takes the keys of the walk out of the input. A held arrow left or right is one tap.
@@ -1563,7 +1657,7 @@ impl App {
         };
         let picks = self.picks();
         let mut out = Vec::new();
-        for w in &self.wires {
+        for w in self.lift.as_ref().map_or(&self.wires, |l| &l.wires) {
             for (near, far) in [(w.from, w.to), (w.to, w.from)] {
                 if !picks.contains(&near) || on(near) != Some(true) || on(far) != Some(false) {
                     continue;
@@ -1660,6 +1754,16 @@ impl App {
         let Some(mut flight) = self.flight else {
             return;
         };
+        // a new focus has no layer yet: the flight starts when it has
+        if self.goal == Goal::Focus
+            && self
+                .lift
+                .as_ref()
+                .is_some_and(|l| l.key.focus != self.focus)
+        {
+            ui.ctx().request_repaint();
+            return;
+        }
         // the task is not drawn: there is nowhere to fly
         let Some((task, close)) = self.flight_bounds() else {
             self.flight = None;
@@ -1685,7 +1789,11 @@ impl App {
     /// show the card centred on the pointer while the button is down. Here the card keeps its
     /// offset to the pointer from the press: a click never moves it, a drag moves it with the hand.
     /// Runs before the graph is shown; the `dragged` flag keeps the library from panning.
+    /// A card of a layer stands where its layout says: it is not taken, and a drag pans the view.
     fn grab_card(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        if self.lift.is_some() && self.grab.is_none() {
+            return;
+        }
         let (pointer, pressed, down) = ui.input(|i| {
             (
                 i.pointer.hover_pos(),
@@ -2098,13 +2206,11 @@ impl App {
     /// Colours the cards and marks the selected ones, by the state each is in.
     fn paint(&mut self) {
         let (lit, picks) = (self.lit(), self.marked());
-        model::paint(
-            &mut self.graph,
-            &self.input,
-            &self.focus,
-            &picks,
-            lit.as_ref(),
-        );
+        let (input, focus) = (&self.input, &self.focus);
+        model::paint(&mut self.graph, input, focus, &picks, lit.as_ref());
+        if let Some(l) = &mut self.lift {
+            model::paint(&mut l.graph, input, focus, &picks, lit.as_ref());
+        }
         card::set_focused(self.focus.clone());
         let waits = |t: &&model::Task| {
             let of = t.plan.as_ref();
@@ -2116,20 +2222,13 @@ impl App {
         card::set_reworked(reworked.map(|t| t.id).collect());
     }
 
-    /// Routes the links round the cards again when a card has moved.
+    /// Routes the links round the cards again when a card has moved: on the ground, for a layer has
+    /// its own from the start (`raise`).
     fn route(&mut self) {
-        let drawn = self.cards();
-        let mut cards: Vec<route::Card> = drawn
-            .iter()
-            .map(|(id, card)| route::Card {
-                id: *id,
-                x0: card.min.x,
-                y0: card.min.y,
-                x1: card.max.x,
-                y1: card.max.y,
-            })
-            .collect();
-        cards.sort_by_key(|c| c.id);
+        let cards = route_cards(&match self.view {
+            View::Tags => self.cards(),
+            View::Tree | View::Areas => placed(&self.graph),
+        });
         let at: Vec<(u64, i32, i32)> = cards
             .iter()
             .map(|c| (c.id, c.x0 as i32, c.y0 as i32))
@@ -2138,7 +2237,7 @@ impl App {
             // the cards move every frame: straight wires are cheap, so they are made each time
             // and two between the same cards would be one line: the one that blocks is drawn
             let edges = if self.areas.links {
-                let (mut edges, causes) = self.links();
+                let (mut edges, causes) = self.links(&self.drawn_ids());
                 let joined: HashSet<_> = edges.iter().map(|(a, b)| (*b, *a)).collect();
                 edges.extend(causes.into_iter().filter(|c| !joined.contains(c)));
                 edges
@@ -2152,25 +2251,33 @@ impl App {
                 let edges: Vec<_> = self.tag_view.tags.arrows().collect();
                 route::both_ways(&cards, &edges)
             } else {
-                let (mut edges, causes) = self.links();
-                // a link to where the task came from may go back to the left, beside the one that blocks
-                let x = |id: &u64| cards.iter().find(|c| c.id == *id).map_or(0.0, |c| c.x0);
-                let (on, back): (Vec<_>, Vec<_>) =
-                    causes.into_iter().partition(|(a, b)| x(a) < x(b));
-                edges.extend(on);
-                let mut wires = route::route(&cards, &edges);
-                wires.append(&mut route::both_ways(&cards, &back));
-                wires
+                self.tree_wires(&cards, &self.drawn_ids())
             };
             self.wires_for = Some(at);
         }
     }
 
-    /// The links between the drawn tasks: what blocks what, and what came from what. Of two links
+    /// The wires of the links between the tasks `shown`, whose `cards` stand in a tree.
+    fn tree_wires(&self, cards: &[route::Card], shown: &HashSet<u64>) -> Vec<route::Wire> {
+        let (mut edges, causes) = self.links(shown);
+        // a link to where the task came from may go back to the left, beside the one that blocks
+        let x = |id: &u64| cards.iter().find(|c| c.id == *id).map_or(0.0, |c| c.x0);
+        let (on, back): (Vec<_>, Vec<_>) = causes.into_iter().partition(|(a, b)| x(a) < x(b));
+        edges.extend(on);
+        let mut wires = route::route(cards, &edges);
+        wires.append(&mut route::both_ways(cards, &back));
+        wires
+    }
+
+    /// The tasks drawn on the ground.
+    fn drawn_ids(&self) -> HashSet<u64> {
+        self.built_for.iter().copied().collect()
+    }
+
+    /// The links between the tasks `shown`: what blocks what, and what came from what. Of two links
     /// from one task to the same other one the first kind stands.
     #[allow(clippy::type_complexity)]
-    fn links(&self) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
-        let shown: HashSet<u64> = self.built_for.iter().copied().collect();
+    fn links(&self, shown: &HashSet<u64>) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
         let within = |of: &[(u64, u64)]| -> Vec<(u64, u64)> {
             let drawn = of
                 .iter()
@@ -2216,10 +2323,86 @@ impl App {
         }
     }
 
-    /// Draws the wires over the graph: the links between lit tasks bright, the others dimmed. In the
-    /// tab `tags` the arrows of the selected tag are the bright ones.
-    fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect) {
-        let meta = MetadataFrame::new(None).load(ui);
+    /// The ground under a layer: its cards and wires, a shade over them, then for every lifted card
+    /// the mark of the place it left and the shadow it casts. `meta` is the view the cards of the
+    /// layer are drawn with.
+    fn ground_shapes(
+        &self,
+        ui: &egui::Ui,
+        area: egui::Rect,
+        meta: &MetadataFrame,
+        lift: &Lift,
+    ) -> Vec<egui::Shape> {
+        let painter = ui.painter_at(area);
+        let mut on_page = meta.clone();
+        on_page.pan += area.left_top().to_vec2();
+        let ctx = DrawContext {
+            ctx: ui.ctx(),
+            painter: &painter,
+            style: &SettingsStyle::new(),
+            is_directed: true,
+            meta: &on_page,
+        };
+        let z = on_page.canvas_to_screen_size(1.0);
+        let size = egui::Vec2::from(card::size()) * z;
+        let round = egui::CornerRadius::same((6.0 * z).clamp(1.0, 30.0) as u8);
+        let card = |at| egui::Rect::from_center_size(on_page.canvas_to_screen_pos(at), size);
+        let soft = |rect: egui::Rect, dark: f32, blur: f32| {
+            let color = colors().shadow.gamma_multiply(dark);
+            egui::epaint::RectShape::filled(rect, round, color).with_blur_width(blur * z)
+        };
+        let (mut out, mut left) = (Vec::new(), Vec::new());
+        for (_, n) in self.graph.nodes_iter() {
+            if lift.at.contains_key(&n.payload().0) {
+                left.push(soft(card(n.location()), 0.5, 14.0).into());
+                continue;
+            }
+            let mut own = card::Card::from(n.props().clone());
+            out.extend(DisplayNode::<
+                _,
+                (),
+                petgraph::Directed,
+                petgraph::stable_graph::DefaultIx,
+            >::shapes(&mut own, &ctx));
+        }
+        self.wire_shapes(&self.wires, meta, area, &mut out);
+        let shade = colors().panel.gamma_multiply(GROUND_SHADE);
+        out.push(egui::Shape::rect_filled(area, 0.0, shade));
+        out.append(&mut left);
+        let clip = painter.clip_rect();
+        for at in lift.at.values().map(|at| card(*at)) {
+            if !clip.intersects(at) {
+                continue;
+            }
+            out.push(soft(at.translate(egui::vec2(0.0, 10.0 * z)), 1.0, 26.0).into());
+            // a faded card lets through what is under it: not the ground
+            out.push(egui::Shape::rect_filled(at, round, colors().panel));
+        }
+        out
+    }
+
+    /// Draws the wires over the graph as the view `meta` has it, and the rings of the walk.
+    fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect, meta: &MetadataFrame) {
+        let painter = ui.painter_at(area);
+        if self.view != View::Tags {
+            // the pan is stored relative to the widget; the cards are drawn with its top-left added
+            self.draw_walk(&painter, meta, area.left_top().to_vec2());
+        }
+        let mut shapes = Vec::new();
+        let wires = self.lift.as_ref().map_or(&self.wires, |l| &l.wires);
+        self.wire_shapes(wires, meta, area, &mut shapes);
+        painter.extend(shapes);
+    }
+
+    /// The shapes of `wires`: the links between lit tasks bright, the others dimmed. In the tab
+    /// `tags` the arrows of the selected tag are the bright ones.
+    fn wire_shapes(
+        &self,
+        wires: &[route::Wire],
+        meta: &MetadataFrame,
+        area: egui::Rect,
+        out: &mut Vec<egui::Shape>,
+    ) {
         let picked = self.tag(&self.tag_view.selected).map(|n| n.id);
         let tags = self.view == View::Tags;
         let lit = if tags { None } else { self.lit() };
@@ -2230,13 +2413,8 @@ impl App {
                 .as_ref()
                 .is_none_or(|l| l.contains(&w.from) && l.contains(&w.to)),
         };
-        let painter = ui.painter_at(area);
         let z = meta.canvas_to_screen_size(1.0);
-        // the pan is stored relative to the widget; the cards are drawn with its top-left added
         let offset = area.left_top().to_vec2();
-        if !tags {
-            self.draw_walk(&painter, &meta, offset);
-        }
         if !self.settings.wires {
             return;
         }
@@ -2245,7 +2423,7 @@ impl App {
         } else {
             self.cause_colors()
         };
-        for w in &self.wires {
+        for w in wires {
             let lit = bright(w);
             let cause = causes.get(&(w.from, w.to));
             // the link the keys go along
@@ -2290,13 +2468,12 @@ impl App {
             if cause.is_some() {
                 // from far away the dashes keep a size the eye can tell apart
                 let (dash, gap) = ((8.0 * z).max(3.0), (5.0 * z).max(2.0));
-                let dashes = egui::Shape::dashed_line(&shaft, stroke, dash, gap);
-                painter.extend(dashes);
+                out.extend(egui::Shape::dashed_line(&shaft, stroke, dash, gap));
             } else {
-                painter.add(egui::Shape::line(shaft, stroke));
+                out.push(egui::Shape::line(shaft, stroke));
             }
             if let Some(head) = head {
-                painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
+                out.push(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
             }
         }
     }
@@ -4105,7 +4282,8 @@ impl App {
         self.keep_layout(ui, corner);
         self.bar_toggles(ui.ctx(), rect);
         self.route();
-        self.draw_wires(ui, rect);
+        let meta = MetadataFrame::new(None).load(ui);
+        self.draw_wires(ui, rect, &meta);
         let v = &mut self.tag_view;
         let name = |id: u64| v.tags.node(id).map(|n| (n.root.clone(), n.name.clone()));
         let hover = v.graph.hovered_node().and_then(|i| v.graph.node(i));
@@ -4224,10 +4402,12 @@ impl eframe::App for App {
         if self.relayout {
             // the work reads left to right: a blocking task stands left of the one it blocks
             let s = &self.settings;
+            let laid = !self.auto || self.view != View::Tree || self.replay.is_some();
+            self.unlaid = !laid;
             let state = LayoutStateLayered {
                 // it runs once, for cards with no kept place; the areas view moves the cards
                 // itself, a replay places each new card, and the tags are placed by `build_tags`
-                triggered: !self.auto || self.view != View::Tree || self.replay.is_some(),
+                triggered: laid,
                 // the step between levels, and the step inside a level
                 row_dist: s.card_w + s.level_gap,
                 col_dist: s.card_h + s.row_gap,
@@ -4239,6 +4419,7 @@ impl eframe::App for App {
         self.focus_played(ui.input(|i| i.time));
         self.step_replay(ui.ctx());
         self.step_areas(ui.ctx());
+        self.raise(ui.input(|i| i.time));
         if self.view == View::Tags {
             self.build_tags();
             egui::CentralPanel::default().show(ui, |ui| self.tags_canvas(ui));
@@ -4264,7 +4445,22 @@ impl eframe::App for App {
                 View::Tags => {}
             }
             self.grab_card(ui, ui.max_rect());
-            let out = show_graph(ui, &mut self.graph);
+            // the ground is under the cards of the layer, and drawn with the view they get
+            let under = ui.painter_at(ui.max_rect()).add(egui::Shape::Noop);
+            let out = show_graph(
+                ui,
+                self.lift.as_mut().map_or(&mut self.graph, |l| &mut l.graph),
+            );
+            let drawn = MetadataFrame::new(None).load(ui);
+            if let Some(l) = &self.lift {
+                let ground = self.ground_shapes(ui, out.response.rect, &drawn, l);
+                let painter = ui.painter_at(out.response.rect);
+                painter.set(under, egui::Shape::Vec(ground));
+            }
+            // the first layout of the ground is made: a focus may have its layer
+            if std::mem::take(&mut self.unlaid) {
+                ui.ctx().request_repaint();
+            }
             if restore {
                 // the library fits the view by itself in its very first frame: put it back again
                 self.put_frame(ui, corner);
@@ -4290,12 +4486,14 @@ impl eframe::App for App {
             self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
             self.route();
-            self.draw_wires(ui, out.response.rect);
+            self.draw_wires(ui, out.response.rect, &drawn);
             // the card under the pointer, or the hidden one of a link whose buttons are under it:
             // lit like a hovered link and previewed in the right bar
             let hidden = self.exits_ui(ui, out.response.rect);
-            let card = self.graph.hovered_node().and_then(|i| self.graph.node(i));
-            let hover = hidden.or(card.map(|n| n.payload().0));
+            let front = self.front();
+            let card = front.hovered_node().and_then(|i| front.node(i));
+            let card = card.map(|n| n.payload().0);
+            let hover = hidden.or(card);
             if hover != self.card_hover {
                 self.card_hover = hover;
                 // the next frame shows it, also when the pointer stands still
@@ -4306,12 +4504,12 @@ impl eframe::App for App {
             for c in &out.changes {
                 if let GraphChange::NodeClicked { node } = c {
                     clicked = true;
-                    if let Some(id) = self.graph.node(*node).map(|n| n.payload().0) {
+                    if let Some(id) = self.front().node(*node).map(|n| n.payload().0) {
                         self.click(id, add);
                     }
                 }
             }
-            if !clicked && out.response.clicked() && self.graph.hovered_node().is_none() {
+            if !clicked && out.response.clicked() && card.is_none() {
                 self.multi.clear();
                 self.selected = None;
                 self.focus.clear();
@@ -4320,14 +4518,37 @@ impl eframe::App for App {
             // a click of the middle button on a card focuses its task, also the focused one: the
             // view flies to it again
             if out.response.clicked_by(egui::PointerButton::Middle) {
-                let hovered = self.graph.hovered_node();
-                if let Some(id) = hovered.and_then(|i| self.graph.node(i).map(|n| n.payload().0)) {
+                if let Some(id) = card {
                     self.focus_on(id, ui.input(|i| i.time));
                 }
             }
             self.publish_picks();
         });
     }
+}
+
+/// The cards of `graph` where they are on the canvas.
+fn placed(graph: &TaskGraph) -> HashMap<u64, egui::Rect> {
+    let size = egui::Vec2::from(card::size());
+    let card = |at| egui::Rect::from_center_size(at, size);
+    let nodes = graph.nodes_iter();
+    nodes
+        .map(|(_, n)| (n.payload().0, card(n.location())))
+        .collect()
+}
+
+/// The cards for the routing of the wires, by id.
+fn route_cards(cards: &HashMap<u64, egui::Rect>) -> Vec<route::Card> {
+    let card = |(id, card): (&u64, &egui::Rect)| route::Card {
+        id: *id,
+        x0: card.min.x,
+        y0: card.min.y,
+        x1: card.max.x,
+        y1: card.max.y,
+    };
+    let mut out: Vec<route::Card> = cards.iter().map(card).collect();
+    out.sort_by_key(|c| c.id);
+    out
 }
 
 /// Shows the cards of `graph` with the zoom and the pan of the page. The fit is the page's own
@@ -4370,6 +4591,9 @@ const COST_HINT: &str =
     "what the session added so far: its tokens at the public prices of the Claude \
                          API. On a subscription it is an equivalent, not a bill. A `?` stands for \
                          answers of a model whose price tf does not know";
+
+/// How much of the ground the shade over it hides.
+const GROUND_SHADE: f32 = 0.72;
 
 /// The size of the two buttons of a link that leaves the screen: two squares and a gap.
 const EXIT_SIZE: egui::Vec2 = egui::vec2(46.0, 22.0);
@@ -6092,27 +6316,123 @@ mod tests {
         held.map(|(id, _)| id).collect()
     }
 
+    /// The tasks of the layer.
+    fn lifted(app: &App) -> BTreeSet<u64> {
+        let l = app.lift.as_ref();
+        l.map_or(BTreeSet::new(), |l| l.at.keys().copied().collect())
+    }
+
+    /// The places of the cards of `graph`.
+    fn spots(graph: &TaskGraph) -> BTreeMap<u64, (f32, f32)> {
+        let nodes = graph.nodes_iter();
+        nodes
+            .map(|(_, n)| (n.payload().0, n.location().into()))
+            .collect()
+    }
+
     #[test]
-    fn a_generation_of_a_focus_is_a_column_and_not_a_link() {
+    fn a_focus_lifts_its_generations_and_the_view_goes_to_all_of_them() {
         let mut app = chain();
-        let close = |app: &App| inside(app, app.flight_bounds().unwrap().1);
+        let ground = spots(&app.graph);
         // 1 is one link from 8 and seven columns away, on both ways
         app.focus_on(8, 0.0);
-        assert_eq!(close(&app), BTreeSet::from([5, 6, 7, 8]));
-        app.focus_on(1, 0.0);
-        assert_eq!(close(&app), BTreeSet::from([1, 2, 3, 4]));
-        app.focus_gens = 1;
-        assert_eq!(close(&app), BTreeSet::from([1, 2]));
-        // every task of a session is there, with its own columns
-        app.focus = BTreeSet::from([1, 8]);
+        app.raise(0.0);
+        assert_eq!(lifted(&app), BTreeSet::from([1, 5, 6, 7, 8]));
+        let at = spots(app.front());
+        let column = app.settings.card_w + app.settings.level_gap;
+        assert_eq!(at[&8], ground[&8]);
+        assert!((at[&8].0 - at[&1].0 - column).abs() < 0.1);
         let (task, all) = app.flight_bounds().unwrap();
-        assert_eq!((inside(&app, task).len(), inside(&app, all).len()), (8, 8));
-        // the areas have no columns: the links count
-        app.focus_on(8, 0.0);
+        assert_eq!(inside(&app, task), BTreeSet::from([8]));
+        assert_eq!(inside(&app, all), lifted(&app));
+        app.focus_on(1, 0.0);
+        app.raise(0.0);
+        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3, 4, 8]));
+        // the slider makes the layer smaller, and the view goes to it
+        app.flight = None;
+        app.focus_gens = 1;
+        app.raise(3.0);
+        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 8]));
+        assert_eq!(app.flight, Some(Flight::new(3.0)));
+        // every task of a session is there, with its own generations
+        app.focus = BTreeSet::from([1, 5]);
+        app.raise(4.0);
+        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 4, 5, 6, 8]));
+        // the areas have the same layer, the tags and a replay have none
         app.view = View::Areas;
-        assert_eq!(close(&app).len(), 8);
+        app.raise(5.0);
+        assert_eq!(lifted(&app).len(), 6);
+        app.view = View::Tags;
+        app.raise(6.0);
+        assert!(app.lift.is_none());
+        app.view = View::Tree;
         app.focus = BTreeSet::from([99]);
+        app.raise(7.0);
+        assert!(app.lift.is_none());
         assert_eq!(app.flight_bounds(), None);
+        assert_eq!(spots(&app.graph), ground, "the ground never moves");
+    }
+
+    #[test]
+    fn a_layer_leaves_the_kept_layout_as_it_is_and_goes_with_the_focus() {
+        let ctx = egui::Context::default();
+        let mut app = chain();
+        keep(&mut app);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, Vec::new());
+        }
+        let kept = |app: &App| BTreeMap::from_iter(app.layout.of(View::Tree).at.clone());
+        let (before, ground) = (kept(&app), spots(&app.graph));
+        app.focus_on(8, 0.0);
+        frame(&mut app, &ctx, Vec::new());
+        frame(&mut app, &ctx, Vec::new());
+        assert_eq!(lifted(&app).len(), 5);
+        assert_eq!(
+            (kept(&app), spots(&app.graph)),
+            (before.clone(), ground.clone())
+        );
+        app.click(3, false);
+        frame(&mut app, &ctx, Vec::new());
+        assert!(app.lift.is_none());
+        assert_eq!((kept(&app), spots(&app.graph)), (before, ground));
+    }
+
+    #[test]
+    fn a_filter_fades_a_lifted_task_and_does_not_leave_it_on_the_ground() {
+        let mut app = app(FOUR);
+        app.filters.show = Show::Match;
+        app.filters.chips.todo = true;
+        app.filtered_by = app.filters.key();
+        app.grow();
+        assert_eq!(drawn(&app), BTreeSet::from([1, 4]));
+        assert!(!app.asks_all());
+        app.focus_on(1, 0.0);
+        app.raise(0.0);
+        assert!(app.asks_all(), "the layer has the closed tasks");
+        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1])));
+        assert_eq!(drawn(&app), BTreeSet::from([1, 4]), "the ground");
+        // a hover with ctrl lights them there too
+        app.ctrl = true;
+        app.card_hover = Some(1);
+        assert_eq!(lit(&app), Some(lifted(&app)));
+    }
+
+    #[test]
+    fn a_layer_follows_the_tasks_and_the_focused_card_stays() {
+        let mut app = app(FOUR);
+        app.focus_on(2, 0.0);
+        app.raise(0.0);
+        let at = spots(app.front())[&2];
+        app.flight = None;
+        // 4 blocks 2 from now on
+        let more = FOUR.replace("[[1,2]", "[[4,2],[1,2]");
+        app.apply(serde_json::from_str(&more).unwrap());
+        app.hold_focus();
+        app.raise(1.0);
+        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3, 4]));
+        assert_eq!(spots(app.front())[&2], at);
+        assert_eq!(app.flight, None);
     }
 
     /// Shows the page for one frame, with `events`.
@@ -6291,40 +6611,44 @@ mod tests {
         let rect = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(1500.0, 900.0));
         let mut app = chain();
         app.route();
-        // the view a flight to the focused task ends with
-        let flown = |app: &App| {
-            let (_, close) = app.flight_bounds().unwrap();
-            focus::fit(close, rect.size(), MAX_FIT_ZOOM)
-        };
+        let on = |bounds| focus::fit(bounds, rect.size(), MAX_FIT_ZOOM);
         let links = |app: &App, view| -> Vec<What> {
             let all = app.exits(view, rect).into_iter();
             all.map(|e| e.what).collect()
         };
-        app.focus_on(8, 0.0);
-        let view = flown(&app);
-        assert_eq!(links(&app, view), [], "in the flight");
+        // the last three cards of the chain are on the screen
+        let end = |app: &App| on(app.cards()[&6].union(app.cards()[&8]));
+        app.click(8, false);
+        let view = end(&app);
+        app.flight = Some(Flight::new(0.0));
+        assert_eq!(links(&app, view), [], "in a flight");
         app.flight = None;
         // 7 is linked too, and its card is there
-        let hidden = [What::Link { near: 8, far: 1 }];
-        assert_eq!(links(&app, view), hidden);
+        assert_eq!(links(&app, view), [What::Link { near: 8, far: 1 }]);
         assert!(app.exits(view, rect)[0].rect.left() < rect.left() + 20.0);
-        // the task is only selected after a pan, and keeps them
-        app.end_focus(&egui::Context::default());
-        assert_eq!(links(&app, view), hidden);
         // the opened task itself is out of the view
-        let away = focus::fit(app.cards()[&3], rect.size(), MAX_FIT_ZOOM);
+        let away = on(app.cards()[&3]);
         assert_eq!(links(&app, away), []);
         // nothing is hidden in the view a flight to the link ends with, nor in the full cones
         for goal in [Goal::Link { near: 8, far: 1 }, Goal::Cones] {
             app.goal = goal;
             let (_, close) = app.flight_bounds().unwrap();
             assert_eq!(inside(&app, close).len(), 8);
-            assert_eq!(links(&app, flown(&app)), []);
+            assert_eq!(links(&app, on(close)), []);
         }
-        // the other way
-        app.focus_on(1, 0.0);
+        // in the layer of a focus both cards are there, until the owner looks at one alone
+        app.focus_on(8, 0.0);
+        app.raise(0.0);
         app.flight = None;
-        let view = flown(&app);
+        let (task, all) = app.flight_bounds().unwrap();
+        assert_eq!(links(&app, on(all)), []);
+        let alone = focus::centred(task.center(), 5.0, rect.size());
+        let hidden = links(&app, alone);
+        assert!(hidden.contains(&What::Link { near: 8, far: 1 }) && hidden.len() == 2);
+        // the other way
+        app.click(1, false);
+        app.raise(0.0);
+        let view = on(app.cards()[&1].union(app.cards()[&3]));
         assert_eq!(links(&app, view), [What::Link { near: 1, far: 8 }]);
         app.settings.wires = false;
         assert_eq!(links(&app, view), [], "no links are drawn");
@@ -6357,6 +6681,15 @@ mod tests {
                 assert_eq!((app.flight, one(&app)), (None, Some(8)));
                 if !focused {
                     app.end_focus(&ctx);
+                }
+                // 8 is at the left side of the page, and what blocks it is out of it
+                let at = app.cards()[&8].center();
+                let none = std::iter::empty();
+                let mut out = Outbox::default();
+                let view = (1.0, 130.0 - at.x, 450.0 - at.y);
+                app.layout.keep(app.view, view, none, &mut out, 0.0);
+                app.restore_frame = true;
+                for _ in 0..3 {
                     frame(&mut app, &ctx, Vec::new());
                 }
                 let id = egui::Id::unique(("exit", (8_u64, 1_u64)));

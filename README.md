@@ -290,18 +290,19 @@ lands in another file in silence. The agent uses them so that every agent does t
   keeps only the sessions of the chosen projects; a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by`, `blocks`, `caused by` and `caused`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
-  selected, its card has a golden border, and the view flies to it in two steps (a zoom out until the task is on the screen, none when it is
-  there already; a fit to the task and its cones up to 3 generations on each side, that is 3 columns of the tree
-  (a linked task further away is left out), which zooms in or out
-  and pans so that they take the room of the screen; the slider `focus generations each side` of
-  `visual` changes the 3). While the task is focused the view follows it: when its card moves
-  (the trees went in another order, the task got a link), the view flies to it again. A pan or a
+  selected, its card has a golden border, and it goes up to a layer above the graph with its cones up
+  to 3 generations on each side (the slider `focus generations each side` of `visual` changes the 3).
+  The layer has a tree layout of its own, so these tasks stand close to each other however many
+  columns are between them in the graph, which lies under it in a shade. The tasks a filter leaves
+  out go up too, faded. The layer is laid out anew for each focus, and its cards cannot be dragged;
+  the graph under it keeps its places. The view flies to the layer in two steps: a zoom out until the
+  task is on the screen, none when it is there already, and a fit to the whole layer. A pan or a
   zoom by hand (space, `r` and Esc too) ends the focus and leaves the task selected; another
   selection ends it too. A link of a focused or selected task that leaves the view has two small
   buttons where it leaves: an arrow (`←` to a task that blocks it or caused it, `→` to one it blocks) scales the
   view until that task is on the screen too (a dashed link says which task another one came from, `^`, in
   the colour of its type, and orders nothing; the solid ones say what blocks what), and crossed arrows scale to the full cones on both
-  sides; the focus stays, and the pointer on them shows the hidden task in the right bar. The keys walk along the links of a focused or
+  sides (of a focused task, to the whole layer); the focus stays, and the pointer on them shows the hidden task in the right bar. The keys walk along the links of a focused or
   selected task: `←` chooses the ones before it (what blocks it, what it came from), `→` the ones after
   it, `↑` and `↓` choose one of them (it is golden), and `←` or `→` pressed twice quickly goes along it: the
   task at its other end is focused, or selected, in place of the first one. The page remembers the way:
@@ -387,7 +388,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   for half a second, and the server keeps it in `~/.tf/.tf.db`. A new card gets a place beside
   the cards it is linked to, the others stay, but for the trees that make room
   or go to their place in the order. The view moves only when the owner asks (space, the `fit` box, a
-  focus, which follows its task): space and the `fit` box fit the selected or focused tasks with their
+  focus): space and the `fit` box fit the layer of a focus, the selected tasks with their
   lit cones, or every card when nothing is picked; `r` and a new tab fit every card and the cards are laid out again only when the owner asks (`r`, `reset`,
   `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
   no layout yet. Two open pages do not follow each other's layout: the last change wins, and a

@@ -4,7 +4,8 @@
 //!
 //! 1. `Out`: the view zooms out where it stands, until the card of the task is on the screen. A
 //!    task that is there already leaves nothing to do.
-//! 2. `Cones`: the view is fitted to the task and its cones, up to some generations: it zooms in
+//! 2. `Cones`: the view is fitted to the task and its cones, up to some generations (the layer
+//!    they are lifted to, `lift`): it zooms in
 //!    or out, and pans to their middle, so that they take the room of the screen.
 //!
 //! This module is the maths of it, with no page: the frame of the view is a function of the
@@ -15,8 +16,8 @@ use eframe::egui::{Pos2, Rect, Vec2};
 
 /// How long a phase takes, in seconds.
 pub const PHASE_SECS: f64 = 0.5;
-/// How many generations on each side of the task the last phase zooms in on, by default: the columns
-/// of the tree (`App::flight_bounds`).
+/// How many generations on each side of the task a focus lifts and the last phase zooms in on, by
+/// default.
 pub const GENERATIONS: usize = 3;
 /// The free room a fit leaves around the cards, both sides together, in points.
 const MARGIN: f32 = 80.0;

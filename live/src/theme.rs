@@ -75,6 +75,8 @@ pub struct Colors {
     /// The border of a selected card.
     pub selected: Color32,
     pub wire: Color32,
+    /// What a lifted card casts on the ground.
+    pub shadow: Color32,
     pub logo: Color32,
 }
 
@@ -106,6 +108,7 @@ static DARK: Colors = Colors {
     gold: rgb(250, 204, 21),
     selected: rgb(255, 255, 255),
     wire: rgb(176, 184, 196),
+    shadow: Color32::from_black_alpha(130),
     // the yellow of the gruber-darker theme
     logo: rgb(0xff, 0xdd, 0x33),
 };
@@ -134,6 +137,7 @@ static LIGHT: Colors = Colors {
     gold: rgb(190, 130, 0),
     selected: rgb(16, 20, 28),
     wire: rgb(104, 114, 130),
+    shadow: Color32::from_black_alpha(60),
     logo: rgb(176, 128, 0),
 };
 
