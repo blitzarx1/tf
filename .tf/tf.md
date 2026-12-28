@@ -1,29 +1,3 @@
-## [draft] open the latest screenshot: this is what i see when i call command copied by clicking the session id. for example \'cd \'/Users/dmitrii.samsonov/dev/tf\' && TF_AGENT_RUN=1798452944 claude --resume a993a36e-22d7-4d0e-a8e0-1f3ae4593832\'
-`1798453990` `!bug`
-
-It should open the session without terminating its work.
-
-## [draft] inremental statistics per session. tokens, time run sliced by of total, planning and implementation
-`1798453733`
-
-should be displayed in session card and in the `header` of session view
-
-## [draft] in log always show when agent call the `tf` cli command with its collapsible output as a code block; we should see all the `tf` commands agent does for debug and improvement of tf usage for reducing amount of spend tokens
-`1798450328`
-
-## [draft] now answered questions in plan mode are disappearing afte start implementation. we need to preserve them in tf.md we have all the machinery for it: task type, title, description, even filter for  them in tf live... why do we drop them?
-`1798450499`
-
-Now existing questions are stored in follow ups, with the new approach we do not need them and this mechanic. Remove the mechanic and extract current questions follow upds into questions tasks.
-
-## [draft] add filter for `task` type in tf live. it is missing now
-`1798450531`
-
-## [draft] plan action: should advice list of opened session in terminal to choose from. right now it creats new session evevery time i press plan. it should try to stick to the latest used terminal session and recommend it top1
-`1798453063`
-
-Also clicking plan shoul create session right away and focus it. Even if it is not synced with the real session, just create placeholder with focus.
-
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
 
@@ -159,31 +133,268 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] the log of a session shows every `tf` command of the agent, with its output folded
+`1798450328` `live` `cli`\
+`<1798195586` `<1798206514`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@a6c8069`
+
+The log of the session view always shows when the agent calls the `tf` cli: the command, and its
+output as a code block that folds.
+
+Why: we should see all the `tf` commands the agent runs, to debug the usage of tf and to improve it,
+so that fewer tokens are spent.
+
+<details><summary>A · A</summary>
+
+A: Original wording: in log always show when agent call the `tf` cli command with its collapsible
+   output as a code block; we should see all the `tf` commands agent does for debug and improvement
+   of tf usage for reducing amount of spend tokens
+
+A: The log of a session lists every command of the agent that runs `tf`, with the size of its
+   output. A click unfolds the command and the output, exactly what the model read. Other tool calls
+   stay out.
+
+   After a restart the live reads the transcripts again, so running sessions get their earlier
+   commands too.
+
+   Committed in a6c8069 on the branch `one-agent-per-session`; the owner chose "close, commit, push,
+   merge into main and push". Merge request link:
+   https://github.com/blitzarx1/tf/compare/one-agent-per-session?expand=1
+
+   Deploy: `tf update`, then `tf live restart` once no background agent works, and reload the page.
+
+</details>
+
+## [done] the answered questions of a plan are kept in `tf.md` as question tasks, not as a note
+`1798450499` `live` `cli` `format` `skill` `dynamic-plan-mode`\
+`<1798191992` `<1798194427` `<1798211266` `<1798450331`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@cc6a521`
+
+The answered questions of a plan disappear from the page after `start implementation`. They are
+preserved in `tf.md` as tasks of the type `!question`: the title, the description, the status and
+the filter of the live page are there already.
+
+Today the answers go to a follow-up note (`C:`) of the goal task. With question tasks this mechanic
+is not needed: remove it, and turn the questions that are in such notes now into question tasks.
+
+<details><summary>A · A</summary>
+
+A: Original wording: now answered questions in plan mode are disappearing afte start implementation.
+   we need to preserve them in tf.md we have all the machinery for it: task type, title,
+   description, even filter for them in tf live... why do we drop them?
+
+   Now existing questions are stored in follow ups, with the new approach we do not need them and
+   this mechanic. Remove the mechanic and extract current questions follow upds into questions
+   tasks.
+
+A: `tf plan commit` writes every answered question as a `[done]` `!question` task: the question and
+   its options, the answer as its `C:`, the tags of the task it is about, and a `<` link of that
+   task. It stays in the session on the page after the start of the implementation. The `C:` note on
+   the goal is gone.
+
+   The old answers were extracted once, by a script that is not in the repository: 29 questions of
+   this project (3 of them of this session) and 4 of `~/dev/exness/swaps`. The words are the same as
+   before.
+
+   Note: a question asked outside plan mode, and one with no answer, is not written. The new text of
+   the skills needs a new Claude Code session.
+
+   Committed in cc6a521 on the branch `one-agent-per-session`; the owner chose "close, commit, push,
+   merge into main and push". Merge request link:
+   https://github.com/blitzarx1/tf/compare/one-agent-per-session?expand=1
+
+   Deploy: `tf update`, then `tf live restart` once no background agent works, and reload the page.
+
+</details>
+
+## [done] a session shows its tokens and its run time: total, planning and implementation
+`1798453733` `live` `cli`\
+`<1798195586`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@a6c8069`
+
+Statistics of each session that grow while it runs: the tokens and the time it ran, each as the
+total, the planning and the implementation.
+
+They are shown on the session card and in the header of the session view.
+
+<details><summary>A · A</summary>
+
+A: Original wording: inremental statistics per session. tokens, time run sliced by of total,
+   planning and implementation
+
+   should be displayed in session card and in the `header` of session view
+
+A: The session card has a line such as `12m · 1.9M tokens`; the session view has a table: total,
+   planning and implementation, each with the time, the new input, the cached input and the output.
+
+   * the numbers are read from the transcript, those of the subagents too, and grow while the
+     session runs;
+   * the time the agent waited for the owner is not counted.
+
+   The token counts of two real transcripts were the same as an independent count.
+
+   Committed in a6c8069 on the branch `one-agent-per-session`; the owner chose "close, commit, push,
+   merge into main and push". Merge request link:
+   https://github.com/blitzarx1/tf/compare/one-agent-per-session?expand=1
+
+   Deploy: `tf update`, then `tf live restart` once no background agent works, and reload the page.
+
+</details>
+
+## [done] `plan` offers the open terminal sessions, the last used first, and focuses the new session at once
+`1798453063` `live` `cli` `skill`\
+`<1797603623` `<1798225696` `<1798450330`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@a7b9659`
+
+Every press of `plan` creates a new agent session. It should offer the list of the sessions that are
+open in a terminal to choose from, stick to the terminal session that was used last, and recommend
+it as the first one.
+
+A click on `plan` also creates the session on the page right away and focuses it. While it is not
+synced with the real agent session yet, a placeholder stands there, with the focus.
+
+<details><summary>A · A</summary>
+
+A: Original wording: plan action: should advice list of opened session in terminal to choose from.
+   right now it creats new session evevery time i press plan. it should try to stick to the latest
+   used terminal session and recommend it top1
+
+   Also clicking plan shoul create session right away and focus it. Even if it is not synced with
+   the real session, just create placeholder with focus.
+
+A: A click on `plan` lists the terminal sessions that wait for work, the last used first, then `new
+   session in the background`. With none waiting it starts in the background at once. The session is
+   on the page and focused right away, marked `waits for the terminal` until its agent speaks.
+
+   Note: a terminal where tf was never used does not wait and is not in the list. A real Claude in a
+   terminal that takes a play was not tried, only a stand-in.
+
+   Committed in a7b9659 on the branch `one-agent-per-session`; the owner chose "close, commit, push,
+   merge into main and push". Merge request link:
+   https://github.com/blitzarx1/tf/compare/one-agent-per-session?expand=1
+
+   Deploy: `tf update`, then `tf live restart` once no background agent works, and reload the page.
+
+</details>
+
+## [done] the resume command of a session opens a second agent beside the one the live runs
+`1798453990` `!bug` `live` `cli`\
+`<1797843336` `<1798209370` `<1798035982` `<1798450329`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@06ae085`
+
+A click on the session id copies a command such as `cd '<project>' && TF_AGENT_RUN=<n> claude
+--resume <session>`. Run in a terminal while the agent of the live still works, it opens the same
+conversation a second time: Claude Code says "This conversation is also open in another terminal,
+and the two can't see each other's work".
+
+The command should open the exact session the agent of the live uses, without terminating its work.
+One way to it: switch the work from the live to the terminal fully, so that there is never a second
+agent.
+
+<details><summary>A · A</summary>
+
+A: Original wording: open the latest screenshot: this is what i see when i call command copied by
+   clicking the session id. for example \'cd \'/Users/dmitrii.samsonov/dev/tf\' &&
+   TF_AGENT_RUN=1798452944 claude --resume a993a36e-22d7-4d0e-a8e0-1f3ae4593832\'
+
+   It should open the session without terminating its work.
+
+   Advice what to do. maybe it is better to switch the work from live to terminal fully, without
+   second agent usage... i just don understand why 2 agents? i thought by id i open the exact
+   session the live agent used...
+
+A: The page copies `tf resume <session>`, and only one agent has the conversation.
+
+   Root cause: the copied line was `claude --resume <id>` also while the live's own `claude -p`
+   worked on that conversation, so two processes wrote one transcript.
+
+   * `tf resume` asks the live to end its agent, with the programs that agent started, waits until
+     it is gone and opens the session in the terminal, in the mode it had;
+   * work that was cut goes on by itself; the step that ran at that moment is done again;
+   * a session that is open in another terminal is refused.
+
+   Checked with a real Claude Code session: one process had it, and it went on to its plan.
+
+   Committed in 06ae085 on the branch `one-agent-per-session`; the owner chose "close, commit, push,
+   merge into main and push". Merge request link:
+   https://github.com/blitzarx1/tf/compare/one-agent-per-session?expand=1
+
+   Deploy: `tf update`, then `tf live restart` once no background agent works, and reload the page.
+
+</details>
+
+## [done] the type filter of the live page has a chip for the plain `task`
+`1798450531` `live`\
+`<1798203506` `<1798211266`\
+`f77d8a78-4e96-4783-b49f-37146e8d2035` `@99c913a`
+
+The row of the type chips can filter bugs, questions and jobs, and has no chip for a plain task. Add
+the missing `task` chip.
+
+<details><summary>A · A</summary>
+
+A: Original wording: add filter for `task` type in tf live. it is missing now
+
+A: The row of the types in the filter starts with a chip `task`: a plain task, with no type of its
+   own.
+
+   Committed in 99c913a on the branch `one-agent-per-session`; the owner chose "close, commit, push,
+   merge into main and push". Merge request link:
+   https://github.com/blitzarx1/tf/compare/one-agent-per-session?expand=1
+
+   Deploy: `tf update`, then `tf live restart` once no background agent works, and reload the page.
+
+</details>
+
+## [done] how should a session of the live open in your terminal?
+`1798450329` `!question` `live` `cli`
+
+Task 1798453990 (two agents): how should a session of the live open in your terminal? Today the live
+runs its agent as a background `claude -p`, and the copied `claude --resume` starts a second process
+on the same conversation. That is why you see 2 agents.
+
+<details><summary>C</summary>
+
+C: Hand over to terminal (Recommended)
+
+</details>
+
+## [done] what should a click on `plan` do when terminal sessions are open?
+`1798450330` `!question` `live` `cli` `skill`
+
+Task 1798453063 (`plan` offers terminal sessions): the live can hand work only to a terminal session
+that listens, that is one where tf was used (`tf session wait` runs there). What should a click on
+`plan` do?
+
+<details><summary>C</summary>
+
+C: List, last used on top (Recommended)
+
+</details>
+
+## [done] which answered questions of the notes become `!question` tasks?
+`1798450331` `!question` `live` `cli` `format` `skill` `dynamic-plan-mode`
+
+Task 1798450499 (answered questions as tasks): 26 answered questions are in notes of this project
+and 4 in `~/dev/exness/swaps`. Which ones should I turn into `!question` tasks and remove from the
+notes?
+
+<details><summary>C</summary>
+
+C: Both projects (Recommended)
+
+</details>
+
 ## [done] live: a graph of the tags, with the description and the number of tasks of each
 `1798450581` `live` `graph`\
-`<1798449930` `<1798203764`\
+`<1798449930` `<1798203764` `<1798450582` `<1798450583` `<1798450584` `<1798450585` `<1798450586`\
 `a993a36e-22d7-4d0e-a8e0-1f3ae4593832` `@fe41360`
 
 A tree graph of the tags: a metagraph where the nodes are tags. The card of a node on the right
 sidebar has the name of the tag, its description and the number of tasks in the tag. The node shows
 this number too.
 
-<details><summary>C · A</summary>
-
-C: Q: Task 1798450581: what makes the tree of tags? Nothing in tf says that one tag is under another, so a rule has to derive it. Tags of this project share tasks a lot (33 pairs of 13 tags); links between tasks, lifted to their tags, give 80 edges, 66 of them in both directions, so that is no tree.
-   A: the task tree should appear naturallyh from the connections  of the tasks inside tags. i understand that this is not a tree, that we have arrows which are going backwards. lets just use tree layout, no problem with arrows going backward. the layout is formed by true tree levels. if there are no true tree, the level can be chosen as parent by the oldest task in tag. ask questuins on details if needed
-
-   Q: Task 1798450581: the live page shows every project, and a tag such as `cli` may exist in several. How should the tags graph treat projects?
-   A: A tree per project (Recommended)
-
-   Q: Task 1798450581: which tasks does the number on a tag count, and what do the filters of the page do in the tags graph?
-   A: Only the filtered tasks
-
-   Q: Task 1798450581: in which column does a tag stand? With all tasks of this project 12 of the 13 tags are linked in loops, so I need the exact rule. In both options an arrow goes from tag A to tag B when a task of A blocks a task of B, and the arrows that do not fit just go backward.
-   A: Longest chain
-
-   Q: Task 1798450581: a task tagged `live cli` blocks another task tagged `live cli`. Does that connect the two tags?
-   A: No, only a change of area (Recommended)
+<details><summary>A</summary>
 
 A: The live page has a tab `tags`: the graph of the tags, a tree of columns for each project.
 
@@ -209,9 +420,75 @@ A: The live page has a tab `tags`: the graph of the tags, a tree of columns for 
 
 </details>
 
+## [done] what makes the tree of tags?
+`1798450582` `!question` `live` `graph`
+
+Task 1798450581: what makes the tree of tags? Nothing in tf says that one tag is under another, so a
+rule has to derive it. Tags of this project share tasks a lot (33 pairs of 13 tags); links between
+tasks, lifted to their tags, give 80 edges, 66 of them in both directions, so that is no tree.
+
+<details><summary>C</summary>
+
+C: the task tree should appear naturallyh from the connections of the tasks inside tags. i
+   understand that this is not a tree, that we have arrows which are going backwards. lets just use
+   tree layout, no problem with arrows going backward. the layout is formed by true tree levels. if
+   there are no true tree, the level can be chosen as parent by the oldest task in tag. ask
+   questuins on details if needed
+
+</details>
+
+## [done] how should the tags graph treat projects?
+`1798450583` `!question` `live` `graph`
+
+Task 1798450581: the live page shows every project, and a tag such as `cli` may exist in several.
+How should the tags graph treat projects?
+
+<details><summary>C</summary>
+
+C: A tree per project (Recommended)
+
+</details>
+
+## [done] which tasks does the number on a tag count, and what do the filters do in the tags graph?
+`1798450584` `!question` `live` `graph`
+
+Task 1798450581: which tasks does the number on a tag count, and what do the filters of the page do
+in the tags graph?
+
+<details><summary>C</summary>
+
+C: Only the filtered tasks
+
+</details>
+
+## [done] in which column of the tags graph does a tag stand?
+`1798450585` `!question` `live` `graph`
+
+Task 1798450581: in which column does a tag stand? With all tasks of this project 12 of the 13 tags
+are linked in loops, so I need the exact rule. In both options an arrow goes from tag A to tag B
+when a task of A blocks a task of B, and the arrows that do not fit just go backward.
+
+<details><summary>C</summary>
+
+C: Longest chain
+
+</details>
+
+## [done] do two tags connect when both tasks of a link have both of them?
+`1798450586` `!question` `live` `graph`
+
+Task 1798450581: a task tagged `live cli` blocks another task tagged `live cli`. Does that connect
+the two tags?
+
+<details><summary>C</summary>
+
+C: No, only a change of area (Recommended)
+
+</details>
+
 ## [done] every tag has a description of 10 to 30 words, kept true by the agent and found by the search
 `1798449930` `format` `cli` `skill` `live`\
-`<1797427479` `<1798206057`\
+`<1797427479` `<1798206057` `<1798449931` `<1798449932`\
 `8a109bd4-ea3e-4b42-8f82-a2b95982d939` `@c74948d`
 
 The agent formulates a summary description for each tag, 10 to 30 words long. The descriptions are
@@ -220,7 +497,7 @@ searchable in the search of the tags.
 Every time a task is added to a tag, the agent checks the description of the tag for correctness.
 When the task does not match the description, the agent makes a separate tag for the task.
 
-<details><summary>A · C · A</summary>
+<details><summary>A · A</summary>
 
 A: Original wording: tags description: agent formulates summary description for the tag 10 - 30
    words. searchable in tags search. on every addition task to tag agent check the summary for
@@ -230,12 +507,6 @@ A: Original wording: tags description: agent formulates summary description for 
 
    Also the tag's card should show the number of tasks in the tag. the tags node also should have
    this number
-
-C: Q: Task 1798449930: where do the tag descriptions live? `tf.md` is a flat list of tasks with no sections, and tags are not registered anywhere today. A description is written by an agent, so it is a source and not a cache: it cannot go only to `.tf.db`.
-   A: `.tf/tags.md` (Recommended)
-
-   Q: Task 1798449930: how strict is the cli when an agent (`--agent`, `tf prepare`, `tf plan`) gives a task a tag that has no description? Whether a task fits a description is always the judgement of the agent; the cli can only check that a description exists and has 10 to 30 words.
-   A: Print and remind (Recommended)
 
 A: Each tag has a description of 10 to 30 words in `.tf/tags.md`, beside `tf.md`.
 
@@ -254,6 +525,32 @@ A: Each tag has a description of 10 to 30 words in `.tf/tags.md`, beside `tf.md`
    https://github.com/blitzarx1/tf/compare/tag-descriptions?expand=1
 
    Deploy: run `tf update`, then `tf live restart`, to get the command and the new live page.
+
+</details>
+
+## [done] where do the tag descriptions live?
+`1798449931` `!question` `format` `cli` `skill` `live`
+
+Task 1798449930: where do the tag descriptions live? `tf.md` is a flat list of tasks with no
+sections, and tags are not registered anywhere today. A description is written by an agent, so it is
+a source and not a cache: it cannot go only to `.tf.db`.
+
+<details><summary>C</summary>
+
+C: `.tf/tags.md` (Recommended)
+
+</details>
+
+## [done] how strict is the cli when an agent gives a task a tag that has no description?
+`1798449932` `!question` `format` `cli` `skill` `live`
+
+Task 1798449930: how strict is the cli when an agent (`--agent`, `tf prepare`, `tf plan`) gives a
+task a tag that has no description? Whether a task fits a description is always the judgement of the
+agent; the cli can only check that a description exists and has 10 to 30 words.
+
+<details><summary>C</summary>
+
+C: Print and remind (Recommended)
 
 </details>
 
@@ -348,23 +645,17 @@ A: The row with `all` and `match` is gone. A link under the task counts says `al
 
 ## [done] the time filter has preset chips: today, yesterday, last 7d, last 30d
 `1798446574` `live`\
-`<1798229089`\
+`<1798229089` `<1798446575` `<1798446576`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@c5fbcdc`
 
 Chips below the two sliders of the time filter: `today`, `yesterday`, `last 7d`, `last 30d`. A click
 on one sets the sliders to the places of that interval, so that the usual ones need no drag. The
 days are UTC days.
 
-<details><summary>A · C · A</summary>
+<details><summary>A · A</summary>
 
 A: Original wording: time filters presets: today, yesterday, last week, last month; chips below the
    sliders which set the sliders to corresponding locations
-
-C: Q: Time presets: which days do `last week` and `last month` cover?
-   A: last 7 days and last 30 days (lets rename button accodrincgly last 7d, last 30d)
-
-   Q: Time presets: where does a day start? The line under the sliders shows UTC today.
-   A: everything in utc. all times should be in utc in all intefaces
 
 A: The chips `today`, `yesterday`, `last 7d` and `last 30d` stand under the interval of the time
    filter. A click sets both sliders, a click on the one that is on takes the limits off.
@@ -380,6 +671,28 @@ A: The chips `today`, `yesterday`, `last 7d` and `last 30d` stand under the inte
    https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
 
    Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] which days do the presets `last week` and `last month` cover?
+`1798446575` `!question` `live`
+
+Time presets: which days do `last week` and `last month` cover?
+
+<details><summary>C</summary>
+
+C: last 7 days and last 30 days (lets rename button accodrincgly last 7d, last 30d)
+
+</details>
+
+## [done] where does a day of the time presets start?
+`1798446576` `!question` `live`
+
+Time presets: where does a day start? The line under the sliders shows UTC today.
+
+<details><summary>C</summary>
+
+C: everything in utc. all times should be in utc in all intefaces
 
 </details>
 
@@ -477,7 +790,7 @@ A: A link of a focused or selected task whose other card is out of the view has 
 
 ## [done] a generation of a focus is a column of the tree, not a link
 `1798447445` `!bug` `live` `graph`\
-`<1798444410`\
+`<1798444410` `<1798447448` `<1798447449`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@509d93e`
 
 Owner's words: check last 2 screenshot. this are actual and expected. i see much more than 3
@@ -487,13 +800,7 @@ fix
 A focused task whose direct blocker stands many columns away shows up to 19 columns in place of 3 on
 each side. A generation is to be a column of the tree.
 
-<details><summary>C · A</summary>
-
-C: Q: Ghost cards (p2): a focus will show 3 columns on each side, and a linked task further away gets a dashed ghost at the left or right side of the screen. Which tasks get a ghost?
-   A: Direct links of the focused task (Recommended)
-
-   Q: Ghost cards (p2): when are the ghosts shown?
-   A: Focused or selected (Recommended)
+<details><summary>A</summary>
 
 A: A focus shows the task with 3 columns of the tree on each side.
 
@@ -512,6 +819,29 @@ A: A focus shows the task with 3 columns of the tree on each side.
    https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
 
    Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] which tasks get a ghost card in a focus?
+`1798447448` `!question` `live` `graph`
+
+Ghost cards (p2): a focus will show 3 columns on each side, and a linked task further away gets a
+dashed ghost at the left or right side of the screen. Which tasks get a ghost?
+
+<details><summary>C</summary>
+
+C: Direct links of the focused task (Recommended)
+
+</details>
+
+## [done] when are the ghost cards shown?
+`1798447449` `!question` `live` `graph`
+
+Ghost cards (p2): when are the ghosts shown?
+
+<details><summary>C</summary>
+
+C: Focused or selected (Recommended)
 
 </details>
 
@@ -657,26 +987,17 @@ A: The trees of a project go by their root, the newest first, in the first layou
 
 ## [done] a focus shows three generations on each side of the task
 `1798444410` `live` `graph`\
-`<1798030828`\
+`<1798030828` `<1798444411` `<1798444412` `<1798444413`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
 
 The view that flies to a focused task shows a small part of its cones: 6 generations around the
 task, that is 3 of its back cone (what blocks it), the task itself, and 3 of its forward cone (what
 it blocks). Now it is 10 on each side.
 
-<details><summary>A · C · A</summary>
+<details><summary>A · A</summary>
 
 A: Original wording: Make N for the focused view equall to 6, meaning only 6 generations to be
    present in the screen (3 back cone, 1 the task, 3 forward cone)
-
-C: Q: Task 1798444596 (order of the trees): what is the root whose id orders a tree? In the tree view the leftmost tasks are the ones nothing blocks. Agents link most new tasks to older done ones, so such a task joins an old tree, and that tree keeps its old place if the leftmost task decides.
-   A: Leftmost task (Recommended)
-
-   Q: Task 1798444596 (order of the trees): the page keeps the places of the cards as you left them. When does the new order apply to trees that already have a place?
-   A: Always (Recommended)
-
-   Q: Task 1798444828 (the view follows a focused task): you focus a task, then pan or zoom away by hand while the task stays focused. Its card then moves. Should the view fly back to it?
-   A: lets not follow in this case, just leave the task selected and not focused. when it is focused again, then follow
 
 A: A focus fits the task with its cones up to 3 generations on each side, in place of 10. The slider
    `focus generations each side` of `visual` changes it.
@@ -694,9 +1015,47 @@ A: A focus fits the task with its cones up to 3 generations on each side, in pla
 
 </details>
 
+## [done] what is the root whose id orders a tree?
+`1798444411` `!question` `live` `graph`
+
+Task 1798444596 (order of the trees): what is the root whose id orders a tree? In the tree view the
+leftmost tasks are the ones nothing blocks. Agents link most new tasks to older done ones, so such a
+task joins an old tree, and that tree keeps its old place if the leftmost task decides.
+
+<details><summary>C</summary>
+
+C: Leftmost task (Recommended)
+
+</details>
+
+## [done] when does the new order apply to trees that already have a place?
+`1798444412` `!question` `live` `graph`
+
+Task 1798444596 (order of the trees): the page keeps the places of the cards as you left them. When
+does the new order apply to trees that already have a place?
+
+<details><summary>C</summary>
+
+C: Always (Recommended)
+
+</details>
+
+## [done] should the view fly back to a focused task you moved away from by hand?
+`1798444413` `!question` `live` `graph`
+
+Task 1798444828 (the view follows a focused task): you focus a task, then pan or zoom away by hand
+while the task stays focused. Its card then moves. Should the view fly back to it?
+
+<details><summary>C</summary>
+
+C: lets not follow in this case, just leave the task selected and not focused. when it is focused
+   again, then follow
+
+</details>
+
 ## [done] highlight the current syntax of tf.md in the emacs config
 `1798444276` `emacs` `format`\
-`<1798110404` `<1798211266` `<1798035981` `<1798195585`\
+`<1798110404` `<1798211266` `<1798035981` `<1798195585` `<1798444277` `<1798444278`\
 `621409bd-73f3-4673-88d2-5d0eb6657a6c`
 
 configure emacs integration (now in .config/emacs/init.el) to correspond with the current version of
@@ -704,13 +1063,7 @@ the syntax of tf.md files
 
 The repository to change is `~/.config/emacs`.
 
-<details><summary>C · A</summary>
-
-C: Q: Where should the task p1 (highlight the current syntax of tf.md in the emacs config) be written? ~/.config/emacs has its own .tf/tf.md, but it isn't registered in the tf index and is still in the old emoji format (7 done tasks).
-   A: dev/tf (Recommended)
-
-   Q: ~/.config/emacs/init.el has uncommitted changes on main that aren't part of this task: compilation-max-output-line-length, line numbers in prog-mode, the dumb-jump xref hook and ediff. What should I do with them?
-   A: Commit them first (Recommended)
+<details><summary>A</summary>
 
 A: `~/.config/emacs/init.el` highlights the current syntax of `tf.md`: the status words, the type
    chips, the run counter, the session and the commits. Headings are no longer marked as too long.
@@ -729,6 +1082,32 @@ A: `~/.config/emacs/init.el` highlights the current syntax of `tf.md`: the statu
 
    Note: `~/.config/emacs/.tf/tf.md` is still in the old emoji format, so its tasks have no status
    colors.
+
+</details>
+
+## [done] where should the task for the emacs highlighting be written?
+`1798444277` `!question` `emacs` `format`
+
+Where should the task p1 (highlight the current syntax of tf.md in the emacs config) be written?
+~/.config/emacs has its own .tf/tf.md, but it isn't registered in the tf index and is still in the
+old emoji format (7 done tasks).
+
+<details><summary>C</summary>
+
+C: dev/tf (Recommended)
+
+</details>
+
+## [done] what happens to the uncommitted changes of the emacs `init.el`?
+`1798444278` `!question` `emacs` `format`
+
+~/.config/emacs/init.el has uncommitted changes on main that aren't part of this task:
+compilation-max-output-line-length, line numbers in prog-mode, the dumb-jump xref hook and ediff.
+What should I do with them?
+
+<details><summary>C</summary>
+
+C: Commit them first (Recommended)
 
 </details>
 
@@ -856,7 +1235,7 @@ A: Done in e38d928 on the branch `live-time-range-filter`: the row `time` with t
 
 ## [done] a plan can be saved and implemented later, as an alternative to `start implementation`
 `1798204223` `live` `cli` `skill` `dynamic-plan-mode`\
-`<1798225696` `<1798225697`\
+`<1798225696` `<1798225697` `<1798204224` `<1798204225` `<1798204226` `<1798204227`\
 `d898c9eb-01d0-4e96-89c0-700573231648`
 
 The approval of a plan gets a second option, `save as plan`, beside `start implementation`. The plan
@@ -880,7 +1259,7 @@ When any task of a saved plan was changed, the plan can not be implemented and n
 This is documented, also in `tf-core-values`, so that the agents know what they gain from tf and use
 it properly, instead of loading everything into the context and burning tokens.
 
-<details><summary>A · C · A</summary>
+<details><summary>A · A</summary>
 
 A: Original wording: `save as plan` as option as alternative to `start implementation`
 
@@ -908,18 +1287,6 @@ A: Original wording: `save as plan` as option as alternative to `start implement
    using tf. and use them properly not just blindly uploading everything ton context and burning
    tokens
 
-C: Q: p2, `save as plan`: a plan holds proposed tasks and reworked drafts. Keeping those only in `~/.tf/.tf.db` contradicts the core value Local (`the db holds nothing about a task, deleting it loses no task`). What should happen to them when you press `save as plan`?
-   A: Write tasks at save (Recommended)
-
-   Q: p4, parallel implementations: tasks whose cones do not meet can still change the same files, and today all sessions of one repository share one working tree and its checked out branch. How should two implementations in the same repository be kept apart?
-   A: One per repository
-
-   Q: p4, `plans allowed to parallel run without constraints`: may the same task be in two plans at once? Today a task of a running session is locked and has no play.
-   A: Different tasks only (Recommended)
-
-   Q: The two tasks became seven pieces of work. How far should this session go after you approve the plan?
-   A: All of it (Recommended)
-
 A: Done, as the five tasks behind it: `planning` and `planned`, `save as plan`, the start of a saved
    plan, the parallel rules and the docs.
 
@@ -930,6 +1297,56 @@ A: Done, as the five tasks behind it: `planning` and `planned`, `save as plan`, 
 
    Closed, pushed and merged into `main`, as the owner chose. PR link of the branch:
    https://github.com/blitzarx1/tf/compare/context-levels-and-saved-plans?expand=1
+
+</details>
+
+## [done] what happens to proposed tasks and reworked drafts when you press `save as plan`?
+`1798204224` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+
+p2, `save as plan`: a plan holds proposed tasks and reworked drafts. Keeping those only in
+`~/.tf/.tf.db` contradicts the core value Local (`the db holds nothing about a task, deleting it
+loses no task`). What should happen to them when you press `save as plan`?
+
+<details><summary>C</summary>
+
+C: Write tasks at save (Recommended)
+
+</details>
+
+## [done] how should two implementations in the same repository be kept apart?
+`1798204225` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+
+p4, parallel implementations: tasks whose cones do not meet can still change the same files, and
+today all sessions of one repository share one working tree and its checked out branch. How should
+two implementations in the same repository be kept apart?
+
+<details><summary>C</summary>
+
+C: One per repository
+
+</details>
+
+## [done] may the same task be in two plans at once?
+`1798204226` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+
+p4, `plans allowed to parallel run without constraints`: may the same task be in two plans at once?
+Today a task of a running session is locked and has no play.
+
+<details><summary>C</summary>
+
+C: Different tasks only (Recommended)
+
+</details>
+
+## [done] how far should the session go after you approve the plan of `save as plan`?
+`1798204227` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+
+The two tasks became seven pieces of work. How far should this session go after you approve the
+plan?
+
+<details><summary>C</summary>
+
+C: All of it (Recommended)
 
 </details>
 
@@ -1123,7 +1540,7 @@ A: The `plan` button is not drawn where it can plan nothing; the line with the r
 
 ## [done] the type of a task is lost when its status changes: status and type are separate header properties
 `1798211266` `!bug` `format` `cli` `live` `skill`\
-`<1797952707` `<1798110404` `<1798203506`\
+`<1797952707` `<1798110404` `<1798203506` `<1798211267` `<1798211268` `<1798211269` `<1798211270`\
 `fd3afaee-01e7-4e96-94df-0440d4ab06b2` `@24195c8`
 
 Several bugs were created today, but none of them is displayed as a bug in the live view. `[bug]` is
@@ -1136,23 +1553,11 @@ The type has to be preserved. The status and the type are separate properties of
 * a job is a type too: it stays `[todo]`, last in the file, and no query for open tasks gives it;
 * a card of the live page has the colour of the status and a mark of the type, in every status.
 
-<details><summary>A · C · A</summary>
+<details><summary>A · A</summary>
 
 A: Original wording: i created several bugs today, but none of them displayed as bug in live. looks
    like they are some transient status and not task types, which should be preserved. status and
    type should be separate task header properties.
-
-C: Q: Task 1798211266: how is the type written in the header of a task, now that the heading (`[todo]`, `[done]`, ...) holds only the status?
-   A: Chip `!bug` after the id (Recommended)
-
-   Q: Task 1798211266: `[job]` stands in the same place as the statuses. What happens to jobs?
-   A: Job becomes a type too
-
-   Q: Task 1798211266: how does a card on the live page show a bug, given that one card has one colour?
-   A: Status colour, red bug mark (Recommended)
-
-   Q: Task 1798211266: the git history of this tf.md shows 7 closed tasks of today that were bugs and lost the type (1798202626, 1798202746, 1798207082, 1798207713, 1798209370, 1798209371, 1798210868) and one closed question (1796916243). Give them their type back?
-   A: Yes, these 8 (Recommended)
 
 A: A task keeps its type through every status: a closed bug is still a bug.
 
@@ -1173,6 +1578,53 @@ A: A task keeps its type through every status: a closed bug is still a bug.
    https://github.com/blitzarx1/tf/compare/status-and-type-are-separate?expand=1
 
    Deploy: `tf update`, then the headings `[job]` become `[todo]` with `!job`, then `tf live restart`.
+
+</details>
+
+## [done] how is the type written in the header of a task?
+`1798211267` `!question` `format` `cli` `live` `skill`
+
+Task 1798211266: how is the type written in the header of a task, now that the heading (`[todo]`,
+`[done]`, ...) holds only the status?
+
+<details><summary>C</summary>
+
+C: Chip `!bug` after the id (Recommended)
+
+</details>
+
+## [done] what happens to jobs when the heading holds only the status?
+`1798211268` `!question` `format` `cli` `live` `skill`
+
+Task 1798211266: `[job]` stands in the same place as the statuses. What happens to jobs?
+
+<details><summary>C</summary>
+
+C: Job becomes a type too
+
+</details>
+
+## [done] how does a card on the live page show a bug, given that one card has one colour?
+`1798211269` `!question` `format` `cli` `live` `skill`
+
+Task 1798211266: how does a card on the live page show a bug, given that one card has one colour?
+
+<details><summary>C</summary>
+
+C: Status colour, red bug mark (Recommended)
+
+</details>
+
+## [done] do the 8 closed tasks that lost their type get it back?
+`1798211270` `!question` `format` `cli` `live` `skill`
+
+Task 1798211266: the git history of this tf.md shows 7 closed tasks of today that were bugs and lost
+the type (1798202626, 1798202746, 1798207082, 1798207713, 1798209370, 1798209371, 1798210868) and
+one closed question (1796916243). Give them their type back?
+
+<details><summary>C</summary>
+
+C: Yes, these 8 (Recommended)
 
 </details>
 
@@ -1239,7 +1691,7 @@ A: A turn that ends in plan mode with no approval asked is sent back to the mode
 
 ## [done] an agent the live started asks with options and waits for `start implementation` on the page
 `1798209370` `!bug` `live` `cli` `skill` `dynamic-plan-mode`\
-`<1798191989` `<1798191993` `<1797603623`\
+`<1798191989` `<1798191993` `<1797603623` `<1798209372` `<1798209373`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@f64f04d`
 
 The live starts its agent with `claude -p` and no permission host, so Claude Code gives it neither
@@ -1249,16 +1701,7 @@ with no plan and no start button.
 The owner's words: questions: sometimes they are not shown options from model, just user input. what
 i expect: some otpions to chose from agent and the last option as user input. not just user input.
 
-<details><summary>C · A</summary>
-
-C: Q: p1: when you click `start implementation` for an agent the live started in the background, how
-   should it do the work? There is no terminal there to approve its edits and commands.
-   A: Background, auto mode (Recommended)
-
-   Q: p1: how long should a background agent wait for your answer or approval on the page? The
-   current limit is 10 minutes, after which the question goes to a terminal, which a background
-   agent does not have.
-   A: Until I answer (Recommended)
+<details><summary>A</summary>
 
 A: A background agent asks with options, and its plan has `start implementation` on the page.
 
@@ -1278,6 +1721,31 @@ A: A background agent asks with options, and its plan has `start implementation`
 
    Deploy: run `tf update`, `tf hook --install` and `tf live restart`, then open a new Claude Code
    session. The restart ends a background agent that still plans.
+
+</details>
+
+## [done] how should a background agent do the work after `start implementation`?
+`1798209372` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+
+p1: when you click `start implementation` for an agent the live started in the background, how
+should it do the work? There is no terminal there to approve its edits and commands.
+
+<details><summary>C</summary>
+
+C: Background, auto mode (Recommended)
+
+</details>
+
+## [done] how long should a background agent wait for your answer or approval on the page?
+`1798209373` `!question` `live` `cli` `skill` `dynamic-plan-mode`
+
+p1: how long should a background agent wait for your answer or approval on the page? The current
+limit is 10 minutes, after which the question goes to a terminal, which a background agent does not
+have.
+
+<details><summary>C</summary>
+
+C: Until I answer (Recommended)
 
 </details>
 
