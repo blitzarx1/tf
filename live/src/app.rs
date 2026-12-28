@@ -2787,11 +2787,13 @@ impl App {
             Self::mode_ui(ui, s);
             self.session_id_ui(ui, &s.claude, &s.resume);
             self.commits_ui(ui, &s.commits);
-            if let Some([plan, work]) = s.stats {
-                let all = plan.plus(work);
+            if let Some(stats) = &s.stats {
+                let all = model::sum(stats.iter().flatten());
                 let tokens = model::short_count(all.tokens());
-                let text = format!("{} · {tokens} tokens", model::short_time(all.0));
-                ui.label(RichText::new(text).small().color(muted));
+                let (time, cost) = (model::short_time(all.secs), model::short_cost(all));
+                let text = format!("{time} · {tokens} tokens · {cost}");
+                let line = ui.label(RichText::new(text).small().color(muted));
+                line.on_hover_text(COST_HINT);
             }
             if running {
                 self.end_ui(ui, s.id, "card");
@@ -3273,20 +3275,21 @@ impl App {
             });
     }
 
-    /// What the session used so far: the time its agent worked and the tokens, in all, while it
-    /// planned and while it implemented.
+    /// What the session used so far: the time its agent worked, the tokens and their cost, in all,
+    /// while it planned and while it implemented, each with its models under it.
     fn stats_ui(ui: &mut egui::Ui, s: &model::Session) {
-        let Some([plan, work]) = s.stats else {
+        let Some([plan, work]) = &s.stats else {
             return;
         };
         ui.add_space(6.0);
-        let grid = egui::Grid::new(("session stats", s.id)).num_columns(5);
+        let grid = egui::Grid::new(("session stats", s.id)).num_columns(6);
         grid.spacing([14.0, 2.0]).show(ui, |ui| {
             let heads = [
                 ("", ""),
                 (
                     "time",
-                    "how long the agent worked; the time it waited for you is not counted",
+                    "how long the agent worked; the time it waited for you is not counted. \
+                     Subagents work beside it and have no time of their own",
                 ),
                 ("new in", "input tokens the model read for the first time"),
                 (
@@ -3294,6 +3297,7 @@ impl App {
                     "input tokens that came from the cache, the cheapest ones",
                 ),
                 ("out", "tokens the model wrote"),
+                ("cost", COST_HINT),
             ];
             for (name, hint) in heads {
                 let head = ui.label(RichText::new(name).small().color(colors().muted));
@@ -3302,20 +3306,45 @@ impl App {
                 }
             }
             ui.end_row();
-            let rows = [
-                ("total", plan.plus(work)),
+            let all = model::by_model(&[plan, work]);
+            for (name, models) in [
+                ("total", &all),
                 ("planning", plan),
                 ("implementation", work),
-            ];
-            for (name, u) in rows {
-                ui.label(RichText::new(name).small());
-                ui.label(RichText::new(model::short_time(u.0)).small().monospace());
-                for n in [u.1, u.2, u.3] {
-                    ui.label(RichText::new(model::short_count(n)).small().monospace());
+            ] {
+                Self::used_ui(ui, name, model::sum(models), None);
+                // an answer Claude Code wrote by itself has no tokens: its time is in the sum only
+                for m in models.iter().filter(|m| m.used.tokens() > 0) {
+                    let name = match m.model.as_str() {
+                        "" => "unknown model",
+                        name => name,
+                    };
+                    Self::used_ui(ui, &format!("   {name}"), m.used, Some(colors().muted));
                 }
-                ui.end_row();
             }
         });
+    }
+
+    /// A row of the table of a session, of a model in the colour `color`.
+    fn used_ui(ui: &mut egui::Ui, name: &str, u: model::Used, color: Option<Color32>) {
+        let cell = |ui: &mut egui::Ui, text: RichText| {
+            let text = text.small();
+            ui.label(match color {
+                Some(color) => text.color(color),
+                None => text,
+            });
+        };
+        let time = match u.secs {
+            0 => "–".to_string(),
+            secs => model::short_time(secs),
+        };
+        cell(ui, RichText::new(name));
+        cell(ui, RichText::new(time).monospace());
+        for n in [u.fresh, u.cached, u.out] {
+            cell(ui, RichText::new(model::short_count(n)).monospace());
+        }
+        cell(ui, RichText::new(model::short_cost(u)).monospace());
+        ui.end_row();
     }
 
     /// The log of the session `goal`, the oldest entry first; it stays at the newest one until the
@@ -4318,6 +4347,12 @@ enum Goal {
     Cones,
 }
 
+/// What the cost of a session is.
+const COST_HINT: &str =
+    "what the session added so far: its tokens at the public prices of the Claude \
+                         API. On a subscription it is an equivalent, not a bill. A `?` stands for \
+                         answers of a model whose price tf does not know";
+
 /// The size of the two buttons of a link that leaves the screen: two squares and a gap.
 const EXIT_SIZE: egui::Vec2 = egui::vec2(46.0, 22.0);
 
@@ -5176,12 +5211,13 @@ mod tests {
     #[test]
     fn a_session_shows_what_it_used_and_its_tf_commands_folded() {
         let mut app = app(TWO);
-        let json = r#"{"id":1,"stats":[[60,1000,2000,30],[3600,500,0,70]],"log":1,
+        let json = r#"{"id":1,"stats":[[["opus-5-6",60,1000,2000,30,4000000,0]],
+            [["haiku-5-5",0,200,0,20,120000,0],["opus-5-6",3600,300,0,50,0,1]]],"log":1,
             "tasks":[{"id":1,"status":"working"}]}"#;
         let s: model::Session = serde_json::from_str(json).unwrap();
         app.input.sessions = vec![s.clone()];
         let card = drawn_text(|ui| app.session_card(ui, &s, &mut None));
-        assert!(card.contains("1h 01m · 3.6k tokens"), "{card}");
+        assert!(card.contains("1h 01m · 3.6k tokens · +$4.12?"), "{card}");
         let entry = r#"[{"pos":1,"at":5,"kind":"tf","head":"cd p\ntf skills","text":"a skill\n"}]"#;
         app.log = Some((1, serde_json::from_str(entry).unwrap()));
         // the first frames only measure
@@ -5194,6 +5230,28 @@ mod tests {
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
         assert!(at("total") < at("planning") && at("planning") < at("implementation"));
         assert!(text.contains("1.5k") && text.contains("2.0k"));
+        // the models stand under each row, the sum over both modes under the total
+        let names = ["total", "planning", "implementation", "opus", "haiku"];
+        let rows: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| names.iter().any(|n| l.starts_with(n)))
+            .collect();
+        let want = [
+            "total",
+            "haiku-5-5",
+            "opus-5-6",
+            "planning",
+            "opus-5-6",
+            "implementation",
+            "haiku-5-5",
+            "opus-5-6",
+        ];
+        assert_eq!(rows, want, "{text}");
+        assert!(
+            text.contains("+$0.12") && text.contains("+$4.00?"),
+            "{text}"
+        );
         assert!(at("tf skills  (8 chars)") > at("log"));
         assert!(!text.contains("a skill"), "{text}");
     }

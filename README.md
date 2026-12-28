@@ -322,9 +322,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   plans (folded) and each `tf` command of the agent with the size of its output (folded: a click shows
   both as code, exactly what the model read), kept after the implementation starts and after the session ends; a click on `log`
   folds it, for every session until a reload. A table above it says what the session used, in all, while
-  it planned and while it implemented: the time the agent worked (not the time it waited for you), the
-  input tokens that were new, the ones that came from the cache, and the output, those of its subagents
-  too. The session card has it in one line, `12m · 1.9M tokens`; both grow while the session runs. The session card,
+  it planned and while it implemented, each with its models under it: the time the agent worked (not the
+  time it waited for you), the input tokens that were new, the ones that came from the cache, the output,
+  those of its subagents too, and what all of it costs in dollars at the public prices of the Claude API
+  (on a subscription an equivalent, not a bill; a `?` stands for a model whose price tf does not know).
+  The session card has it in one line, `12m · 1.9M tokens · +$4.12`; both grow while the session runs. The session card,
   the summary and the details of a done task name the commits of the work; a click copies the hash.
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and

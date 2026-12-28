@@ -89,6 +89,8 @@ CREATE TABLE IF NOT EXISTS usage (
     fresh    INTEGER NOT NULL,  -- the tokens: the new input, the input from the cache, the output
     cached   INTEGER NOT NULL,
     out      INTEGER NOT NULL,
+    model    TEXT,              -- the short name of the model; NULL when it is not known
+    cost     INTEGER,           -- in nano-dollars; NULL when the model has no known price
     PRIMARY KEY (claude, id)
 );
 ";
@@ -141,6 +143,20 @@ pub fn file(home: &Path) -> PathBuf {
 
 /// The end of every log: the biggest place the file can hold.
 pub const END: u64 = i64::MAX as u64;
+
+/// What the answers of one model used, as sums.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Spent {
+    /// The short name of the model; empty when it is not known.
+    pub model: String,
+    pub secs: u64,
+    pub fresh: u64,
+    pub cached: u64,
+    pub out: u64,
+    /// In nano-dollars, without the `unpriced` answers: the price of their model is not known.
+    pub cost: u64,
+    pub unpriced: u64,
+}
 
 pub struct Store {
     db: Connection,
@@ -310,33 +326,37 @@ impl Store {
         for u in used {
             let n = [u.pos, u.planning as u64, u.secs, u.fresh, u.cached, u.out].map(|n| n as i64);
             tx.execute(
-                "INSERT OR REPLACE INTO usage (claude, id, pos, planning, secs, fresh, cached, out) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![claude, u.id, n[0], n[1], n[2], n[3], n[4], n[5]],
+                "INSERT OR REPLACE INTO usage (claude, id, pos, planning, secs, fresh, cached, out, model, cost) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![claude, u.id, n[0], n[1], n[2], n[3], n[4], n[5], u.model, u.cost.map(|c| c as i64)],
             )
             .map_err(said)?;
         }
         tx.commit().map_err(said)
     }
 
-    /// What `claude` used in the places `span`, as sums: while it planned and while it implemented.
-    pub fn usage(&self, claude: &str, span: &Range<u64>) -> [Usage; 2] {
-        let sum = |planning: bool| {
-            let sql = "SELECT total(secs), total(fresh), total(cached), total(out) FROM usage WHERE claude = ?1 AND pos >= ?2 AND pos < ?3 AND planning = ?4";
+    /// What `claude` used in the places `span`, a sum for each model by its name: while it planned and
+    /// while it implemented.
+    pub fn usage(&self, claude: &str, span: &Range<u64>) -> [Vec<Spent>; 2] {
+        let sums = |planning: bool| -> rusqlite::Result<Vec<Spent>> {
+            let mut rows = self.db.prepare(
+                "SELECT coalesce(model, '') AS name, total(secs), total(fresh), total(cached), total(out), total(cost), count(*) - count(cost) FROM usage WHERE claude = ?1 AND pos >= ?2 AND pos < ?3 AND planning = ?4 GROUP BY name ORDER BY name",
+            )?;
             let of = params![claude, span.start as i64, span.end as i64, planning as i64];
-            let row = self.db.query_row(sql, of, |r| {
+            let rows = rows.query_map(of, |r| {
                 let n = |i| r.get::<_, f64>(i).map(|n| n as u64);
-                Ok(Usage {
-                    planning,
-                    secs: n(0)?,
-                    fresh: n(1)?,
-                    cached: n(2)?,
-                    out: n(3)?,
-                    ..Usage::default()
+                Ok(Spent {
+                    model: r.get(0)?,
+                    secs: n(1)?,
+                    fresh: n(2)?,
+                    cached: n(3)?,
+                    out: n(4)?,
+                    cost: n(5)?,
+                    unpriced: r.get::<_, i64>(6)? as u64,
                 })
-            });
-            row.unwrap_or_default()
+            })?;
+            rows.collect()
         };
-        [sum(true), sum(false)]
+        [true, false].map(|planning| sums(planning).unwrap_or_default())
     }
 
     /// The place of the first entry that is kept of the log of `claude`.

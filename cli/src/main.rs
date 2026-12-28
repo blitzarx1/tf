@@ -9,6 +9,7 @@ mod list;
 mod live;
 mod live_assets;
 mod plan;
+mod price;
 mod resume;
 mod session;
 mod skills;

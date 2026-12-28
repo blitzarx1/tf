@@ -186,9 +186,10 @@ pub struct Session {
     /// The short hashes of the commits of its tasks, each once.
     #[serde(default)]
     pub commits: Vec<String>,
-    /// What it used while it planned and while it implemented; None when the live does not know.
+    /// What it used while it planned and while it implemented, a row for each model; None when the
+    /// live does not know.
     #[serde(default)]
-    pub stats: Option<[Used; 2]>,
+    pub stats: Option<[Vec<Row>; 2]>,
     /// How many entries its log has: the page asks for the log of the session it shows when this
     /// changes.
     #[serde(default)]
@@ -196,18 +197,91 @@ pub struct Session {
     pub tasks: Vec<SessionTask>,
 }
 
-/// What a session used: the seconds its agent worked, and the tokens: the new input, the input from
-/// the cache and the output.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-pub struct Used(pub u64, pub u64, pub u64, pub u64);
+/// What a session used, or one model in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Used {
+    /// The seconds the agent worked.
+    pub secs: u64,
+    /// The tokens: the new input, the input from the cache and the output.
+    pub fresh: u64,
+    pub cached: u64,
+    pub out: u64,
+    /// The cost in micro-dollars, without the `unpriced` answers: no price is known for their model.
+    pub cost: u64,
+    pub unpriced: u64,
+}
 
 impl Used {
     pub fn plus(self, o: Used) -> Used {
-        Used(self.0 + o.0, self.1 + o.1, self.2 + o.2, self.3 + o.3)
+        Used {
+            secs: self.secs + o.secs,
+            fresh: self.fresh + o.fresh,
+            cached: self.cached + o.cached,
+            out: self.out + o.out,
+            cost: self.cost + o.cost,
+            unpriced: self.unpriced + o.unpriced,
+        }
     }
 
     pub fn tokens(self) -> u64 {
-        self.1 + self.2 + self.3
+        self.fresh + self.cached + self.out
+    }
+}
+
+/// What a model used, as the live sends it: its short name (empty when it is not known) and the
+/// numbers of `Used` in their order.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "(String, u64, u64, u64, u64, u64, u64)")]
+pub struct Row {
+    pub model: String,
+    pub used: Used,
+}
+
+impl From<(String, u64, u64, u64, u64, u64, u64)> for Row {
+    fn from(row: (String, u64, u64, u64, u64, u64, u64)) -> Row {
+        let (model, secs, fresh, cached, out, cost, unpriced) = row;
+        let used = Used {
+            secs,
+            fresh,
+            cached,
+            out,
+            cost,
+            unpriced,
+        };
+        Row { model, used }
+    }
+}
+
+/// The sum of the rows.
+pub fn sum<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Used {
+    rows.into_iter()
+        .fold(Used::default(), |all, r| all.plus(r.used))
+}
+
+/// The rows as one list with one row for each model, by its name.
+pub fn by_model(rows: &[&[Row]]) -> Vec<Row> {
+    let mut all: BTreeMap<&str, Used> = BTreeMap::new();
+    for r in rows.iter().copied().flatten() {
+        let used = all.entry(&r.model).or_default();
+        *used = used.plus(r.used);
+    }
+    let row = |(model, used): (&str, Used)| Row {
+        model: model.to_string(),
+        used,
+    };
+    all.into_iter().map(row).collect()
+}
+
+/// The cost a session added: `+$0.04`, `+$4.12`, `+$128`. A `?` says that there is more, of a model
+/// with no known price.
+pub fn short_cost(u: Used) -> String {
+    let more = if u.unpriced > 0 { "?" } else { "" };
+    let cents = (u.cost + 5_000) / 10_000;
+    match u.cost {
+        0 if u.unpriced > 0 => more.to_string(),
+        1..=9_999 => format!("<$0.01{more}"),
+        _ if cents >= 10_000 => format!("+${}{more}", (u.cost + 500_000) / 1_000_000),
+        _ => format!("+${}.{:02}{more}", cents / 100, cents % 100),
     }
 }
 
@@ -2124,7 +2198,34 @@ mod tests {
         assert_eq!(times, ["45s", "12m", "1h 05m"]);
         assert_eq!(code_block("a\n"), "```\na\n```");
         assert_eq!(code_block("```\nx\n```"), "````\n```\nx\n```\n````");
-        assert_eq!(Used(1, 2, 3, 4).plus(Used(1, 1, 1, 1)).tokens(), 12);
+        let row = |model: &str, n: u64, cost: u64, unpriced: u64| {
+            Row::from((model.to_string(), n, n, n, n, cost, unpriced))
+        };
+        let (a, b, c) = (row("a", 1, 10, 0), row("b", 2, 20, 1), row("a", 3, 30, 0));
+        let all = sum([&a, &b, &c]);
+        assert_eq!((all.tokens(), all.cost, all.unpriced), (18, 60, 1));
+        let models = by_model(&[&[b.clone(), a], &[c]]);
+        assert_eq!(models, [row("a", 4, 40, 0), b]);
+        assert_eq!(sum(&models), all);
+        let cost = |cost: u64, unpriced: u64| {
+            short_cost(Used {
+                cost,
+                unpriced,
+                ..Used::default()
+            })
+        };
+        for (micro, unpriced, text) in [
+            (0, 0, "+$0.00"),
+            (0, 2, "?"),
+            (9_999, 0, "<$0.01"),
+            (40_000, 0, "+$0.04"),
+            (4_119_999, 3, "+$4.12?"),
+            (99_994_999, 0, "+$99.99"),
+            (99_996_000, 0, "+$100"),
+            (128_400_000, 0, "+$128"),
+        ] {
+            assert_eq!(cost(micro, unpriced), text);
+        }
     }
 
     #[test]

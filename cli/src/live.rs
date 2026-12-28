@@ -25,7 +25,7 @@ use crate::index;
 use crate::live_assets;
 use crate::plan::{self, Plan};
 use crate::resume::Handed;
-use crate::store::{self, Store};
+use crate::store::{self, Spent, Store};
 use crate::tags;
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
@@ -320,7 +320,7 @@ struct Desk<'a> {
     /// How many entries the log of each session has.
     logs: Option<&'a HashMap<u64, usize>>,
     /// What each session used while it planned and while it implemented.
-    stats: Option<&'a HashMap<u64, [Usage; 2]>>,
+    stats: Option<&'a HashMap<u64, [Vec<Spent>; 2]>>,
     /// The terminal sessions that listen for a play, the last used first.
     terminals: &'a [Terminal],
     /// The sessions a play made for a terminal whose agent has not said a word of it yet, by goal.
@@ -527,8 +527,13 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let log = log.map_or(String::new(), |n| format!(",\"log\":{n}"));
         let stats = stats.and_then(|all| all.get(&s.id));
         let stats = stats.map_or(String::new(), |[plan, work]| {
-            let row = |u: &Usage| format!("[{},{},{},{}]", u.secs, u.fresh, u.cached, u.out);
-            format!(",\"stats\":[{},{}]", row(plan), row(work))
+            // a row for each model; the cost in micro-dollars, exact enough and shorter
+            let row = |u: &Spent| {
+                let cost = u.cost / 1000;
+                serde_json::json!([u.model, u.secs, u.fresh, u.cached, u.out, cost, u.unpriced])
+            };
+            let rows = |of: &[Spent]| serde_json::Value::from_iter(of.iter().map(row));
+            format!(",\"stats\":[{},{}]", rows(plan), rows(work))
         });
         let run = s.run.and_then(|n| runs.iter().find(|r| r.n == n));
         // the page may end it: see `State::ends_from_the_page`
@@ -1091,7 +1096,7 @@ struct State {
     /// How many entries the log of each session has, as of the last change (`count_logs`).
     logs: HashMap<u64, usize>,
     /// What each session used, counted with them.
-    stats: HashMap<u64, [Usage; 2]>,
+    stats: HashMap<u64, [Vec<Spent>; 2]>,
     /// The sessions and the started agents as the store has them.
     saved: (Vec<Session>, Vec<Run>),
     /// The plans of the running sessions, by goal, in memory only (`plan`).
@@ -1255,7 +1260,8 @@ impl State {
         let used = |s: &Session| {
             let (claude, span) = self.span(s)?;
             let of = self.store.as_ref()?.usage(&claude, &span);
-            let some = of.iter().any(|u| u.secs + u.fresh + u.cached + u.out > 0);
+            let mut all = of.iter().flatten();
+            let some = all.any(|u| u.secs + u.fresh + u.cached + u.out > 0);
             some.then_some((s.id, of))
         };
         self.stats = self.sessions.iter().filter_map(used).collect();
@@ -4098,6 +4104,12 @@ mod tests {
         assert!(st.log_json(99).is_err());
         // what each used is cut the same way, and an answer read twice counts once
         let used = |id: &str, pos: u64, planning: bool, out: u64| Usage {
+            model: if id == "b" {
+                "x".into()
+            } else {
+                "opus-5-6".into()
+            },
+            cost: (id != "b").then_some(out * 20_000),
             id: id.into(),
             pos,
             planning,
@@ -4109,15 +4121,25 @@ mod tests {
             used("a", 2, true, 5),
             used("b", 3, false, 7),
             used("c", 6, false, 9),
+            used("d", 3, false, 100),
         ];
         st.log(CLAUDE, &[], &all);
         st.log(CLAUDE, &[], &all[1..]);
-        let outs = |st: &State, goal: u64| st.stats[&goal].clone().map(|u| (u.secs, u.out));
-        assert_eq!(outs(&st, 2), [(60, 5), (60, 7)]);
-        assert_eq!(outs(&st, 5), [(0, 0), (60, 9)]);
+        let outs = |st: &State, goal: u64| {
+            st.stats[&goal].clone().map(|of| {
+                let row = |u: &Spent| (u.model.clone(), u.secs, u.out, u.unpriced);
+                of.iter().map(row).collect::<Vec<_>>()
+            })
+        };
+        let (opus, other) = (
+            |out| ("opus-5-6".to_string(), 60, out, 0),
+            ("x".to_string(), 60, 7, 1),
+        );
+        assert_eq!(outs(&st, 2), [vec![opus(5)], vec![opus(100), other]]);
+        assert_eq!(outs(&st, 5), [vec![], vec![opus(9)]]);
         st.render();
         let json = whole_session(&st.all, 2);
-        assert!(json.contains("\"stats\":[[60,0,0,5],[60,0,0,7]]"), "{json}");
+        assert!(json.contains(r#""stats":[[["opus-5-6",60,0,0,5,100,0]],[["opus-5-6",60,0,0,100,2000,0],["x",60,0,0,7,0,1]]]"#), "{json}");
         // another conversation has none of it, and what no session has is not kept
         st.log(
             "11111111-2222-4333-8444-555555555555",
@@ -4139,7 +4161,7 @@ mod tests {
         // and stays away when the whole transcript is read again
         again.log(CLAUDE, &plan, &all);
         assert!(texts(&again, 2).is_empty() && !again.stats.contains_key(&2));
-        assert_eq!(outs(&again, 5), [(0, 0), (60, 9)]);
+        assert_eq!(outs(&again, 5), [vec![], vec![opus(9)]]);
     }
 
     #[test]

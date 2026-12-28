@@ -2,9 +2,10 @@
 //! Claude Code writes of the session, `~/.claude/projects/<folder>/<session id>.jsonl`, a JSON on
 //! each line. Only what was said is taken, and the `tf` commands the agent ran with their output: no
 //! other tool call, no thinking, no subagents, nothing the program says by itself. Beside the log it
-//! gives what the session used (`Usage`): the tokens and the time the agent worked. The format of
+//! gives what the session used (`Usage`): the tokens, their cost and the time the agent worked. The format of
 //! the file is Claude Code's own and not documented: a line that is not understood is no part of it.
 
+use crate::price;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -83,6 +84,10 @@ pub struct Usage {
     /// The input that came from the cache.
     pub cached: u64,
     pub out: u64,
+    /// The short name of the model (`price::name`); empty when the line does not say it.
+    pub model: String,
+    /// In nano-dollars; None when the price of the model is not known.
+    pub cost: Option<u64>,
 }
 
 impl Usage {
@@ -96,6 +101,8 @@ impl Usage {
             fresh: n("input_tokens") + n("cache_creation_input_tokens"),
             cached: n("cache_read_input_tokens"),
             out: n("output_tokens"),
+            model: price::name(m["model"].as_str().unwrap_or("")).to_string(),
+            cost: price::cost(m),
             ..Usage::default()
         })
     }
@@ -798,7 +805,12 @@ mod tests {
             format!("{v}\n")
         };
         let said = |id: &str, stop: Option<&str>, out: u64, block: Value| {
-            json!({"type": "assistant", "message": {"id": id, "stop_reason": stop, "content": [block],
+            let model = if id == "s1" {
+                "claude-new-model"
+            } else {
+                "claude-opus-5-6"
+            };
+            json!({"type": "assistant", "message": {"id": id, "model": model, "stop_reason": stop, "content": [block],
                 "usage": {"input_tokens": 1, "cache_creation_input_tokens": 9,
                     "cache_read_input_tokens": 100, "output_tokens": out}}})
         };
@@ -858,6 +870,13 @@ mod tests {
                 ("s1", true, 0, 10, 100, 50),
             ]
         );
+        // the subagent has another model: each is counted under its own
+        let cost: Vec<_> = used.iter().map(|u| (u.model.as_str(), u.cost)).collect();
+        assert_eq!(
+            cost[0],
+            ("opus-5-6", Some(4_000 + 45_000 + 20_000 + 140_000))
+        );
+        assert_eq!(cost[4], ("new-model", None));
         assert_eq!(reader.read(ID, said.last().map(|e| e.pos)).1, []);
         // the same at every reading
         assert_eq!(Reader::new(&h.0).read(ID, None).1, used);
