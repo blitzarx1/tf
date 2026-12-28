@@ -26,6 +26,11 @@ every time, and what it answers costs no reasoning.
 | saved plans (rule 13) | write the plan so that it is enough by itself; `tf -p <goal>` implements it | the conversation of the planning, which the implementation does not carry; investigating twice |
 | parallel sessions (rule 12) | plan what the play names and nothing more; end your session | waiting: other plans go on beside yours, and the live keeps implementations apart |
 
+Run `tf` in Bash calls of its own: several `tf` commands and a pipe after one are fine, any other command
+(`git`, `cat`, an edit) goes in another call. Say in the description of the call what you want to learn.
+The log of the session on the live page shows the owner each call, with that goal and with exactly the
+output you got; the output of a call that is mixed with other commands is lost there.
+
 ## rules
 
 Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup`. Custom skills

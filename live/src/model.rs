@@ -941,8 +941,52 @@ pub enum Said {
     Answer,
     /// A plan, with what the owner decided in `head`.
     Plan,
-    /// A command of the agent that runs `tf` (`head`), with its output.
+    /// The `tf` calls of one shell line of the agent (`LogEntry::tf`), with their output.
     Tf,
+}
+
+/// A call of `tf`: the line as the agent ran it, and what it does in plain words.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Call {
+    pub line: String,
+    pub what: String,
+}
+
+/// The `tf` calls of one shell line of the agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Calls {
+    /// What the agent wanted, in its own words; it may be empty.
+    pub goal: String,
+    pub calls: Vec<Call>,
+    /// Other commands wrote to the output too: it is not in the log.
+    pub mixed: bool,
+    /// How long the output was, in characters.
+    pub size: u64,
+}
+
+impl Calls {
+    /// What the calls do, a line for each; the ones that say the same are one line with their number.
+    pub fn what(&self) -> Vec<String> {
+        let mut out: Vec<(&str, usize)> = Vec::new();
+        for c in &self.calls {
+            match out.iter_mut().find(|(what, _)| *what == c.what) {
+                Some((_, n)) => *n += 1,
+                None => out.push((&c.what, 1)),
+            }
+        }
+        let line = |(what, n): (&str, usize)| match n {
+            1 => what.to_string(),
+            n => format!("{what}  ×{n}"),
+        };
+        out.into_iter().map(line).collect()
+    }
+
+    /// The calls as the agent ran them, a line for each.
+    pub fn lines(&self) -> String {
+        let lines: Vec<&str> = self.calls.iter().map(|c| c.line.as_str()).collect();
+        lines.join("\n")
+    }
 }
 
 /// An entry of the log of a session, as `GET /session/<goal>/log` gives it.
@@ -954,6 +998,8 @@ pub struct LogEntry {
     #[serde(default)]
     pub head: String,
     pub text: String,
+    #[serde(default)]
+    pub tf: Option<Calls>,
 }
 
 impl Input {
@@ -1085,28 +1131,6 @@ pub fn near(input: &Input, id: u64, n: usize) -> HashSet<u64> {
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     out.retain(|t| known.contains(t));
     out
-}
-
-/// The command of the agent in one line of at most `room` characters, without the `cd` it starts
-/// with: the folder says nothing about what the agent asked.
-pub fn command_line(command: &str, room: usize) -> String {
-    let mut rest = command.trim();
-    if rest.starts_with("cd ") {
-        let cut = ["\n", "&&", ";"].iter().filter_map(|end| {
-            let at = rest.find(end)?;
-            Some((at, at + end.len()))
-        });
-        if let Some((_, after)) = cut.min() {
-            rest = rest[after..].trim_start();
-        }
-    }
-    let line = rest.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= room {
-        return line;
-    }
-    let mut short: String = line.chars().take(room.saturating_sub(1)).collect();
-    short.push('…');
-    short
 }
 
 /// `text` as a code block of markdown, whatever backticks it holds.
@@ -2743,13 +2767,16 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_one_line_that_fits_without_its_cd() {
-        assert_eq!(
-            command_line("cd /a/b && tf list\ntf deps 1", 40),
-            "tf list tf deps 1"
-        );
-        assert_eq!(command_line("cd /a; tf skills", 40), "tf skills");
-        assert_eq!(command_line("cd /a", 40), "cd /a");
-        assert_eq!(command_line("tf list --state all", 8), "tf list…");
+    fn calls_that_do_the_same_are_one_line() {
+        let call = |line: &str, what: &str| Call {
+            line: line.into(),
+            what: what.into(),
+        };
+        let of = Calls {
+            calls: vec![call("tf a", "x"), call("tf b", "y"), call("tf a -v", "x")],
+            ..Calls::default()
+        };
+        assert_eq!(of.what(), ["x  ×2", "y"]);
+        assert_eq!(of.lines(), "tf a\ntf b\ntf a -v");
     }
 }

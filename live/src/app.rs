@@ -3462,12 +3462,17 @@ impl App {
                         };
                         ui.push_id(e.pos, |ui| {
                             ui.add_space(6.0);
-                            let who = match e.kind {
-                                model::Said::Plan => format!("{who} {}", e.head),
+                            // the calls of tf say what they do
+                            let who = match (e.kind, &e.tf) {
+                                (model::Said::Plan, _) => format!("{who} {}", e.head),
+                                (model::Said::Tf, Some(c)) if !c.calls.is_empty() => {
+                                    c.what().join("\n")
+                                }
                                 _ => who.to_string(),
                             };
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(who).small().strong().color(color));
+                            ui.horizontal_wrapped(|ui| {
+                                let who = RichText::new(who).small().strong().color(color);
+                                ui.add(egui::Label::new(who).wrap());
                                 ui.label(
                                     RichText::new(clock(e.at, now_secs())).small().color(muted),
                                 );
@@ -3475,23 +3480,30 @@ impl App {
                             let cache = &mut self.markdown;
                             match e.kind {
                                 model::Said::Tf => {
-                                    let size = model::short_count(e.text.chars().count() as u64);
-                                    let size = format!("  ({size} chars)");
-                                    // a title wider than the log would stretch all of it
-                                    let mut font = egui::TextStyle::Small.resolve(ui.style());
-                                    font.family = egui::FontFamily::Monospace;
-                                    let one = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
-                                    let room = ui.available_width() - ui.spacing().indent - 16.0;
-                                    let room = (room / one).max(0.0) as usize;
-                                    let room = room.saturating_sub(size.len()).max(10);
-                                    let title = model::command_line(&e.head, room) + &size;
-                                    let title = RichText::new(title).monospace().small();
+                                    let calls = e.tf.clone().unwrap_or_default();
+                                    if !calls.goal.is_empty() {
+                                        let goal = RichText::new(&calls.goal).small().color(muted);
+                                        ui.add(egui::Label::new(goal).wrap());
+                                    }
+                                    let size = model::short_count(calls.size);
+                                    let title = match calls.mixed {
+                                        true => "calls".to_string(),
+                                        false => format!("output ({size} chars)"),
+                                    };
+                                    let title = RichText::new(title).small();
                                     egui::CollapsingHeader::new(title).show(ui, |ui| {
-                                        for text in [&e.head, &e.text] {
+                                        for text in [&calls.lines(), &e.text] {
                                             if !text.trim().is_empty() {
                                                 let text = model::code_block(text);
                                                 CommonMarkViewer::new().show(ui, cache, &text);
                                             }
+                                        }
+                                        if calls.mixed {
+                                            let text = format!(
+                                                "the output is mixed with other commands ({size} chars)"
+                                            );
+                                            let text = RichText::new(text).small().color(muted);
+                                            ui.add(egui::Label::new(text).wrap());
                                         }
                                     });
                                 }
@@ -5333,7 +5345,10 @@ mod tests {
         app.input.sessions = vec![s.clone()];
         let card = drawn_text(|ui| app.session_card(ui, &s, &mut None));
         assert!(card.contains("1h 01m · 3.6k tokens · +$4.12?"), "{card}");
-        let entry = r#"[{"pos":1,"at":5,"kind":"tf","head":"cd p\ntf skills","text":"a skill\n"}]"#;
+        let entry = r#"[{"pos":1,"at":5,"kind":"tf","head":"","text":"a skill\n","tf":{"goal":"See the skills",
+            "mixed":false,"size":8,"calls":[{"line":"tf skills","what":"find the custom skills"}]}},
+            {"pos":2,"at":6,"kind":"tf","head":"","text":"","tf":{"goal":"","mixed":true,"size":90,
+            "calls":[{"line":"tf roots","what":"list the projects"}]}}]"#;
         app.log = Some((1, serde_json::from_str(entry).unwrap()));
         // the first frames only measure
         let ctx = egui::Context::default();
@@ -5367,7 +5382,10 @@ mod tests {
             text.contains("+$0.12") && text.contains("+$4.00?"),
             "{text}"
         );
-        assert!(at("tf skills  (8 chars)") > at("log"));
+        assert!(at("find the custom skills") > at("log"));
+        assert!(at("See the skills") > at("find the custom skills"));
+        assert!(at("output (8 chars)") > at("See the skills"));
+        assert!(at("list the projects") > at("output (8 chars)"));
         assert!(!text.contains("a skill"), "{text}");
     }
 
@@ -5640,6 +5658,7 @@ mod tests {
             kind,
             head: head.into(),
             text: text.into(),
+            tf: None,
         };
         let log = vec![
             entry(1, model::Said::Owner, "", "do it"),
@@ -5728,6 +5747,7 @@ mod tests {
             kind: model::Said::Agent,
             head: String::new(),
             text: format!("entry {pos}"),
+            tf: None,
         };
         app.log = Some((1, (0..100).map(entry).collect()));
         app

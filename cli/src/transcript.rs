@@ -5,6 +5,7 @@
 //! gives what the session used (`Usage`): the tokens, their cost and the time the agent worked. The format of
 //! the file is Claude Code's own and not documented: a line that is not understood is no part of it.
 
+use crate::explain;
 use crate::price;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -24,7 +25,8 @@ pub enum Kind {
     Answer,
     /// A plan (`text`, markdown) and what the owner decided (`head`).
     Plan,
-    /// A shell command of the agent that runs `tf` (`head`) and its output as the model got it.
+    /// The `tf` calls of one shell line of the agent: `head` is a JSON (`tf_head`), `text` the output
+    /// as the model got it, empty when other commands wrote to it too.
     Tf,
 }
 
@@ -59,14 +61,33 @@ pub struct Entry {
 
 impl Entry {
     pub fn json(&self) -> Value {
-        json!({
+        let mut out = json!({
             "pos": self.pos,
             "at": self.at,
             "kind": self.kind.name(),
             "head": self.head,
             "text": self.text,
-        })
+        });
+        if self.kind == Kind::Tf {
+            // what a call does is said here, not kept: better words need no new reading
+            let mut head: Value = serde_json::from_str(&self.head).unwrap_or(Value::Null);
+            let calls = head["calls"].as_array().cloned().unwrap_or_default();
+            let calls = calls.iter().filter_map(Value::as_str);
+            let calls: Vec<Value> = calls
+                .map(|c| json!({"line": c, "what": explain::explain(c)}))
+                .collect();
+            head["calls"] = calls.into();
+            out["head"] = "".into();
+            out["tf"] = head;
+        }
+        out
     }
+}
+
+/// The head of an entry of `tf` calls: the goal of the agent (what it says the command is for), the
+/// calls, whether the output is mixed, and its length in characters.
+fn tf_head(goal: &str, of: &Calls, size: usize) -> String {
+    json!({"goal": goal, "calls": of.calls, "mixed": of.mixed, "size": size}).to_string()
 }
 
 /// What one answer of the model used, and the time the agent worked from the answer before to it.
@@ -108,91 +129,262 @@ impl Usage {
     }
 }
 
-/// Whether the shell line `cmd` runs `tf`: the first word of one of its simple commands is `tf` or a
-/// path that ends in `/tf`. What stands in quotes and in a here-document is no command, but `$(...)`
-/// is one, in double quotes too.
-pub fn runs_tf(cmd: &str) -> bool {
-    /// Words that stand before a command.
-    const BEFORE: [&str; 12] = [
-        "do", "then", "else", "if", "elif", "while", "until", "!", "{", "time", "exec", "nohup",
-    ];
-    let is_tf = |simple: &str| {
-        let assigns = |w: &str| {
-            let name = w.split_once('=').map_or("", |(n, _)| n);
-            !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
-        };
-        let mut words = simple.split_whitespace();
-        let first = words.find(|w| !BEFORE.contains(w) && !assigns(w));
-        first.is_some_and(|w| w == "tf" || w.trim_matches(['"', '\'']).ends_with("/tf"))
-    };
-    // the here-documents go first: their lines are text
-    let mut lines = Vec::new();
-    let mut until: Option<String> = None;
-    for l in cmd.lines() {
-        if let Some(end) = &until {
-            if l.trim() == end {
-                until = None;
-            }
-            continue;
-        }
+/// The `tf` calls of a shell line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Calls {
+    /// Each call on one line, with what it is piped into (`tf list | head -5`); its here-document is
+    /// left out.
+    pub calls: Vec<String>,
+    /// Another command writes to the output too: what `tf` said cannot be told apart in it.
+    pub mixed: bool,
+}
+
+/// The lines of `cmd` without its here-documents, which are text: neither their lines nor the `<<EOF`.
+fn no_documents(cmd: &str) -> String {
+    let all: Vec<&str> = cmd.lines().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < all.len() {
+        let l = all[i];
+        i += 1;
         let doc = l.split_once("<<").filter(|(_, r)| !r.starts_with('<'));
-        until = doc.and_then(|(_, r)| {
-            let word = r.trim_start_matches('-').split_whitespace().next()?;
-            let word = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '_');
-            (!word.is_empty()).then(|| word.to_string())
+        let doc = doc.and_then(|(before, r)| {
+            let r = r.trim_start_matches('-').trim_start();
+            let named = |c: char| c.is_alphanumeric() || c == '_';
+            let start = r.find(named).filter(|n| *n <= 1)?;
+            let len = r[start..].find(|c| !named(c)).unwrap_or(r.len() - start);
+            let word = &r[start..start + len];
+            // with no line that ends it, it is no here-document
+            let end = i + all[i..].iter().position(|x| x.trim() == word)?;
+            Some((before, &r[2 * start + len..], end))
         });
-        lines.push(l);
+        match doc {
+            Some((before, after, end)) => {
+                out.push_str(before);
+                out.push_str(after);
+                i = end + 1;
+            }
+            None => out.push_str(l),
+        }
+        out.push('\n');
     }
-    // the open quotes and substitutions, the innermost last
-    let mut inside: Vec<char> = Vec::new();
-    let mut simple = String::new();
-    let text = lines.join("\n");
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        let quote = inside.last().copied().filter(|q| *q != '(');
-        let mut ends = false;
-        match (quote, c) {
-            (Some('\''), '\'') | (Some('"'), '"') => drop(inside.pop()),
-            (Some('\''), _) => {}
+    out
+}
+
+/// A simple command of a shell line.
+struct Simple {
+    /// Where it starts in the line: the ones in a substitution end before the one around it.
+    start: usize,
+    raw: String,
+    /// `raw` with every space in quotes and every substitution masked, a character for a character:
+    /// its words are the ones of the shell.
+    words: String,
+    /// The command whose output it reads.
+    after: Option<usize>,
+    /// It stands in a `$(...)`: what it writes is no output.
+    inner: bool,
+}
+
+/// What the scanner is in: the line itself, a `(...)`, a `$(...)` or a pair of backticks.
+#[derive(Default)]
+struct Frame {
+    open: char,
+    quote: Option<char>,
+    start: usize,
+    raw: String,
+    words: String,
+    after: Option<usize>,
+}
+
+/// The simple commands of a shell line, in the order they stand.
+fn commands(cmd: &str) -> Vec<Simple> {
+    /// Ends the command of the frame; its place among `out`, when there was one.
+    fn end(f: &mut Frame, inner: bool, out: &mut Vec<Simple>) -> Option<usize> {
+        let (raw, words) = (std::mem::take(&mut f.raw), std::mem::take(&mut f.words));
+        let after = f.after.take();
+        if words.trim().is_empty() {
+            return None;
+        }
+        out.push(Simple {
+            start: f.start,
+            raw,
+            words,
+            after,
+            inner,
+        });
+        Some(out.len() - 1)
+    }
+    let text: Vec<char> = no_documents(cmd).chars().collect();
+    let mut out = Vec::new();
+    let mut frames = vec![Frame::default()];
+    let mut i = 0;
+    while i < text.len() {
+        let c = text[i];
+        let next = text.get(i + 1).copied();
+        let inner = frames.iter().any(|f| ['$', '`'].contains(&f.open));
+        let deep = frames.len() > 1;
+        let f = frames.last_mut().expect("the line itself is never closed");
+        let opens = |open, start| Frame {
+            open,
+            start,
+            ..Frame::default()
+        };
+        i += 1;
+        if f.words.trim().is_empty() {
+            f.start = i;
+        }
+        let add = |f: &mut Frame, raw: &str, words: &str| {
+            f.raw.push_str(raw);
+            f.words.push_str(words);
+        };
+        match (f.quote, c) {
+            (Some('\''), '\'') | (Some('"'), '"') => {
+                f.quote = None;
+                add(f, &c.to_string(), &c.to_string());
+            }
+            (Some('\''), _) => {
+                let masked = if c.is_whitespace() { '_' } else { c };
+                add(f, &c.to_string(), &masked.to_string());
+            }
             (_, '\\') => {
-                chars.next();
-                simple.push('_');
-                continue;
+                i += 1;
+                // a line that goes on
+                if next == Some('\n') {
+                    add(f, " ", " ");
+                } else {
+                    add(f, &format!("\\{}", next.unwrap_or(' ')), "__");
+                }
             }
-            (_, '$') if chars.peek() == Some(&'(') => {
-                chars.next();
-                inside.push('(');
-                ends = true;
+            (_, '$') if next == Some('(') => {
+                i += 1;
+                add(f, "$(", "__");
+                frames.push(opens('$', i));
             }
-            (Some(_), _) => {}
-            (None, '\'' | '"') => inside.push(c),
+            (_, '`') if f.open == '`' => {
+                end(f, inner, &mut out);
+                frames.pop();
+            }
+            (_, '`') => {
+                add(f, "`…`", "___");
+                frames.push(opens('`', i));
+            }
+            (Some(_), _) => {
+                let masked = if c.is_whitespace() { '_' } else { c };
+                add(f, &c.to_string(), &masked.to_string());
+            }
+            (None, '\'' | '"') => {
+                f.quote = Some(c);
+                add(f, &c.to_string(), &c.to_string());
+            }
+            (None, '#') if f.words.is_empty() || f.words.ends_with(char::is_whitespace) => {
+                while text.get(i).is_some_and(|c| *c != '\n') {
+                    i += 1;
+                }
+            }
             (None, '(') => {
-                inside.push('(');
-                ends = true;
+                end(f, inner, &mut out);
+                frames.push(opens('(', i));
             }
             (None, ')') => {
-                inside.pop();
-                ends = true;
+                end(f, inner, &mut out);
+                if deep {
+                    let closed = frames.pop().map(|f| f.open);
+                    let f = frames.last_mut().expect("it was not the only one");
+                    if closed == Some('$') {
+                        f.raw.push_str("…)");
+                        f.words.push_str("__");
+                    }
+                }
             }
-            (None, ';' | '&' | '|' | '\n' | '`') => ends = true,
-            _ => {}
-        }
-        if ends {
-            if is_tf(&simple) {
-                return true;
+            // `2>&1` and `&>` send an output elsewhere
+            (None, '&') if f.raw.ends_with('>') || next == Some('>') => add(f, "&", "&"),
+            (None, '|') if f.raw.ends_with('>') => add(f, "|", "|"),
+            (None, '|') if next != Some('|') => {
+                if next == Some('&') {
+                    i += 1;
+                }
+                f.after = end(f, inner, &mut out);
             }
-            simple.clear();
-            // what follows in the quotes a substitution stood in is the rest of a word
-            if inside.last() == Some(&'"') {
-                simple.push('_');
+            (None, ';' | '&' | '|' | '\n') => {
+                // a pipe goes on in the next line
+                if c != '\n' || !f.words.trim().is_empty() {
+                    end(f, inner, &mut out);
+                }
             }
-        } else {
-            // a space in quotes parts no words
-            let quoted = inside.last().is_some_and(|q| *q != '(');
-            simple.push(if quoted && c.is_whitespace() { '_' } else { c });
+            _ => add(f, &c.to_string(), &c.to_string()),
         }
     }
-    is_tf(&simple)
+    for f in &mut frames {
+        let inner = ['$', '`'].contains(&f.open);
+        end(f, inner, &mut out);
+    }
+    out
+}
+
+/// The words of a simple command from its name on: without the words of the shell and the assignments
+/// that stand before it.
+fn named(words: &str) -> Vec<&str> {
+    const BEFORE: [&str; 13] = [
+        "do", "then", "else", "if", "elif", "while", "until", "!", "{", "}", "time", "exec",
+        "nohup",
+    ];
+    let assigns = |w: &str| {
+        let name = w.split_once('=').map_or("", |(n, _)| n);
+        !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+    };
+    let before = |w: &&str| BEFORE.contains(w) || assigns(w);
+    words.split_whitespace().skip_while(before).collect()
+}
+
+/// The `tf` calls of the shell line `cmd`: a simple command whose first word is `tf` or a path that
+/// ends in `/tf`. What stands in quotes, in a comment and in a here-document is no command, but
+/// `$(...)` is one, in double quotes too.
+pub fn tf_calls(cmd: &str) -> Calls {
+    /// Commands that say nothing, or only part what the others say.
+    const QUIET: [&str; 14] = [
+        "cd", "echo", "printf", "for", "done", "fi", "true", ":", "export", "set", "sleep", "wait",
+        "mkdir", "read",
+    ];
+    let all = commands(cmd);
+    let is_tf = |s: &Simple| {
+        let first = named(&s.words).first().copied();
+        let first = first.map(|w| w.trim_matches(['"', '\'']));
+        first.is_some_and(|w| w == "tf" || w.ends_with("/tf"))
+    };
+    let to_file = |s: &Simple| {
+        let mut words = s.words.split_whitespace();
+        words.any(|w| w.trim_start_matches('1').starts_with('>') && !w.contains(">&"))
+    };
+    // the call each command is a part of: `tf` itself, and what reads its output
+    let mut call: Vec<Option<usize>> = Vec::new();
+    for (i, s) in all.iter().enumerate() {
+        let of = s.after.and_then(|a| call[a]);
+        call.push(of.or(is_tf(s).then_some(i)));
+    }
+    // what is piped on writes to the next command
+    let piped: Vec<usize> = all.iter().filter_map(|s| s.after).collect();
+    let mixed = all.iter().enumerate().any(|(i, s)| {
+        let quiet = named(&s.words).first().is_none_or(|w| QUIET.contains(w));
+        call[i].is_none() && !piped.contains(&i) && !s.inner && !quiet && !to_file(s)
+    });
+    let mut starts: Vec<usize> = (0..all.len()).filter(|i| call[*i] == Some(*i)).collect();
+    starts.sort_by_key(|i| all[*i].start);
+    let text = |of: usize| {
+        let parts = (0..all.len()).filter(|i| call[*i] == Some(of));
+        let parts = parts.map(|i| {
+            // the words before the name are no part of the call
+            let name = named(&all[i].words).first().copied().filter(|_| i == of);
+            let skip = name.map_or(0, |n| n.as_ptr() as usize - all[i].words.as_ptr() as usize);
+            let skip = all[i].words[..skip].chars().count();
+            let raw: String = all[i].raw.chars().skip(skip).collect();
+            raw.split_whitespace().collect::<Vec<_>>().join(" ")
+        });
+        parts.collect::<Vec<_>>().join(" | ")
+    };
+    Calls {
+        calls: starts.into_iter().map(text).collect(),
+        mixed,
+    }
 }
 
 /// The unix time of `2026-10-18T11:00:01.123Z`.
@@ -250,8 +442,9 @@ struct Tail {
     last: Option<u64>,
     /// The plans that wait for a decision: the id of the tool call and the text, if it has one.
     plans: HashMap<String, String>,
-    /// The `tf` commands that wait for their output, by the id of the tool call.
-    calls: HashMap<String, String>,
+    /// The `tf` calls that wait for their output, each with the goal of the agent, by the id of the
+    /// tool call.
+    calls: HashMap<String, (String, Calls)>,
     planning: bool,
     /// The time of the last line, and whether the agent rests since: its turn is over.
     seen: u64,
@@ -424,9 +617,13 @@ impl Tail {
                         self.plans.insert(id, plan);
                     }
                     let command = b["input"]["command"].as_str().unwrap_or("");
-                    if b["type"] == "tool_use" && b["name"] == "Bash" && runs_tf(command) {
-                        let id = b["id"].as_str().unwrap_or("").to_string();
-                        self.calls.insert(id, command.to_string());
+                    if b["type"] == "tool_use" && b["name"] == "Bash" {
+                        let calls = tf_calls(command);
+                        if !calls.calls.is_empty() {
+                            let id = b["id"].as_str().unwrap_or("").to_string();
+                            let goal = b["input"]["description"].as_str().unwrap_or("");
+                            self.calls.insert(id, (goal.trim().to_string(), calls));
+                        }
                     }
                 }
                 let said = texts(content).into_iter().map(str::trim);
@@ -466,10 +663,12 @@ impl Tail {
                 .collect();
         }
         let id = block["tool_use_id"].as_str().unwrap_or("");
-        if let Some(command) = self.calls.remove(id) {
+        if let Some((goal, calls)) = self.calls.remove(id) {
             // what the model got, not what the command wrote: this is what costs tokens
             let output = texts(&block["content"]).join("\n");
-            return vec![(Kind::Tf, command, output)];
+            let head = tf_head(&goal, &calls, output.chars().count());
+            let output = if calls.mixed { String::new() } else { output };
+            return vec![(Kind::Tf, head, output)];
         }
         let Some(text) = self.plans.remove(id) else {
             return Vec::new();
@@ -748,41 +947,78 @@ mod tests {
     }
 
     #[test]
-    fn a_command_line_runs_tf_when_a_command_of_it_is_tf() {
-        for yes in [
-            "tf live --no-open",
-            "cd /p && tf skills",
-            "git status; tf list --all | head",
-            "for i in 1 2; do tf deps $i; done",
-            "A=1 B='x y' tf plan list 1",
-            "\"$HOME/.tf/bin/tf\" roots",
-            "echo \"now $(tf roots)\"",
-            "ids=$(tf list -i)",
-            "cat <<'EOF' | sort\nx\nEOF\ntf tags",
-            "tf plan add 1 'a; b' -d - <<'EOF'\ntext\nEOF",
-        ] {
-            assert!(runs_tf(yes), "{yes}");
-        }
-        for no in [
-            "",
-            "ls tf",
-            "grep -n 'x; tf live' a.md",
-            "echo \"a; tf live\"",
-            "cat > a <<EOF\ntf live\nEOF",
-            "cargo run -- tf",
-            "git log # x",
-            "tfx; ./tf.sh",
-        ] {
-            assert!(!runs_tf(no), "{no}");
+    fn the_calls_of_tf_are_taken_out_of_a_shell_line() {
+        // the line, its calls, whether another command wrote to the output
+        let cases: [(&str, &[&str], bool); 22] = [
+            ("tf live --no-open", &["tf live --no-open"], false),
+            ("cd /p && tf skills", &["tf skills"], false),
+            (
+                "git status; tf list --all | head -5",
+                &["tf list --all | head -5"],
+                true,
+            ),
+            (
+                "for i in 1 2; do echo \"== $i\"; tf deps $i; done",
+                &["tf deps $i"],
+                false,
+            ),
+            ("A=1 B='x y' tf plan list 1", &["tf plan list 1"], false),
+            (
+                "\"$HOME/.tf/bin/tf\" roots 2>&1",
+                &["\"$HOME/.tf/bin/tf\" roots 2>&1"],
+                false,
+            ),
+            ("echo \"now $(tf roots)\"", &["tf roots"], false),
+            ("ids=$(tf list -i); git show $ids", &["tf list -i"], true),
+            (
+                "tf list --id $(cat x) --full",
+                &["tf list --id $(…) --full"],
+                false,
+            ),
+            ("cat <<'EOF' | sort\nx\nEOF\ntf tags", &["tf tags"], true),
+            (
+                "tf plan add 1 'a; b' -d - <<'EOF' | head -1\ntf x\nEOF",
+                &["tf plan add 1 'a; b' -d - | head -1"],
+                false,
+            ),
+            ("cat a.md | tf new x -d -", &["tf new x -d -"], false),
+            (
+                "# don't\ntf tags # it's here\ntf roots",
+                &["tf tags", "tf roots"],
+                false,
+            ),
+            (
+                "cat > a <<EOF\ntf live\nEOF\ntf skills",
+                &["tf skills"],
+                false,
+            ),
+            (
+                "(tf list 2>&1 | head -20); ls",
+                &["tf list 2>&1 | head -20"],
+                true,
+            ),
+            ("tf new a \\\n  -t b", &["tf new a -t b"], false),
+            ("python3 - <<'E'\nx\nE\ntf done 1", &["tf done 1"], true),
+            ("grep -n 'x; tf live' a.md", &[], true),
+            ("echo \"a; tf live\"", &[], false),
+            ("cargo run -- tf", &[], true),
+            ("ls tf; tfx; ./tf.sh", &[], true),
+            ("", &[], false),
+        ];
+        for (line, calls, mixed) in cases {
+            let got = tf_calls(line);
+            assert_eq!(got.calls, calls, "{line}");
+            assert_eq!(got.mixed, mixed, "{line}");
         }
     }
 
     #[test]
-    fn the_tf_commands_are_in_the_log_with_what_the_model_got() {
+    fn the_tf_calls_are_in_the_log_with_their_goal_and_what_the_model_got() {
         let h = Home::new("tf");
         let call = |id: &str, command: &str| {
             line(json!({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}}))
+                {"type": "tool_use", "id": id, "name": "Bash",
+                    "input": {"command": command, "description": "See what is there"}}]}}))
         };
         let result = |id: &str, text: &str| {
             line(
@@ -790,10 +1026,24 @@ mod tests {
                 {"content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}}),
             )
         };
-        h.add(&(call("t1", "cd p; tf skills") + &call("t2", "ls")));
-        h.add(&(result("t2", "secret") + &result("t1", "a skill")));
+        h.add(&(call("t1", "cd p; tf skills") + &call("t2", "ls") + &call("t3", "ls; tf roots")));
+        h.add(&(result("t2", "secret") + &result("t1", "a skill") + &result("t3", "secret")));
         let got = Reader::new(&h.0).read(ID, None).0;
-        assert_eq!(brief(&got), ["tf|cd p; tf skills|a skill"]);
+        let of: Vec<Value> = got.iter().map(Entry::json).collect();
+        assert_eq!(of.len(), 2);
+        assert_eq!(of[0]["text"], "a skill");
+        let what = explain::explain("tf skills");
+        assert_eq!(
+            of[0]["tf"],
+            json!({"goal": "See what is there", "mixed": false, "size": 7,
+                "calls": [{"line": "tf skills", "what": what}]})
+        );
+        // the output of a mixed line is not kept, only how long it was
+        assert_eq!(
+            (&of[1]["text"], &of[1]["tf"]["size"]),
+            (&"".into(), &6.into())
+        );
+        assert_eq!(of[1]["tf"]["mixed"], true);
     }
 
     #[test]

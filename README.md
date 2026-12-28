@@ -144,7 +144,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
   their history are there again when a server starts, and a session that ran goes on, its agent
   speaks to the new server; the layout of the page is kept there too, and the log of each session:
-  what you and the agent said and the `tf` commands the agent ran, with their output, read from the
+  what you and the agent said and the `tf` calls the agent made, with their output, read from the
   transcript Claude Code keeps in `~/.claude/projects` (no other tool call, no output of one, no
   thinking), and the tokens and the time the session used. It goes with its session, and never
   leaves the machine. The text of the saved plans is kept there as well. The file holds nothing about a task:
@@ -315,8 +315,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   the focus lasts, also when it has no task yet. The session stays focused when its status changes, also when
   its proposals become tasks. The details then have a summary of the session, with no
   links, and its log (its times are in UTC): your messages, the ones of the agent, the questions with your answers, the
-  plans (folded) and each `tf` command of the agent with the size of its output (folded: a click shows
-  both as code, exactly what the model read), kept after the implementation starts and after the session ends; a click on `log`
+  plans (folded) and each `tf` call of the agent: what it does in plain words, what the agent wanted, and
+  its output (folded: a click shows the call and the output as code, exactly what the model read). Only
+  calls of the cli count, not a script that mentions `tf`; when a call is mixed with other commands in one
+  script, the log shows the call and how long the output was, not the output. It is kept after the implementation starts and after the session ends; a click on `log`
   folds it, for every session until a reload. A table above it says what the session used, in all, while
   it planned and while it implemented, each with its models under it: the time the agent worked (not the
   time it waited for you), the input tokens that were new, the ones that came from the cache, the output,
