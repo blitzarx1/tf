@@ -17,7 +17,8 @@
 //! every task or only the filtered set; it names what a click draws. In the details the tags and the paths of the
 //! task are chips, as on its card: a click on one makes it the only tag, or the only project, of
 //! the search, and so drops the selection. The tabs `tree` and `areas` draw the tasks in their
-//! layout. The page only draws: the tasks to show and their order come from the cli.
+//! layout; the tab `tags` draws the graph of the tags of the filtered set (`tags`), with a graph,
+//! a selection and a hover of its own, and leaves the ones of the tasks as they are. The page only draws: the tasks to show and their order come from the cli.
 //!
 //! The layout is the owner's (`layout`): the place of every card, the zoom and the pan of each
 //! tab are kept as the owner left them and stored by the server. The page lays the cards out by
@@ -33,13 +34,15 @@ use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::route;
+use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
 use crate::tree;
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{
-    set_layout_state, GraphChange, GraphView, LayoutHierarchicalOrientation, LayoutLayered,
-    LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation, SettingsStyle,
+    set_layout_state, GraphChange, GraphView, GraphViewResponse, LayoutHierarchicalOrientation,
+    LayoutLayered, LayoutStateLayered, MetadataFrame, SettingsInteraction, SettingsNavigation,
+    SettingsStyle,
 };
 use model::Values;
 use std::cell::{Cell, RefCell};
@@ -392,6 +395,9 @@ pub struct App {
     sim: Option<areas::Sim>,
     settings: Settings,
     input: Input,
+    /// Counts the updates of `input`.
+    updates: u64,
+    tag_view: TagView,
     cli_highlight: HashSet<u64>,
     selected: Option<u64>,
     /// The tasks of a multiselect (ctrl, cmd or shift click); empty while one task is selected.
@@ -440,6 +446,22 @@ pub struct App {
     /// again whatever the positions are (an empty list is the positions of a graph with no card).
     wires: Vec<route::Wire>,
     wires_for: Option<Vec<(u64, i32, i32)>>,
+}
+
+/// What the tab `tags` draws.
+#[derive(Default)]
+struct TagView {
+    tags: Tags,
+    /// Its cards, by the ids of `tags`.
+    graph: TaskGraph,
+    /// The areas of the projects behind them.
+    areas: Vec<(String, egui::Rect)>,
+    /// What it was built for: the update of the data, the filters and the geometry of the cards.
+    built_for: Option<(u64, FilterKey, Settings)>,
+    /// The tag that was clicked, and the one under the pointer as of the last frame, each by its
+    /// project and its name: the ids change with the filters.
+    selected: Option<(String, String)>,
+    hover: Option<(String, String)>,
 }
 
 /// The drawn cards, each once, are the tasks of `want`, whatever their order.
@@ -503,6 +525,8 @@ impl App {
             settings: Settings::default(),
             graph: model::build(&input, TITLE_CHARS),
             input,
+            updates: 0,
+            tag_view: TagView::default(),
             cli_highlight: HashSet::new(),
             filtered_by: FilterKey::default(),
             selected: None,
@@ -568,11 +592,16 @@ impl App {
                 .filter(|(a, b)| kept(a) && kept(b))
                 .all(|e| old_edges.contains(e));
         self.input = input;
+        self.updates += 1;
         self.axis = match (self.axis, model::axis(&self.input)) {
             (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
             (a, b) => a.or(b),
         };
         self.follow_session();
+        if self.view == View::Tags {
+            // no task is drawn: the graph of the tasks is built again when its tab opens
+            return self.rebuild();
+        }
         if first || self.replay.is_some() {
             self.rebuild();
             return;
@@ -641,6 +670,14 @@ impl App {
             return;
         }
         self.view = next;
+        if next == View::Tags {
+            // no card of a task is there to be replayed, held or hovered
+            self.replay = None;
+            self.grab = None;
+            self.card_hover = None;
+        }
+        self.tag_view.hover = None;
+        self.wires_for = None;
         self.flight = None;
         self.focus_at.clear();
         // the collapsed settings of the new tab start closed
@@ -1057,12 +1094,20 @@ impl App {
     /// place of every drawn card. What changed waits in `LAYOUT` for the page to send it. A page
     /// with no card keeps nothing: there is no picture yet.
     fn keep_layout(&mut self, ui: &egui::Ui, corner: egui::Pos2) {
-        if self.built_for.is_empty() {
+        let tags = self.view == View::Tags;
+        let nothing = if tags {
+            self.tag_view.tags.nodes.is_empty()
+        } else {
+            self.built_for.is_empty()
+        };
+        if nothing {
             return;
         }
         let meta = MetadataFrame::new(None).load(ui);
         let frame = layout::frame(meta.zoom, meta.pan.x + corner.x, meta.pan.y + corner.y);
-        let cards = self.graph.nodes_iter().map(|(_, n)| {
+        // the places of the tags follow from the tasks: they are not kept
+        let drawn = self.graph.nodes_iter().filter(|_| !tags);
+        let cards = drawn.map(|(_, n)| {
             let p = n.location();
             (n.payload().0, layout::place(p.x, p.y))
         });
@@ -1076,14 +1121,12 @@ impl App {
     /// by a replay, the force layout at work, a new layout, a card in the hand (every frame of the
     /// drag in which its place differs from the previous frame).
     fn fit_moved(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let mut at: Vec<(u64, i32, i32)> = self
-            .graph
-            .nodes_iter()
-            .map(|(_, n)| {
-                let p = n.location();
-                (n.payload().0, p.x as i32, p.y as i32)
-            })
-            .collect();
+        let cards = self.cards();
+        let place = |(id, card): (&u64, &egui::Rect)| {
+            let p = card.center();
+            (*id, p.x as i32, p.y as i32)
+        };
+        let mut at: Vec<(u64, i32, i32)> = cards.iter().map(place).collect();
         at.sort_unstable();
         let only = self.fit_ids();
         let mut ids: Option<Vec<u64>> = only.as_ref().map(|o| o.iter().copied().collect());
@@ -1100,8 +1143,13 @@ impl App {
 
     /// What space and the `fit` box fit: None (every card) when nothing is picked, else the picks
     /// (the selection, the multiselect, the focus; never a hover) and their cones that stay lit:
-    /// the filters cut the cones as they do in `lit`.
+    /// the filters cut the cones as they do in `lit`. In the tab `tags` it is the selected tag and
+    /// the ones it is joined to.
     fn fit_ids(&self) -> Option<HashSet<u64>> {
+        if self.view == View::Tags {
+            let v = &self.tag_view;
+            return self.tag(&v.selected).map(|n| v.tags.near(n.id));
+        }
         let picks = self.picks();
         if picks.is_empty() {
             return None;
@@ -1119,13 +1167,12 @@ impl App {
     /// at most `MAX_FIT_ZOOM`. The cards stay painted: the library's own fit hides them for some
     /// frames.
     fn fit_view(&self, ui: &mut egui::Ui, rect: egui::Rect, only: Option<&HashSet<u64>>) {
-        let (w, h) = card::size();
-        let mut bounds: Option<egui::Rect> = None;
-        let nodes = self.graph.nodes_iter();
-        for (_, n) in nodes.filter(|(_, n)| only.is_none_or(|o| o.contains(&n.payload().0))) {
-            let c = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
-            bounds = Some(bounds.map_or(c, |b| b.union(c)));
-        }
+        let cards = self.cards();
+        let bounds = cards
+            .iter()
+            .filter(|(id, _)| only.is_none_or(|o| o.contains(id)))
+            .map(|(_, card)| *card)
+            .reduce(|a, b| a.union(b));
         let Some(b) = bounds else { return };
         let frame = focus::fit(b, rect.size(), MAX_FIT_ZOOM);
         let mut meta = MetadataFrame::new(None).load(ui);
@@ -1136,11 +1183,19 @@ impl App {
     /// Focuses the task `id`: it is the selection, its card is the focused one, and the view
     /// starts its flight to it at the time `now` of the page.
     fn focus_on(&mut self, id: u64, now: f64) {
+        self.show_tasks();
         self.multi.clear();
         self.selected = Some(id);
         self.focus = BTreeSet::from([id]);
         self.session_focus = None;
         self.fly(Goal::Focus, now);
+    }
+
+    /// A task has no card in the tab `tags`: the tree opens for a focus.
+    fn show_tasks(&mut self) {
+        if self.view == View::Tags {
+            self.set_view(View::Tree);
+        }
     }
 
     /// Starts a flight of the view to `goal` at the time `now` of the page. It changes no selection
@@ -1153,6 +1208,7 @@ impl App {
     /// Focuses every task of the session `id`, with what its plan proposes and asks: they are the
     /// selection, their cards are the focused ones, and the view flies to them all.
     fn focus_session(&mut self, id: u64, now: f64) {
+        self.show_tasks();
         self.session_panned = false;
         self.pick_session(id);
         self.fly(Goal::Focus, now);
@@ -1302,10 +1358,14 @@ impl App {
         }
     }
 
-    /// The places of the drawn cards on the canvas.
+    /// The places of the drawn cards on the canvas: of the tasks, or of the tags in their tab.
     fn cards(&self) -> HashMap<u64, egui::Rect> {
         let size = egui::Vec2::from(card::size());
-        self.graph
+        let graph = match self.view {
+            View::Tags => &self.tag_view.graph,
+            View::Tree | View::Areas => &self.graph,
+        };
+        graph
             .nodes_iter()
             .map(|(_, n)| {
                 let card = egui::Rect::from_center_size(n.location(), size);
@@ -1566,7 +1626,8 @@ impl App {
             });
             ctx.memory_mut(|m| m.request_focus(egui::Id::new(SEARCH_ID)));
         }
-        if !ctx.egui_wants_keyboard_input()
+        if self.view != View::Tags
+            && !ctx.egui_wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(egui::Key::P) && !i.modifiers.any())
         {
             self.replay = None;
@@ -1614,6 +1675,16 @@ impl App {
     /// kept place (the first picture of the tab, or after a reset) does the layout of the tab
     /// place them; and only a tab with no zoom of its own yet is fitted to the screen.
     fn rebuild(&mut self) {
+        if self.view == View::Tags {
+            // its cards are laid out when they are drawn (`build_tags`)
+            if self.layout.of(self.view).frame.is_none() && !self.input.nodes.is_empty() {
+                self.fit_once = 3;
+                self.fit_all = true;
+            }
+            self.relayout = true;
+            self.tag_view.built_for = None;
+            return;
+        }
         let shown = self.shown();
         let areas = self.view == View::Areas;
         let kept = self.layout.of(self.view);
@@ -1774,7 +1845,9 @@ impl App {
 
     /// A hover borrows the right bar (`shown_details`).
     fn previewing(&self) -> bool {
-        self.card_hover.is_some() || self.link_preview.get().is_some()
+        self.card_hover.is_some()
+            || self.link_preview.get().is_some()
+            || self.tag_view.hover.is_some()
     }
 
     /// The session whose summary the right bar shows: the one of a hovered card, else the one of
@@ -1835,6 +1908,7 @@ impl App {
             return;
         }
         self.filtered_by = key;
+        self.tag_view.selected = None;
         self.selected = None;
         self.multi.clear();
         self.focus.clear();
@@ -1889,19 +1963,15 @@ impl App {
 
     /// Routes the links round the cards again when a card has moved.
     fn route(&mut self) {
-        let mut cards: Vec<route::Card> = self
-            .graph
-            .nodes_iter()
-            .map(|(_, n)| {
-                let p = n.location();
-                let (w, h) = card::size();
-                route::Card {
-                    id: n.payload().0,
-                    x0: p.x - w / 2.0,
-                    y0: p.y - h / 2.0,
-                    x1: p.x + w / 2.0,
-                    y1: p.y + h / 2.0,
-                }
+        let drawn = self.cards();
+        let mut cards: Vec<route::Card> = drawn
+            .iter()
+            .map(|(id, card)| route::Card {
+                id: *id,
+                x0: card.min.x,
+                y0: card.min.y,
+                x1: card.max.x,
+                y1: card.max.y,
             })
             .collect();
         cards.sort_by_key(|c| c.id);
@@ -1919,8 +1989,12 @@ impl App {
             self.wires = route::straight(&cards, &edges);
             self.wires_for = None;
         } else if self.wires_for.as_ref() != Some(&at) {
-            let edges = self.input_edges();
-            self.wires = route::route(&cards, &edges);
+            self.wires = if self.view == View::Tags {
+                let edges: Vec<_> = self.tag_view.tags.arrows().collect();
+                route::both_ways(&cards, &edges)
+            } else {
+                route::route(&cards, &self.input_edges())
+            };
             self.wires_for = Some(at);
         }
     }
@@ -1936,10 +2010,20 @@ impl App {
             .collect()
     }
 
-    /// Draws the wires over the graph: the links between lit tasks bright, the others dimmed.
+    /// Draws the wires over the graph: the links between lit tasks bright, the others dimmed. In the
+    /// tab `tags` the arrows of the selected tag are the bright ones.
     fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect) {
         let meta = MetadataFrame::new(None).load(ui);
-        let faded = self.lit();
+        let picked = self.tag(&self.tag_view.selected).map(|n| n.id);
+        let tags = self.view == View::Tags;
+        let lit = if tags { None } else { self.lit() };
+        let faded = lit.is_some() || (tags && picked.is_some());
+        let bright = |w: &route::Wire| match (tags, picked) {
+            (true, Some(id)) => w.from == id || w.to == id,
+            _ => lit
+                .as_ref()
+                .is_none_or(|l| l.contains(&w.from) && l.contains(&w.to)),
+        };
         if !self.settings.wires {
             return;
         }
@@ -1948,9 +2032,7 @@ impl App {
         // the pan is stored relative to the widget; the cards are drawn with its top-left added
         let offset = area.left_top().to_vec2();
         for w in &self.wires {
-            let lit = faded
-                .as_ref()
-                .is_none_or(|l| l.contains(&w.from) && l.contains(&w.to));
+            let lit = bright(w);
             let color = if lit {
                 colors().wire
             } else {
@@ -1980,7 +2062,7 @@ impl App {
             painter.add(egui::Shape::line(
                 shaft,
                 egui::Stroke::new(
-                    (if lit && faded.is_some() { 2.0 } else { 1.2 }) * self.settings.stroke * z,
+                    (if lit && faded { 2.0 } else { 1.2 }) * self.settings.stroke * z,
                     color,
                 ),
             ));
@@ -3160,12 +3242,12 @@ impl App {
     }
 
     /// The tabs: `tree` draws the tasks as the dependency tree, `areas` pulled together by their
-    /// tags and projects.
+    /// tags and projects, and `tags` the tags themselves.
     fn tabs_ui(&mut self, ui: &mut egui::Ui) {
         let mut next = self.view;
         ui.horizontal(|ui| {
-            for (view, name) in [(View::Tree, "tree"), (View::Areas, "areas")] {
-                if ui.selectable_label(next == view, name).clicked() {
+            for view in View::ALL {
+                if ui.selectable_label(next == view, view.name()).clicked() {
                     next = view;
                 }
             }
@@ -3175,7 +3257,13 @@ impl App {
 
     /// The search, the chips, the counters and the settings of the layout.
     fn filters_ui(&mut self, ui: &mut egui::Ui) {
-        let shown = self.shown();
+        // the tab of the tags counts the tasks that pass, whatever is drawn of the others
+        let of_tags = self.view == View::Tags;
+        let shown = if of_tags {
+            model::only(&self.input, &self.filtered())
+        } else {
+            self.shown()
+        };
         let tags: BTreeSet<&String> = shown.nodes.iter().flat_map(|t| &t.tags).collect();
         let projects: BTreeSet<&String> = shown.nodes.iter().flat_map(|t| &t.projects).collect();
         let mut count = format!(
@@ -3226,9 +3314,11 @@ impl App {
             time_row(ui, &mut self.filters.span, axis, now_secs());
         }
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
-        self.show_link(ui);
+        if !of_tags {
+            self.show_link(ui);
+        }
         match self.view {
-            View::Tree => self.settings_ui(ui),
+            View::Tree | View::Tags => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
         }
     }
@@ -3286,6 +3376,10 @@ impl App {
         ui.separator();
         if let Some(s) = self.shown_session().cloned() {
             self.session_summary_ui(ui, &s);
+            return;
+        }
+        if self.view == View::Tags && self.link_preview.get().is_none() {
+            self.tag_ui(ui);
             return;
         }
         if self.multi.len() > 1 && !self.previewing() {
@@ -3499,6 +3593,155 @@ impl App {
     }
 }
 
+/// The tab `tags`.
+impl App {
+    /// The node of a tag named by its project and its name, while it is drawn.
+    fn tag(&self, of: &Option<(String, String)>) -> Option<&tags::Node> {
+        let (root, name) = of.as_ref()?;
+        self.tag_view.tags.find(root, name)
+    }
+
+    /// Builds the graph of the tags again when the tasks, a filter or the geometry changed.
+    fn build_tags(&mut self) {
+        let key = (self.updates, self.filters.key(), self.settings.clone());
+        if self.tag_view.built_for.as_ref() == Some(&key) {
+            return;
+        }
+        let built = tags::build(&self.input, &self.filtered());
+        let s = &self.settings;
+        let step = (s.card_w + s.level_gap, s.card_h + s.row_gap);
+        let (at, areas) = built.places((s.card_w, s.card_h), step, self.gaps());
+        let mut graph = TaskGraph::new();
+        for n in &built.nodes {
+            let label = format!("{}\n{}", n.tasks(), n.name);
+            let i = graph.add_node_with_label(model::Payload(n.id), label);
+            if let (Some(node), Some(&(x, y))) = (graph.node_mut(i), at.get(&n.id)) {
+                node.set_location(egui::pos2(x, y));
+            }
+        }
+        let v = &mut self.tag_view;
+        v.areas = areas
+            .into_iter()
+            .map(|(root, e)| {
+                let (x, y) = (e.along, e.across);
+                (root, egui::Rect::from_x_y_ranges(x.0..=x.1, y.0..=y.1))
+            })
+            .collect();
+        (v.tags, v.graph, v.built_for) = (built, graph, Some(key));
+        self.wires_for = None;
+    }
+
+    /// Colours the cards of the tags: a selected one keeps itself and the ones it is joined to lit.
+    fn paint_tags(&mut self) {
+        let picked = self.tag(&self.tag_view.selected).map(|n| n.id);
+        let lit = picked.map(|id| self.tag_view.tags.near(id));
+        let v = &mut self.tag_view;
+        for n in &v.tags.nodes {
+            let index = v.graph.nodes_iter().find(|(_, g)| g.payload().0 == n.id);
+            let Some(index) = index.map(|(i, _)| i) else {
+                continue;
+            };
+            let faded = lit.as_ref().is_some_and(|l| !l.contains(&n.id));
+            let color = theme::tag(&n.name);
+            if let Some(node) = v.graph.node_mut(index) {
+                node.set_color(if faded {
+                    color.gamma_multiply(0.25)
+                } else {
+                    color
+                });
+                node.set_selected(picked == Some(n.id));
+            }
+        }
+    }
+
+    /// The graph of the tags in the middle of the page.
+    fn tags_canvas(&mut self, ui: &mut egui::Ui) {
+        self.paint_tags();
+        let corner = ui.max_rect().left_top();
+        self.hold_picture(ui, corner);
+        let restore = std::mem::take(&mut self.restore_frame);
+        if restore {
+            self.put_frame(ui, corner);
+        }
+        self.wheel_zoom(ui);
+        if self.settings.project_areas {
+            for (root, bounds) in &self.tag_view.areas {
+                let (color, at) = (theme::project(root), egui::Align2::LEFT_TOP);
+                self.draw_area(ui, ui.max_rect(), *bounds, root, color, at);
+            }
+        }
+        let out = show_graph(ui, &mut self.tag_view.graph);
+        let rect = out.response.rect;
+        if restore {
+            // as for the tasks: the library fits the view in its very first frame
+            self.put_frame(ui, corner);
+            ui.ctx().request_repaint();
+        }
+        if self.fit {
+            self.fit_moved(ui, rect);
+        }
+        if self.fit_once > 0 {
+            self.fit_once -= 1;
+            ui.ctx().request_repaint();
+            let only = if self.fit_all { None } else { self.fit_ids() };
+            self.fit_view(ui, rect, only.as_ref());
+        }
+        self.keep_layout(ui, corner);
+        self.bar_toggles(ui.ctx(), rect);
+        self.route();
+        self.draw_wires(ui, rect);
+        let v = &mut self.tag_view;
+        let name = |id: u64| v.tags.node(id).map(|n| (n.root.clone(), n.name.clone()));
+        let hover = v.graph.hovered_node().and_then(|i| v.graph.node(i));
+        let hover = hover.and_then(|n| name(n.payload().0));
+        let clicked = out.changes.iter().find_map(|c| match c {
+            GraphChange::NodeClicked { node } => v.graph.node(*node).map(|n| n.payload().0),
+            _ => None,
+        });
+        let clicked = clicked.and_then(name);
+        if clicked.is_some() || (out.response.clicked() && hover.is_none()) {
+            v.selected = clicked;
+            // the summary of a session leaves the right bar
+            self.session_focus = None;
+            self.focus.clear();
+            ui.ctx().request_repaint();
+        }
+        if self.tag_view.hover != hover {
+            self.tag_view.hover = hover;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The tag whose card the right bar has: the one under the pointer, else the selected one.
+    fn shown_tag(&self) -> Option<&tags::Node> {
+        let v = &self.tag_view;
+        self.tag(&v.hover).or_else(|| self.tag(&v.selected))
+    }
+
+    /// The card of a tag in the right bar: its name, the number of its tasks and what it means.
+    fn tag_ui(&self, ui: &mut egui::Ui) {
+        let Some(tag) = self.shown_tag() else {
+            ui.label("click a tag to see what it means");
+            return;
+        };
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(&tag.name).heading().strong()).wrap());
+                ui.add_space(4.0);
+                let color = theme::tag(&tag.name);
+                ui.label(RichText::new(tag.tasks()).color(color).monospace());
+                ui.label(RichText::new(&tag.root).color(theme::project(&tag.root)));
+                ui.add_space(8.0);
+                ui.separator();
+                match model::meaning(&self.input.tags, &tag.root, &tag.name) {
+                    Some(text) => ui.add(egui::Label::new(text).wrap()),
+                    None => ui.label(RichText::new("no description").weak()),
+                };
+            });
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
@@ -3535,7 +3778,8 @@ impl eframe::App for App {
         // a filter, a search and a replay change the drawn set in place when the graph holds
         // cards: the cards that stay keep their places
         let in_place = !self.built_for.is_empty();
-        if !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
+        let tasks = self.view != View::Tags;
+        if tasks && !same_set(&self.built_for, &want) && !(in_place && self.grow()) {
             self.rebuild();
         }
         self.hold_focus();
@@ -3557,8 +3801,8 @@ impl eframe::App for App {
             let s = &self.settings;
             let state = LayoutStateLayered {
                 // it runs once, for cards with no kept place; the areas view moves the cards
-                // itself, a replay places each new card
-                triggered: !self.auto || self.view == View::Areas || self.replay.is_some(),
+                // itself, a replay places each new card, and the tags are placed by `build_tags`
+                triggered: !self.auto || self.view != View::Tree || self.replay.is_some(),
                 // the step between levels, and the step inside a level
                 row_dist: s.card_w + s.level_gap,
                 col_dist: s.card_h + s.row_gap,
@@ -3569,6 +3813,12 @@ impl eframe::App for App {
         }
         self.step_replay(ui.ctx());
         self.step_areas(ui.ctx());
+        if self.view == View::Tags {
+            self.build_tags();
+            egui::CentralPanel::default().show(ui, |ui| self.tags_canvas(ui));
+            self.publish_picks();
+            return;
+        }
         self.paint();
         egui::CentralPanel::default().show(ui, |ui| {
             // the zoom and the pan of the tab, as the owner left them
@@ -3583,30 +3833,11 @@ impl eframe::App for App {
             match self.view {
                 View::Areas => self.draw_areas(ui, ui.max_rect()),
                 View::Tree => self.draw_project_areas(ui, ui.max_rect()),
+                // it has a canvas of its own (`tags_canvas`)
+                View::Tags => {}
             }
             self.grab_card(ui, ui.max_rect());
-            // the fit is the page's own (`fit_view`), never the one of the library. The library
-            // fits a view it draws for the first time, and it knows a view by the id of its place
-            // in the page, which changes when a bar opens or closes: the id is given here, so the
-            // view is the same one whatever is around it
-            let own = egui::UiBuilder::new().scope_id(egui::Id::unique("tf graph"));
-            let out = ui
-                .scope_builder(own, |ui| {
-                    GraphView::<LayoutStateLayered, LayoutLayered>::new()
-                        .with_navigations(
-                            &SettingsNavigation::new()
-                                .with_fit_to_screen_enabled(false)
-                                .with_zoom_and_pan_enabled(true),
-                        )
-                        .with_interactions(
-                            &SettingsInteraction::new()
-                                .with_dragging_enabled(false)
-                                .with_node_clicking_enabled(true),
-                        )
-                        .with_styles(&SettingsStyle::new().with_labels_always(true))
-                        .show(ui, &mut self.graph)
-                })
-                .inner;
+            let out = show_graph(ui, &mut self.graph);
             if restore {
                 // the library fits the view by itself in its very first frame: put it back again
                 self.put_frame(ui, corner);
@@ -3670,6 +3901,30 @@ impl eframe::App for App {
             self.publish_picks();
         });
     }
+}
+
+/// Shows the cards of `graph` with the zoom and the pan of the page. The fit is the page's own
+/// (`fit_view`), never the one of the library. The library fits a view it draws for the first time,
+/// and it knows a view by the id of its place in the page, which changes when a bar opens or closes:
+/// the id is given here, so the view is the same one whatever is around it.
+fn show_graph(ui: &mut egui::Ui, graph: &mut TaskGraph) -> GraphViewResponse {
+    let own = egui::UiBuilder::new().scope_id(egui::Id::unique("tf graph"));
+    ui.scope_builder(own, |ui| {
+        GraphView::<LayoutStateLayered, LayoutLayered>::new()
+            .with_navigations(
+                &SettingsNavigation::new()
+                    .with_fit_to_screen_enabled(false)
+                    .with_zoom_and_pan_enabled(true),
+            )
+            .with_interactions(
+                &SettingsInteraction::new()
+                    .with_dragging_enabled(false)
+                    .with_node_clicking_enabled(true),
+            )
+            .with_styles(&SettingsStyle::new().with_labels_always(true))
+            .show(ui, graph)
+    })
+    .inner
 }
 
 /// Where a flight of the view goes.
@@ -5903,6 +6158,61 @@ mod tests {
             app.wires.is_empty(),
             "the wires of the cards that left stay"
         );
+    }
+
+    #[test]
+    fn the_tab_of_the_tags_counts_what_passes_and_leaves_the_tasks_alone() {
+        const TAGGED: &str = r#"{"all":true,"nodes":[
+            {"id":1,"title":"a","state":"todo","root":"p","tags":["cli"]},
+            {"id":2,"title":"b","state":"done","root":"p","tags":["live"]},
+            {"id":3,"title":"c","state":"todo","root":"p","tags":["live"]}],
+            "edges":[[1,2]],"tags":[{"name":"live","root":"p","desc":"the page"}]}"#;
+        let count = |app: &App, name: &str| app.tag_view.tags.find("p", name).map(|n| n.count);
+        let mut app = app(TAGGED);
+        keep(&mut app);
+        app.click(1, false);
+        let before = places(&app);
+        let ctx = egui::Context::default();
+        app.set_view(View::Tags);
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(
+            (count(&app, "cli"), count(&app, "live")),
+            (Some(1), Some(2))
+        );
+        assert_eq!(app.wires.len(), 1, "cli > live");
+        assert_eq!(app.published, BTreeSet::from([1]), "only tasks are picked");
+        assert!(app.layout.of(View::Tags).frame.is_some());
+        assert!(app.layout.of(View::Tags).at.is_empty());
+        // the card of the right bar
+        app.tag_view.selected = Some(("p".into(), "live".into()));
+        assert_eq!(app.shown_tag().map(|n| n.name.as_str()), Some("live"));
+        assert_eq!(
+            model::meaning(&app.input.tags, "p", "live"),
+            Some("the page")
+        );
+        assert_eq!(app.fit_ids().map(|ids| ids.len()), Some(2));
+        // an update and a filter change the numbers, also with every task drawn in the other tabs
+        app.apply(serde_json::from_str(&TAGGED.replace("\"cli\"", "\"live\"")).unwrap());
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!((count(&app, "cli"), count(&app, "live")), (None, Some(3)));
+        app.apply(serde_json::from_str(TAGGED).unwrap());
+        app.filters.chips.todo = true;
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(
+            (count(&app, "cli"), count(&app, "live")),
+            (Some(1), Some(1))
+        );
+        assert_eq!(app.shown_tag(), None, "a filter drops the selection");
+        assert!(app.wires.is_empty(), "the link had a done end");
+        app.filters.chips.todo = false;
+        // the tasks are where they were
+        app.set_view(View::Tree);
+        assert_eq!(places(&app), before);
+        // a focus of a task from a bar needs the cards of the tasks
+        app.set_view(View::Tags);
+        app.focus_on(3, 0.0);
+        assert_eq!(app.view, View::Tree);
+        assert_eq!(one(&app), Some(3));
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub mod focus;
 pub mod layout;
 pub mod model;
 pub mod route;
+pub mod tags;
 pub mod theme;
 pub mod tree;
 pub mod wire;

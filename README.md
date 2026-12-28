@@ -340,6 +340,15 @@ lands in another file in silence. The agent uses them so that every agent does t
   leftmost task, which nothing blocks (of several, the one with the largest id). So a new task with
   no links comes first in its project, and one linked to an old task joins the tree of that task. A
   tree you drag out of this order goes back.
+  The tab `tags` draws the tags instead of the tasks. The card of a tag has the number of its tasks;
+  the pointer on it, or a click, shows its name, that number and its description in the right bar. An
+  arrow goes from one tag to another when a task of the first blocks a task of the second; a tag that
+  both tasks have makes no arrow. Each project has its own tags and its own trees. The columns go by
+  the longest chain of arrows. Tags often give work to each other in loops: there the tag with the
+  older task stands first, and the other arrows go backward. Everything is counted from the tasks
+  the filters let through, so with `todo` you see the open work of each tag. A click on a tag keeps it
+  and the tags it is joined to lit. The places follow from the tasks: a card is not dragged, and only
+  the zoom and the pan are kept.
   The page applies the updates in place (the filters and the layout stay).
   The button beside the logo switches between a dark (the default) and a light theme; the choice is
   kept with the layout.

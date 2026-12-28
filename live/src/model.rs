@@ -451,6 +451,12 @@ pub fn tag_hint(tags: &[Tag], name: &str) -> String {
     }
 }
 
+/// The description of the tag `name` in the project `root`.
+pub fn meaning<'a>(tags: &'a [Tag], root: &str, name: &str) -> Option<&'a str> {
+    let of = tags.iter().find(|t| t.root == root && t.name == name);
+    of.map(|t| t.desc.as_str())
+}
+
 /// A task an agent proposes in plan mode.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlanProposal {
@@ -1067,26 +1073,29 @@ pub fn look(
 }
 
 /// The layout of the cards: the dependency tree, or the tasks pulled together by their tags and
-/// their projects.
+/// their projects; or the graph of the tags (`tags`), which has no card of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Tree,
     Areas,
+    Tags,
 }
 
 impl View {
+    /// In the order of the tabs.
+    pub const ALL: [View; 3] = [View::Tree, View::Areas, View::Tags];
+
     /// The name of the tab, which is also its name in the stored layout.
     pub fn name(self) -> &'static str {
         match self {
             View::Tree => "tree",
             View::Areas => "areas",
+            View::Tags => "tags",
         }
     }
 
     pub fn named(name: &str) -> Option<View> {
-        [View::Tree, View::Areas]
-            .into_iter()
-            .find(|v| v.name() == name)
+        View::ALL.into_iter().find(|v| v.name() == name)
     }
 }
 

@@ -1,5 +1,5 @@
 //! The layout the owner made: for each view (`tree`, `areas`) the place of every card, the zoom and
-//! the pan. The page keeps it as the owner leaves it, sends its changes to the server, which
+//! the pan; for `tags` the zoom and the pan only, its places follow from the tasks. The page keeps it as the owner leaves it, sends its changes to the server, which
 //! stores them, and gets it back when it loads; so it is the same after a reload and after the
 //! server stopped and started.
 //!
@@ -49,13 +49,14 @@ pub fn frame(zoom: f32, pan_x: f32, pan_y: f32) -> Frame {
     ((zoom * 1000.0).round() / 1000.0, x, y)
 }
 
-/// The kept layout of both views, and the theme.
+/// The kept layout of the views, and the theme.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     /// The choice of the owner; none when they never made one.
     pub theme: Option<Theme>,
     tree: Kept,
     areas: Kept,
+    tags: Kept,
 }
 
 impl Layout {
@@ -63,6 +64,7 @@ impl Layout {
         match view {
             View::Tree => &self.tree,
             View::Areas => &self.areas,
+            View::Tags => &self.tags,
         }
     }
 
@@ -70,6 +72,7 @@ impl Layout {
         match view {
             View::Tree => &mut self.tree,
             View::Areas => &mut self.areas,
+            View::Tags => &mut self.tags,
         }
     }
 
@@ -181,6 +184,7 @@ impl Pending {
 pub struct Outbox {
     tree: Pending,
     areas: Pending,
+    tags: Pending,
     theme: Option<Theme>,
     changed_at: f64,
 }
@@ -190,6 +194,7 @@ impl Outbox {
         match view {
             View::Tree => &mut self.tree,
             View::Areas => &mut self.areas,
+            View::Tags => &mut self.tags,
         }
     }
 
@@ -197,7 +202,8 @@ impl Outbox {
     /// change are milliseconds of one clock) or at once with `force`; None when there is nothing
     /// to send or the layout is still changing. What it gives is sent: it is not given again.
     pub fn take(&mut self, now: f64, force: bool) -> Option<String> {
-        if self.tree.is_empty() && self.areas.is_empty() && self.theme.is_none() {
+        let views = [&self.tree, &self.areas, &self.tags];
+        if views.iter().all(|p| p.is_empty()) && self.theme.is_none() {
             return None;
         }
         if !force && now - self.changed_at < DEBOUNCE_MS {
@@ -207,8 +213,8 @@ impl Outbox {
         if let Some(chosen) = self.theme.take() {
             text.push_str(&format!("theme {}\n", theme::name(chosen)));
         }
-        for (view, p) in [(View::Tree, &self.tree), (View::Areas, &self.areas)] {
-            let name = view.name();
+        for view in View::ALL {
+            let (name, p) = (view.name(), std::mem::take(self.of_mut(view)));
             if p.reset {
                 text.push_str(&format!("reset {name}\n"));
             }
@@ -219,7 +225,6 @@ impl Outbox {
                 text.push_str(&format!("card {name} {id} {x} {y}\n"));
             }
         }
-        (self.tree, self.areas) = (Pending::default(), Pending::default());
         Some(text)
     }
 }
@@ -308,6 +313,24 @@ mod tests {
         l.reset(View::Tree, true, &mut out, 0.0);
         assert_eq!(l.of(View::Tree), &Kept::default());
         assert_eq!(out.take(0.0, true).as_deref(), Some("reset tree\n"));
+    }
+
+    #[test]
+    fn the_tags_keep_their_zoom_and_pan() {
+        let (mut l, mut out) = (Layout::default(), Outbox::default());
+        l.keep(
+            View::Tags,
+            (0.5, 7.0, 8.0),
+            std::iter::empty(),
+            &mut out,
+            0.0,
+        );
+        let sent = out.take(0.0, true).unwrap();
+        assert_eq!(sent, "view tags 0.5 7 8\n");
+        assert_eq!(out.take(0.0, true), None);
+        assert_eq!(Layout::parse(&sent), l);
+        l.reset(View::Tags, true, &mut out, 0.0);
+        assert_eq!(out.take(0.0, true).as_deref(), Some("reset tags\n"));
     }
 
     #[test]

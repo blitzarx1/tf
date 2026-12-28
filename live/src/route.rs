@@ -45,6 +45,58 @@ fn hits(c: &Card, a: (f32, f32), b: (f32, f32)) -> bool {
 /// The wires of `edges` (from the blocking card to the blocked one) between `cards`. An edge with
 /// an unknown end gets no wire; an edge that finds no free row gets the straight line.
 pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
+    lanes(cards, edges, (0.0, 1.0), 0.0)
+}
+
+/// The wires of a graph with loops. A wire to a card on the right is as in `route`; one to a card on
+/// the left goes the other way, from the left side of its first card to the right side of its last.
+/// The first kind meets the upper half of a side and the second the lower half, so the two wires
+/// between a pair of cards do not run over each other. Between two cards of one column it goes round
+/// the cards between them: out of the left side and back into it, at the middle of the height.
+pub fn both_ways(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
+    let by_id: HashMap<u64, &Card> = cards.iter().map(|c| (c.id, c)).collect();
+    let (mut right, mut left, mut rest) = (Vec::new(), Vec::new(), Vec::new());
+    for (a, b) in edges {
+        let (Some(ca), Some(cb)) = (by_id.get(a), by_id.get(b)) else {
+            continue;
+        };
+        if cb.x0 > ca.x1 {
+            right.push((*a, *b));
+        } else if cb.x1 < ca.x0 {
+            left.push((*a, *b));
+        } else {
+            rest.push((*a, *b));
+        }
+    }
+    let mirror = |c: &Card| Card {
+        x0: -c.x1,
+        x1: -c.x0,
+        ..*c
+    };
+    let mirrored: Vec<Card> = cards.iter().map(mirror).collect();
+    let mut wires = lanes(cards, &right, (0.0, 0.5), 0.0);
+    let mut back = lanes(&mirrored, &left, (0.5, 1.0), TRACK / 2.0);
+    for p in back.iter_mut().flat_map(|w| &mut w.points) {
+        p.0 = -p.0;
+    }
+    wires.append(&mut back);
+    rest.sort_unstable();
+    for (n, (a, b)) in rest.into_iter().enumerate() {
+        let (ca, cb) = (by_id[&a], by_id[&b]);
+        let x = ca.x0.min(cb.x0) - GAP / 2.0 - (n % TRACKS) as f32 * TRACK;
+        let (ya, yb) = ((ca.y0 + ca.y1) / 2.0, (cb.y0 + cb.y1) / 2.0);
+        wires.push(Wire {
+            from: a,
+            to: b,
+            points: vec![(ca.x0, ya), (x, ya), (x, yb), (cb.x0, yb)],
+        });
+    }
+    wires
+}
+
+/// The wires of `route`. They meet the sides of the cards in the part `band` of the height (0 is the
+/// top, 1 the bottom), and their columns are `shift` further from the cards.
+fn lanes(cards: &[Card], edges: &[(u64, u64)], band: (f32, f32), shift: f32) -> Vec<Wire> {
     let by_id: HashMap<u64, &Card> = cards.iter().map(|c| (c.id, c)).collect();
     let mut edges: Vec<(u64, u64)> = edges
         .iter()
@@ -63,7 +115,7 @@ pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
     let slot = |all: &HashMap<u64, Vec<u64>>, card: u64, mine: u64| -> f32 {
         let v = &all[&card];
         let i = v.iter().position(|o| *o == mine).unwrap_or(0);
-        (i as f32 + 1.0) / (v.len() as f32 + 1.0)
+        band.0 + (band.1 - band.0) * (i as f32 + 1.0) / (v.len() as f32 + 1.0)
     };
     edges
         .iter()
@@ -72,7 +124,7 @@ pub fn route(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
             let (ca, cb) = (by_id[a], by_id[b]);
             let ya = ca.y0 + (ca.y1 - ca.y0) * slot(&outs, *a, *b);
             let yb = cb.y0 + (cb.y1 - cb.y0) * slot(&ins, *b, *a);
-            let points = build(cards, ca, cb, ya, yb, n % TRACKS)
+            let points = build(cards, ca, cb, ya, yb, (n % TRACKS) as f32 * TRACK + shift)
                 .unwrap_or_else(|| vec![(ca.x1, ya), (cb.x0, yb)]);
             Wire {
                 from: *a,
@@ -126,9 +178,8 @@ fn build(
     b: &Card,
     ya: f32,
     yb: f32,
-    track: usize,
+    off: f32,
 ) -> Option<Vec<(f32, f32)>> {
-    let off = track as f32 * TRACK;
     let (xa, xb) = (a.x1 + GAP + off, b.x0 - GAP - off);
     if xa >= xb {
         // the cards are too close, or the wrong way round: no room for a column each
@@ -250,6 +301,34 @@ mod tests {
         }
         assert_eq!(w.points[0].0, cards[0].x1);
         assert_eq!(w.points.last().unwrap().0, cards[2].x0);
+    }
+
+    #[test]
+    fn a_wire_to_the_left_goes_from_the_left_side_to_the_right_side() {
+        let cards = [card(1, 0.0, 0.0), card(2, 1.0, 0.0), card(3, 2.0, 0.0)];
+        let wires = both_ways(&cards, &[(1, 3), (3, 1), (1, 9)]);
+        assert_eq!(wires.len(), 2, "an unknown end gets no wire");
+        let (there, back) = (&wires[0].points, &wires[1].points);
+        assert_eq!((wires[1].from, wires[1].to), (3, 1));
+        assert_eq!(there[0].0, cards[0].x1);
+        assert_eq!(there.last().unwrap().0, cards[2].x0);
+        assert_eq!(back[0].0, cards[2].x0);
+        assert_eq!(back.last().unwrap().0, cards[0].x1);
+        for w in &wires {
+            for s in w.points.windows(2) {
+                assert!(!crosses(&cards[1], s[0], s[1]), "through the card: {s:?}");
+            }
+        }
+        // they meet the cards in two halves
+        let middle = (cards[0].y0 + cards[0].y1) / 2.0;
+        assert!(there[0].1 < middle && back.last().unwrap().1 > middle);
+        // one column: round the card between them
+        let column = [card(1, 0.0, 0.0), card(2, 0.0, 1.0), card(3, 0.0, 2.0)];
+        let round = &both_ways(&column, &[(3, 1)])[0].points;
+        assert_eq!((round[0].0, round[3].0), (column[2].x0, column[0].x0));
+        for s in round.windows(2) {
+            assert!(!crosses(&column[1], s[0], s[1]), "through the card: {s:?}");
+        }
     }
 
     #[test]
