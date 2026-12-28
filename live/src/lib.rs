@@ -16,7 +16,6 @@ pub mod route;
 pub mod tags;
 pub mod theme;
 pub mod tree;
-pub mod walk;
 pub mod wire;
 
 #[cfg(target_arch = "wasm32")]
