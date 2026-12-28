@@ -1,18 +1,8 @@
-## [draft] instead of showing on the card in the explorer task id, show the timestamp it represents, with copy icon to copy the id
-`1798467778`
+## [draft] noticed that when the plan is ready and instead of start implementation u put something into input and press continue planning and after new plan ready u press start implementation the agent is not going to auto mode, instead it stuks in manual mode until u open the session in terminal and forcefully swithch to auto mode. can we enforce only 2 possible agent modes, either planing or auto. nothing in between
+`1798469573` `!bug`
 
 ## [draft] agent should use session id and commit sha attached to tasks if it could help optimize the token usage by uploading the corresponding commit or session into the context
-`1798466932`
-
-## [draft] check logs of last 5 tasks. the tf usage print is not what i expected
-`1798465390`
-
-1. I see a lot if tf logs which are not tf usage, but just commands where tf is mentioned. git
-   commits, exec, cats etc. withoud direct usage of tf. I want to be displayed only the direct
-   usages of tf. It can be piped, but it should be tf cli call, not just mention of tf.
-2. I want the command to be parsed. Now i see just green tf indication as log title and then code
-   block. I want to replace green tf indication with corresponding parsed tf output and explanation
-   what it does and what agent goal was.
+`1798469408`
 
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
@@ -148,6 +138,251 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] an answered question can be answered again while its plan is still being made
+`1798469384` `dynamic-plan-mode` `live` `cli` `skill`\
+`<1798191992` `<1798191989`\
+`5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@85f4dc9`
+
+The owner's words: "as a new task add possibility while in plan mode to change the question answer
+if the question has been answered and we are still in plan mode or planning".
+
+<details><summary>A</summary>
+
+A: An answered question has the button `change the answer` until the plan is approved.
+
+   * A plan that waits for its approval goes back to the agent at once with the new answer.
+   * While the agent plans, its next question or plan goes back with it.
+   * After the approval, and for the question how a session ends, the answer stands.
+
+   Committed in 85f4dc9.
+
+   The owner chose: close, commit, push, merge into main and push. Branch `only-tf-calls-in-the-log`.
+   Merge request: https://github.com/blitzarx1/tf/compare/only-tf-calls-in-the-log?expand=1
+
+   Deploy: run `tf update`, then `tf live restart` when no background agent works, and reload the page.
+
+</details>
+
+## [done] the agent loads the commits and the session of a finished task when that saves tokens
+`1798466932` `context` `cli` `skill`\
+`<1798206057` `<1798195585` `<1798035981` `<1798469387`\
+`5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@3ce787e`
+
+A finished task has the id of the session that closed it and the hashes of its commits. The agent
+should use them when it helps to spend fewer tokens: load the commit, or the session, of a task the
+work builds on into its context, instead of finding the same again in the code.
+
+<details><summary>A</summary>
+
+A: Original wording: agent should use session id and commit sha attached to tasks if it could help
+   optimize the token usage by uploading the corresponding commit or session into the context
+
+A: The new command `tf work <id>` says what was done for a finished task.
+
+   * `tf work <id>` lists the files its commits changed.
+   * `--diff [<path>...]` shows the changes, `--plan` the plan the owner approved.
+   * What is missing is said in one line. It never prints a transcript.
+
+   The skill tells agents to run it before they search the code for a task they build on.
+
+   Committed in 3ce787e.
+
+   The owner chose: close, commit, push, merge into main and push. Branch `only-tf-calls-in-the-log`.
+   Merge request: https://github.com/blitzarx1/tf/compare/only-tf-calls-in-the-log?expand=1
+
+   Deploy: run `tf update`, then `tf live restart` when no background agent works, and reload the page.
+
+</details>
+
+## [done] a card in the explorer shows the time of its task in place of the id, with an icon that copies the id
+`1798467778` `live`\
+`<1798469385`\
+`5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@2527a7c` `@459c1af`
+
+The card of a task in the explorer shows the task id, a unix timestamp nobody reads. It should show
+the time the id stands for, and a copy icon that copies the id.
+
+To make room for the time, the chip of the type on the card has one letter: `j` for a job, `q` for a
+question, `b` for a bug. Its colours stay, and hovering it shows the full word.
+
+<details><summary>A</summary>
+
+A: Original wording: instead of showing on the card in the explorer task id, show the timestamp it
+   represents, with copy icon to copy the id
+
+A: A card shows the time of its task in UTC, an icon that copies the id, and one letter for the type.
+
+   A click on the icon copies the id, shows a check mark and does not select the card. Hovering the letter
+   shows the full word.
+
+   Committed in 2527a7c and 459c1af (the icon was not found under the pointer beside the bar of the
+   sessions).
+
+   The owner chose: close, commit, push, merge into main and push. Branch `only-tf-calls-in-the-log`.
+   Merge request: https://github.com/blitzarx1/tf/compare/only-tf-calls-in-the-log?expand=1
+
+   Deploy: run `tf update`, then `tf live restart` when no background agent works, and reload the page.
+
+</details>
+
+## [done] the fuzzy search matches within one word of a tag and one sentence of a title or a description
+`1798468373` `live` `cli`\
+`<1798188273` `<1798206057` `<1798469386`\
+`5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@bf50ad4`
+
+The fuzzy search gives too much noise: the letters of a query may be scattered over the whole text.
+A match should be limited to one word for tags, and to one sentence for titles and descriptions.
+
+The same goes for the fuzzy search of the sessions.
+
+<details><summary>A</summary>
+
+A: Original wording: fuzzy search should be limited by 1 word for tags, and 1 sentence for titles
+   and descriptions. now it gives too much noise
+
+A: Each typed word matches, letters in order, inside one word, and all of them in one sentence.
+
+   The search of the sessions follows the same rule, and the closest description comes first. On this file
+   `log` finds 77 tasks (was 123), `usage` 10 (was 54), `srch` 32 (was 95).
+
+   Committed in bf50ad4.
+
+   The owner chose: close, commit, push, merge into main and push. Branch `only-tf-calls-in-the-log`.
+   Merge request: https://github.com/blitzarx1/tf/compare/only-tf-calls-in-the-log?expand=1
+
+   Deploy: run `tf update`, then `tf live restart` when no background agent works, and reload the page.
+
+</details>
+
+## [done] the log of a session shows only the `tf` calls of the agent, each explained, with its goal
+`1798465390` `!bug` `live` `cli` `skill`\
+`<1798450328` `<1798469388` `^1798450328`\
+`5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@79ffaea` `@2b63e19`
+
+The log of a session does not show the usage of tf as expected (seen in the logs of the last 5
+tasks).
+
+1. Many entries are not usages of tf but whole scripts where tf is only one of the commands: git
+   commits, edits, `cat`. The log should show only the direct usages of tf. A call may be piped, but
+   it must be a call of the `tf` cli, not a mention of it.
+2. The command should be parsed. Now an entry is a green `tf` as its title and a code block. In
+   place of the green `tf` there should be the parsed call: what it does, what the goal of the agent
+   was, and its output.
+
+<details><summary>A</summary>
+
+A: Original wording: check logs of last 5 tasks. the tf usage print is not what i expected
+
+   1. I see a lot if tf logs which are not tf usage, but just commands where tf is mentioned. git
+      commits, exec, cats etc. withoud direct usage of tf. I want to be displayed only the direct
+      usages of tf. It can be piped, but it should be tf cli call, not just mention of tf.
+   2. I want the command to be parsed. Now i see just green tf indication as log title and then code
+      block. I want to replace green tf indication with corresponding parsed tf output and
+      explanation what it does and what agent goal was.
+
+A: The log shows only the `tf` calls of the agent, each explained in words, with the goal under it.
+
+   * The calls and the output are in a fold. The output of a script mixed with other commands is not
+     shown, only its length.
+   * The words come by rule from the arguments (`cli/src/explain.rs`).
+   * The skill tells agents to run `tf` in Bash calls of its own, with the goal in the description.
+
+   Committed in 79ffaea and 2b63e19.
+
+   The owner chose: close, commit, push, merge into main and push. Branch `only-tf-calls-in-the-log`.
+   Merge request: https://github.com/blitzarx1/tf/compare/only-tf-calls-in-the-log?expand=1
+
+   Deploy: run `tf update`, then `tf live restart` when no background agent works, and reload the page.
+
+   Note: the restart reads every transcript again, so the logs of past sessions are corrected too.
+
+</details>
+
+## [done] what should the log show as the output of a `tf` call in such a mixed script?
+`1798469388` `!question` `live` `cli` `skill`\
+`^1798450328`
+
+Task 1798465390 (log of tf calls): 488 of the 613 logged scripts mix `tf` with other commands, and
+Claude Code gives one output for the whole script. What should the log show as the output of a `tf`
+call in such a mixed script? (from ^1798450328)
+
+* Calls only, tf run alone (Recommended): The skill tells agents to run `tf` in Bash calls of its
+  own, so the output is exactly that of tf. For a mixed script the log lists its tf calls and says
+  the output is mixed and how long it is, without showing it.
+* Show the mixed output, marked: The same rule in the skill, but the output of a mixed script can
+  still be unfolded, marked as the output of the whole script.
+* tf reports its own calls: Every `tf` command sends its arguments and its output to the live
+  server. Always exact, but it is more code, runs on every command, and shows what tf printed, not
+  what the model got after a pipe.
+
+<details><summary>C</summary>
+
+C: Calls only, tf run alone (Recommended)
+
+</details>
+
+## [done] task 1798466932 (commits and sessions as context): what should the agent load of a finished task?
+`1798469387` `!question` `context` `cli` `skill`\
+`^1798195585`
+
+Task 1798466932 (commits and sessions as context): what should the agent load of a finished task?
+Measured here: the file list of a commit is about 560 characters, a whole diff about 14k, an
+approved plan about 6.6k, a whole session transcript about 8 MB. (from ^1798195585)
+
+* New command `tf work <id>` (Recommended): Prints the files each commit of the task changed;
+  `--diff` adds the diff and `--plan` the plan approved in its session. The skill says when to use
+  each. The same result for every agent, and never a whole transcript.
+* Only a rule in the skill: No new command: the skill tells the agent to run `git show --stat
+  <hash>`, then the diff of the files it needs. The session is not used.
+* Fork the old session: The agent starts from the whole conversation of the old session. It has
+  everything, but costs the most tokens.
+
+<details><summary>C</summary>
+
+C: New command `tf work <id>` (Recommended)
+
+</details>
+
+## [done] how should a typed word match?
+`1798469386` `!question` `live` `cli`\
+`^1798188273`
+
+Task 1798468373 (fuzzy search): a title is already one sentence, so the sentence limit alone leaves
+the noise in titles. How should a typed word match? Today `log` finds 123 of 355 tasks and `usage`
+54. In all options every typed word must be found in the same sentence. (from ^1798188273)
+
+* Letters in order in one word (Recommended): Still fuzzy: `srch` finds `search`, but the letters
+  may not spread over several words. `log` finds 73 tasks, `usage` 9, `srch` 31.
+* A piece of one word: Least noise, no longer fuzzy: `sear` finds `search`, `srch` finds nothing.
+  `log` finds 40 tasks, `usage` 8.
+
+<details><summary>C</summary>
+
+C: Letters in order in one word (Recommended)
+
+</details>
+
+## [done] where should they go?
+`1798469385` `!question` `live`\
+`^1798467778`
+
+Task 1798467778 (time on the card): `2026-12-28 11:22 UTC` is twice as long as the id, so the marks
+`draft`, `blocked` and `locked` no longer fit beside it when the card has a type badge. Where should
+they go? (from ^1798467778)
+
+* Right end of the tag row (Recommended): The first line has the time, the copy icon and the type
+  badge. The marks stand at the bottom right of the card, and the tags get the room that is left of
+  them.
+* After the time, cut off: The first line stays as it is and ends with `…` where the marks do not
+  fit, so on a bug or a question they are often not seen.
+
+<details><summary>C</summary>
+
+C: can u make the 1 letter type? job -> j, question -> q, bug -> b. keep colors and chip, just add
+   info on hover with full word
+
+</details>
 
 ## [rip] ~~when cycling links with up and down arrows during naviation the order cycling should match the relative socket location of the link what we see on the screen. now it has some different order which make it non-intuitive~~
 `1798465705`
