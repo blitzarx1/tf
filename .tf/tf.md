@@ -1,3 +1,6 @@
+## [draft] when session changes status it looses focus on the session card and looses `focus` for tasks
+`1798445672`
+
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -129,6 +132,36 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the tree view has only the horizontal layout
+`1798445613` `live` `graph`\
+`<1797427477`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@b0a9e02`
+
+The owner's words: lets remove vertical tree layout, leave only the horizontal, and remove config to
+switch them
+
+The levels of the tree view always go left to right. The switch in `visual` goes, with the code that
+serves the other direction.
+
+<details><summary>A</summary>
+
+A: The tree view is always drawn left to right; the row `layout` of `visual` is gone, and so are the
+   vertical branches of `live/src/app.rs` and `route_vertical` of `live/src/route.rs`.
+
+   Committed in b0a9e02 on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit and push the branch".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: after the merge into `main`, `tf update`, then `tf live restart`, and reload the open
+   page.
+
+   Note: cards arranged while the layout was vertical keep their places; `r` lays the tree out
+   again.
+
+</details>
 
 ## [done] the view follows a focused task whose card moves
 `1798444828` `live` `graph`\
