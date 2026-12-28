@@ -311,8 +311,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected and the right bar shows its details while it stays
   there (so does a task link of a session card); only with ctrl (the ctrl key on a Mac too) it also
-  lights the cones of the card and fades the rest, so that the graph does not flicker when the
-  pointer moves. Then the details of the
+  lights the whole cones of the card, whatever the filters say, and fades the rest, so that the graph
+  does not flicker when the pointer moves. A task that `match` hides stays hidden. Then the details of the
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
   view flies to them with their cones, and the card of the session has the golden border too while

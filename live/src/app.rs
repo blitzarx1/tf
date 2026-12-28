@@ -11,7 +11,7 @@
 //! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
 //! is not empty, else the tasks that are in the cones of the selection and in the filtered set
 //! (what the search and the chips let through). The filters have priority over the cones of a
-//! selection: they fade them, or hide them. A selection and a focus are transient: a change of
+//! selection: they fade them, or hide them; only a hover with ctrl lights whole cones. A selection and a focus are transient: a change of
 //! any filter drops them (`drop_picks`); a task picked after it is drawn and has its own look
 //! whatever the filters say. The link under the task counts is a switch of what is drawn,
 //! every task or only the filtered set; it names what a click draws. In the details the tags and the paths of the
@@ -1941,8 +1941,12 @@ impl App {
     /// The picks, the task of a hovered link and the ones of a hovered session card: the tasks that
     /// look selected. Only the looks use it; everything else goes by `picks`.
     fn marked(&self) -> BTreeSet<u64> {
-        let mut out = self.picks();
-        out.extend(self.link_hover.get());
+        &self.picks() | &self.hovered()
+    }
+
+    /// The tasks under the pointer: of a card, of a link, of a session card.
+    fn hovered(&self) -> BTreeSet<u64> {
+        let mut out = BTreeSet::from_iter(self.link_hover.get());
         out.extend(self.card_hover);
         if let Some(id) = self.session_hover.get() {
             out.extend(self.session_cards(id));
@@ -2004,26 +2008,31 @@ impl App {
     }
 
     /// The tasks that stay lit while the rest is faded, None when nothing is faded: the highlight
-    /// of the cli, else the tasks that are in the cones of the selection (and, if `ctrl`, of
-    /// what is hovered), when there is one, and in the filtered set, when the filters leave a task out. The filters have priority over
-    /// the cones of a selection: they fade them too. The selected and the focused card have their
-    /// own look, which no filter changes.
+    /// of the cli, else the tasks in the cones of the selection, when there is one, and in the
+    /// filtered set, when the filters leave a task out: they fade the cones of a selection too. With
+    /// `ctrl` the whole cones of what is hovered are lit as well, whatever the filters say. The
+    /// selected and the focused card have their own look, which no filter changes.
     fn lit(&self) -> Option<HashSet<u64>> {
         if !self.cli_highlight.is_empty() {
             return Some(self.cli_highlight.clone());
         }
         let filtered = self.filtered();
         let filtered = (filtered.len() < self.input.nodes.len()).then_some(filtered);
-        let picks = if self.ctrl {
-            self.marked()
+        let picks = self.picks();
+        let hovered = if self.ctrl {
+            self.hovered()
         } else {
-            self.picks()
+            BTreeSet::new()
         };
-        let cones = (!picks.is_empty()).then(|| model::cones(&self.input, &picks));
-        match (cones, filtered) {
-            (Some(cones), Some(filtered)) => Some(&cones & &filtered),
-            (cones, filtered) => cones.or(filtered),
+        if picks.is_empty() && hovered.is_empty() {
+            return filtered;
         }
+        let mut cones = model::cones(&self.input, &picks);
+        if let Some(filtered) = filtered {
+            cones.retain(|id| filtered.contains(id));
+        }
+        cones.extend(model::cones(&self.input, &hovered));
+        Some(cones)
     }
 
     /// A click on a tag chip of the details: the tag is the only one of the search. The text of
@@ -6616,12 +6625,33 @@ mod tests {
         app.link_hover.set(None);
         assert_eq!(app.marked(), app.picks());
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-        // the filters still fade the cones of a hovered task: the todo chip leaves 2 and 3 out
-        app.multi.clear();
-        app.selected = None;
-        app.link_hover.set(Some(2));
+    }
+
+    #[test]
+    fn a_hover_with_ctrl_lights_the_whole_cones_whatever_the_filters_say() {
+        let mut app = app(FOUR);
+        // the todo chip leaves 2 and 3 out
         app.filters.chips.todo = true;
+        app.card_hover = Some(2);
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 4])));
+        app.ctrl = true;
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+        // the cones of a selection are cut by the filters, the ones of the hovered task are not
+        app.selected = Some(1);
+        app.card_hover = Some(4);
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 4])));
+        // the selected task itself is hovered
+        app.card_hover = Some(1);
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+        app.ctrl = false;
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
+        // with `match` it draws no card more
+        app.selected = None;
+        app.filters.show = Show::Match;
+        let before = drawn(&app);
+        app.ctrl = true;
+        assert_eq!(drawn(&app), before);
+        assert_eq!(before, BTreeSet::from([1, 4]));
     }
 
     #[test]
