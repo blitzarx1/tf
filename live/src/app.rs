@@ -392,8 +392,10 @@ pub struct App {
     session_focus: Option<u64>,
     /// The Claude Code session of that session, by which it is found when its id changes.
     session_claude: String,
-    /// The owner panned or zoomed away from that session: its tasks are only selected.
-    session_panned: bool,
+    /// The owner ended the focus of that session with Esc or `r`: its tasks are only selected.
+    session_landed: bool,
+    /// The owner has moved the view by hand since the last flight: it does not follow the focus.
+    held: bool,
     /// The filters the picks were last checked against (`drop_picks`).
     filtered_by: FilterKey,
     /// Counts the switches of the view: the collapsed settings start closed again.
@@ -570,7 +572,8 @@ impl App {
             session_hover: Cell::new(None),
             session_focus: None,
             session_claude: String::new(),
-            session_panned: false,
+            session_landed: false,
+            held: false,
             epoch: 0,
             sim: None,
             settings: Settings::default(),
@@ -1285,6 +1288,7 @@ impl App {
     /// and no focus.
     fn fly(&mut self, goal: Goal, now: f64) {
         self.goal = goal;
+        self.held = false;
         self.flight = Some(Flight::new(now));
     }
 
@@ -1292,7 +1296,7 @@ impl App {
     /// selection, their cards are the focused ones, and the view flies to them all.
     fn focus_session(&mut self, id: u64, now: f64) {
         self.show_tasks();
-        self.session_panned = false;
+        self.session_landed = false;
         self.pick_session(id);
         self.fly(Goal::Focus, now);
         if self.focus.is_empty() {
@@ -1316,7 +1320,7 @@ impl App {
     }
 
     /// The session of the card that was clicked goes on: what it adds joins the selection, and the
-    /// focus unless the owner panned away, with no flight. One whose id is gone may have got its
+    /// focus unless the owner ended it, with no flight. One whose id is gone may have got its
     /// goal, and with it another id (`successor`); else the focus ends.
     fn follow_session(&mut self) {
         let Some(id) = self.session_focus else { return };
@@ -1326,7 +1330,7 @@ impl App {
             return;
         };
         self.pick_session(id);
-        if self.session_panned {
+        if self.session_landed {
             self.focus.clear();
         }
     }
@@ -1360,7 +1364,7 @@ impl App {
 
     /// The tasks are focused while they are the selection: when the selection changes, the focus
     /// and its flight end. So does the clicked session, whose summary outlives a focus the owner
-    /// ended by a pan.
+    /// ended with Esc.
     fn hold_focus(&mut self) {
         let picks = self.picks();
         if picks != self.focus {
@@ -1376,28 +1380,31 @@ impl App {
         }
     }
 
-    /// The owner takes the view in the hand: the wheel or a pinch over the graph, or space, `r` and
-    /// Esc end the focus (`end_focus`; a drag of the canvas does it too, see `ui`). A press only
-    /// ends the flight where it is: it may take a card, which does not move the view.
+    /// The owner takes the view in the hand: the wheel or a pinch over the graph (a drag of the
+    /// canvas does it too, see `ui`) end the flight where it is, and from then on the view does not
+    /// follow the focus (`held`). Space ends the flight too, for it fits the view; Esc and `r` end
+    /// the focus (`end_focus`). A press only ends the flight: it may take a card, which does not
+    /// move the view.
     fn take_view(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         if self.focus.is_empty() && self.flight.is_none() {
             return;
         }
-        let keys = !ui.ctx().egui_wants_keyboard_input()
-            && ui.input(|i| {
-                [egui::Key::Space, egui::Key::R, egui::Key::Escape]
-                    .iter()
-                    .any(|k| i.key_pressed(*k))
-            });
+        let typed = ui.ctx().egui_wants_keyboard_input();
+        let key = |k| !typed && ui.input(|i| i.key_pressed(k));
         let (press, zoom) = ui.input(|i| {
             let over = i.pointer.hover_pos().is_some_and(|p| rect.contains(p));
             let zoom = i.smooth_scroll_delta != egui::Vec2::ZERO || i.zoom_delta() != 1.0;
             (over && i.pointer.any_pressed(), over && zoom)
         });
-        if press || keys || zoom {
+        let space = key(egui::Key::Space);
+        if press || zoom || space {
             self.flight = None;
         }
-        if keys || zoom {
+        if zoom || space {
+            self.held = zoom;
+        }
+        if key(egui::Key::R) || key(egui::Key::Escape) {
+            self.flight = None;
             self.end_focus(ui.ctx());
         }
     }
@@ -1406,7 +1413,7 @@ impl App {
     fn end_focus(&mut self, ctx: &egui::Context) {
         if !self.focus.is_empty() {
             self.focus.clear();
-            self.session_panned = true;
+            self.session_landed = true;
             self.flight = None;
             // the golden border goes with the next frame
             ctx.request_repaint();
@@ -1416,8 +1423,9 @@ impl App {
     /// The view follows the focused tasks: when the card of one has moved since the last frame
     /// (the trees went in another order, a link came), or none of the cards is left and others are
     /// there (the proposals of a session became tasks), a flight to them starts at the time `now`.
-    /// Not to a card in the hand, not in the areas and in a replay, where the cards move all the
-    /// time, and not with `fit` on, which follows the cards itself.
+    /// Not to a card in the hand, not on the ground of the areas and in a replay, where the cards move all the
+    /// time, not with `fit` on, which follows the cards itself, and not once the owner has moved the
+    /// view by hand.
     fn follow(&mut self, now: f64) {
         // the places stay noted while a session has no card, between its proposals and its tasks
         if self.focus.is_empty() {
@@ -1435,8 +1443,11 @@ impl App {
             .iter()
             .any(|(id, p)| was.get(id).is_some_and(|w| w.distance(*p) > 0.5));
         let others = !was.is_empty() && !was.keys().any(|id| self.focus_at.contains_key(id));
-        let still = self.view == View::Tree && self.replay.is_none() && self.grab.is_none();
-        if (moved || others) && still && !self.fit {
+        // the cards of a layer stand still in both tabs, the ones of the areas do not
+        let still = (self.lift.is_some() || self.view == View::Tree)
+            && self.replay.is_none()
+            && self.grab.is_none();
+        if (moved || others) && still && !self.fit && !self.held {
             self.fly(Goal::Focus, now);
         }
     }
@@ -4468,7 +4479,8 @@ impl eframe::App for App {
             }
             // a drag that has no card in the hand pans the view
             if self.grab.is_none() && out.response.drag_delta() != egui::Vec2::ZERO {
-                self.end_focus(ui.ctx());
+                self.flight = None;
+                self.held = true;
             }
             // the flight has the view while it runs: the `fit` box waits for its end
             if self.fit && self.flight.is_none() {
@@ -6200,7 +6212,7 @@ mod tests {
             if more.is_empty() {
                 assert_eq!(texts, plain, "no text moves");
             }
-            // a pan ends the focus and keeps the summary
+            // Esc ends the focus and keeps the summary
             app.end_focus(&egui::Context::default());
             app.hold_focus();
             assert!(app.shown_session().is_some());
@@ -6452,7 +6464,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pan_and_a_zoom_by_hand_leave_the_task_selected_and_not_focused() {
+    fn a_pan_and_a_zoom_by_hand_keep_the_layer_and_esc_r_and_a_click_beside_it_land_it() {
         let at = |x: f32| egui::pos2(x, 700.0);
         let button = |x: f32, pressed: bool| egui::Event::PointerButton {
             pos: at(x),
@@ -6467,8 +6479,8 @@ mod tests {
             source: egui::MouseWheelSource::Wheel,
             modifiers: egui::Modifiers::default(),
         };
-        let space = egui::Event::Key {
-            key: egui::Key::Space,
+        let key = |key| egui::Event::Key {
+            key,
             physical_key: None,
             pressed: true,
             repeat: false,
@@ -6479,10 +6491,16 @@ mod tests {
             vec![egui::Event::PointerMoved(at(850.0))],
             vec![egui::Event::PointerMoved(at(900.0))],
         ];
-        for (name, hand) in [
-            ("pan", pan),
-            ("wheel", vec![vec![wheel]]),
-            ("space", vec![vec![space]]),
+        let click = vec![vec![button(800.0, true)], vec![button(800.0, false)]];
+        let two = Some(2);
+        // what the owner does, then the focused and the selected task
+        for (name, hand, left) in [
+            ("pan", pan, (two, two)),
+            ("wheel", vec![vec![wheel]], (two, two)),
+            ("space", vec![vec![key(egui::Key::Space)]], (two, two)),
+            ("esc", vec![vec![key(egui::Key::Escape)]], (None, two)),
+            ("r", vec![vec![key(egui::Key::R)]], (None, two)),
+            ("click", click, (None, None)),
         ] {
             let ctx = egui::Context::default();
             let mut app = app(FOUR);
@@ -6491,12 +6509,18 @@ mod tests {
             }
             app.focus_on(2, 0.0);
             frame(&mut app, &ctx, Vec::new());
-            assert_eq!(one(&app), Some(2), "{name}");
+            assert_eq!((one(&app), lifted(&app).len()), (two, 3), "{name}");
             for events in hand {
                 frame(&mut app, &ctx, events);
             }
-            assert_eq!((one(&app), app.selected), (None, Some(2)), "{name}");
+            frame(&mut app, &ctx, Vec::new());
+            assert_eq!((one(&app), app.selected), left, "{name}");
             assert_eq!(app.flight, None, "{name}");
+            assert_eq!(app.lift.is_some(), left.0.is_some(), "{name}");
+            assert_eq!(app.held, ["pan", "wheel"].contains(&name), "{name}");
+            // a new focus takes the view again
+            app.focus_on(1, 0.0);
+            assert!(app.flight.is_some() && !app.held);
         }
     }
 
@@ -6718,7 +6742,7 @@ mod tests {
                     modifiers: egui::Modifiers::default(),
                 };
                 frame(&mut app, &ctx, vec![wheel]);
-                assert_eq!((app.flight, one(&app)), (None, None));
+                assert_eq!((app.flight, one(&app)), (None, focused.then_some(8)));
                 assert_eq!(app.selected, Some(8));
             }
         }
@@ -6813,7 +6837,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_keeps_its_summary_when_a_pan_ends_its_focus() {
+    fn a_session_keeps_its_summary_when_esc_ends_its_focus() {
         let mut app = planning();
         app.focus_session(1, 5.0);
         app.end_focus(&egui::Context::default());

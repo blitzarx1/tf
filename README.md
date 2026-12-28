@@ -296,9 +296,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   columns are between them in the graph, which lies under it in a shade. The tasks a filter leaves
   out go up too, faded. The layer is laid out anew for each focus, and its cards cannot be dragged;
   the graph under it keeps its places. The view flies to the layer in two steps: a zoom out until the
-  task is on the screen, none when it is there already, and a fit to the whole layer. A pan or a
-  zoom by hand (space, `r` and Esc too) ends the focus and leaves the task selected; another
-  selection ends it too. A link of a focused or selected task that leaves the view has two small
+  task is on the screen, none when it is there already, and a fit to the whole layer. You can pan and
+  zoom in the layer, and space fits it again. Esc and `r` bring the cards back to the graph and leave
+  the task selected; a click beside the cards, another selection and a change of a filter end the
+  focus too. A link of a focused or selected task that leaves the view has two small
   buttons where it leaves: an arrow (`←` to a task that blocks it or caused it, `→` to one it blocks) scales the
   view until that task is on the screen too (a dashed link says which task another one came from, `^`, in
   the colour of its type, and orders nothing; the solid ones say what blocks what), and crossed arrows scale to the full cones on both
