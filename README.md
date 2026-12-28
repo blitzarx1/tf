@@ -271,7 +271,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   does a click on a task named in the details of the right bar (under `blocked by` and `blocks`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
   selected, its card has a golden border, and the view flies to it in two steps (a zoom out until the task is on the screen, none when it is
-  there already; a fit to the task and its cones up to 3 generations on each side, which zooms in or out
+  there already; a fit to the task and its cones up to 3 generations on each side, that is 3 columns of the tree
+  (a linked task further away is left out), which zooms in or out
   and pans so that they take the room of the screen; the slider `focus generations each side` of
   `visual` changes the 3). While the task is focused the view follows it: when its card moves
   (the trees went in another order, the task got a link), the view flies to it again. A pan or a

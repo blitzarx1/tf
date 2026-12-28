@@ -1289,30 +1289,54 @@ impl App {
         }
     }
 
+    /// The places of the drawn cards on the canvas.
+    fn cards(&self) -> HashMap<u64, egui::Rect> {
+        let size = egui::Vec2::from(card::size());
+        self.graph
+            .nodes_iter()
+            .map(|(_, n)| {
+                let card = egui::Rect::from_center_size(n.location(), size);
+                (n.payload().0, card)
+            })
+            .collect()
+    }
+
+    /// The bounds a flight goes by: the cards of the focused tasks, and these with their cones up
+    /// to `focus_gens` generations. In the tree a generation is a column: a link may cross many of
+    /// them, and a task further than that is left out however few links away it is. None when no
+    /// focused task is drawn.
+    fn flight_bounds(&self) -> Option<(egui::Rect, egui::Rect)> {
+        let cards = self.cards();
+        // half a column of tolerance: a card may be dragged a little
+        let column = self.settings.card_w + self.settings.level_gap;
+        let reach = (self.focus_gens as f32 + 0.5) * column;
+        let areas = self.view == View::Areas;
+        let mut bounds: Option<(egui::Rect, egui::Rect)> = None;
+        for id in &self.focus {
+            let Some(own) = cards.get(id) else { continue };
+            let near = model::near(&self.input, *id, self.focus_gens);
+            let close = near
+                .iter()
+                .filter_map(|id| cards.get(id))
+                .filter(|c| areas || (c.center().x - own.center().x).abs() <= reach)
+                .fold(*own, |b, c| b.union(*c));
+            bounds = Some(match bounds {
+                Some((task, all)) => (task.union(*own), all.union(close)),
+                None => (*own, close),
+            });
+        }
+        bounds
+    }
+
     /// One frame of the flight to the focused tasks: the two frames it goes to are counted from
-    /// the view the flight started on and the places the cards have now (the cards of the tasks;
-    /// the tasks and their cones up to `focus_gens` generations), and the view is put where the
-    /// flight is at this time.
+    /// the view the flight started on and the places the cards have now (`flight_bounds`), and the
+    /// view is put where the flight is at this time.
     fn step_flight(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let Some(flight) = self.flight.as_mut() else {
+        let Some(mut flight) = self.flight else {
             return;
         };
-        let (w, h) = card::size();
-        let near = |id: &u64| model::near(&self.input, *id, self.focus_gens);
-        let near: HashSet<u64> = self.focus.iter().flat_map(near).collect();
-        let (mut task, mut close) = (None::<egui::Rect>, None::<egui::Rect>);
-        for (_, n) in self.graph.nodes_iter() {
-            let id = n.payload().0;
-            let card = egui::Rect::from_center_size(n.location(), egui::vec2(w, h));
-            if near.contains(&id) {
-                close = Some(close.map_or(card, |b| b.union(card)));
-            }
-            if self.focus.contains(&id) {
-                task = Some(task.map_or(card, |b| b.union(card)));
-            }
-        }
         // the task is not drawn: there is nowhere to fly
-        let (Some(task), Some(close)) = (task, close) else {
+        let Some((task, close)) = self.flight_bounds() else {
             self.flight = None;
             return;
         };
@@ -1326,9 +1350,7 @@ impl App {
         let (frame, over) = flight.step(ui.input(|i| i.time), view, targets, size);
         (meta.zoom, meta.pan) = (frame.zoom, frame.pan);
         meta.save(ui);
-        if over {
-            self.flight = None;
-        }
+        self.flight = (!over).then_some(flight);
         // the frames of the flight come one after another, with no input to wake the page
         ui.ctx().request_repaint();
     }
@@ -4767,6 +4789,61 @@ mod tests {
         move_to(&mut app, 1500.0);
         app.follow(13.0);
         assert_eq!(app.flight, Some(Flight::new(13.0)), "focused again");
+    }
+
+    /// Eight tasks in a chain, a column each, with a link from the first to the last too.
+    fn chain() -> App {
+        let task = |i: u32| format!(r#"{{"id":{i},"title":"t{i}","state":"todo"}}"#);
+        let nodes: Vec<_> = (1..=8).map(task).collect();
+        let link = |i: u32| format!("[{i},{}]", i + 1);
+        let mut edges: Vec<_> = (1..=7).map(link).collect();
+        edges.push("[1,8]".into());
+        let mut app = app(&format!(
+            r#"{{"nodes":[{}],"edges":[{}]}}"#,
+            nodes.join(","),
+            edges.join(",")
+        ));
+        let column = app.settings.card_w + app.settings.level_gap;
+        let nodes: Vec<_> = app
+            .graph
+            .nodes_iter()
+            .map(|(i, n)| (i, n.payload().0))
+            .collect();
+        for (i, id) in nodes {
+            let at = egui::pos2(id as f32 * column, 0.0);
+            app.graph.node_mut(i).unwrap().set_location(at);
+        }
+        app
+    }
+
+    /// The cards that are whole in `bounds`.
+    fn inside(app: &App, bounds: egui::Rect) -> BTreeSet<u64> {
+        let cards = app.cards().into_iter();
+        let held = cards.filter(|(_, c)| bounds.contains_rect(*c));
+        held.map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn a_generation_of_a_focus_is_a_column_and_not_a_link() {
+        let mut app = chain();
+        let close = |app: &App| inside(app, app.flight_bounds().unwrap().1);
+        // 1 is one link from 8 and seven columns away, on both ways
+        app.focus_on(8, 0.0);
+        assert_eq!(close(&app), BTreeSet::from([5, 6, 7, 8]));
+        app.focus_on(1, 0.0);
+        assert_eq!(close(&app), BTreeSet::from([1, 2, 3, 4]));
+        app.focus_gens = 1;
+        assert_eq!(close(&app), BTreeSet::from([1, 2]));
+        // every task of a session is there, with its own columns
+        app.focus = BTreeSet::from([1, 8]);
+        let (task, all) = app.flight_bounds().unwrap();
+        assert_eq!((inside(&app, task).len(), inside(&app, all).len()), (8, 8));
+        // the areas have no columns: the links count
+        app.focus_on(8, 0.0);
+        app.view = View::Areas;
+        assert_eq!(close(&app).len(), 8);
+        app.focus = BTreeSet::from([99]);
+        assert_eq!(app.flight_bounds(), None);
     }
 
     /// Shows the page for one frame, with `events`.
