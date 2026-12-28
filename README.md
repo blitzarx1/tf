@@ -316,8 +316,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   The searches are fuzzy: the letters typed stand in the title (or
   the name of a tag, a project) in order, not next to each other (`ssrch` finds `session search`); the
   description and the ids match as typed.
-  The link under the task counts says what is drawn, and a click switches it: `all`, every task (the
-  page opens so), or `matched`, only the filtered set. Among the drawn tasks the ones outside the filtered set are faded. A
+  The link under the task counts names what a click on it draws: `matched`, only the filtered set, while
+  every task is drawn (the page opens so), and `all`, every task, while only the filtered set is. Among the drawn tasks the ones outside the filtered set are faded. A
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
   keeps the cones of its tasks lit and fades the rest, and the filters fade those cones too.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to

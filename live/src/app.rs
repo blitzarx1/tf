@@ -13,8 +13,8 @@
 //! (what the search and the chips let through). The filters have priority over the cones of a
 //! selection: they fade them, or hide them. A selection and a focus are transient: a change of
 //! any filter drops them (`drop_picks`); a task picked after it is drawn and has its own look
-//! whatever the filters say. The link under the task counts is a switch, which says what is
-//! drawn: every task, or only the filtered set. In the details the tags and the paths of the
+//! whatever the filters say. The link under the task counts is a switch of what is drawn,
+//! every task or only the filtered set; it names what a click draws. In the details the tags and the paths of the
 //! task are chips, as on its card: a click on one makes it the only tag, or the only project, of
 //! the search, and so drops the selection. The tabs `tree` and `areas` draw the tasks in their
 //! layout. The page only draws: the tasks to show and their order come from the cli.
@@ -3230,24 +3230,24 @@ impl App {
         }
     }
 
-    /// What is drawn, as a link that switches it. It is no filter: it says what becomes of the tasks
+    /// The switch of what is drawn, a link that names what a click draws. It is no filter: it says what becomes of the tasks
     /// the filters leave out.
     fn show_link(&mut self, ui: &mut egui::Ui) {
         let show = &mut self.filters.show;
-        let (now, hint, other) = match show {
+        let (then, hint, other) = match show {
             Show::All => (
-                "all",
+                "matched",
                 "every task is drawn, the filters fade the ones they leave out; a click draws only \
                  the matched ones",
                 Show::Match,
             ),
             Show::Match => (
-                "matched",
+                "all",
                 "only the tasks the filters let through are drawn; a click draws all of them",
                 Show::All,
             ),
         };
-        if ui.link(now).on_hover_text(hint).clicked() {
+        if ui.link(then).on_hover_text(hint).clicked() {
             *show = other;
         }
     }
@@ -4371,7 +4371,7 @@ mod tests {
     }
 
     #[test]
-    fn the_link_under_the_counts_says_what_is_drawn_and_switches_it() {
+    fn the_link_under_the_counts_says_what_a_click_draws() {
         let mut app = app(FOUR);
         app.filters.chips.done = true;
         let place = |texts: &[(String, egui::Rect)], text: &str| {
@@ -4379,8 +4379,8 @@ mod tests {
             at.map(|(_, r)| r.top())
         };
         for (from, to, show) in [
-            ("all", "matched", Show::Match),
-            ("matched", "all", Show::All),
+            ("matched", "all", Show::Match),
+            ("all", "matched", Show::All),
         ] {
             let texts = click_text(from, |ui| app.filters_ui(ui));
             assert_eq!(app.filters.show, show);
