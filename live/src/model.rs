@@ -985,7 +985,8 @@ pub struct Chips {
     pub planning: bool,
     /// Only the live knows it: an open task of a saved plan.
     pub planned: bool,
-    /// The types; a plain task has no chip.
+    /// The types.
+    pub task: bool,
     pub bug: bool,
     pub question: bool,
     pub job: bool,
@@ -1011,8 +1012,10 @@ impl Chips {
     /// of a job says nothing, so a chip of a status shows a job only with the one of the jobs.
     pub fn shows(&self, state: State, kind: Kind) -> bool {
         let of_kind = match kind {
-            _ if !(self.bug || self.question || self.job) => kind != Kind::Job || self.any_state(),
-            Kind::Task => false,
+            _ if !(self.task || self.bug || self.question || self.job) => {
+                kind != Kind::Job || self.any_state()
+            }
+            Kind::Task => self.task,
             Kind::Bug => self.bug,
             Kind::Question => self.question,
             Kind::Job => self.job,
@@ -2109,6 +2112,16 @@ mod tests {
         assert!(bug.may_show_closed());
         // both rows narrow, the chips of one row add up
         let done = |c: Chips| Chips { done: true, ..c };
+        // the plain tasks have a chip too, alone and with another type
+        let task = Chips {
+            task: true,
+            ..Chips::default()
+        };
+        assert!(task.shows(State::Todo, Kind::Task) && done(task).shows(State::Done, Kind::Task));
+        assert!(!task.shows(State::Todo, Kind::Bug) && !task.shows(State::Todo, Kind::Job));
+        let both = Chips { task: true, ..bug };
+        assert!(both.shows(State::Todo, Kind::Task) && both.shows(State::Todo, Kind::Bug));
+        assert!(!both.shows(State::Todo, Kind::Question));
         assert_eq!(ids(done(bug)), [2]);
         assert_eq!(ids(done(Chips::default())), [2, 4]);
         let either = Chips {

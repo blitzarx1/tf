@@ -3303,6 +3303,7 @@ impl App {
         ]
         .map(|(on, s)| (on, s.name(), s.color()));
         let kind = [
+            (&mut c.task, model::Kind::Task),
             (&mut c.bug, model::Kind::Bug),
             (&mut c.question, model::Kind::Question),
             (&mut c.job, model::Kind::Job),
@@ -4803,6 +4804,8 @@ mod tests {
         assert!(!text.contains("play"), "{text}");
         // the chips: the types stand in a row after the ones of the status
         assert!(at("status") < at("draft") && at("rip") < at("type"));
+        let types = &text[at("type")..];
+        assert!(types.find("task") < types.find("bug"), "{types}");
         assert!(at("type") < at("bug") && at("bug") < at("question") && at("question") < at("job"));
     }
 

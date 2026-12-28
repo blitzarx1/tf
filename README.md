@@ -306,7 +306,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects, the chips and the interval of time
   make one filtered set: the tasks the chips and the interval let through, that the search finds. The chips stand in two rows, the status and
-  the type (bug, question, job). Any chip that is on in a row is enough for that row, a row with
+  the type (task, bug, question, job; `task` is a plain task, with no type of its own). Any chip that is on in a row is enough for that row, a row with
   none on lets every task through, and a task has to pass both: `bug` shows the bugs, open and
   closed, `bug` with `done` the closed ones. A job shows with `job`, or with no chip on. A card has
   the colour of the status, and beside the id a mark of the type in a colour of its own.
