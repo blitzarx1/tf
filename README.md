@@ -277,7 +277,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   `visual` changes the 3). While the task is focused the view follows it: when its card moves
   (the trees went in another order, the task got a link), the view flies to it again. A pan or a
   zoom by hand (space, `r` and Esc too) ends the focus and leaves the task selected; another
-  selection ends it too. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
+  selection ends it too. A link of a focused or selected task that leaves the view has two small
+  buttons where it leaves: an arrow (`←` to a task that blocks it, `→` to one it blocks) scales the
+  view until that task is on the screen too, and crossed arrows scale to the full cones on both
+  sides; the focus stays, and the pointer on them shows the hidden task in the right bar. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected and the right bar shows its details while it stays
   there (so does a task link of a session card); only with ctrl (the ctrl key on a Mac too) it also
