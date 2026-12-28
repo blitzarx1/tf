@@ -1,11 +1,8 @@
-## [draft] time filters presets: today, yesterday, last week, last month; chips below the sliders which set the sliders to corresponding locations
-`1798446574`
-
-## [draft] lets move `match` button as a link text saying `matched/all` depending on the state, and put it under the tasks counts. this way we can remove the first row and visually and logicalle separate true filters, from all and match modes
-`1798448138`
-
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
+
+## [draft] when session is focused, it should also have focused border, not only its tasks but the card of session should also be highlighted.
+`1798449059`
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -138,6 +135,99 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the switch between all and matched tasks is a link under the task counts
+`1798448138` `live`\
+`<1798023786`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@d025dbb`
+
+The row with the buttons `all` and `match` goes. In its place a text link under the line of the task
+counts says `matched` or `all`, by the state, and a click switches it. The first row is free then,
+and the true filters stand apart, to the eye and in their meaning, from the switch that says whether
+the tasks they leave out are drawn.
+
+<details><summary>A · A</summary>
+
+A: Original wording: lets move `match` button as a link text saying `matched/all` depending on the
+   state, and put it under the tasks counts. this way we can remove the first row and visually and
+   logicalle separate true filters, from all and match modes
+
+A: The row with `all` and `match` is gone. A link under the task counts says `all` or `matched`,
+   what is drawn now, and a click switches it (`show_link` in `live/src/app.rs`).
+
+   Committed in d025dbb on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the time filter has preset chips: today, yesterday, last 7d, last 30d
+`1798446574` `live`\
+`<1798229089`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@c5fbcdc`
+
+Chips below the two sliders of the time filter: `today`, `yesterday`, `last 7d`, `last 30d`. A click
+on one sets the sliders to the places of that interval, so that the usual ones need no drag. The
+days are UTC days.
+
+<details><summary>A · C · A</summary>
+
+A: Original wording: time filters presets: today, yesterday, last week, last month; chips below the
+   sliders which set the sliders to corresponding locations
+
+C: Q: Time presets: which days do `last week` and `last month` cover?
+   A: last 7 days and last 30 days (lets rename button accodrincgly last 7d, last 30d)
+
+   Q: Time presets: where does a day start? The line under the sliders shows UTC today.
+   A: everything in utc. all times should be in utc in all intefaces
+
+A: The chips `today`, `yesterday`, `last 7d` and `last 30d` stand under the interval of the time
+   filter. A click sets both sliders, a click on the one that is on takes the limits off.
+
+   * The days are UTC days; `last 7d` and `last 30d` hold today.
+   * All but `yesterday` have no end, so a new task keeps appearing.
+   * The intervals are `PRESETS` in `live/src/model.rs`.
+
+   Committed in c5fbcdc on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the times in the log of a session are in UTC, as every time tf shows
+`1798448981` `live`\
+`<1798195586`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@d1c6d6e`
+
+Owner's words: everything in utc. all times should be in utc in all intefaces
+
+also explicitly add <time> UTC in the end for every time in the interface
+
+<details><summary>A</summary>
+
+A: The times in the log of a session are in UTC, and every time ends with `UTC`, both ends of the
+   interval of the time filter too.
+
+   `model::utc` in `live/src/model.rs` writes the sign, so no caller can leave it out. The log was
+   the only place with a local time. `AGENTS.md` has the rule now, under `## times`.
+
+   Committed in d1c6d6e on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
 
 ## [done] a link that leaves the view has a button that scales to the full cones, and both keep the focus
 `1798447447` `live` `graph`\
