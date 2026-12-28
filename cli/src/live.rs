@@ -1782,6 +1782,11 @@ impl State {
                 }
             }
             Event::Ask { plan, questions } => {
+                // the host of a background agent cannot say the mode: the live knows it
+                let planned = plan
+                    || self
+                        .planner(claude)
+                        .is_some_and(|p| p.mode != Mode::Implementing);
                 let session = match session {
                     _ if plan => self.plans_now(claude, root),
                     Some(id) => id,
@@ -1789,7 +1794,7 @@ impl State {
                 };
                 let mut asked = Vec::new();
                 for q in questions {
-                    let q = plan::Question { planned: plan, ..q };
+                    let q = plan::Question { planned, ..q };
                     let key = self.plan_event(session, plan::Event::Ask(q)).ok()?;
                     let of = self.plans.iter().find(|(g, _)| *g == session)?;
                     asked.push((key.clone(), of.1.card(&key)));
@@ -5094,6 +5099,32 @@ mod tests {
         call_as(port, "POST", "/hook", PROMPT, &who);
         until(port, "\"state\":\"resumed\"");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_question_is_of_the_plan_whoever_asks_it_while_the_agent_plans() {
+        // the host of a background agent does not know the mode (`tf host`)
+        const HOSTED: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"default","tool_name":"AskUserQuestion",
+            "tool_input":{"questions":[{"question":"Which?","options":[{"label":"this"}]}]}}"#;
+        let port = server(vec![src(P, DOC)]);
+        call_as(port, "POST", "/session", "2", &me());
+        let planned = |answer: &str| {
+            let waits = thread::spawn(move || call_as(port, "POST", "/host", HOSTED, &me()));
+            until(port, "\"awaits\":\"page\"");
+            let plan = call_as(port, "GET", "/plan/2", "", &me());
+            let plan = Plan::decode(plan.split("\r\n\r\n").nth(1).unwrap());
+            let q = plan.questions.last().unwrap();
+            let said = format!("{} {answer}", q.key);
+            assert!(call(port, "POST", "/plan/2/answer", &said).starts_with("HTTP/1.1 200"));
+            waits.join().unwrap();
+            q.planned
+        };
+        call_as(port, "POST", "/hook", PROMPT, &me());
+        assert!(planned("this"));
+        // the plan was approved: what is asked now is about the session
+        let approved = r#"{"hook_event_name":"PostToolUse","tool_name":"ExitPlanMode"}"#;
+        call_as(port, "POST", "/hook", approved, &me());
+        assert!(!planned("that"));
     }
 
     #[test]
