@@ -1,9 +1,3 @@
-## [draft] noticed that when the plan is ready and instead of start implementation u put something into input and press continue planning and after new plan ready u press start implementation the agent is not going to auto mode, instead it stuks in manual mode until u open the session in terminal and forcefully swithch to auto mode. can we enforce only 2 possible agent modes, either planing or auto. nothing in between
-`1798469573` `!bug`
-
-## [draft] agent should use session id and commit sha attached to tasks if it could help optimize the token usage by uploading the corresponding commit or session into the context
-`1798469408`
-
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
 
@@ -138,6 +132,103 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] after `start implementation` on the page a terminal session works in the auto mode, never in the manual one
+`1798469573` `!bug` `live` `cli` `dynamic-plan-mode`\
+`<1798191993` `<1798492087` `^1798191993`\
+`cd3dc46a-648a-4498-8329-7ff16373e5b8` `@909d5d1`
+
+When a plan is refused with words (`continue planning`) and the next one is approved with `start
+implementation`, the agent does not go to the auto mode: it stays in the manual mode, and waits
+until the owner opens the session in the terminal and switches it to auto by hand.
+
+An agent of tf should have only two modes: it plans, or it works in the auto mode. Nothing in
+between.
+
+<details><summary>A · A</summary>
+
+A: Original wording: noticed that when the plan is ready and instead of start implementation u put
+   something into input and press continue planning and after new plan ready u press start
+   implementation the agent is not going to auto mode, instead it stuks in manual mode until u open
+   the session in terminal and forcefully swithch to auto mode. can we enforce only 2 possible agent
+   modes, either planing or auto. nothing in between
+
+A: `start implementation` on the page always puts a terminal session in the auto mode.
+
+   Root cause: the hook that waits for the owner (`PreToolUse`) cannot name a mode, so Claude Code
+   went back to the mode from before the planning, often the manual one. A plan refused before had
+   no part in it.
+
+   * The approval is now given by a second hook, `PermissionRequest`, which also sets the auto mode.
+   * A plan approved in the terminal goes on in the mode chosen in its dialog.
+
+   Checked with real sessions on a scratch live: the page, the terminal, `save as plan` and a
+   background agent.
+
+   Committed in 909d5d1 on the branch `auto-mode-after-start`; the owner chose: close, commit, push,
+   merge into main and push. Merge request:
+   https://github.com/blitzarx1/tf/compare/auto-mode-after-start?expand=1
+
+   Deploy: run `tf update`, `tf hook --install` and `tf live restart` when no background agent works,
+   then open a new Claude Code session.
+
+</details>
+
+## [rip] ~~the agent loads the commits and the session of a finished task when that saves tokens (written twice)~~
+`1798469408` `context` `cli` `skill`\
+`<1798466932` `<1798492088`
+
+The agent should use the session id and the commit hashes of a finished task when that helps to
+spend fewer tokens, by loading the commit or the session into its context.
+
+The same words were prepared and done as 1798466932: `tf work <id>`.
+
+<details><summary>A · A</summary>
+
+A: Original wording: agent should use session id and commit sha attached to tasks if it could help
+   optimize the token usage by uploading the corresponding commit or session into the context
+
+A: Rip by the owner: a duplicate of 1798466932, which did it with `tf work <id>` (3ce787e).
+
+</details>
+
+## [done] what should happen to the draft?
+`1798492088` `!question` `context` `cli` `skill`\
+`^1798466932`
+
+Draft 1798469408 has the same words as 1798466932, which is done: `tf work <id>` prints the commits
+and the approved plan of a finished task (commit 3ce787e). What should happen to the draft? (from
+^1798466932)
+
+* Cancel it as a duplicate (Recommended): It becomes [rip] with a link to 1798466932 and a note. No
+  code changes.
+* Something is still missing: Say in your own words what `tf work` does not do yet, and I plan that.
+* Leave it open: The draft stays as it is, and this session works only on the bug.
+
+<details><summary>C</summary>
+
+C: Cancel it as a duplicate (Recommended)
+
+</details>
+
+## [done] where should tf enforce "plan or auto, nothing in between"?
+`1798492087` `!question` `live` `cli` `dynamic-plan-mode`\
+`^1798191993`
+
+Bug 1798469573: in a terminal session, `start implementation` on the page puts Claude Code back in
+the mode it had before planning, which is often the manual one. Where should tf enforce "plan or
+auto, nothing in between"? (from ^1798191993)
+
+* At the approval on the page (Recommended): `start implementation` always switches the session to
+  auto. If you approve in the terminal, the mode you pick in its dialog stands.
+* Page, and auto as the default: Also writes auto as the default mode in ~/.claude/settings.json, so
+  new sessions start in it. This affects every project, not only tf.
+
+<details><summary>C</summary>
+
+C: At the approval on the page (Recommended)
+
+</details>
 
 ## [done] an answered question can be answered again while its plan is still being made
 `1798469384` `dynamic-plan-mode` `live` `cli` `skill`\
