@@ -773,7 +773,8 @@ fn without_causes(text: &str) -> String {
 }
 
 /// The links that place the cards, each from the left one to the right one: what blocks what, and what came
-/// from what where that makes no circle. A question that came from the task it unblocks stands before it.
+/// from what where that makes no circle. A question that came from the task it unblocks stands just before
+/// it: after everything else that places the task.
 pub fn order(input: &Input) -> Vec<(u64, u64)> {
     let mut out = input.edges.clone();
     if input.causes.is_empty() {
@@ -783,9 +784,8 @@ pub fn order(input: &Input) -> Vec<(u64, u64)> {
     for (a, b) in &out {
         next.entry(*a).or_default().push(*b);
     }
-    let mut causes = input.causes.clone();
-    causes.sort_unstable_by_key(|(a, b)| (*b, *a));
-    for (a, b) in causes {
+    // adds the link when it is new and makes no circle
+    let mut add = |out: &mut Vec<(u64, u64)>, a: u64, b: u64| {
         let (mut stack, mut seen) = (vec![b], HashSet::from([b]));
         while let Some(at) = stack.pop() {
             let to = next.get(&at).into_iter().flatten();
@@ -794,6 +794,28 @@ pub fn order(input: &Input) -> Vec<(u64, u64)> {
         if !seen.contains(&a) && !next.get(&a).is_some_and(|n| n.contains(&b)) {
             next.entry(a).or_default().push(b);
             out.push((a, b));
+        }
+    };
+    let mut causes = input.causes.clone();
+    causes.sort_unstable_by_key(|(a, b)| (*b, *a));
+    // the pairs: `b` came from `a` and blocks it
+    let edges: HashSet<(u64, u64)> = input.edges.iter().copied().collect();
+    let (pairs, causes): (Vec<_>, Vec<_>) = causes
+        .into_iter()
+        .partition(|(a, b)| edges.contains(&(*b, *a)));
+    for (a, b) in causes {
+        add(&mut out, a, b);
+    }
+    let paired: HashSet<(u64, u64)> = pairs.iter().copied().collect();
+    for (a, b) in pairs {
+        let mut before: Vec<u64> = out
+            .iter()
+            .filter(|(p, t)| *t == a && !paired.contains(&(a, *p)))
+            .map(|(p, _)| *p)
+            .collect();
+        before.sort_unstable();
+        for p in before {
+            add(&mut out, p, b);
         }
     }
     out
@@ -1878,6 +1900,18 @@ mod tests {
         assert_eq!(near(&i, 3, 1), HashSet::from([2, 3, 4]));
         assert_eq!(near(&i, 3, 0), HashSet::from([3]));
         assert_eq!(only(&i, &HashSet::from([2, 3])).causes, [(2, 3)]);
+    }
+
+    #[test]
+    fn a_question_that_came_from_the_task_it_unblocks_is_placed_just_before_it() {
+        // 1 blocks 2, 2 blocks 3, and 3 came from 4; 5 and 6 are questions of 3, 8 is one of 7
+        let json = r#"{"nodes":[],"edges":[[1,2],[2,3],[5,3],[6,3],[8,7]],
+            "causes":[[3,5],[3,6],[4,3],[7,8]]}"#;
+        let i: Input = serde_json::from_str(json).unwrap();
+        let mut new = order(&i).split_off(i.edges.len());
+        new.sort_unstable();
+        // after all that is before 3, not after each other; nothing is before 7
+        assert_eq!(new, [(2, 5), (2, 6), (4, 3), (4, 5), (4, 6)]);
     }
 
     #[test]

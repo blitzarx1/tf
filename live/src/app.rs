@@ -5619,6 +5619,22 @@ mod tests {
     }
 
     #[test]
+    fn a_question_of_its_own_cause_is_drawn_in_the_column_before_it() {
+        // 1 blocks 2 blocks 3; 4 is a question that came from 3 and unblocks it
+        let mut app = app(
+            r#"{"nodes":[{"id":1,"title":"a","state":"done"},{"id":2,"title":"b","state":"done"},
+            {"id":3,"title":"c","state":"todo"},{"id":4,"title":"d","state":"done","type":"question"}],
+            "edges":[[1,2],[2,3],[4,3]],"causes":[[3,4]]}"#,
+        );
+        let shown = app.shown();
+        app.redraw(&shown, &[1, 2, 3, 4], &[]);
+        let at = places(&app);
+        let step = (app.settings.card_w + app.settings.level_gap) as i32;
+        assert_eq!(at[&3].0 - at[&4].0, step, "{at:?}");
+        assert_eq!(at[&4].0 - at[&2].0, step, "{at:?}");
+    }
+
+    #[test]
     fn a_plan_is_cards_among_the_tasks() {
         let mut app = planning();
         let (p1, p2, q1) = (
