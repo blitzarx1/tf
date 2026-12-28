@@ -37,6 +37,7 @@ use crate::route;
 use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
 use crate::tree;
+use crate::walk::{self, Side, Step, Walk};
 use eframe::egui::{self, Color32, RichText};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{
@@ -415,6 +416,9 @@ pub struct App {
     /// The flight of the view to its goal, while it runs.
     flight: Option<Flight>,
     goal: Goal,
+    /// The walk of the keys along the links of the picks, and its keys that wait for the next frame.
+    walk: Walk,
+    walk_keys: Vec<walk::Key>,
     /// How many generations on each side of the focused task the flight zooms in on.
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
@@ -547,6 +551,8 @@ impl App {
             focus_at: BTreeMap::new(),
             flight: None,
             goal: Goal::Focus,
+            walk: Walk::default(),
+            walk_keys: Vec::new(),
             focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
             play_goal: None,
@@ -1457,6 +1463,80 @@ impl App {
         bounds
     }
 
+    /// Takes the keys of the walk out of the input. A held arrow left or right is one tap.
+    fn take_walk_keys(&mut self, raw: &mut egui::RawInput) {
+        raw.events.retain(|e| {
+            let egui::Event::Key {
+                key,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = e
+            else {
+                return true;
+            };
+            let walked = match key {
+                egui::Key::Tab if modifiers.shift_only() => walk::Key::Previous,
+                _ if modifiers.any() => return true,
+                egui::Key::Tab => walk::Key::Next,
+                egui::Key::ArrowLeft => walk::Key::Side(Side::Before),
+                egui::Key::ArrowRight => walk::Key::Side(Side::After),
+                egui::Key::ArrowUp => walk::Key::Up,
+                egui::Key::ArrowDown => walk::Key::Down,
+                _ => return true,
+            };
+            if *pressed && !(*repeat && matches!(walked, walk::Key::Side(_))) {
+                self.walk_keys.push(walked);
+            }
+            false
+        });
+    }
+
+    /// The keys of the walk since the last frame. A walk from a focused task focuses the next one, a
+    /// walk from a selected one selects it; then, and for tab, the view moves only when the card is
+    /// not on the graph `rect`.
+    fn step_walk(&mut self, ui: &egui::Ui, rect: egui::Rect) {
+        self.walk.hold(&self.picks(), self.selected);
+        let keys = std::mem::take(&mut self.walk_keys);
+        if keys.is_empty() {
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        let cards = self.cards();
+        let at = cards.iter().map(|(id, c)| (*id, c.center().into()));
+        let at: HashMap<u64, (f32, f32)> = at.collect();
+        for key in keys {
+            let order = walk::order(&self.picks(), &at);
+            let links = |id, side| walk::links(&self.input, &at, id, side);
+            let (from, to) = match self.walk.press(key, now, &order, links) {
+                Step::Stay => continue,
+                Step::Turn { from, to } => (from.unwrap_or(to), to),
+                Step::Go { from, to } if self.focus.contains(&from) => {
+                    self.focus_on(to, now);
+                    continue;
+                }
+                Step::Go { from, to } => {
+                    self.click(to, false);
+                    (from, to)
+                }
+            };
+            let meta = MetadataFrame::new(None).load(ui);
+            let offset = rect.left_top().to_vec2() + meta.pan;
+            let place = |p: egui::Pos2| (p.to_vec2() * meta.zoom + offset).to_pos2();
+            let seen = cards.get(&to).is_some_and(|c| {
+                rect.contains_rect(egui::Rect::from_min_max(place(c.min), place(c.max)))
+            });
+            if !seen {
+                let (near, far) = (from, to);
+                self.fly(Goal::Link { near, far }, now);
+            }
+        }
+        // the cards look as the picks are now
+        self.paint();
+        ui.ctx().request_repaint();
+    }
+
     /// The links of the picks that leave the graph `rect`, drawn in the frame `view`: the card of
     /// the picked task is on the screen, the one at the other end is wholly out of it. None while
     /// the view moves by itself, and none when no links are drawn.
@@ -2098,6 +2178,26 @@ impl App {
         out
     }
 
+    /// Rings the card at the other end of the link the keys go along, and with several picks the active
+    /// one.
+    fn draw_walk(&self, painter: &egui::Painter, meta: &MetadataFrame, offset: egui::Vec2) {
+        let several = self.multi.len() > 1;
+        let rings = [
+            (self.walk.active().filter(|_| several), 3.0),
+            (self.walk.chosen(), 1.5),
+        ];
+        let cards = self.cards();
+        for (id, width) in rings {
+            let Some(card) = id.and_then(|id| cards.get(&id)) else {
+                continue;
+            };
+            let at = |p| meta.canvas_to_screen_pos(p) + offset;
+            let ring = egui::Rect::from_min_max(at(card.min), at(card.max)).expand(5.0);
+            let stroke = egui::Stroke::new(width, colors().gold);
+            painter.rect_stroke(ring, 6.0, stroke, egui::StrokeKind::Outside);
+        }
+    }
+
     /// Draws the wires over the graph: the links between lit tasks bright, the others dimmed. In the
     /// tab `tags` the arrows of the selected tag are the bright ones.
     fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect) {
@@ -2112,13 +2212,16 @@ impl App {
                 .as_ref()
                 .is_none_or(|l| l.contains(&w.from) && l.contains(&w.to)),
         };
-        if !self.settings.wires {
-            return;
-        }
         let painter = ui.painter_at(area);
         let z = meta.canvas_to_screen_size(1.0);
         // the pan is stored relative to the widget; the cards are drawn with its top-left added
         let offset = area.left_top().to_vec2();
+        if !tags {
+            self.draw_walk(&painter, &meta, offset);
+        }
+        if !self.settings.wires {
+            return;
+        }
         let causes = if tags {
             HashMap::new()
         } else {
@@ -2127,7 +2230,11 @@ impl App {
         for w in &self.wires {
             let lit = bright(w);
             let cause = causes.get(&(w.from, w.to));
+            // the link the keys go along
+            let chosen = !tags && self.walk.link() == Some((w.from, w.to));
             let color = cause.copied().unwrap_or(colors().wire);
+            let color = if chosen { colors().gold } else { color };
+            let lit = lit || chosen;
             let color = if lit {
                 color
             } else {
@@ -2155,6 +2262,12 @@ impl App {
                 }
             }
             let width = (if lit && faded { 2.0 } else { 1.2 }) * self.settings.stroke * z;
+            // it is found from far away too
+            let width = if chosen {
+                (2.0 * width).max(2.0)
+            } else {
+                width
+            };
             let stroke = egui::Stroke::new(width, color);
             if cause.is_some() {
                 // from far away the dashes keep a size the eye can tell apart
@@ -3999,6 +4112,15 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// The keys of the walk are taken here, before egui sees them: tab would give the keyboard to a
+    /// button or a field.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let walks = self.view != View::Tags && self.replay.is_none() && !self.picks().is_empty();
+        if walks && !ctx.egui_wants_keyboard_input() {
+            self.take_walk_keys(raw);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
         theme::follow(ui, self.layout.theme.unwrap_or(theme::DEFAULT));
@@ -4086,6 +4208,7 @@ impl eframe::App for App {
                 self.put_frame(ui, corner);
             }
             self.take_view(ui, ui.max_rect());
+            self.step_walk(ui, ui.max_rect());
             self.wheel_zoom(ui);
             match self.view {
                 View::Areas => self.draw_areas(ui, ui.max_rect()),
@@ -5949,6 +6072,112 @@ mod tests {
             assert_eq!((one(&app), app.selected), (None, Some(2)), "{name}");
             assert_eq!(app.flight, None, "{name}");
         }
+    }
+
+    /// Shows the page for one frame at the time `at`, with the keys `keys` pressed, as the browser does:
+    /// the page sees the input before egui.
+    fn press(app: &mut App, ctx: &egui::Context, at: f64, keys: &[(egui::Key, bool)]) {
+        let events = keys.iter().map(|(key, shift)| egui::Event::Key {
+            key: *key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                shift: *shift,
+                ..Default::default()
+            },
+        });
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 900.0),
+            )),
+            time: Some(at),
+            events: events.collect(),
+            ..Default::default()
+        };
+        eframe::App::raw_input_hook(app, ctx, &mut input);
+        let mut out = ctx.run_ui(input, |ui| {
+            eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_keys_walk_along_the_links_of_a_selected_and_of_a_focused_task() {
+        use egui::Key::{ArrowLeft, ArrowRight, Tab};
+        let ctx = egui::Context::default();
+        let mut app = app(FOUR);
+        press(&mut app, &ctx, 0.0, &[]);
+        app.click(1, false);
+        // one tap chooses the link, the second goes along it: a selection stays one
+        press(&mut app, &ctx, 1.0, &[(ArrowRight, false)]);
+        assert_eq!((app.selected, app.walk.link()), (Some(1), Some((1, 2))));
+        press(&mut app, &ctx, 1.2, &[(ArrowRight, false)]);
+        press(&mut app, &ctx, 1.3, &[]);
+        assert_eq!((app.selected, one(&app)), (Some(2), None));
+        // a focus stays one
+        app.focus_on(2, 2.0);
+        press(&mut app, &ctx, 3.0, &[(ArrowRight, false)]);
+        press(&mut app, &ctx, 3.1, &[(ArrowRight, false)]);
+        assert_eq!((app.selected, one(&app)), (Some(3), Some(3)));
+        // back the way it came
+        press(&mut app, &ctx, 4.0, &[(ArrowLeft, false)]);
+        press(&mut app, &ctx, 4.1, &[(ArrowLeft, false)]);
+        assert_eq!(one(&app), Some(2));
+        // a click is another start
+        app.click(3, false);
+        press(&mut app, &ctx, 5.0, &[]);
+        assert_eq!((app.walk.active(), app.walk.link()), (Some(3), None));
+        // several tasks: tab takes one after the other, a walk leaves the next one only
+        app.click(1, true);
+        let picks = app.picks();
+        press(&mut app, &ctx, 6.0, &[]);
+        press(&mut app, &ctx, 6.1, &[(Tab, false)]);
+        let first = app.walk.active();
+        press(&mut app, &ctx, 6.2, &[(Tab, true)]);
+        assert!(first != app.walk.active() && app.picks() == picks);
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            None,
+            "tab gives no widget the keyboard"
+        );
+        while app.walk.active() != Some(1) {
+            press(&mut app, &ctx, 6.3, &[(Tab, false)]);
+        }
+        press(&mut app, &ctx, 7.0, &[(ArrowRight, false)]);
+        press(&mut app, &ctx, 7.1, &[(ArrowRight, false)]);
+        assert_eq!(app.picks(), BTreeSet::from([2]));
+    }
+
+    #[test]
+    fn a_text_field_and_a_page_with_no_pick_keep_their_keys() {
+        let ctx = egui::Context::default();
+        let mut app = app(FOUR);
+        press(&mut app, &ctx, 0.0, &[]);
+        let keys = [(egui::Key::ArrowRight, false), (egui::Key::Tab, false)];
+        let mut raw = || {
+            let key = |(key, _): &(egui::Key, bool)| egui::Event::Key {
+                key: *key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let mut raw = egui::RawInput {
+                events: keys.iter().map(key).collect(),
+                ..Default::default()
+            };
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+            let left = raw.events.len();
+            // the next call has a pick
+            app.selected = Some(1);
+            left
+        };
+        assert_eq!(raw(), 2);
+        assert_eq!(raw(), 0);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new(SEARCH_ID)));
+        assert_eq!(raw(), 2);
     }
 
     #[test]

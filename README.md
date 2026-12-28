@@ -301,7 +301,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   buttons where it leaves: an arrow (`←` to a task that blocks it or caused it, `→` to one it blocks) scales the
   view until that task is on the screen too (a dashed link says which task another one came from, `^`, in
   the colour of its type, and orders nothing; the solid ones say what blocks what), and crossed arrows scale to the full cones on both
-  sides; the focus stays, and the pointer on them shows the hidden task in the right bar. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
+  sides; the focus stays, and the pointer on them shows the hidden task in the right bar. The keys walk along the links of a focused or
+  selected task: `←` chooses the ones before it (what blocks it, what it came from), `→` the ones after
+  it, `↑` and `↓` choose one of them (it is golden), and `←` or `→` pressed twice quickly goes along it: the
+  task at its other end is focused, or selected, in place of the first one. The page remembers the way:
+  the opposite key pressed twice goes back by the same link, until you pick another task by hand. With
+  several tasks picked, `tab` and `shift+tab` choose the one the keys go from (it has a ring), and only the
+  task you go to stays picked. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected and the right bar shows its details while it stays
   there (so does a task link of a session card); only with ctrl (the ctrl key on a Mac too) it also
