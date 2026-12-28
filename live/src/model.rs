@@ -932,7 +932,7 @@ pub fn replay_delay(gap: u64) -> f64 {
     (gap as f64 * SECS_PER_ID).clamp(MIN_DELAY, MAX_DELAY)
 }
 
-/// The chips of the panel but `all` and `match`: a row of the statuses and a row of the types. A
+/// The chips of the panel: a row of the statuses and a row of the types. A
 /// task passes when both rows let it through; a row with every chip off (the default) filters
 /// nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1908,7 +1908,7 @@ mod tests {
         let mut i = input();
         i.nodes[0].state = State::Done;
         i.nodes[1].state = State::Rip;
-        // the default, and what the chip `all` leaves: no chip is on
+        // the default: no chip is on
         let none = Chips::default();
         assert!(none.any_state());
         assert_eq!(by_state(&i, none).nodes.len(), i.nodes.len());

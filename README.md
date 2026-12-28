@@ -315,13 +315,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   The searches are fuzzy: the letters typed stand in the title (or
   the name of a tag, a project) in order, not next to each other (`ssrch` finds `session search`); the
   description and the ids match as typed.
-  The chips `all` and `match` are one switch, exactly one of them on, which says what is drawn: every task (the page opens so), or
-  only the filtered set. Among the drawn tasks the ones outside the filtered set are faded. A
+  The link under the task counts says what is drawn, and a click switches it: `all`, every task (the
+  page opens so), or `matched`, only the filtered set. Among the drawn tasks the ones outside the filtered set are faded. A
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
   keeps the cones of its tasks lit and fades the rest, and the filters fade those cones too.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
-  selection and a focus are transient: a change of any filter (the search, a chip, a slider of the time, the switch)
+  selection and a focus are transient: a change of any filter (the search, a chip, the time, what is drawn)
   drops them. In the details of a task its tags and its paths are chips, as on its card: a click
   on one makes it the only tag, or the only project, of the search, and so closes the details.
   The tree lays the trees out by project, the projects by name (a tree is of the project most of its

@@ -13,7 +13,7 @@
 //! (what the search and the chips let through). The filters have priority over the cones of a
 //! selection: they fade them, or hide them. A selection and a focus are transient: a change of
 //! any filter drops them (`drop_picks`); a task picked after it is drawn and has its own look
-//! whatever the filters say. The chips `all` and `match` are one switch, which says what is
+//! whatever the filters say. The link under the task counts is a switch, which says what is
 //! drawn: every task, or only the filtered set. In the details the tags and the paths of the
 //! task are chips, as on its card: a click on one makes it the only tag, or the only project, of
 //! the search, and so drops the selection. The tabs `tree` and `areas` draw the tasks in their
@@ -245,11 +245,10 @@ struct Replay {
 type FitKey = (Vec<(u64, i32, i32)>, Option<Vec<u64>>);
 
 /// The filters, to tell when one of them changes: the texts of the search, the tags, the
-/// projects, the switch of `all` and `match`, the chips of the states and the interval of time.
+/// projects, what is drawn, the chips of the states and the interval of time.
 type FilterKey = (Values, Values, Values, Show, model::Chips, model::Span);
 
-/// Which tasks the page draws: the switch of the chips `all` and `match`, exactly one of them
-/// on. Among the drawn tasks the filters fade the ones they leave out.
+/// Which tasks the page draws: the link under the task counts switches it. Among the drawn tasks the filters fade the ones they leave out.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Show {
     /// Every task.
@@ -303,7 +302,7 @@ struct Filters {
     tags: Pick,
     /// The projects of the search.
     projects: Pick,
-    /// The chips `all` and `match`: which tasks are drawn. The page opens with `all`.
+    /// Which tasks are drawn. The page opens with all of them.
     show: Show,
     /// The chips of the states.
     chips: model::Chips,
@@ -611,7 +610,7 @@ impl App {
         set
     }
 
-    /// The tasks drawn, by the switch: every task with `all`, the filtered set with `match`. A
+    /// The tasks drawn, by the switch: every task (`Show::All`), or the filtered set (`Show::Match`). A
     /// picked task (selected, of a multiselect, focused) is drawn whatever the filters say: they
     /// do not affect it.
     fn shown(&self) -> Input {
@@ -660,8 +659,8 @@ impl App {
         self.rebuild();
     }
 
-    /// Whether the closed tasks are asked for: the server gives them only then. Without `match`
-    /// every task is drawn; with it, the chips say whether a closed one can pass.
+    /// Whether the closed tasks are asked for: the server gives them only then. With every
+    /// task drawn they are; else the chips say whether a closed one can pass.
     fn asks_all(&self) -> bool {
         self.filters.show != Show::Match || self.filters.chips.may_show_closed()
     }
@@ -1820,8 +1819,8 @@ impl App {
     }
 
     /// A selection and a focus are transient: a change of any filter (the text of the search,
-    /// the tags, the projects, a chip of the states, a slider of the time, the switch `all` and
-    /// `match`) drops the selected task, the multiselect and the focus with its flight. A task
+    /// the tags, the projects, a chip of the states, a slider of the time, what is
+    /// drawn) drops the selected task, the multiselect and the focus with its flight. A task
     /// picked after that stays until the next change.
     fn drop_picks(&mut self) {
         let key = self.filters.key();
@@ -3177,31 +3176,7 @@ impl App {
         if pass < shown.nodes.len() {
             count = format!("{pass} match · {count}");
         }
-        // the switch: exactly one of the two is on, and a click on the other one selects it
         let f = &mut self.filters;
-        let grey = colors().grey;
-        ui.horizontal(|ui| {
-            for (show, name, color, hint) in [
-                (
-                    Show::All,
-                    "all",
-                    grey,
-                    "draw every task; the filters fade the ones they leave out",
-                ),
-                (
-                    Show::Match,
-                    "match",
-                    colors().blue,
-                    "draw only the tasks the filters let through",
-                ),
-            ] {
-                let mut on = f.show == show;
-                filter_chip(ui, &mut on, name, color, hint);
-                if on {
-                    f.show = show;
-                }
-            }
-        });
         text_ui(
             ui,
             &mut f.text,
@@ -3235,9 +3210,32 @@ impl App {
             time_row(ui, &mut self.filters.span, axis, now_secs());
         }
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
+        self.show_link(ui);
         match self.view {
             View::Tree => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
+        }
+    }
+
+    /// What is drawn, as a link that switches it. It is no filter: it says what becomes of the tasks
+    /// the filters leave out.
+    fn show_link(&mut self, ui: &mut egui::Ui) {
+        let show = &mut self.filters.show;
+        let (now, hint, other) = match show {
+            Show::All => (
+                "all",
+                "every task is drawn, the filters fade the ones they leave out; a click draws only \
+                 the matched ones",
+                Show::Match,
+            ),
+            Show::Match => (
+                "matched",
+                "only the tasks the filters let through are drawn; a click draws all of them",
+                Show::All,
+            ),
+        };
+        if ui.link(now).on_hover_text(hint).clicked() {
+            *show = other;
         }
     }
 
@@ -4158,7 +4156,7 @@ mod tests {
         // its cones are 1 and 3: 3 is done, the filter fades it
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
-        // under `match` the cones the filters leave out are hidden, never the picked task
+        // with only the matched ones drawn the cones the filters leave out are hidden, never the picked task
         app.filters.show = Show::Match;
         app.drop_picks();
         assert_eq!(one(&app), None);
@@ -4357,6 +4355,35 @@ mod tests {
         drawn_text(|ui| time_row(ui, &mut span, axis, now));
         assert_eq!(span, was);
         assert!(!span.holds(axis.1), "no task of today");
+    }
+
+    #[test]
+    fn the_link_under_the_counts_says_what_is_drawn_and_switches_it() {
+        let mut app = app(FOUR);
+        app.filters.chips.done = true;
+        let place = |texts: &[(String, egui::Rect)], text: &str| {
+            let at = texts.iter().find(|(t, _)| t.starts_with(text));
+            at.map(|(_, r)| r.top())
+        };
+        for (from, to, show) in [
+            ("all", "matched", Show::Match),
+            ("matched", "all", Show::All),
+        ] {
+            let texts = click_text(from, |ui| app.filters_ui(ui));
+            assert_eq!(app.filters.show, show);
+            let link = texts.iter().find(|(t, _)| t == to).unwrap().1;
+            let counts = texts
+                .iter()
+                .find(|(t, _)| t.contains(" trees · "))
+                .unwrap()
+                .1;
+            assert!(link.top() >= counts.bottom(), "under the counts");
+            assert!(link.top() < place(&texts, "visual").unwrap());
+            assert!(!texts.iter().any(|(t, _)| t == from || t == "match"));
+            // the search is the first row
+            let first = texts.iter().map(|(_, r)| r.top()).fold(f32::MAX, f32::min);
+            assert_eq!(place(&texts, "search id"), Some(first));
+        }
     }
 
     #[test]
@@ -5737,7 +5764,7 @@ mod tests {
         let mut app = app(TWO);
         app.route();
         assert_eq!(app.wires.len(), 1);
-        // `match` with the chip of a state no task has: the filter takes every card out in place
+        // only the matched ones, with the chip of a state no task has: the filter takes every card out in place
         app.filters.show = Show::Match;
         app.filters.chips.done = true;
         assert!(app.grow());
