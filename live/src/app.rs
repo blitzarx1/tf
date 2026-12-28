@@ -1206,6 +1206,13 @@ impl App {
         all.find(|s| s.id == id)
     }
 
+    /// The session in focus: the clicked one, while the view holds on to its tasks. It is the one
+    /// `session` finds: another of the history may have its id.
+    fn focused_session(&self) -> Option<&model::Session> {
+        let id = self.session_focus.filter(|_| !self.focus.is_empty())?;
+        self.session(id)
+    }
+
     /// The cards of the session `id`; none for one the page does not know.
     fn session_cards(&self, id: u64) -> BTreeSet<u64> {
         self.session(id)
@@ -2437,6 +2444,12 @@ impl App {
         let mut frame = egui::Frame::group(ui.style());
         if ready {
             frame = frame.stroke(egui::Stroke::new(1.5, model::AgentState::Ready.color()));
+        }
+        // the border of the focus is over any other, as on the card of a task
+        if self.focused_session().is_some_and(|f| std::ptr::eq(f, s)) {
+            frame = frame.stroke(egui::Stroke::new(2.0, colors().gold));
+            // a pixel wider than the plain one: the margin gives it back, so no text moves
+            frame.inner_margin -= 1;
         }
         frame.show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -5025,6 +5038,63 @@ mod tests {
         app.click(2, false);
         app.hold_focus();
         assert!(app.focus.is_empty() && app.shown_session().is_none());
+    }
+
+    #[test]
+    fn the_card_of_the_session_in_focus_has_the_golden_border() {
+        // the golden frames of the bar, and the places of its texts
+        fn bar(app: &mut App) -> (usize, Vec<(String, egui::Pos2)>) {
+            let size = egui::vec2(400.0, 2000.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = egui::Context::default().run_ui(input, |ui| app.sessions_ui(ui));
+            out.textures_delta.clear();
+            let (mut gold, mut texts) = (0, Vec::new());
+            for s in &out.shapes {
+                match &s.shape {
+                    egui::Shape::Rect(r) if r.stroke.color == colors().gold => gold += 1,
+                    egui::Shape::Text(t) => texts.push((t.galley.text().to_string(), t.pos)),
+                    _ => {}
+                }
+            }
+            (gold, texts)
+        }
+        let goal = r#"{"id":3},{"id":4}"#;
+        for more in ["", r#","approve":true"#] {
+            let mut app = App::blank();
+            // an older session of the same goal has the same id
+            let lists = format!(
+                "{},{}",
+                session_in("sessions", 3, goal, more),
+                session_in("history", 3, goal, r#","ended":5"#)
+            );
+            with_session(&mut app, &lists, 3, false);
+            let (gold, plain) = bar(&mut app);
+            assert_eq!(gold, 0);
+            app.focus_session(3, 1.0);
+            app.hold_focus();
+            let (gold, texts) = bar(&mut app);
+            assert_eq!(gold, 1, "the one in focus only");
+            assert!(std::ptr::eq(
+                app.focused_session().unwrap(),
+                &app.input.sessions[0]
+            ));
+            if more.is_empty() {
+                assert_eq!(texts, plain, "no text moves");
+            }
+            // a pan ends the focus and keeps the summary
+            app.end_focus(&egui::Context::default());
+            app.hold_focus();
+            assert!(app.shown_session().is_some());
+            assert_eq!(bar(&mut app).0, 0);
+            // so does a click on another task
+            app.focus_session(3, 2.0);
+            app.click(1, false);
+            app.hold_focus();
+            assert_eq!(bar(&mut app).0, 0);
+        }
     }
 
     #[test]
