@@ -897,12 +897,16 @@ pub fn label(t: &Task, title_chars: usize) -> String {
             (Kind::Task, _) => "planning",
             (_, Awaits::Page) => "awaiting answer",
             (_, Awaits::Terminal) => "answer in the terminal",
-            (_, Awaits::No) => "answered question",
+            (_, Awaits::No) => "answered",
         };
-        return format!("{}  · {what}\n{title}\n{}", p.key, t.tags.join(" "));
+        let kind = match t.kind {
+            Kind::Task => String::new(),
+            k => format!("  · {}", k.name()),
+        };
+        return format!("{}  · {what}{kind}\n{title}\n{}", p.key, t.tags.join(" "));
     }
     // the id line of the card says what a draft is and names the type, in every status: the card
-    // has no icon font (`card.rs` draws the name of a type in its colour)
+    // has no icon font (`card.rs` draws the name of a type as a badge)
     let mut marks = String::new();
     if t.state == State::Draft {
         marks.push_str("  · draft");

@@ -1862,7 +1862,8 @@ impl App {
     }
 
     /// A link to the task `id`: while the pointer is on it the card of the task looks selected
-    /// (`link_hover`); with `preview` the right bar shows the task too (`link_preview`).
+    /// (`link_hover`); with `preview` the right bar shows the task too (`link_preview`). The badge of the
+    /// type of the task stands before it.
     fn task_link(
         &self,
         ui: &mut egui::Ui,
@@ -1870,7 +1871,17 @@ impl App {
         id: u64,
         preview: bool,
     ) -> egui::Response {
-        let r = ui.link(text);
+        let task = self.input.nodes.iter().find(|t| t.id == id);
+        let r = match task.and_then(|t| kind_badge(t.kind)) {
+            Some(badge) => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(badge);
+                    ui.link(text)
+                })
+                .inner
+            }
+            None => ui.link(text),
+        };
         if r.hovered() {
             self.link_hover.set(Some(id));
             if preview {
@@ -3575,9 +3586,9 @@ impl App {
         let (id, title, tags) = (task.id, task.title.clone(), task.tags.clone());
         let projects = task.projects.clone();
         let (status, color) = task.status();
-        // the type stands beside the status; the one of a job is its status already
-        let kind = Some(task.kind).filter(|k| k.name() != status);
-        let kind = kind.and_then(|k| Some((k.name(), k.color()?)));
+        // the badge of the type stands beside the status; the one of a job is its status already
+        let kind = task.kind;
+        let own = kind.name() == status;
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let task_session = (task.session.clone(), task.resume.clone());
         let task_commits = task.commits.clone();
@@ -3610,10 +3621,11 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     let text = |t: String, c: Color32| RichText::new(t).color(c).monospace();
+                    let status = if own { "" } else { status };
                     ui.label(text(format!("{id}  {status}"), color));
-                    if let Some((name, color)) = kind {
-                        ui.label(text(" · ".into(), colors().muted));
-                        ui.label(text(name.into(), color));
+                    if let Some(badge) = kind_badge(kind) {
+                        ui.add_space(if own { 0.0 } else { 8.0 });
+                        ui.add(badge);
                     }
                 });
                 if reworked {
@@ -4587,6 +4599,11 @@ fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hin
     if ui.add(b).on_hover_text(hint).clicked() {
         *on = !*on;
     }
+}
+
+/// The badge of a type, as its filter looks when it is on; a plain task has none.
+fn kind_badge(kind: model::Kind) -> Option<egui::Button<'static>> {
+    Some(chip(kind.name(), kind.color()?).sense(egui::Sense::hover()))
 }
 
 /// A small button in the colour of a tag.
@@ -5595,6 +5612,10 @@ mod tests {
         app.route();
         let wires: BTreeSet<_> = app.wires.iter().map(|w| (w.from, w.to)).collect();
         assert_eq!(wires, BTreeSet::from([(1, 2), (4, 2), (1, 3)]));
+        // a link to a task with a type has its badge
+        let said = |id| drawn_text(|ui| drop(app.task_link(ui, RichText::new("it"), id, false)));
+        assert!(said(3).contains("bug") && said(4).contains("question"));
+        assert!(!said(1).contains("task"));
     }
 
     #[test]
@@ -5617,7 +5638,7 @@ mod tests {
             model::label(t, 64)
         };
         assert_eq!(label(p1), "p1  · planning\nfirst\nlive");
-        assert_eq!(label(q1), "q1  · awaiting answer\nwhich one?\n");
+        assert_eq!(label(q1), "q1  · awaiting answer  · question\nwhich one?\n");
         // no play takes one
         assert!(!model::play_does(&app.input, &[p1, q1]).can);
         // it is selected and focused like a task, with its cones

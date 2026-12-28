@@ -327,7 +327,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   the type (task, bug, question, job; `task` is a plain task, with no type of its own). Any chip that is on in a row is enough for that row, a row with
   none on lets every task through, and a task has to pass both: `bug` shows the bugs, open and
   closed, `bug` with `done` the closed ones. A job shows with `job`, or with no chip on. A card has
-  the colour of the status, and beside the id a mark of the type in a colour of its own.
+  the colour of the status, and in its corner a filled badge of the type in the colour of its chip (a plain task has
+  none); the same badge stands before a task in the bars.
   The row `time` under the chips has two sliders, the start and the end of an interval, from the
   first task to the last; both ends are inclusive, and the interval is written under them in UTC. It
   is one more filter: a task passes when it was made in the interval (its id is the time). A slider

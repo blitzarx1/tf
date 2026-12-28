@@ -7,10 +7,7 @@
 use crate::model::{transient, Kind, Payload};
 use crate::theme::{self, colors};
 use eframe::egui::{
-    epaint::{
-        text::{LayoutJob, TextFormat},
-        RectShape, TextShape,
-    },
+    epaint::{text::LayoutJob, RectShape, TextShape},
     Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
 };
 use egui_graphs::{DisplayNode, DrawContext, NodeProps};
@@ -109,16 +106,12 @@ fn dimmed(c: Color32) -> bool {
     c.a() < 200
 }
 
-/// The id line of a card in pieces, each with its colour: the mark of a type has the one of the type.
-fn id_line(line: &str) -> Vec<(&str, Color32)> {
-    const DOT: &str = "· ";
-    line.split_inclusive(DOT)
-        .map(|piece| {
-            let kind = Kind::of_mark(piece.trim_end_matches(DOT).trim());
-            let color = kind.and_then(Kind::color);
-            (piece, color.unwrap_or(colors().muted))
-        })
-        .collect()
+/// The id line of a card without the mark of the type, and that type: it is drawn as a badge.
+fn id_line(line: &str) -> (String, Option<Kind>) {
+    const DOT: &str = "  · ";
+    let kind = line.split(DOT).find_map(Kind::of_mark);
+    let rest = line.split(DOT).filter(|mark| Kind::of_mark(mark).is_none());
+    (rest.collect::<Vec<_>>().join(DOT), kind)
 }
 
 impl Card {
@@ -253,12 +246,13 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
             let line = outline(rect.shrink(stroke.width / 2.0), 6.0 * z);
             shapes.extend(Shape::dashed_line(&line, stroke, 9.0 * z, 6.0 * z));
         }
+        let mut awaits = None;
         if AWAITING.with(|a| a.borrow().contains(&self.id)) {
             let at = rect.right_top() + Vec2::new(-14.0, 14.0) * z;
             let color = colors()
                 .orange
                 .gamma_multiply(pulse(ctx.ctx.input(|i| i.time)));
-            shapes.push(Shape::circle_filled(at, 5.0 * z, fade(color)));
+            awaits = Some(Shape::circle_filled(at, 5.0 * z, fade(color)));
         }
         let inset = if dashed { 4.0 * z } else { 0.0 };
         let bar = Rect::from_min_size(rect.min, Vec2::new(7.0 * z, rect.height()))
@@ -273,12 +267,34 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         };
         let tags: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
         let x = rect.left() + 18.0 * z;
+        let (id, kind) = id_line(id);
+        // the type is a filled badge in the corner, as the chip of the filter that is on: it is a
+        // block of colour also where no text can be read
+        let mut right = rect.right() - 6.0 * z;
+        if let Some((kind, color)) = kind.and_then(|k| Some((k, k.color()?))) {
+            let font = FontId::new(14.0 * z, FontFamily::Proportional);
+            let ink = fade(colors().ink);
+            let name = kind.name().to_string();
+            let galley = ctx.ctx.fonts_mut(|f| f.layout_no_wrap(name, font, ink));
+            let size = Vec2::new(galley.size().x + 10.0 * z, 18.0 * z);
+            let badge = Rect::from_min_size(Pos2::new(right - size.x, rect.top() + 4.0 * z), size);
+            let round = CornerRadius::same((9.0 * z) as u8);
+            shapes.push(RectShape::filled(badge, round, fade(color)).into());
+            let pos = badge.center() - galley.size() / 2.0;
+            shapes.push(TextShape::new(pos, galley, ink).into());
+            right = badge.left() - 4.0 * z;
+        }
+        if let Some(mut dot) = awaits {
+            dot.translate(Vec2::new(right - rect.right() + 4.0 * z, 0.0));
+            shapes.push(dot);
+            right -= 16.0 * z;
+        }
         let id_galley = ctx.ctx.fonts_mut(|f| {
-            let mut job = LayoutJob::default();
-            for (text, color) in id_line(id) {
-                let font = FontId::new(12.0 * z, FontFamily::Monospace);
-                job.append(text, 0.0, TextFormat::simple(font, fade(color)));
-            }
+            let font = FontId::new(12.0 * z, FontFamily::Monospace);
+            let mut job = LayoutJob::simple(id, font, fade(colors().muted), right - x);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            job.wrap.overflow_character = Some('…');
             f.layout_job(job)
         });
         let id_pos = Pos2::new(x, rect.top() + 7.0 * z);
@@ -320,14 +336,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_mark_of_a_type_has_its_colour_and_the_rest_of_the_id_line_is_muted() {
-        let muted = colors().muted;
-        let red = Kind::Bug.color().unwrap();
-        let pieces = id_line("12  · bug  · blocked");
+    fn the_type_leaves_the_id_line_for_its_badge() {
+        let of = |line| id_line(line);
         assert_eq!(
-            pieces,
-            [("12  · ", muted), ("bug  · ", red), ("blocked", muted)]
+            of("12  · draft  · bug  · blocked"),
+            ("12  · draft  · blocked".to_string(), Some(Kind::Bug))
         );
-        assert_eq!(id_line("12"), [("12", muted)]);
+        assert_eq!(of("12"), ("12".to_string(), None));
+        let q1 = of("q1  · awaiting answer  · question");
+        assert_eq!(
+            q1,
+            ("q1  · awaiting answer".to_string(), Some(Kind::Question))
+        );
     }
 }
