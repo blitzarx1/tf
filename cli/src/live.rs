@@ -1498,6 +1498,16 @@ impl State {
         let claude = claude
             .map(str::to_string)
             .or_else(|| self.sessions.iter().find(replaced)?.claude.clone());
+        // the questions of the plan go over to the session that takes the place of the planning one
+        for s in self.sessions.iter().filter(|x| {
+            replaced(x) || (plan::transient(x.id) && x.ended.is_none() && x.claude == claude)
+        }) {
+            for (id, _) in s.tasks.iter().filter(|(id, _)| self.asked(*id)) {
+                if !tasks.iter().any(|(t, _)| t == id) {
+                    tasks.push((*id, Status::Pending));
+                }
+            }
+        }
         // a saved plan goes with the session that implements it; one that is not started, and whose
         // tasks are worked in another way now, is over
         let saved = self.sessions.iter().find(replaced);
@@ -1779,6 +1789,7 @@ impl State {
                 };
                 let mut asked = Vec::new();
                 for q in questions {
+                    let q = plan::Question { planned: plan, ..q };
                     let key = self.plan_event(session, plan::Event::Ask(q)).ok()?;
                     let of = self.plans.iter().find(|(g, _)| *g == session)?;
                     asked.push((key.clone(), of.1.card(&key)));
@@ -1974,6 +1985,12 @@ impl State {
         })
     }
 
+    /// Whether the task is a closed question: one the owner answered.
+    fn asked(&self, id: u64) -> bool {
+        self.task(id)
+            .is_some_and(|t| t.pic == Some(Pic::Done) && t.kind == Kind::Question)
+    }
+
     /// The plan is approved and written: it is gone, and the tasks it wrote are told to the agents
     /// of the project (`changes`).
     fn plan_committed(&mut self, goal: u64, root: Option<&Path>, ids: Vec<u64>) {
@@ -1983,6 +2000,16 @@ impl State {
             .find(|s| s.id == goal)
             .map(|s| s.root.clone());
         self.plans.retain(|(g, _)| *g != goal);
+        // the questions the owner answered stay in the session, as the tasks they are now
+        self.refresh();
+        let asked: Vec<u64> = ids.iter().copied().filter(|id| self.asked(*id)).collect();
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            for id in asked {
+                if !s.tasks.iter().any(|(t, _)| *t == id) {
+                    s.tasks.push((id, Status::Pending));
+                }
+            }
+        }
         let claude = self.running(goal).ok().and_then(|s| s.claude.clone());
         if let Some(claude) = claude {
             self.approved(&claude);
@@ -4261,6 +4288,31 @@ mod tests {
         ask();
         assert!(call(port, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         assert!(graph(port).contains("\"plans\":[]"));
+    }
+
+    #[test]
+    fn the_answered_questions_stay_in_the_session_after_the_commit() {
+        let doc = "## [todo] goal\n`1`\n\n## [todo] new\n`2`\n\n## [done] which?\n`7` `!question`\n\n## [done] old\n`8`\n";
+        let port = server(vec![src(P, doc)]);
+        let tasks = |port| {
+            let g = get(port, "/graph?all=1");
+            let g = g.split("\r\n\r\n").nth(1).unwrap();
+            let g: serde_json::Value = serde_json::from_str(g).unwrap();
+            let s = &g["sessions"][0];
+            let of = s["tasks"].as_array().unwrap().iter();
+            of.map(|t| (t["id"].as_u64().unwrap(), t["status"].clone()))
+                .collect::<Vec<_>>()
+        };
+        assert!(call_as(port, "POST", "/session", "1", &me()).starts_with("HTTP/1.1 200"));
+        call_as(port, "POST", "/plan/1/committed", "2 7 8", &me());
+        // the new tasks come with the start of the session, the questions stay by themselves
+        let wait = "pending";
+        assert_eq!(tasks(port), [(1, wait.into()), (7, wait.into())]);
+        call_as(port, "POST", "/session", "1 2", &me());
+        assert_eq!(
+            tasks(port),
+            [(1, wait.into()), (2, wait.into()), (7, wait.into())]
+        );
     }
 
     #[test]

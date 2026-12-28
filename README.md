@@ -201,9 +201,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   agent plans it proposes the tasks it derives; they show on the live page, in
   the session, with the questions of the plan, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
   proposals live in the memory of the live server, never in `.tf.db`). At the approval, `tf plan
-  commit` writes the proposals that stand and the answers (a `C:` note of the goal task) in one batch
+  commit` writes the proposals that stand and the answers in one batch
   under a lock of the file; every writer of a `tf.md` takes that lock, so two agents queue, and `tf
-  plan changes <n>` tells an agent what the others wrote meanwhile.
+  plan changes <n>` tells an agent what the others wrote meanwhile. Each question you answered becomes
+  a task of its own, `[done]` `!question`: the question and its options, your answer as its `C:` note,
+  the tags of the task it is about, and a `<` link of that task. So it stays in the tree and in the
+  session on the page after the implementation starts, and is searched and filtered as any task.
   `tf plan prepare` is how a draft is reworked while the agent plans, the first thing it does: the
   page draws the draft at once with its new title, tags and links, in the tree they put it in, with a
   dashed border, and the commit writes it as `tf prepare` does. A plan that is discarded leaves the

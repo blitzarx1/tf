@@ -36,8 +36,10 @@ pub const USAGE: &str =
             the tasks that commits of this project wrote since the number <since> (0: all);
             an agent runs it before it ends a plan and after an approval, to see what others wrote
   commit    the plan is approved: the proposals that stand are written to tf.md in one batch under
-            the lock of the file, in order, the drafts are prepared (`tf prepare`), and the owner's answers go to the goal task as a `C:`
-            note (or to the first new task when the goal is not written); the plan is then gone
+            the lock of the file, in order, the drafts are prepared (`tf prepare`), and every question
+            the owner answered becomes a closed question task (`[done]` `!question`, the answer as its
+            `C:` note), with the tags of the task it is about, which it blocks: the task its text names
+            by key or id, else the goal, else the first new task; the plan is then gone
   discard   forget the plan without writing anything
   show      print a plan the owner saved (`save as plan` on the page): its tasks, then its text. When
             a task was changed since, it says which and fails: the plan is outdated
@@ -107,6 +109,9 @@ pub struct Question {
     pub options: Vec<Choice>,
     /// Several of the options may be chosen.
     pub multi: bool,
+    /// Asked in plan mode: it is about the work, and its answer is written with the plan. Any other
+    /// question is about the session.
+    pub planned: bool,
 }
 
 /// The header of the question that asks how a session ends (`skill/tf-followup`): it belongs to the
@@ -117,6 +122,53 @@ impl Question {
     /// Whether it asks how the session ends.
     pub fn ends(&self) -> bool {
         self.header.trim().eq_ignore_ascii_case(END_HEADER)
+    }
+
+    /// The title of its task: the sentence that asks, without the task it names in front
+    /// (`Task 12:`, `p1:`), with a lowercase start.
+    fn title(&self) -> String {
+        let text = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let names = |s: &str| {
+            let word = s.split_whitespace().last().unwrap_or("");
+            let key = word.strip_prefix('p').unwrap_or(word);
+            let task = s.len() == word.len() || s.eq_ignore_ascii_case(&format!("task {word}"));
+            task && !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit())
+        };
+        let text = match text.split_once(": ") {
+            Some((name, rest)) if names(name) => rest,
+            _ => &text,
+        };
+        let mut sentences = vec![];
+        let mut rest = text;
+        while let Some(at) = [". ", "? ", "! "].iter().filter_map(|e| rest.find(e)).min() {
+            sentences.push(&rest[..at + 1]);
+            rest = &rest[at + 2..];
+        }
+        sentences.push(rest);
+        let asks = sentences.iter().find(|s| s.ends_with('?'));
+        let title = asks.or(sentences.first()).copied().unwrap_or(text);
+        // a word in capitals keeps them (`API`)
+        let mut chars = title.chars();
+        match (chars.next(), chars.next()) {
+            (Some(a), Some(b)) if a.is_uppercase() && !b.is_uppercase() => {
+                a.to_lowercase().collect::<String>() + &title[a.len_utf8()..]
+            }
+            _ => title.to_string(),
+        }
+    }
+
+    /// The description of its task: the question as it was asked, and its options.
+    fn desc(&self) -> String {
+        let mut out = self.text.trim().to_string();
+        for (i, o) in self.options.iter().enumerate() {
+            out.push_str(if i == 0 { "\n\n" } else { "\n" });
+            out.push_str(&format!("* {}", o.label.trim()));
+            if !o.desc.trim().is_empty() {
+                let desc = o.desc.split_whitespace().collect::<Vec<_>>().join(" ");
+                out.push_str(&format!(": {desc}"));
+            }
+        }
+        out
     }
 }
 
@@ -327,11 +379,16 @@ impl Plan {
         }
         for q in &self.questions {
             out.push_str(&format!(
-                "q\t{}\t{}\t{}\n",
+                "q\t{}\t{}\t{}\t{}",
                 q.key,
                 esc(&q.text),
-                esc(q.answer.as_deref().unwrap_or(""))
+                esc(q.answer.as_deref().unwrap_or("")),
+                if q.planned { "plan" } else { "session" }
             ));
+            for o in &q.options {
+                out.push_str(&format!("\t{}\t{}", esc(&o.label), esc(&o.desc)));
+            }
+            out.push('\n');
         }
         out
     }
@@ -368,10 +425,18 @@ impl Plan {
                         });
                     }
                 }
-                ["q", key, text, answer] => plan.questions.push(Question {
+                ["q", key, text, answer, when, options @ ..] => plan.questions.push(Question {
                     key: key.to_string(),
                     text: unesc(text),
                     answer: Some(unesc(answer)).filter(|a| !a.is_empty()),
+                    planned: *when == "plan",
+                    options: options
+                        .chunks_exact(2)
+                        .map(|o| Choice {
+                            label: unesc(o[0]),
+                            desc: unesc(o[1]),
+                        })
+                        .collect(),
                     ..Question::default()
                 }),
                 _ => {}
@@ -646,8 +711,27 @@ fn resolve(after: &[String], made: &[(String, u64)]) -> Result<Vec<u64>, String>
         .collect()
 }
 
-/// The batch of `commit`: the standing proposals become tasks (`[todo]`), the answers the `C:`
-/// note of the goal task, and the reworked drafts are prepared (`task::prepare`). A draft that is
+/// The task a question is about, as the page draws it (`model::asked_of`): the first proposal (by its
+/// key) or task (by its id) its text names, else the goal, else the first new task.
+fn asked_of(
+    text: &str,
+    goal: u64,
+    made: &[(String, u64)],
+    doc: &crate::tfmd::parser::Document,
+) -> Option<u64> {
+    let known = |id: &u64| doc.find(*id).is_some();
+    let named = |word: &str| {
+        let key = made.iter().find(|(k, _)| k == word).map(|(_, id)| *id);
+        key.or_else(|| word.parse().ok().filter(known))
+    };
+    text.split(|c: char| !c.is_alphanumeric())
+        .find_map(named)
+        .or(Some(goal).filter(known))
+        .or_else(|| made.first().map(|(_, id)| *id))
+}
+
+/// The batch of `commit`: the standing proposals become tasks (`[todo]`), every question
+/// answered in plan mode a closed question task (`task::new_answered`), and the reworked drafts are prepared (`task::prepare`). A draft that is
 /// none any more (the owner opened, closed or removed it meanwhile) is left as it is, and the message
 /// says so. Returns the message and the ids written.
 pub fn write(
@@ -673,11 +757,6 @@ pub fn write(
         made.push((p.key.clone(), id));
         ids.push(id);
     }
-    let answered: Vec<&Question> = plan
-        .questions
-        .iter()
-        .filter(|q| q.answer.is_some())
-        .collect();
     let mut msg = format!("created {}", ids.len());
     if !ids.is_empty() {
         let list: Vec<String> = ids.iter().map(u64::to_string).collect();
@@ -715,30 +794,20 @@ pub fn write(
         prepared.push(d.id);
         msg.push_str(&format!(", prepared {}", d.id));
     }
-    if !answered.is_empty() {
-        let target = if doc.find(goal).is_some() {
-            Some(goal)
-        } else {
-            ids.first().copied()
-        };
-        match target.and_then(|t| doc.tasks.iter().position(|x| x.id == Some(t))) {
-            Some(at) => {
-                let text = answered
-                    .iter()
-                    .map(|q| format!("Q: {}\nA: {}", q.text, q.answer.as_deref().unwrap_or("")))
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                task::add_note(&mut doc.tasks[at], 'C', &text);
-                msg.push_str(&format!(
-                    ", {} answer(s) written to {}",
-                    answered.len(),
-                    target.unwrap()
-                ));
-            }
-            None => msg.push_str(", the answers have no task to go to: not written"),
-        }
+    let mut asked = vec![];
+    // the last one first: each goes to the top of the closed tasks, and the first ends up there
+    for q in plan.questions.iter().rev().filter(|q| q.planned) {
+        let Some(answer) = &q.answer else { continue };
+        let of = asked_of(&q.text, goal, &made, doc);
+        let id = task::new_answered(doc, &q.title(), &q.desc(), answer, of, now, others)?;
+        asked.insert(0, id);
+    }
+    if !asked.is_empty() {
+        let list: Vec<String> = asked.iter().map(u64::to_string).collect();
+        msg.push_str(&format!(", questions {}", list.join(" ")));
     }
     ids.extend(prepared);
+    ids.extend(asked);
     Ok((msg, ids))
 }
 
@@ -1002,6 +1071,7 @@ mod tests {
     fn asked(text: &str) -> Event {
         Event::Ask(Question {
             text: text.into(),
+            planned: true,
             ..Question::default()
         })
     }
@@ -1134,7 +1204,7 @@ mod tests {
         p.step(asked("never answered")).unwrap();
         p.step(Event::Answer("q1".into(), "sqlite".into())).unwrap();
         let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
-        assert_eq!(ids, [100, 101]);
+        assert_eq!(ids, [100, 101, 102]);
         assert!(msg.starts_with("created 2"), "{msg}");
         let text = doc.render();
         assert!(
@@ -1146,8 +1216,8 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("dropped") && !text.contains("never answered"));
-        let goal = &doc.tasks[doc.tasks.iter().position(|t| t.id == Some(10)).unwrap()];
-        assert_eq!(goal.notes(), [('C', "Q: which db?\nA: sqlite".to_string())]);
+        let goal = &doc.tasks[doc.find(10).unwrap()];
+        assert!(goal.notes().is_empty());
         assert!(doc.diagnostics.is_empty());
     }
 
@@ -1212,15 +1282,83 @@ mod tests {
     }
 
     #[test]
-    fn answers_of_a_goal_that_is_not_written_go_to_the_first_new_task() {
-        let mut doc = Document::parse("## [todo] other\n`1`\n");
+    fn every_answered_question_becomes_a_closed_question_of_the_task_it_names() {
+        let src = "## [todo] goal\n`10` `live`\n\nBody.\n\n## [done] old\n`5` `cli`\\\n`<4`\\\n`@1234567`\n\n## [done] older\n`4`\n";
+        let mut doc = Document::parse(src);
         let mut p = Plan::default();
-        add(&mut p, "new", &[]);
-        p.step(asked("q")).unwrap();
+        add(&mut p, "one", &[]);
+        let ask = |text: &str, planned| {
+            Event::Ask(Question {
+                text: text.into(),
+                options: vec![
+                    Choice {
+                        label: "sqlite (Recommended)".into(),
+                        desc: "a file".into(),
+                    },
+                    Choice {
+                        label: "none".into(),
+                        desc: String::new(),
+                    },
+                ],
+                planned,
+                ..Question::default()
+            })
+        };
+        for (text, planned) in [
+            (
+                "Task 5: It has no store. Which db does it get? It stays.",
+                true,
+            ),
+            ("Now or later?", true),
+            ("p1: API or cli?", true),
+            ("Go on?", false),
+            ("Not answered?", true),
+        ] {
+            p.step(ask(text, planned)).unwrap();
+        }
+        for (key, said) in [
+            ("q1", "sqlite,\n\nmy own words"),
+            ("q2", "now"),
+            ("q3", "cli"),
+            ("q4", "yes"),
+        ] {
+            p.step(Event::Answer(key.into(), said.into())).unwrap();
+        }
+        // the cli reads the plan of the server
+        let p = Plan::decode(&p.encode());
+        let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
+        assert!(msg.ends_with("questions 103 102 101"), "{msg}");
+        assert_eq!(ids, [100, 103, 102, 101]);
+        let text = doc.render();
+        let first = "## [done] which db does it get?\n`103` `!question` `cli`\n\nTask 5: It has no store. Which db does it get? It stays.\n\n* sqlite (Recommended): a file\n* none\n\n<details><summary>C</summary>\n\nC: sqlite,\n\n   my own words\n\n</details>\n\n## [done] now or later?\n`102` `!question` `live`\n";
+        assert!(text.contains(first), "{text}");
+        assert!(text.contains("## [done] API or cli?\n`101` `!question` `live`\n"));
+        assert!(text.contains("## [todo] goal\n`10` `live`\\\n`<102`\n\nBody."));
+        assert!(
+            text.contains("## [todo] one\n`100` `live`\\\n`<101`\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("## [done] old\n`5` `cli`\\\n`<4` `<103`\\\n`@1234567`\n"),
+            "{text}"
+        );
+        assert!(!text.contains("Go on") && !text.contains("Not answered"));
+        assert!(Document::parse(&text).diagnostics.is_empty());
+    }
+
+    #[test]
+    fn a_question_of_a_goal_that_is_not_written_is_about_the_first_new_task() {
+        let mut p = Plan::default();
+        p.step(asked("What now")).unwrap();
         p.step(Event::Answer("q1".into(), "a".into())).unwrap();
+        // with no task at all it is written alone
+        let mut doc = Document::parse("## [todo] other\n`1`\n");
         let (_, ids) = write(&mut doc, &Others::default(), &p, 99, 200).unwrap();
-        let t = doc.tasks.iter().find(|t| t.id == Some(ids[0])).unwrap();
-        assert_eq!(t.notes().len(), 1);
+        assert_eq!(doc.tasks[doc.find(ids[0]).unwrap()].title, "what now");
+        add(&mut p, "new", &[]);
+        let mut doc = Document::parse("## [todo] other\n`1`\n");
+        let (_, ids) = write(&mut doc, &Others::default(), &p, 99, 200).unwrap();
+        assert_eq!(doc.tasks[doc.find(ids[0]).unwrap()].blocked_by, [ids[1]]);
     }
 
     #[test]

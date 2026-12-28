@@ -150,8 +150,10 @@ reads a paragraph indented 4 or more as a code block, which is why the label is 
 `C : `.
 
 `C:` is the owner's comment and `A:` the agent's note: its answers, summaries and follow-ups. The
-agent never writes `C:`; the one exception is `tf plan commit`, which writes the answers the owner
-gave on the live page to the questions of a plan. A job has no field for its instructions: they are its description. In
+agent never writes `C:`; the one exception is `tf plan commit`, which writes each question of a plan
+that the owner answered as a task of its own, `[done]` `!question`: the question and its options are its
+description, the answer is its `C:`, in the owner's words, and the task it was asked about has it as
+a `<` link. A job has no field for its instructions: they are its description. In
 this document and in the skills the fields are named by their letter, `C:`, `A:`.
 
 The `<summary>` of the fold names the fields in order, as in `C · A · A`; the blank line after the
@@ -258,7 +260,9 @@ of links. The two are different structures:
   a `cli` task). A link never carries a tag from one task to the other; the tags of the linked tasks
   are one hint for the choice, never a rule.
 
-The tags are the agent's domain. The cli never derives or invents a tag: `tf new -t` writes only what
+The tags are the agent's domain. The cli never derives or invents a tag, with one exception: the
+question tasks that `tf plan commit` writes get the tags of the task they are about, which the agent
+chose for the same work. Everywhere else `tf new -t` writes only what
 it is given, and the agent decides what that is (an owner who knows what they are doing may pass it
 too). To decide, the agent:
 

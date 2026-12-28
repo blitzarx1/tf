@@ -338,6 +338,57 @@ pub fn prepare(
     Ok(())
 }
 
+/// Writes a question the owner answered: a closed question (`[done]` `!question`) at the top of the
+/// closed tasks, with the answer as its `C:` note, in the owner's words. `of` is the task it was
+/// asked about: that task gets the link `<question`, and the question its tags. Returns the id.
+pub fn new_answered(
+    doc: &mut Document,
+    title: &str,
+    desc: &str,
+    answer: &str,
+    of: Option<u64>,
+    now: u64,
+    others: &Others,
+) -> Result<u64, String> {
+    let of = of.and_then(|id| doc.find(id)).map(|i| &doc.tasks[i]);
+    let (asked, tags) = (of.and_then(|t| t.id), of.map(|t| t.tags.clone()));
+    let n = NewTask {
+        tags: tags.unwrap_or_default(),
+        desc: desc.into(),
+        kind: Kind::Question,
+        ..NewTask::default()
+    };
+    let id = new_task(doc, title, &n, now, others)?;
+    set_state(doc, &[id], State::Done, others, Closing::default())?;
+    if let Some(i) = doc.find(id) {
+        // the note hangs at column 3
+        let answer = markdown_to(WIDTH - 3, answer).join("\n");
+        add_note(&mut doc.tasks[i], 'C', &answer);
+    }
+    if let Some(i) = asked.and_then(|of| doc.find(of)) {
+        let old = &doc.tasks[i];
+        let mut after = old.blocked_by.clone();
+        after.push(id);
+        let own = asked.unwrap_or_default();
+        let header = header_lines(
+            own,
+            old.kind,
+            &old.tags,
+            &old.projects,
+            &after,
+            &old.blocking,
+        );
+        let mut lines = vec![old.lines[0].clone()];
+        lines.extend(header.iter().flat_map(|h| h.lines()).map(str::to_string));
+        lines.extend_from_slice(&old.lines[old.header().len()..]);
+        let (session, commits) = (old.session.clone(), old.commits.clone());
+        let mut task = Task::parse(old.line, lines, &mut vec![]);
+        set_closing(&mut task, session.as_deref(), commits);
+        doc.tasks[i] = task;
+    }
+    Ok(id)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Todo,

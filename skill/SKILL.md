@@ -299,7 +299,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     plan. At the approval of the plan, with the first action after it, run `tf plan commit <goal>`:
     under the lock of the file it writes the proposals that stand as `[todo]` tasks, in order,
     prepares the drafts as `tf prepare` does, and writes
-    the owner's answers as a `C:` note of the goal task (the owner's words, which the page took);
+    every answered question as a closed question task (`[done]` `!question`, the answer as its `C:`, in the
+    owner's words), a `<` link of the task it is about: never write the answers anywhere else. The
+    decisions behind a task are read there later (`tf context <id>` lists them);
     the approval of the plan is the approval of that edit. `tf plan discard <goal>` forgets the plan.
     The plan lives in the memory of the live server only: a restart loses it, and you propose it
     again. With no live view the commands print nothing and succeed, and only `commit` says so and
