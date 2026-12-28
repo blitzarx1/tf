@@ -144,9 +144,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
   their history are there again when a server starts, and a session that ran goes on, its agent
   speaks to the new server; the layout of the page is kept there too, and the log of each session:
-  what you and the agent said, read from the transcript Claude Code keeps in `~/.claude/projects`
-  (no tool calls, no output of them, no thinking). It goes with its session, and never leaves the
-  machine. The text of the saved plans is kept there as well. The file holds nothing about a task:
+  what you and the agent said and the `tf` commands the agent ran, with their output, read from the
+  transcript Claude Code keeps in `~/.claude/projects` (no other tool call, no output of one, no
+  thinking), and the tokens and the time the session used. It goes with its session, and never
+  leaves the machine. The text of the saved plans is kept there as well. The file holds nothing about a task:
   deleting it loses the sessions, the layout, the saved plans and no
   task (the logs of sessions that are gone with it are not read again). An agent the server had started and that still planned when the server stopped is
   shown as `failed` (its plan has nobody to approve it), and one that implemented as `stopped` (it
@@ -305,9 +306,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   view flies to them with their cones, and the card of the session has the golden border too while
   the focus lasts. The session stays focused when its status changes, also when
   its proposals become tasks. The details then have a summary of the session, with no
-  links, and its log (its times are in UTC): your messages, the ones of the agent, the questions with your answers and the
-  plans (folded), kept after the implementation starts and after the session ends; a click on `log`
-  folds it, for every session until a reload. The session card,
+  links, and its log (its times are in UTC): your messages, the ones of the agent, the questions with your answers, the
+  plans (folded) and each `tf` command of the agent with the size of its output (folded: a click shows
+  both as code, exactly what the model read), kept after the implementation starts and after the session ends; a click on `log`
+  folds it, for every session until a reload. A table above it says what the session used, in all, while
+  it planned and while it implemented: the time the agent worked (not the time it waited for you), the
+  input tokens that were new, the ones that came from the cache, and the output, those of its subagents
+  too. The session card has it in one line, `12m · 1.9M tokens`; both grow while the session runs. The session card,
   the summary and the details of a done task name the commits of the work; a click copies the hash.
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and

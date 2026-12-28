@@ -14,7 +14,7 @@
 //! them, the file of the earlier version is deleted by hand.
 
 use crate::live::{Run, RunState, Saved, Session, Status};
-use crate::transcript::{Entry, Kind};
+use crate::transcript::{Entry, Kind, Usage};
 use rusqlite::{params, Connection};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -75,10 +75,21 @@ CREATE TABLE IF NOT EXISTS log (
     claude TEXT NOT NULL,       -- the Claude Code session
     pos    INTEGER NOT NULL,    -- the place in its transcript
     at     INTEGER NOT NULL,    -- the unix time it was said
-    kind   TEXT NOT NULL,       -- owner, agent, answer, plan
-    head   TEXT NOT NULL,       -- the question of an answer, the decision on a plan
+    kind   TEXT NOT NULL,       -- owner, agent, answer, plan, tf
+    head   TEXT NOT NULL,       -- the question of an answer, the decision on a plan, a command
     text   TEXT NOT NULL,
     PRIMARY KEY (claude, pos)
+);
+CREATE TABLE IF NOT EXISTS usage (
+    claude   TEXT NOT NULL,     -- the Claude Code session
+    id       TEXT NOT NULL,     -- the answer of the model
+    pos      INTEGER NOT NULL,  -- the place in the transcript, as in the log
+    planning INTEGER NOT NULL,  -- 1 in plan mode, else 0
+    secs     INTEGER NOT NULL,  -- the time the agent worked for it
+    fresh    INTEGER NOT NULL,  -- the tokens: the new input, the input from the cache, the output
+    cached   INTEGER NOT NULL,
+    out      INTEGER NOT NULL,
+    PRIMARY KEY (claude, id)
 );
 ";
 
@@ -292,6 +303,49 @@ impl Store {
         tx.commit().map_err(said)
     }
 
+    /// Keeps what the session `claude` used; an answer that is there already is written again.
+    pub fn add_usage(&mut self, claude: &str, used: &[Usage]) -> Result<(), String> {
+        let said = |e: rusqlite::Error| format!("the store: {e}");
+        let tx = self.db.transaction().map_err(said)?;
+        for u in used {
+            let n = [u.pos, u.planning as u64, u.secs, u.fresh, u.cached, u.out].map(|n| n as i64);
+            tx.execute(
+                "INSERT OR REPLACE INTO usage (claude, id, pos, planning, secs, fresh, cached, out) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![claude, u.id, n[0], n[1], n[2], n[3], n[4], n[5]],
+            )
+            .map_err(said)?;
+        }
+        tx.commit().map_err(said)
+    }
+
+    /// What `claude` used in the places `span`, as sums: while it planned and while it implemented.
+    pub fn usage(&self, claude: &str, span: &Range<u64>) -> [Usage; 2] {
+        let sum = |planning: bool| {
+            let sql = "SELECT total(secs), total(fresh), total(cached), total(out) FROM usage WHERE claude = ?1 AND pos >= ?2 AND pos < ?3 AND planning = ?4";
+            let of = params![claude, span.start as i64, span.end as i64, planning as i64];
+            let row = self.db.query_row(sql, of, |r| {
+                let n = |i| r.get::<_, f64>(i).map(|n| n as u64);
+                Ok(Usage {
+                    planning,
+                    secs: n(0)?,
+                    fresh: n(1)?,
+                    cached: n(2)?,
+                    out: n(3)?,
+                    ..Usage::default()
+                })
+            });
+            row.unwrap_or_default()
+        };
+        [sum(true), sum(false)]
+    }
+
+    /// The place of the first entry that is kept of the log of `claude`.
+    pub fn first_log(&self, claude: &str) -> Option<u64> {
+        let sql = "SELECT min(pos) FROM log WHERE claude = ?1";
+        let first = self.db.query_row(sql, [claude], |r| r.get(0));
+        first.ok().flatten().map(|p: i64| p as u64)
+    }
+
     /// The place of the last entry of the log of `claude`.
     pub fn last_log(&self, claude: &str) -> Option<u64> {
         let sql = "SELECT max(pos) FROM log WHERE claude = ?1";
@@ -337,11 +391,14 @@ impl Store {
         read().map_err(|e| format!("the store: {e}"))
     }
 
-    /// Forgets the log of `claude` before the place `end`.
+    /// Forgets the log of `claude`, and what it used, before the place `end`.
     pub fn drop_log(&mut self, claude: &str, end: u64) -> Result<(), String> {
-        let sql = "DELETE FROM log WHERE claude = ?1 AND pos < ?2";
-        let done = self.db.execute(sql, params![claude, end as i64]);
-        done.map(|_| ()).map_err(|e| format!("the store: {e}"))
+        for table in ["log", "usage"] {
+            let sql = format!("DELETE FROM {table} WHERE claude = ?1 AND pos < ?2");
+            let done = self.db.execute(&sql, params![claude, end as i64]);
+            done.map_err(|e| format!("the store: {e}"))?;
+        }
+        Ok(())
     }
 
     /// Forgets the logs of the Claude Code sessions that are not in `keep`.

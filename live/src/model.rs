@@ -186,11 +186,47 @@ pub struct Session {
     /// The short hashes of the commits of its tasks, each once.
     #[serde(default)]
     pub commits: Vec<String>,
+    /// What it used while it planned and while it implemented; None when the live does not know.
+    #[serde(default)]
+    pub stats: Option<[Used; 2]>,
     /// How many entries its log has: the page asks for the log of the session it shows when this
     /// changes.
     #[serde(default)]
     pub log: usize,
     pub tasks: Vec<SessionTask>,
+}
+
+/// What a session used: the seconds its agent worked, and the tokens: the new input, the input from
+/// the cache and the output.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct Used(pub u64, pub u64, pub u64, pub u64);
+
+impl Used {
+    pub fn plus(self, o: Used) -> Used {
+        Used(self.0 + o.0, self.1 + o.1, self.2 + o.2, self.3 + o.3)
+    }
+
+    pub fn tokens(self) -> u64 {
+        self.1 + self.2 + self.3
+    }
+}
+
+/// A number of tokens in three digits or so: `950`, `12.3k`, `1.9M`.
+pub fn short_count(n: u64) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1_000..=999_949 => format!("{:.1}k", n as f64 / 1e3),
+        _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
+/// A time of work: `45s`, `12m`, `1h 05m`.
+pub fn short_time(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        _ => format!("{}h {:02}m", secs / 3600, secs / 60 % 60),
+    }
 }
 
 /// What the live says of a saved plan.
@@ -703,6 +739,8 @@ pub enum Said {
     Answer,
     /// A plan, with what the owner decided in `head`.
     Plan,
+    /// A command of the agent that runs `tf` (`head`), with its output.
+    Tf,
 }
 
 /// An entry of the log of a session, as `GET /session/<goal>/log` gives it.
@@ -836,6 +874,35 @@ pub fn near(input: &Input, id: u64, n: usize) -> HashSet<u64> {
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     out.retain(|t| known.contains(t));
     out
+}
+
+/// The command of the agent in one line of at most `room` characters, without the `cd` it starts
+/// with: the folder says nothing about what the agent asked.
+pub fn command_line(command: &str, room: usize) -> String {
+    let mut rest = command.trim();
+    if rest.starts_with("cd ") {
+        let cut = ["\n", "&&", ";"].iter().filter_map(|end| {
+            let at = rest.find(end)?;
+            Some((at, at + end.len()))
+        });
+        if let Some((_, after)) = cut.min() {
+            rest = rest[after..].trim_start();
+        }
+    }
+    let line = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= room {
+        return line;
+    }
+    let mut short: String = line.chars().take(room.saturating_sub(1)).collect();
+    short.push('…');
+    short
+}
+
+/// `text` as a code block of markdown, whatever backticks it holds.
+pub fn code_block(text: &str) -> String {
+    let runs = text.split(|c| c != '`').map(str::len);
+    let fence = "`".repeat(runs.max().unwrap_or(0).max(2) + 1);
+    format!("{fence}\n{}\n{fence}", text.trim_end())
 }
 
 /// What a click on the play button of the tasks `ids` does.
@@ -1843,6 +1910,17 @@ mod tests {
     }
 
     #[test]
+    fn numbers_are_short_and_a_code_block_holds_any_backticks() {
+        let counts = [0, 999, 12_340, 999_949, 1_900_000].map(short_count);
+        assert_eq!(counts, ["0", "999", "12.3k", "999.9k", "1.9M"]);
+        let times = [45, 720, 3_900].map(short_time);
+        assert_eq!(times, ["45s", "12m", "1h 05m"]);
+        assert_eq!(code_block("a\n"), "```\na\n```");
+        assert_eq!(code_block("```\nx\n```"), "````\n```\nx\n```\n````");
+        assert_eq!(Used(1, 2, 3, 4).plus(Used(1, 1, 1, 1)).tokens(), 12);
+    }
+
+    #[test]
     fn a_play_says_what_it_does_in_each_project() {
         let mut i = input();
         i.nodes[0].root = "dev/a".into();
@@ -2345,5 +2423,16 @@ mod tests {
         // with nothing to fade every card has its colour
         paint(&mut g, &i, &BTreeSet::new(), &BTreeSet::new(), None);
         assert_eq!(node(&g, 1), (State::Done.color(), false));
+    }
+
+    #[test]
+    fn a_command_is_one_line_that_fits_without_its_cd() {
+        assert_eq!(
+            command_line("cd /a/b && tf list\ntf deps 1", 40),
+            "tf list tf deps 1"
+        );
+        assert_eq!(command_line("cd /a; tf skills", 40), "tf skills");
+        assert_eq!(command_line("cd /a", 40), "cd /a");
+        assert_eq!(command_line("tf list --state all", 8), "tf list…");
     }
 }

@@ -29,7 +29,7 @@ use crate::store::{self, Store};
 use crate::tags;
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
-use crate::transcript::{self, Entry};
+use crate::transcript::{self, Entry, Usage};
 use crate::version;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -319,6 +319,8 @@ struct Desk<'a> {
     planners: &'a [Planner],
     /// How many entries the log of each session has.
     logs: Option<&'a HashMap<u64, usize>>,
+    /// What each session used while it planned and while it implemented.
+    stats: Option<&'a HashMap<u64, [Usage; 2]>>,
     /// The terminal sessions that listen for a play, the last used first.
     terminals: &'a [Terminal],
     /// The sessions a play made for a terminal whose agent has not said a word of it yet, by goal.
@@ -372,6 +374,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         plans,
         planners,
         logs,
+        stats,
         terminals,
         unheard,
     } = *desk;
@@ -517,6 +520,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let commits = commits_json(&commits);
         let log = logs.and_then(|l| l.get(&s.id));
         let log = log.map_or(String::new(), |n| format!(",\"log\":{n}"));
+        let stats = stats.and_then(|all| all.get(&s.id));
+        let stats = stats.map_or(String::new(), |[plan, work]| {
+            let row = |u: &Usage| format!("[{},{},{},{}]", u.secs, u.fresh, u.cached, u.out);
+            format!(",\"stats\":[{},{}]", row(plan), row(work))
+        });
         let run = s.run.and_then(|n| runs.iter().find(|r| r.n == n));
         // the page may end it: see `State::ends_from_the_page`
         let ends = match run {
@@ -582,7 +590,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             )
         });
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{sent}{claude}{agent}{mode}{why}{commits}{log},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{sent}{claude}{agent}{mode}{why}{commits}{log}{stats},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -1075,6 +1083,8 @@ struct State {
     store: Option<Store>,
     /// How many entries the log of each session has, as of the last change (`count_logs`).
     logs: HashMap<u64, usize>,
+    /// What each session used, counted with them.
+    stats: HashMap<u64, [Usage; 2]>,
     /// The sessions and the started agents as the store has them.
     saved: (Vec<Session>, Vec<Run>),
     /// The plans of the running sessions, by goal, in memory only (`plan`).
@@ -1109,6 +1119,7 @@ impl State {
             handed: HashMap::new(),
             store: None,
             logs: HashMap::new(),
+            stats: HashMap::new(),
             saved: (Vec::new(), Vec::new()),
             plans: Vec::new(),
             planners: Vec::new(),
@@ -1190,14 +1201,21 @@ impl State {
         all.into_iter().map(last).collect()
     }
 
-    /// Keeps what a transcript said, unless its session went away meanwhile.
-    fn log(&mut self, claude: &str, entries: &[Entry]) {
+    /// Keeps what a transcript said and what its session used, unless the session went away
+    /// meanwhile. What stands before the first entry that is kept was dropped: it stays so.
+    fn log(&mut self, claude: &str, entries: &[Entry], used: &[Usage]) {
         let known = |s: &Session| s.claude.as_deref() == Some(claude);
         if !self.sessions.iter().any(known) {
             return;
         }
-        if let Some(Err(e)) = self.store.as_mut().map(|s| s.add_log(claude, entries)) {
-            eprintln!("tf live: the log is not saved: {e}");
+        if let Some(store) = self.store.as_mut() {
+            let first = store.first_log(claude).unwrap_or(0);
+            let entries: Vec<Entry> = entries.iter().filter(|e| e.pos >= first).cloned().collect();
+            let used: Vec<Usage> = used.iter().filter(|u| u.pos >= first).cloned().collect();
+            let saved = store.add_log(claude, &entries);
+            if let Err(e) = saved.and_then(|()| store.add_usage(claude, &used)) {
+                eprintln!("tf live: the log is not saved: {e}");
+            }
         }
         self.count_logs();
     }
@@ -1218,7 +1236,8 @@ impl State {
         Some((claude, start.unwrap_or(end)..end))
     }
 
-    /// Counts the entries of the log of each session: the page asks for a log when it grows.
+    /// Counts the entries of the log of each session (the page asks for a log when it grows), and what
+    /// each used.
     fn count_logs(&mut self) {
         let count = |s: &Session| {
             let (claude, span) = self.span(s)?;
@@ -1226,6 +1245,13 @@ impl State {
             (n > 0).then_some((s.id, n))
         };
         self.logs = self.sessions.iter().filter_map(count).collect();
+        let used = |s: &Session| {
+            let (claude, span) = self.span(s)?;
+            let of = self.store.as_ref()?.usage(&claude, &span);
+            let some = of.iter().any(|u| u.secs + u.fresh + u.cached + u.out > 0);
+            some.then_some((s.id, of))
+        };
+        self.stats = self.sessions.iter().filter_map(used).collect();
     }
 
     /// The log of the session `goal` as the page reads it.
@@ -1379,6 +1405,7 @@ impl State {
             plans: &self.plans,
             planners: &self.planners,
             logs: Some(&self.logs),
+            stats: Some(&self.stats),
             terminals: &terminals,
             unheard: &self.unheard,
         };
@@ -3147,10 +3174,10 @@ fn follow_logs(shared: &Shared, home: &Path, poll: Duration) {
     loop {
         let logged = shared.state.lock().unwrap().logged();
         for (claude, last) in logged {
-            let entries = reader.read(&claude, last);
-            if !entries.is_empty() {
+            let (entries, used) = reader.read(&claude, last);
+            if !entries.is_empty() || !used.is_empty() {
                 let mut st = shared.state.lock().unwrap();
-                st.log(&claude, &entries);
+                st.log(&claude, &entries, &used);
                 st.render_and_tell(shared);
             }
         }
@@ -3941,6 +3968,13 @@ mod tests {
         assert_eq!(kept[0].tasks, [(2, Status::Pending), (4, Status::Done)]);
     }
 
+    /// The session of the goal in the graph `json`, up to its tasks.
+    fn whole_session(json: &str, goal: u64) -> String {
+        let of = json.split("\"sessions\":[").nth(1).unwrap();
+        let of = of.split(&format!("{{\"id\":{goal},\"root\"")).nth(1);
+        of.unwrap().split("\"tasks\"").next().unwrap().to_string()
+    }
+
     #[test]
     fn the_log_of_a_conversation_is_cut_into_its_sessions() {
         let file = store::TempDb::new("log");
@@ -3966,14 +4000,14 @@ mod tests {
             entry(2, 11, Said::Plan, "the plan"),
             entry(3, 12, Said::Agent, "done"),
         ];
-        st.log(CLAUDE, &plan);
+        st.log(CLAUDE, &plan, &[]);
         st.end(2).unwrap();
         st.sessions[0].ended = Some(20);
-        st.log(CLAUDE, &[entry(4, 21, Said::Agent, "my report")]);
+        st.log(CLAUDE, &[entry(4, 21, Said::Agent, "my report")], &[]);
         assert_eq!(texts(&st, 2), ["plan a", "the plan", "done", "my report"]);
         // the next session of the conversation starts at the next message of the owner; what is
         // read twice is kept once
-        st.log(CLAUDE, &[entry(5, 30, Said::Owner, "now b")]);
+        st.log(CLAUDE, &[entry(5, 30, Said::Owner, "now b")], &[]);
         st.begin(&[5], None, None, Some(CLAUDE)).unwrap();
         st.log(
             CLAUDE,
@@ -3981,15 +4015,39 @@ mod tests {
                 entry(5, 30, Said::Owner, "now b"),
                 entry(6, 31, Said::Agent, "I look"),
             ],
+            &[],
         );
         assert_eq!(texts(&st, 2).len(), 4);
         assert_eq!(texts(&st, 5), ["now b", "I look"]);
         assert_eq!((st.logs[&2], st.logs[&5]), (4, 2));
         assert!(st.log_json(99).is_err());
+        // what each used is cut the same way, and an answer read twice counts once
+        let used = |id: &str, pos: u64, planning: bool, out: u64| Usage {
+            id: id.into(),
+            pos,
+            planning,
+            secs: 60,
+            out,
+            ..Usage::default()
+        };
+        let all = [
+            used("a", 2, true, 5),
+            used("b", 3, false, 7),
+            used("c", 6, false, 9),
+        ];
+        st.log(CLAUDE, &[], &all);
+        st.log(CLAUDE, &[], &all[1..]);
+        let outs = |st: &State, goal: u64| st.stats[&goal].clone().map(|u| (u.secs, u.out));
+        assert_eq!(outs(&st, 2), [(60, 5), (60, 7)]);
+        assert_eq!(outs(&st, 5), [(0, 0), (60, 9)]);
+        st.render();
+        let json = whole_session(&st.all, 2);
+        assert!(json.contains("\"stats\":[[60,0,0,5],[60,0,0,7]]"), "{json}");
         // another conversation has none of it, and what no session has is not kept
         st.log(
             "11111111-2222-4333-8444-555555555555",
             &[entry(1, 1, Said::Owner, "x")],
+            &[],
         );
         assert_eq!(st.logged(), [(CLAUDE.to_string(), Some(6))]);
         // a server that starts again has the same logs
@@ -4003,6 +4061,10 @@ mod tests {
         again.drop_log(&old);
         assert!(texts(&again, 2).is_empty());
         assert_eq!(texts(&again, 5), ["now b", "I look"]);
+        // and stays away when the whole transcript is read again
+        again.log(CLAUDE, &plan, &all);
+        assert!(texts(&again, 2).is_empty() && !again.stats.contains_key(&2));
+        assert_eq!(outs(&again, 5), [(0, 0), (60, 9)]);
     }
 
     #[test]

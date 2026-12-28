@@ -2606,6 +2606,12 @@ impl App {
             Self::mode_ui(ui, s);
             self.session_id_ui(ui, &s.claude, &s.resume);
             self.commits_ui(ui, &s.commits);
+            if let Some([plan, work]) = s.stats {
+                let all = plan.plus(work);
+                let tokens = model::short_count(all.tokens());
+                let text = format!("{} · {tokens} tokens", model::short_time(all.0));
+                ui.label(RichText::new(text).small().color(muted));
+            }
             if running {
                 self.end_ui(ui, s.id, "card");
                 self.approve_ui(ui, s);
@@ -3040,6 +3046,7 @@ impl App {
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
                 self.session_id_ui(ui, &s.claude, &s.resume);
                 self.commits_ui(ui, &s.commits);
+                Self::stats_ui(ui, s);
                 ui.add_space(6.0);
                 let count = |of: &dyn Fn(&&model::Task) -> bool| tasks.iter().filter(of).count();
                 let awaits = count(&|t| {
@@ -3085,6 +3092,51 @@ impl App {
             });
     }
 
+    /// What the session used so far: the time its agent worked and the tokens, in all, while it
+    /// planned and while it implemented.
+    fn stats_ui(ui: &mut egui::Ui, s: &model::Session) {
+        let Some([plan, work]) = s.stats else {
+            return;
+        };
+        ui.add_space(6.0);
+        let grid = egui::Grid::new(("session stats", s.id)).num_columns(5);
+        grid.spacing([14.0, 2.0]).show(ui, |ui| {
+            let heads = [
+                ("", ""),
+                (
+                    "time",
+                    "how long the agent worked; the time it waited for you is not counted",
+                ),
+                ("new in", "input tokens the model read for the first time"),
+                (
+                    "cached",
+                    "input tokens that came from the cache, the cheapest ones",
+                ),
+                ("out", "tokens the model wrote"),
+            ];
+            for (name, hint) in heads {
+                let head = ui.label(RichText::new(name).small().color(colors().muted));
+                if !hint.is_empty() {
+                    head.on_hover_text(hint);
+                }
+            }
+            ui.end_row();
+            let rows = [
+                ("total", plan.plus(work)),
+                ("planning", plan),
+                ("implementation", work),
+            ];
+            for (name, u) in rows {
+                ui.label(RichText::new(name).small());
+                ui.label(RichText::new(model::short_time(u.0)).small().monospace());
+                for n in [u.1, u.2, u.3] {
+                    ui.label(RichText::new(model::short_count(n)).small().monospace());
+                }
+                ui.end_row();
+            }
+        });
+    }
+
     /// The log of the session `goal`, the oldest entry first; it stays at the newest one until the
     /// owner scrolls up. A plan is folded. The whole log folds too, for every session at once.
     fn log_ui(&mut self, ui: &mut egui::Ui, goal: u64) {
@@ -3118,6 +3170,7 @@ impl App {
                             model::Said::Agent => ("agent", muted),
                             model::Said::Answer => ("your answer", colors().blue),
                             model::Said::Plan => ("plan", model::State::Planning.color()),
+                            model::Said::Tf => ("tf", colors().teal),
                         };
                         ui.push_id(e.pos, |ui| {
                             ui.add_space(6.0);
@@ -3133,6 +3186,27 @@ impl App {
                             });
                             let cache = &mut self.markdown;
                             match e.kind {
+                                model::Said::Tf => {
+                                    let size = model::short_count(e.text.chars().count() as u64);
+                                    let size = format!("  ({size} chars)");
+                                    // a title wider than the log would stretch all of it
+                                    let mut font = egui::TextStyle::Small.resolve(ui.style());
+                                    font.family = egui::FontFamily::Monospace;
+                                    let one = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
+                                    let room = ui.available_width() - ui.spacing().indent - 16.0;
+                                    let room = (room / one).max(0.0) as usize;
+                                    let room = room.saturating_sub(size.len()).max(10);
+                                    let title = model::command_line(&e.head, room) + &size;
+                                    let title = RichText::new(title).monospace().small();
+                                    egui::CollapsingHeader::new(title).show(ui, |ui| {
+                                        for text in [&e.head, &e.text] {
+                                            if !text.trim().is_empty() {
+                                                let text = model::code_block(text);
+                                                CommonMarkViewer::new().show(ui, cache, &text);
+                                            }
+                                        }
+                                    });
+                                }
                                 model::Said::Plan if e.text.is_empty() => {}
                                 model::Said::Plan => {
                                     egui::CollapsingHeader::new("the plan").show(ui, |ui| {
@@ -4893,6 +4967,31 @@ mod tests {
         app.multi = BTreeSet::from([1, 3]);
         let text = drawn_text(|ui| app.panel(ui));
         assert!(text.contains("▶ plan 1 of 2 tasks"), "{text}");
+    }
+
+    #[test]
+    fn a_session_shows_what_it_used_and_its_tf_commands_folded() {
+        let mut app = app(TWO);
+        let json = r#"{"id":1,"stats":[[60,1000,2000,30],[3600,500,0,70]],"log":1,
+            "tasks":[{"id":1,"status":"working"}]}"#;
+        let s: model::Session = serde_json::from_str(json).unwrap();
+        app.input.sessions = vec![s.clone()];
+        let card = drawn_text(|ui| app.session_card(ui, &s, &mut None));
+        assert!(card.contains("1h 01m · 3.6k tokens"), "{card}");
+        let entry = r#"[{"pos":1,"at":5,"kind":"tf","head":"cd p\ntf skills","text":"a skill\n"}]"#;
+        app.log = Some((1, serde_json::from_str(entry).unwrap()));
+        // the first frames only measure
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            session_view(&mut app, &ctx, 0.0);
+        }
+        let seen = session_view(&mut app, &ctx, 0.0);
+        let text: String = seen.iter().map(|(s, _)| format!("{s}\n")).collect();
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
+        assert!(at("total") < at("planning") && at("planning") < at("implementation"));
+        assert!(text.contains("1.5k") && text.contains("2.0k"));
+        assert!(at("tf skills  (8 chars)") > at("log"));
+        assert!(!text.contains("a skill"), "{text}");
     }
 
     #[test]
