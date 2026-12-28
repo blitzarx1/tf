@@ -1,10 +1,15 @@
-## [draft] `last 3d` time filter, add it and use as a default
-`1798464065`
+## [draft] when cycling links with up and down arrows during naviation the order cycling should match the relative socket location of the link what we see on the screen. now it has some different order which make it non-intuitive
+`1798465705`
 
-## [draft] focus refactor: focus should ascend the selected tasks to the higher level, adding a vertical dimension for the graph. the goal is to locate all tasks independent from the genearation difference closer to each other than they are located in the flat graph. effectively this means, adding some shadow on the ground levele and drawing the tree layout consisting from the focused task and it allowed lit generation up to N, doing fit tot screen and resetting layout for the ascended layer. lets discuss in more details and decompose if needed
-`1798464256`
+## [draft] check logs of last 5 tasks. the tf usage print is not what i expected
+`1798465390`
 
-The transition between focused and unfocused states should be smooth, and animated
+1. I see a lot if tf logs which are not tf usage, but just commands where tf is mentioned. git
+   commits, exec, cats etc. withoud direct usage of tf. I want to be displayed only the direct
+   usages of tf. It can be piped, but it should be tf cli call, not just mention of tf.
+2. I want the command to be parsed. Now i see just green tf indication as log title and then code
+   block. I want to replace green tf indication with corresponding parsed tf output and explanation
+   what it does and what agent goal was.
 
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
@@ -140,6 +145,252 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the change between the focused and the unfocused graph is smooth and animated
+`1798464917` `live` `graph`\
+`<1798464256`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@a05c26b`
+
+The cards rise from their places on the ground to their places in the layer while the shadow comes,
+and go back down when the focus ends. From one focus to the next the cards that stay move to their
+new places.
+
+<details><summary>A</summary>
+
+A: The cards rise, land and move from one focus to the next in half a second. A change in the middle
+   of a move goes on from where the cards are.
+
+   A change of tab makes the layer again and brings it into view: before, the view landed beside it
+   in the tab `areas`. The median frame in a focus took 7.8 ms, on `main` 9.2 ms.
+
+   Committed in a05c26b on the branch `last-3d-and-focus-layer`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/last-3d-and-focus-layer?expand=1
+
+   Note: once, after quick changes of the tab, the view stopped on an empty part of the graph and
+   corrected itself later. Two more runs were fine; the cause was not found.
+
+   Deploy: as the note of `1798464256` says.
+
+</details>
+
+## [done] the lifted layer can be panned and zoomed without losing the focus
+`1798464918` `live` `graph`\
+`<1798464256`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@991a9be`
+
+Now a pan or a zoom by hand ends the focus. In a layer of its own that would drop the cards back to
+the ground as soon as the owner looks around in it.
+
+<details><summary>A</summary>
+
+A: A pan, the wheel and a pinch keep the focus, and space fits the layer. Esc and a click beside the
+   cards bring the cards down; `r`, another selection and a changed filter do too.
+
+   Committed in 991a9be on the branch `last-3d-and-focus-layer`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/last-3d-and-focus-layer?expand=1
+
+   Deploy: as the note of `1798464256` says.
+
+</details>
+
+## [done] a focus lifts its tasks to a layer above the graph, with a compact tree of their own
+`1798464256` `live` `graph`\
+`<1798444410` `<1798030828` `<1798462691`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@522dfc7`
+
+A focus should lift the focused tasks to a higher level, a vertical dimension of the graph. The goal
+is that all its tasks stand close to each other, however many generations are between them in the
+flat graph.
+
+* The flat graph is the ground, with a shadow over it.
+* The layer above has a tree layout of its own, made only of the focused tasks and their
+  generations, up to N on each side. The ones a filter leaves out go up too, faded.
+* The layout of the layer is made anew for each focus, and the view is fitted to it.
+
+<details><summary>A · A</summary>
+
+A: Original wording: focus refactor: focus should ascend the selected tasks to the higher level,
+   adding a vertical dimension for the graph. the goal is to locate all tasks independent from the
+   genearation difference closer to each other than they are located in the flat graph. effectively
+   this means, adding some shadow on the ground levele and drawing the tree layout consisting from
+   the focused task and it allowed lit generation up to N, doing fit tot screen and resetting layout
+   for the ascended layer. lets discuss in more details and decompose if needed
+
+   The transition between focused and unfocused states should be smooth, and animated
+
+A: A focus lifts its tasks and their generations into a layer above the shaded graph, with a compact
+   tree of their own. The focused card keeps its place, and the kept layout of the graph does not
+   change. The places are worked out in `live/src/lift.rs`.
+
+   Different from the plan:
+
+   * the page paints the ground itself, with no second graph widget;
+   * in the layer a blocker stands right beside the task it blocks, not in the first column it could
+     have.
+
+   Committed in 522dfc7 on the branch `last-3d-and-focus-layer`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/last-3d-and-focus-layer?expand=1
+
+   Deploy: `tf live stop`, `tf update`, `tf live`, then reload the page. The two columns of the note
+   of `1798462187` were still missing in `~/.tf/.tf.db` on 2026-12-28: add them while the live is
+   stopped.
+
+</details>
+
+## [done] a hover with ctrl lights the whole cones of the task, whatever the filters say
+`1798464593` `live` `graph`\
+`<1798195584`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@d4af6ee`
+
+Pressing ctrl while the pointer is on a task should always light its whole upper and lower cones,
+independent from the active filters. Now the filters leave their tasks faded in the cones too.
+
+<details><summary>A · A</summary>
+
+A: Original wording: pressin ctrl while hovering over the task should forci highlight the whole
+   upper and lower cones, independent from active filters
+
+A: With ctrl, the whole cones of the hovered task are lit, also the tasks a filter fades. With the
+   switch on `match` no card appears that was not drawn. A selection without ctrl is still cut by
+   the filters.
+
+   Committed in d4af6ee on the branch `last-3d-and-focus-layer`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/last-3d-and-focus-layer?expand=1
+
+   Deploy: as the note of `1798464256` says.
+
+</details>
+
+## [done] the time filter has a preset `last 3d`, and the page opens with it
+`1798464065` `live`\
+`<1798446574`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@9d76060`
+
+The presets of the time filter get one more, `last 3d`. It is the default: the page opens with it
+on. The older tasks are drawn faded, as with every filter.
+
+<details><summary>A · A</summary>
+
+A: Original wording: `last 3d` time filter, add it and use as a default
+
+A: The time filter has the preset `last 3d` (today and the two days before it, in UTC), and the page
+   opens with it. The older tasks are faded. A click on the chip takes the limits off; a reload
+   opens with it again.
+
+   Committed in 9d76060 on the branch `last-3d-and-focus-layer`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/last-3d-and-focus-layer?expand=1
+
+   Deploy: as the note of `1798464256` says.
+
+</details>
+
+## [done] with the switch on `match`, what should ctrl on a task do with the tasks of its cones that are not drawn?
+`1798464935` `!question` `live` `graph`\
+`>1798464593` `^1798195584`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b`
+
+1798464593: with the switch on `match`, what should ctrl on a task do with the tasks of its cones
+that are not drawn? (from ^1798195584)
+
+* Show them while ctrl is held (Recommended): The hidden tasks of the cones appear at their places,
+  lit, and go away when you release ctrl or leave the card. The other cards do not move.
+* Light only what is drawn: Nothing appears or goes; with `match` on the cones stay incomplete. With
+  `all` on the whole cones are lit.
+
+<details><summary>C</summary>
+
+C: Light only what is drawn
+
+</details>
+
+## [done] in the lifted layer, what brings the cards back to the ground?
+`1798464934` `!question` `live` `graph`\
+`>1798464918` `^1798030828`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b`
+
+1798464918: in the lifted layer, what brings the cards back to the ground? (from ^1798030828)
+
+* Esc or a click beside the cards (Recommended): Pan and zoom move inside the layer, and space fits
+  the layer again. Esc, a click on the shadowed ground, `r`, another selection or a changed filter
+  land it.
+* As now: A pan or a zoom by hand lands the cards too, and the task stays selected.
+
+<details><summary>C</summary>
+
+C: Esc or a click beside the cards (Recommended)
+
+</details>
+
+## [done] how should the layer place its cards, so that they stand close to each other?
+`1798464933` `!question` `live` `graph`\
+`>1798464256` `^1798447445`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b`
+
+1798464256: how should the layer place its cards, so that they stand close to each other? (from
+^1798447445)
+
+* A tree of the layer alone (Recommended): The same tree layout, made only of the lifted tasks:
+  empty columns are gone and every link reads left to right. A chain inside the layer may still take
+  more than N columns.
+* Columns by distance: A task N links away stands N columns away: never more than N columns on each
+  side, the most compact. Tasks that block each other may share a column, with their link running up
+  or down.
+
+<details><summary>C</summary>
+
+C: A tree of the layer alone (Recommended)
+
+</details>
+
+## [done] which tasks go up into the layer, when a filter leaves out part of the cones of the focused task?
+`1798464932` `!question` `live` `graph`\
+`>1798464256` `^1798444410`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b`
+
+1798464256: which tasks go up into the layer, when a filter leaves out part of the cones of the
+focused task? (from ^1798444410)
+
+* All N generations, others faded (Recommended): Every task up to N generations on each side goes
+  up; the ones the filter leaves out are faded in the layer. A focus always shows what the task
+  depends on.
+* Only the lit ones: Only tasks that pass the filter go up. The layer is smaller, but with `last 3d`
+  on most blockers of a task would be missing.
+* All N generations, none faded: A focus ignores the filters: everything in the layer is lit.
+
+<details><summary>C</summary>
+
+C: All N generations, others faded (Recommended)
+
+</details>
+
+## [done] when the page opens with `last 3d` on, what happens to the older tasks?
+`1798464931` `!question` `live`\
+`>1798464065` `^1798446574`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b`
+
+1798464065: when the page opens with `last 3d` on, what happens to the older tasks? (from
+^1798446574)
+
+* Faded (Recommended): Every task is drawn and the older ones are faded, as every filter does now.
+  The picture keeps its shape.
+* Hidden: The page opens with only the matching tasks drawn: a much smaller picture, with parts of
+  trees. One switch brings the rest back.
+
+<details><summary>C</summary>
+
+C: Faded (Recommended)
+
+</details>
 
 ## [done] a question that came from the task it unblocks stands as a root in the tree layout
 `1798463098` `!bug` `live` `graph`\
