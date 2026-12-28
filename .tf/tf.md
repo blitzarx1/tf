@@ -1,8 +1,11 @@
-## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
-`1798446252`
-
 ## [draft] time filters presets: today, yesterday, last week, last month; chips below the sliders which set the sliders to corresponding locations
 `1798446574`
+
+## [draft] lets move `match` button as a link text saying `matched/all` depending on the state, and put it under the tasks counts. this way we can remove the first row and visually and logicalle separate true filters, from all and match modes
+`1798448138`
+
+## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
+`1798446252`
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -135,6 +138,111 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a link that leaves the view has a button that scales to the full cones, and both keep the focus
+`1798447447` `live` `graph`\
+`<1798447446`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@e953c32`
+
+Owner's words: also show buttons near the ghost task car, `scale` (scale to show full tree), `scale
+to task` (scale to show the ghost task on the screen in the tree); after this type of scaling, focus
+stays
+
+Then, in place of the ghosts: the crossed arrows on the link, for the full upper and lower cone
+(`1798447446` has the words).
+
+<details><summary>A</summary>
+
+A: Beside the arrow, a button with crossed arrows scales the view to the full upper and lower cone
+   of the focused or selected tasks, cut by the filters as with space.
+
+   The focus stays after both buttons, and a task that was only selected stays only selected.
+
+   Committed in e953c32 on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] a link that leaves the view has an arrow button that scales to its hidden task
+`1798447446` `live` `graph`\
+`<1798447445`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@e953c32`
+
+Owner's words: maybe we can sho a task ghost on the left side of the screen (dashed style), to show
+that it exists somehwere on the left/rigth but not visible in the tree now
+
+Then, in place of the ghosts: ok, lets do more general aproach. lets do the same for any opened
+task. but instead ghost tasks lets use links whiuch we see coming from them. lets add two small
+button on the links (some neutral icons) one to scale to task and one to scale. maybe we can use <-
+/ -> (depending on upper or lower cone of the hidden task) and 'crossed double-sided arrows' for
+scaling to full upper and lower cone. the requirement to save focus stays.
+
+An opened task is a focused or a selected one.
+
+<details><summary>A</summary>
+
+A: A link of a focused or selected task whose other card is out of the view has an arrow button
+   where it leaves the screen: `←` to a task that blocks it, `→` to one it blocks.
+
+   * A click scales the view until both cards are on the screen.
+   * The pointer on it shows the hidden task in the right bar.
+   * The places are counted in the new `live/src/exits.rs`; buttons that would overlap are pushed
+     apart along the side, so with many links some stand beside their line.
+
+   Committed in e953c32 on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] a generation of a focus is a column of the tree, not a link
+`1798447445` `!bug` `live` `graph`\
+`<1798444410`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@509d93e`
+
+Owner's words: check last 2 screenshot. this are actual and expected. i see much more than 3
+generation on task focus, while i expect to see 3 past and 3 future genreations. please check and
+fix
+
+A focused task whose direct blocker stands many columns away shows up to 19 columns in place of 3 on
+each side. A generation is to be a column of the tree.
+
+<details><summary>C · A</summary>
+
+C: Q: Ghost cards (p2): a focus will show 3 columns on each side, and a linked task further away gets a dashed ghost at the left or right side of the screen. Which tasks get a ghost?
+   A: Direct links of the focused task (Recommended)
+
+   Q: Ghost cards (p2): when are the ghosts shown?
+   A: Focused or selected (Recommended)
+
+A: A focus shows the task with 3 columns of the tree on each side.
+
+   Root cause: the view was fitted to the tasks at most 3 links away. A card stands in the column of
+   its longest chain of blockers, so one link may cross many columns: 3 links back from `1798445672`
+   reached 19 of them.
+
+   The fix is `focus_bounds` in `live/src/app.rs`: a task counts only when its card is within the
+   columns too. The ghost cards of the questions above were replaced by the buttons on the links
+   (`1798447446`).
+
+   Committed in 509d93e on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
 
 ## [done] a focused session loses its focus when its status changes
 `1798445672` `!bug` `live` `dynamic-plan-mode`\
