@@ -1231,8 +1231,8 @@ impl Values {
 }
 
 /// The tasks that match the search: the texts, the tags and the projects narrow each other, and
-/// the values of each go together as it says (`Values`). A text matches a task when it is in the
-/// id or the description (ignoring case) or fuzzy-matches the title. No text, no tags and no
+/// the values of each go together as it says (`Values`). A text matches a task when it
+/// fuzzy-matches a sentence of the title or of the description, or is a piece of the id. No text, no tags and no
 /// projects is no search: none match. The notes (`C:`, `A:`) are not searched.
 pub fn find(input: &Input, texts: &Values, tags: &Values, projects: &Values) -> HashSet<u64> {
     if texts.is_empty() && tags.is_empty() && projects.is_empty() {
@@ -1251,8 +1251,9 @@ pub fn find(input: &Input, texts: &Values, tags: &Values, projects: &Values) -> 
 }
 
 /// Whether a session matches the texts of the search box of the left bar. A text (ignoring case)
-/// matches when it is in the id of its goal, in its Claude session id (any part), in its project,
-/// or in the id, title or description of a task of its plan the graph has. No text matches every
+/// matches when it is a piece of the id of its goal or of its Claude session id, when it
+/// fuzzy-matches its project, or when it finds a task of the session as `find` does: one of the
+/// graph, or one its plan proposes. No text matches every
 /// session. The notes (`C:`, `A:`) are not searched, as in `find`.
 pub fn session_matches(input: &Input, s: &Session, texts: &Values) -> bool {
     texts.pass(|q| session_has(input, s, q))
@@ -1261,10 +1262,10 @@ pub fn session_matches(input: &Input, s: &Session, texts: &Values) -> bool {
 fn session_has(input: &Input, s: &Session, q: &str) -> bool {
     s.id.to_string().contains(q)
         || s.claude.to_lowercase().contains(q)
-        || s.root.to_lowercase().contains(q)
+        || tf_search::fuzzy(q, &s.root).is_some()
         || input.nodes.iter().any(|t| {
             t.plan.as_ref().is_some_and(|p| p.session == s.id)
-                && tf_search::fuzzy(q, &t.title).is_some()
+                && tf_search::task(q, "", &t.title, &t.body).is_some()
         })
         || s.tasks.iter().any(|st| {
             st.id.to_string().contains(q)
@@ -1274,8 +1275,7 @@ fn session_has(input: &Input, s: &Session, q: &str) -> bool {
         })
 }
 
-/// The tasks whose id or description holds `query`, or whose title matches it (`tf_search`); none for
-/// an empty query.
+/// The tasks `query` finds (`tf_search::task`); none for an empty query.
 pub fn search(input: &Input, query: &str) -> HashSet<u64> {
     let none = Values::default();
     find(
@@ -2096,12 +2096,12 @@ mod tests {
     }
 
     #[test]
-    fn the_task_search_is_fuzzy_on_the_title_and_exact_on_the_description_and_the_id() {
+    fn the_task_search_is_fuzzy_inside_a_word_and_exact_on_the_id() {
         let i = input();
         // the title "second": letters in order
         assert!(search(&i, "scnd").contains(&2));
         assert!(!search(&i, "scnd").contains(&1));
-        // the description "Has a Hidden word.": a piece, not scattered letters
+        // the description "Has a Hidden word.": not letters scattered over several words
         assert!(search(&i, "hidden wo").contains(&2));
         assert!(!search(&i, "hdnwd").contains(&2));
         // the id is exact
@@ -2109,11 +2109,23 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_found_by_the_fuzzy_title_of_a_task_not_by_scattered_letters_of_its_text() {
-        let i = input();
+    fn a_session_is_found_by_a_sentence_of_one_of_its_tasks_and_by_its_project() {
+        let mut i = input();
+        i.nodes[0].body = "It is long. And short.".into();
         let s: Session = serde_json::from_str(r#"{"id":9,"tasks":[{"id":2}]}"#).unwrap();
         assert!(session_matches(&i, &s, &text("scnd")));
         assert!(!session_matches(&i, &s, &text("hdnwd")));
+        assert!(session_matches(&i, &s, &text("hddn wrd")));
+        let s: Session =
+            serde_json::from_str(r#"{"id":9,"root":"dev/app","tasks":[{"id":1},{"id":2}]}"#)
+                .unwrap();
+        assert!(session_matches(&i, &s, &text("it long")));
+        // words of two sentences, and words of two tasks
+        assert!(!session_matches(&i, &s, &text("long short")));
+        assert!(!session_matches(&i, &s, &text("short hidden")));
+        // the project is one word, as a tag
+        assert!(session_matches(&i, &s, &text("dvapp")));
+        assert!(!session_matches(&i, &s, &text("dev zzz")));
     }
 
     #[test]
@@ -2149,8 +2161,8 @@ mod tests {
         assert_eq!(cones(&i, &BTreeSet::from([1, 3])), HashSet::from([1, 2, 3]));
         assert!(cones(&i, &BTreeSet::new()).is_empty());
         assert_eq!(search(&i, "SECON"), HashSet::from([2]));
-        // fuzzy: the letters of `sec` are in the long title of 3 too
-        assert_eq!(search(&i, "SEC"), HashSet::from([2, 3]));
+        // the letters of `sec` are in the long title of 3 too, but not in one word
+        assert_eq!(search(&i, "SEC"), HashSet::from([2]));
         assert_eq!(search(&i, "3"), HashSet::from([3]));
         assert!(search(&i, "  ").is_empty());
         // the description is searched, the notes are not

@@ -110,10 +110,11 @@ fn filters() {
 }
 #[test]
 fn search_finds_as_the_page_does_the_closest_title_first() {
-    // the title by its letters, the description and the id as typed, the notes never
+    // the letters of a word in one word of the title or of the description; the notes never
     assert_eq!(list("-i --state all --search shp"), "10\n");
     assert_eq!(list("-i --search descript"), "10\n");
-    assert_eq!(list("-i --search dscrptn"), "");
+    assert_eq!(list("-i --search dscrptn"), "10\n");
+    assert_eq!(list("-i --search dscrptnx"), "");
     assert_eq!(list("-i --search secret"), "");
     // the earlier the letter stands in the title the closer; the description comes last
     assert_eq!(list("-i --state all --search d"), "1\n4\n3\n9\n10\n");

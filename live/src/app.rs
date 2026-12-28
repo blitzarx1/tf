@@ -4738,7 +4738,7 @@ fn pick_ui(
 }
 
 /// The names of a group that fit the text of its box and are not chosen yet, as a task is found
-/// (`tf_search::task`): a fuzzy match of the name, the closest first, then the text as it is typed
+/// (`tf_search::task`): a fuzzy match of the name, the closest first, then one of a sentence
 /// in what the tag means; then the one with more tasks, then by name.
 fn fit<'a>(
     count: &BTreeMap<&'a str, usize>,

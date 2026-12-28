@@ -115,7 +115,7 @@ lands in another file in silence. The agent uses them so that every agent does t
 * `tf list` lists and filters tasks, see [list](#list) below.
 * `tf tags [--tag <tag>]... [--search <text>]` lists the tags of the nearest `.tf`, the ones with most
   tasks first: the tag, the number of its tasks in every status, and its description;
-  `--search` finds a tag by its name (fuzzy) or by a piece of its description.
+  `--search` finds a tag by its name (fuzzy) or by a sentence of its description.
   `tf tags set <tag> <description>|-` writes a description, 10 to 30 words, to `.tf/tags.md`. The
   agent keeps them: `tf new --agent`, `tf prepare`, `tf plan add` and `tf plan prepare` print what
   each tag they write means, the agent compares the task with it, and a task that does not match gets
@@ -346,9 +346,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   Every search box, of the sessions too, takes several values as chips: enter keeps a typed text,
   and what you type counts at once. The switch at the right of a box says how its values go
   together: `or` (any of them, the default) or `and` (all of them). The boxes narrow each other.
-  The searches are fuzzy: the letters typed stand in the title (or
-  the name of a tag, a project) in order, not next to each other (`ssrch` finds `session search`); the
-  description and the ids match as typed. The box of the tags also finds a tag by a piece of its
+  The searches are fuzzy: the letters of a typed word stand in order inside one word, not next to each
+  other (`srch` finds `search`), and all the words you type stand in one sentence of the title or of the
+  description; so the letters of a tag or a project are in its name. The ids match as typed. A session is found by its project and by
+  its tasks in the same way. The box of the tags also finds a tag by its
   description, after the ones found by name; the pointer on a tag there, or in the details of a task,
   shows the description.
   The link under the task counts names what a click on it draws: `matched`, only the filtered set, while
@@ -430,8 +431,8 @@ tf list --root ~/dev/backend --state all -r auth
   `--scope header` searches the raw heading and chips (default), `text` the title and
   description, `all` the entire entry including notes.
 * `--search` finds a task as the search box of the live page does, with the same code: the letters of
-  each word in order in the title, or the text as typed in the description or the id. The closest
-  title comes first. It goes with the filters, not with `--regex` or `--sort`.
+  each word in order inside one word, all the words in one sentence of the title or of the description, or
+  a piece of the id. The closest title comes first, then the closest description. It goes with the filters, not with `--regex` or `--sort`.
 * `--sort file` preserves file order. `id` sorts numerically and `weight` by the number of
   written `<` chips, ascending with file order for ties. `graph` visits open prerequisites
   first in chip order, showing each matching task once. Headers identify ready tasks and
