@@ -130,6 +130,44 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] highlight the current syntax of tf.md in the emacs config
+`1798444276` `emacs` `format`\
+`<1798110404` `<1798211266` `<1798035981` `<1798195585`\
+`621409bd-73f3-4673-88d2-5d0eb6657a6c`
+
+configure emacs integration (now in .config/emacs/init.el) to correspond with the current version of
+the syntax of tf.md files
+
+The repository to change is `~/.config/emacs`.
+
+<details><summary>C · A</summary>
+
+C: Q: Where should the task p1 (highlight the current syntax of tf.md in the emacs config) be written? ~/.config/emacs has its own .tf/tf.md, but it isn't registered in the tf index and is still in the old emoji format (7 done tasks).
+   A: dev/tf (Recommended)
+
+   Q: ~/.config/emacs/init.el has uncommitted changes on main that aren't part of this task: compilation-max-output-line-length, line numbers in prog-mode, the dumb-jump xref hook and ediff. What should I do with them?
+   A: Commit them first (Recommended)
+
+A: `~/.config/emacs/init.el` highlights the current syntax of `tf.md`: the status words, the type
+   chips, the run counter, the session and the commits. Headings are no longer marked as too long.
+
+   Committed in 5216ebb of `~/.config/emacs`, on the branch
+   `highlight-the-current-syntax-of-tf-md`, pushed and merged into `main` (the owner chose close,
+   commit, push and merge). The earlier uncommitted changes of `init.el` are in 627a3f5. There are no
+   commit chips: `tf done --commit` takes only commits of the repository of this `tf.md`.
+
+   Merge request link:
+   `https://github.com/blitzarx1/.config-emacs/compare/highlight-the-current-syntax-of-tf-md?expand=1`
+
+   Checked in Emacs 31.1 in batch mode, on a sample and on this file.
+
+   Deploy: restart Emacs.
+
+   Note: `~/.config/emacs/.tf/tf.md` is still in the old emoji format, so its tasks have no status
+   colors.
+
+</details>
+
 ## [done] the live server resets a request it refuses, and two of its tests fail now and then
 `1798239619` `!bug` `cli` `live`\
 `<1797603623`\
