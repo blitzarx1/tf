@@ -10,9 +10,9 @@
 //! proposes and asks in plan mode is a card with a dashed border among the others
 //! (`model::with_plans`): no task yet, but selected, focused and searched as one.
 //! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
-//! is not empty, else the tasks that are in the cones of the selection and in the filtered set
-//! (what the search and the chips let through). The filters have priority over the cones of a
-//! selection: they fade them, or hide them; only a hover lights whole cones. A selection and a focus are transient: a change of
+//! is not empty, else the whole cones of what is selected, focused or hovered, whatever the
+//! filters say, else the filtered set (what the search and the chips let through). Only the switch
+//! to the filtered set hides tasks of a cone. A selection and a focus are transient: a change of
 //! any filter drops them (`drop_picks`); a task picked after it is drawn and has its own look
 //! whatever the filters say. The link under the task counts is a switch of what is drawn,
 //! every task or only the filtered set; it names what a click draws. In the details the tags and the paths of the
@@ -774,12 +774,12 @@ impl App {
     }
 
     /// Whether the closed tasks are asked for: the server gives them only then. With every
-    /// task drawn they are, and with a focus, whose layer has the closed ones too; else the chips
-    /// say whether a closed one can pass.
+    /// task drawn they are, and with a pick, whose cones go through the closed ones too; else the
+    /// chips say whether a closed one can pass.
     fn asks_all(&self) -> bool {
         self.filters.show != Show::Match
             || self.filters.chips.may_show_closed()
-            || !self.focus.is_empty()
+            || !self.picks().is_empty()
     }
 
     /// A change of the drawn set (a filter, a search, a replay, new tasks) is made in the graph in
@@ -1223,9 +1223,9 @@ impl App {
     }
 
     /// What space and the `fit` box fit: None (every card) when nothing is picked, else the picks
-    /// (the selection, the multiselect, the focus; never a hover) and their cones that stay lit:
-    /// the filters cut the cones as they do in `lit`. With a layer it is None: all of the layer. In
-    /// the tab `tags` it is the selected tag and the ones it is joined to.
+    /// (the selection, the multiselect, the focus; never a hover) and their cones, whole as in
+    /// `lit`. With a layer it is None: all of the layer. In the tab `tags` it is the selected tag and
+    /// the ones it is joined to.
     fn fit_ids(&self) -> Option<HashSet<u64>> {
         if self.view == View::Tags {
             let v = &self.tag_view;
@@ -1235,13 +1235,7 @@ impl App {
         if picks.is_empty() || self.lift.is_some() {
             return None;
         }
-        let mut out = model::cones(&self.input, &picks);
-        let filtered = self.filtered();
-        if filtered.len() < self.input.nodes.len() {
-            out.retain(|id| filtered.contains(id));
-        }
-        out.extend(&picks);
-        Some(out)
+        Some(model::cones(&self.input, &picks))
     }
 
     /// Sets the zoom and the pan so that the cards of `only` (every card with None) are in view,
@@ -1474,7 +1468,10 @@ impl App {
         if self.lift.as_ref().is_some_and(|l| l.key == key) {
             return;
         }
-        let members = lift::members(&self.input, &self.focus, self.focus_gens);
+        let mut members = lift::members(&self.input, &self.focus, self.focus_gens);
+        // what the switch hides is not in the layer either
+        let shown = self.shown_ids();
+        members.retain(|id| shown.contains(id));
         if members.is_empty() {
             return self.land(now);
         }
@@ -2027,27 +2024,19 @@ impl App {
     }
 
     /// The tasks that stay lit while the rest is faded, None when nothing is faded: the highlight
-    /// of the cli, else the tasks in the cones of the selection, when there is one, and in the
-    /// filtered set, when the filters leave a task out: they fade the cones of a selection too. The
-    /// whole cones of what is hovered are lit as well, whatever the filters say. The
-    /// selected and the focused card have their own look, which no filter changes.
+    /// of the cli, else the whole cones of the picks and of what is hovered, whatever the filters
+    /// say, else the filtered set, when the filters leave a task out. A task that is not drawn
+    /// (`shown_ids`) stays so.
     fn lit(&self) -> Option<HashSet<u64>> {
         if !self.cli_highlight.is_empty() {
             return Some(self.cli_highlight.clone());
         }
+        let marked = self.marked();
+        if !marked.is_empty() {
+            return Some(model::cones(&self.input, &marked));
+        }
         let filtered = self.filtered();
-        let filtered = (filtered.len() < self.input.nodes.len()).then_some(filtered);
-        let picks = self.picks();
-        let hovered = self.hovered();
-        if picks.is_empty() && hovered.is_empty() {
-            return filtered;
-        }
-        let mut cones = model::cones(&self.input, &picks);
-        if let Some(filtered) = filtered {
-            cones.retain(|id| filtered.contains(id));
-        }
-        cones.extend(model::cones(&self.input, &hovered));
-        Some(cones)
+        (filtered.len() < self.input.nodes.len()).then_some(filtered)
     }
 
     /// A click on a tag chip of the details: the tag is the only one of the search. The text of
@@ -4930,20 +4919,29 @@ mod tests {
     }
 
     #[test]
-    fn the_filters_fade_the_cones_of_a_selection_too() {
+    fn a_selection_lights_its_whole_cones_whatever_the_filters_say() {
         let mut app = app(FOUR);
         app.filters.chips.todo = true;
         // a faded card is selected: the cones of 2 are 1, 2 and 3, the todo tasks are 1 and 4
         app.click(2, false);
-        assert_eq!(lit(&app), Some(BTreeSet::from([1])));
-        // a search narrows what is lit like a chip does
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+        // a search cuts them no more than a chip does
         app.filters.chips.todo = false;
         app.filters.text.query = "c".into();
-        assert_eq!(lit(&app), Some(BTreeSet::from([3])));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+        // several tasks
+        app.multi = BTreeSet::from([2, 4]);
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3, 4])));
+        // with only the matched ones drawn no card of a cone comes back, but the closed tasks are
+        // asked for: the cones go through them
+        app.multi.clear();
+        app.filters.show = Show::Match;
+        assert_eq!(drawn(&app), BTreeSet::from([2, 3]));
+        assert!(app.asks_all());
     }
 
     #[test]
-    fn a_task_picked_under_the_filters_is_drawn_and_its_cones_are_faded_or_hidden() {
+    fn a_task_picked_under_the_filters_is_drawn_and_its_cones_are_lit_or_hidden() {
         let mut app = app(FOUR);
         app.filters.chips.todo = true;
         app.drop_picks();
@@ -4953,9 +4951,9 @@ mod tests {
         app.hold_focus();
         assert_eq!((one(&app), app.selected), (Some(2), Some(2)));
         assert_eq!(app.flight, Some(Flight::new(5.0)));
-        // its cones are 1 and 3: 3 is done, the filter fades it
+        // its cones are 1 and 3: 3 is done, and lit all the same
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
-        assert_eq!(lit(&app), Some(BTreeSet::from([1])));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
         // with only the matched ones drawn the cones the filters leave out are hidden, never the picked task
         app.filters.show = Show::Match;
         app.drop_picks();
@@ -6350,23 +6348,24 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_fades_a_lifted_task_and_does_not_leave_it_on_the_ground() {
-        let mut app = app(FOUR);
-        app.filters.show = Show::Match;
-        app.filters.chips.todo = true;
-        app.filtered_by = app.filters.key();
-        app.grow();
-        assert_eq!(drawn(&app), BTreeSet::from([1, 4]));
-        assert!(!app.asks_all());
-        app.focus_on(1, 0.0);
-        app.raise(0.0);
-        assert!(app.asks_all(), "the layer has the closed tasks");
-        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3]));
-        assert_eq!(lit(&app), Some(BTreeSet::from([1])));
-        assert_eq!(drawn(&app), BTreeSet::from([1, 4]), "the ground");
-        // a hover lights them there too
-        app.card_hover = Some(1);
-        assert_eq!(lit(&app), Some(lifted(&app)));
+    fn a_layer_is_lit_whatever_the_filters_say_and_has_only_what_is_drawn() {
+        for (show, up) in [(Show::All, vec![1, 2, 3]), (Show::Match, vec![1, 3])] {
+            let mut app = app(FOUR);
+            app.filters.show = show;
+            // 1 matches as a todo task, 3 only by being focused
+            app.filters.chips.todo = true;
+            app.filtered_by = app.filters.key();
+            app.grow();
+            app.focus_on(3, 0.0);
+            app.grow();
+            app.raise(0.0);
+            assert_eq!(lifted(&app), BTreeSet::from_iter(up), "{show:?}");
+            // through 2, which is not drawn
+            assert!(app.asks_all());
+            assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
+            let (_, all) = app.flight_bounds().unwrap();
+            assert_eq!(inside(&app, all), lifted(&app));
+        }
     }
 
     #[test]
@@ -6744,17 +6743,12 @@ mod tests {
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 4])));
         app.card_hover = Some(2);
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-        // the cones of a selection are cut by the filters, the ones of the hovered task are not
+        // beside a selection both cones are lit
         app.selected = Some(1);
         app.card_hover = Some(4);
-        assert_eq!(lit(&app), Some(BTreeSet::from([1, 4])));
-        // the selected task itself is hovered
-        app.card_hover = Some(1);
-        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-        app.card_hover = None;
-        assert_eq!(lit(&app), Some(BTreeSet::from([1])));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3, 4])));
         // with `match` it draws no card more
-        app.selected = None;
+        (app.selected, app.card_hover) = (None, None);
         app.filters.show = Show::Match;
         let before = drawn(&app);
         app.card_hover = Some(1);
@@ -6808,9 +6802,9 @@ mod tests {
         // a selection: the task and its cones, not the lone 4
         app.selected = Some(2);
         assert_eq!(app.fit_ids(), Some(HashSet::from([1, 2, 3])));
-        // the filters cut the cones: with the todo chip 3 (done) is faded, so it is left out
+        // the filters cut no cone: 3 (done) is lit with the todo chip too
         app.filters.chips.todo = true;
-        assert_eq!(app.fit_ids(), Some(HashSet::from([1, 2])));
+        assert_eq!(app.fit_ids(), Some(HashSet::from([1, 2, 3])));
         app.filters.chips.todo = false;
         // a multiselect
         app.multi = BTreeSet::from([3, 4]);

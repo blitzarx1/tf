@@ -295,7 +295,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   to 3 generations on each side (the slider `focus generations each side` of `visual` changes the 3).
   The layer has a tree layout of its own, so these tasks stand close to each other however many
   columns are between them in the graph, which lies under it in a shade. The tasks a filter leaves
-  out go up too, faded. The layer is laid out anew for each focus, and its cards cannot be dragged;
+  out go up too, lit; with only the `matched` ones drawn, the hidden ones do not. The layer is laid out anew for each focus, and its cards cannot be dragged;
   the graph under it keeps its places. The view flies to the layer in two steps: a zoom out until the
   task is on the screen, none when it is there already, and a fit to the whole layer. The cards rise
   from their places in the graph while the shade comes, and go back down when the focus ends; from one
@@ -352,7 +352,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   The link under the task counts names what a click on it draws: `matched`, only the filtered set, while
   every task is drawn (the page opens so), and `all`, every task, while only the filtered set is. Among the drawn tasks the ones outside the filtered set are faded. A
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
-  keeps the cones of its tasks lit and fades the rest, and the filters fade those cones too.
+  and a focus light the whole cones of their tasks, whatever the filters say, and fade the rest. With only the
+  filtered set drawn the hidden tasks of the cones stay hidden.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
   selection and a focus are transient: a change of any filter (the search, a chip, the time, what is drawn)
