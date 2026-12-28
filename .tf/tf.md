@@ -1,8 +1,10 @@
-## [draft] usage of arrows and tabs for selected/focused tasks: if task is selected with up/down select link for navigation, with left right select upper or lower cone, with doble tap right/left navigate the next task by selecting/focusing it. if multifocus/multiselect use tab to cycle tasks, shift+tab to cycle back. the navigations should be remembered for navigation session for replay until the selection/focus is cancelled. replay is done by double tapping the opposite direction, meaning it will travel the same link backward which it travelled forward to get to this task.
-`1798462691`
+## [draft] `last 3d` time filter, add it and use as a default
+`1798464065`
 
-## [draft] add usage delta in dollars for the session stats.
-`1798462187`
+## [draft] focus refactor: focus should ascend the selected tasks to the higher level, adding a vertical dimension for the graph. the goal is to locate all tasks independent from the genearation difference closer to each other than they are located in the flat graph. effectively this means, adding some shadow on the ground levele and drawing the tree layout consisting from the focused task and it allowed lit generation up to N, doing fit tot screen and resetting layout for the ascended layer. lets discuss in more details and decompose if needed
+`1798464256`
+
+The transition between focused and unfocused states should be smooth, and animated
 
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
@@ -138,6 +140,205 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a question that came from the task it unblocks stands as a root in the tree layout
+`1798463098` `!bug` `live` `graph`\
+`<1798463887` `^1798462064`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@68302fa`
+
+The tree layout should handle the link `caused by` (`^`) the same way it treats `blocked by`. Now
+questions stand as roots, in the first column, though links come into them.
+
+It happens to a question that came from the same task it unblocks: the two links make a circle, and
+the layout leaves `caused by` out. Such a question is to stand just before its task, after
+everything else the task is blocked by or came from.
+
+<details><summary>A · A</summary>
+
+A: Original wording: tree layout should handle the caused by connection the same way it treats
+   blocked by. now all questions are roots, that is not right, because they have incoming
+   connections...
+
+A: A question that came from the task it unblocks stands one column before that task, after
+   everything else that places it.
+
+   Root cause: the two links of such a pair make a circle, and `model::order` left `caused by` out,
+   so nothing came into the question. 14 questions were such pairs, and all stand right now.
+
+   Committed in 68302fa on the branch `caused-by-tree-layout`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/caused-by-tree-layout?expand=1
+
+   Deploy: as the note of `1798462187` says, then reload the page and press `r` once in the tab
+   `tree`: the cards keep their old places until then.
+
+</details>
+
+## [done] the arrow keys and tab walk the links from the focused or selected task
+`1798462691` `live` `graph`\
+`<1797500702` `<1798447446` `<1798463885`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@06b36f9`
+
+With a task selected or focused, the keyboard moves along its links:
+
+* left and right choose the cone: the upper one or the lower one;
+* up and down choose the link in that cone;
+* a double tap of left or right goes along the chosen link: the task at its other end is selected,
+  or focused when the first one was focused;
+* with several tasks selected or focused, tab goes to the next of them and shift+tab to the one
+  before; a double tap from one of them leaves only the next task picked.
+
+The page remembers the links it went along until the selection or the focus is cancelled. A double
+tap in the opposite direction replays them: it goes back along the same link it came by.
+
+<details><summary>A · A</summary>
+
+A: Original wording: usage of arrows and tabs for selected/focused tasks: if task is selected with
+   up/down select link for navigation, with left right select upper or lower cone, with doble tap
+   right/left navigate the next task by selecting/focusing it. if multifocus/multiselect use tab to
+   cycle tasks, shift+tab to cycle back. the navigations should be remembered for navigation session
+   for replay until the selection/focus is cancelled. replay is done by double tapping the opposite
+   direction, meaning it will travel the same link backward which it travelled forward to get to
+   this task.
+
+A: `←` and `→` choose the side, `↑` and `↓` the link (golden), a double tap goes along it and the
+   opposite one goes back the same way. `tab` and `shift+tab` go round the picked tasks; the active
+   one has a ring.
+
+   * the links of `caused by` are walked too;
+   * the way is forgotten when the picks change by hand; a pan or a zoom keeps it.
+
+   The walk is `live/src/walk.rs`. Committed in 06b36f9 on the branch `caused-by-tree-layout`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/caused-by-tree-layout?expand=1
+
+   Deploy: as the note of `1798462187` says, then reload the page.
+
+</details>
+
+## [done] the statistics of a session show the usage it added in dollars, by model
+`1798462187` `live` `cli`\
+`<1798453733` `<1798463884` `<1798463886`\
+`66aab257-6cd7-4315-b758-6284bfa64f5b` `@ce64878`
+
+The statistics of a session show the usage delta in dollars: what the session added so far. The card
+of the session has it in its line, the session view in every row: total, planning and
+implementation. It is counted from the tokens at the public API prices of the model of each answer.
+On a subscription it is an equivalent, not a bill.
+
+The models are one more dimension of the statistics: total, planning and implementation each have
+their models under them, with the time, the tokens and the dollars of each.
+
+<details><summary>A · A</summary>
+
+A: Original wording: add usage delta in dollars for the session stats.
+
+A: The card of a session shows `+$4.12` after its tokens, and the table of the session view has a
+   column `cost`, with the models under total, planning and implementation.
+
+   The prices are a table in `cli/src/price.rs`, read on 2026-12-28 from the public API prices. The
+   costs of 15 real transcripts were the same as an independent count.
+
+   Committed in ce64878 on the branch `caused-by-tree-layout`.
+
+   The owner chose: close, commit, push, merge into main and push.
+   Pull request: https://github.com/blitzarx1/tf/compare/caused-by-tree-layout?expand=1
+
+   Deploy: once, with the live stopped (`tf live stop`), before `tf update` and `tf live`:
+
+   ```
+       sqlite3 ~/.tf/.tf.db 'ALTER TABLE usage ADD COLUMN model TEXT; ALTER TABLE usage ADD COLUMN cost INTEGER'
+   ```
+
+   Note: a model that is not in the table shows `?` until it is added. A session whose transcript is
+   gone shows `unknown model`.
+
+</details>
+
+## [done] where should such a question stand?
+`1798463887` `!question` `live` `graph`\
+`^1798462064`
+
+1798463098: 14 of your 33 questions both came from a task and unblock that same task, so the two
+links make a circle and the layout drops `caused by`: they fall to the first column. Where should
+such a question stand? (from ^1798462064)
+
+* Just before its task (Recommended): One column left of the task, after everything else that blocks
+  the task. The order still reads left to right; it stays a root only when the task has no other
+  blocker or cause.
+* Just after its task: `caused by` wins, literally as a blocker: the question is one column right of
+  the task it came from. Its link that unblocks the task then runs back to the left.
+
+<details><summary>C</summary>
+
+C: Just before its task (Recommended)
+
+</details>
+
+## [done] what should the dollar delta of a session show?
+`1798463886` `!question` `live` `cli`\
+`^1798453733`
+
+1798462187: what should the dollar delta of a session show? Transcripts hold no dollars, so each is
+counted from the tokens of every answer at the public API prices of its model; on a subscription it
+is an equivalent, not a bill. (from ^1798453733)
+
+* What the session added (Recommended): The cost of the whole session so far, as `+$4.12` on the
+  card, and per row (total, planning, implementation) in the session view. It grows while the
+  session runs.
+* That, plus the last turn: The same, and also what was added since your last message, for example
+  `$4.12 (+$0.38)`.
+* Only the last turn: Only what was added since your last message; no total in dollars.
+
+<details><summary>C</summary>
+
+C: What the session added (Recommended)
+
+</details>
+
+## [done] what happens to the others when a double tap goes from the active one along a link?
+`1798463885` `!question` `live` `graph`\
+`^1797500702`
+
+1798462691: with several tasks picked, tab chooses the active one. What happens to the others when a
+double tap goes from the active one along a link? (from ^1797500702)
+
+* Only the next task stays (Recommended): The multiselect or multifocus ends and the task at the
+  other end is the only one picked, as after a plain click.
+* The active one is replaced: The others stay picked; the task at the other end takes the place of
+  the active one, so each pick can be walked on its own.
+* The next task is added: All stay picked and the task at the other end joins them and becomes the
+  active one.
+
+<details><summary>C</summary>
+
+C: Only the next task stays (Recommended)
+
+</details>
+
+## [done] how should the table in the session view show it?
+`1798463884` `!question` `live` `cli`\
+`^1798453733`
+
+1798462187: the statistics of a session get models as one more dimension beside total, planning and
+implementation. How should the table in the session view show it? The session card keeps its one
+line with the sum. (from ^1798453733)
+
+* Models under each row (Recommended): Total, planning and implementation each have their models
+  under them, indented, with time, tokens and dollars. Every combination is visible; with two models
+  the table has up to nine rows.
+* Rows that unfold: The same numbers, but the three rows start folded and a click on one shows its
+  models. Compact, one click more.
+* Models as rows of their own: After total, planning and implementation comes one row per model for
+  the whole session. Shorter, but it does not say which model planned and which implemented.
+
+<details><summary>C</summary>
+
+C: Models under each row (Recommended)
+
+</details>
 
 ## [done] the type of a task is a filled badge on its card, so a question is as easy to see as a bug
 `1798462066` `live` `graph`\
