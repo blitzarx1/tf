@@ -284,7 +284,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   pointer moves. Then the details of the
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
-  view flies to them with their cones. The details then have a summary of the session, with no
+  view flies to them with their cones. The session stays focused when its status changes, also when
+  its proposals become tasks. The details then have a summary of the session, with no
   links, and its log: your messages, the ones of the agent, the questions with your answers and the
   plans (folded), kept after the implementation starts and after the session ends; a click on `log`
   folds it, for every session until a reload. The session card,

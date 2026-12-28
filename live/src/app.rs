@@ -387,6 +387,10 @@ pub struct App {
     /// The session whose card was clicked: its tasks are the focus, and the right bar has its
     /// summary, until the selection changes.
     session_focus: Option<u64>,
+    /// The Claude Code session of that session, by which it is found when its id changes.
+    session_claude: String,
+    /// The owner panned or zoomed away from that session: its tasks are only selected.
+    session_panned: bool,
     /// The filters the picks were last checked against (`drop_picks`).
     filtered_by: FilterKey,
     /// Counts the switches of the view: the collapsed settings start closed again.
@@ -498,6 +502,8 @@ impl App {
             card_hover: None,
             session_hover: Cell::new(None),
             session_focus: None,
+            session_claude: String::new(),
+            session_panned: false,
             epoch: 0,
             sim: None,
             settings: Settings::default(),
@@ -1145,6 +1151,7 @@ impl App {
     /// Focuses every task of the session `id`, with what its plan proposes and asks: they are the
     /// selection, their cards are the focused ones, and the view flies to them all.
     fn focus_session(&mut self, id: u64, now: f64) {
+        self.session_panned = false;
         self.pick_session(id);
         self.flight = (!self.focus.is_empty()).then(|| Flight::new(now));
     }
@@ -1161,22 +1168,32 @@ impl App {
         };
         self.focus = cards;
         self.session_focus = Some(id);
+        self.session_claude = self.session(id).map_or(String::new(), |s| s.claude.clone());
     }
 
     /// The session of the card that was clicked goes on: what it adds joins the selection, and the
-    /// focus while it lasts, with no flight. One that is gone (or got its goal, and with it another
-    /// id) ends the focus.
+    /// focus unless the owner panned away, with no flight. One whose id is gone may have got its
+    /// goal, and with it another id (`successor`); else the focus ends.
     fn follow_session(&mut self) {
         let Some(id) = self.session_focus else { return };
-        if self.session(id).is_some() {
-            let focused = self.focus == self.picks();
-            self.pick_session(id);
-            if !focused {
-                self.focus.clear();
-            }
-        } else {
+        let there = self.session(id).map(|s| s.id);
+        let Some(id) = there.or_else(|| self.successor()) else {
             self.session_focus = None;
+            return;
+        };
+        self.pick_session(id);
+        if self.session_panned {
+            self.focus.clear();
         }
+    }
+
+    /// The session that took the place of the clicked one, whose id is gone: the last running one
+    /// of the same Claude Code session, else its saved plan. One of the history is other work.
+    fn successor(&self) -> Option<u64> {
+        let same = |s: &&model::Session| !s.claude.is_empty() && s.claude == self.session_claude;
+        let running = self.input.sessions.iter().rfind(same);
+        let next = running.or_else(|| self.input.planned.iter().rfind(same));
+        next.map(|s| s.id)
     }
 
     fn session(&self, id: u64) -> Option<&model::Session> {
@@ -1237,6 +1254,7 @@ impl App {
     fn end_focus(&mut self, ctx: &egui::Context) {
         if !self.focus.is_empty() {
             self.focus.clear();
+            self.session_panned = true;
             self.flight = None;
             // the golden border goes with the next frame
             ctx.request_repaint();
@@ -1244,10 +1262,15 @@ impl App {
     }
 
     /// The view follows the focused tasks: when the card of one has moved since the last frame
-    /// (the trees went in another order, a link came), a flight to them starts at the time `now`.
+    /// (the trees went in another order, a link came), or none of the cards is left and others are
+    /// there (the proposals of a session became tasks), a flight to them starts at the time `now`.
     /// Not to a card in the hand, not in the areas and in a replay, where the cards move all the
     /// time, and not with `fit` on, which follows the cards itself.
     fn follow(&mut self, now: f64) {
+        // the places stay noted while a session has no card, between its proposals and its tasks
+        if self.focus.is_empty() {
+            return;
+        }
         let at: BTreeMap<u64, egui::Pos2> = self
             .graph
             .nodes_iter()
@@ -1259,8 +1282,9 @@ impl App {
             .focus_at
             .iter()
             .any(|(id, p)| was.get(id).is_some_and(|w| w.distance(*p) > 0.5));
+        let others = !was.is_empty() && !was.keys().any(|id| self.focus_at.contains_key(id));
         let still = self.view == View::Tree && self.replay.is_none() && self.grab.is_none();
-        if moved && still && !self.fit {
+        if (moved || others) && still && !self.fit {
             self.flight = Some(Flight::new(now));
         }
     }
@@ -4807,6 +4831,94 @@ mod tests {
             }
             assert_eq!((one(&app), app.selected), (None, Some(2)), "{name}");
             assert_eq!(app.flight, None, "{name}");
+        }
+    }
+
+    /// The graph `FOUR` with the sessions `lists` (the json of `sessions`, `planned`, `history`)
+    /// and, with `card`, a plan of the session `goal` that proposes a task.
+    fn with_session(app: &mut App, lists: &str, goal: u64, card: bool) {
+        let plan = format!(
+            r#""plans":[{{"goal":{goal},"proposals":[{{"key":"p1","card":{},"title":"new"}}]}}],"#,
+            model::TRANSIENT + 2
+        );
+        let json = FOUR.replacen(
+            '{',
+            &format!("{{{}{lists},", if card { &plan } else { "" }),
+            1,
+        );
+        app.apply(serde_json::from_str(&json).unwrap());
+        app.hold_focus();
+    }
+
+    /// A session of the Claude Code session `c` in the list `list`.
+    fn session_in(list: &str, id: u64, tasks: &str, more: &str) -> String {
+        format!(r#""{list}":[{{"id":{id},"claude":"c","tasks":[{tasks}]{more}}}]"#)
+    }
+
+    #[test]
+    fn a_focused_session_is_followed_when_its_id_changes_with_its_status() {
+        let c = model::TRANSIENT;
+        let goal = r#"{"id":3},{"id":4}"#;
+        let ended = r#","ended":5,"saved":{"changed":[]}"#;
+        for (name, next) in [
+            ("implements", session_in("sessions", 3, goal, "")),
+            ("saved", session_in("planned", 3, goal, ended)),
+        ] {
+            for pan in [false, true] {
+                let mut app = App::blank();
+                with_session(&mut app, &session_in("sessions", c, "", ""), c, true);
+                app.focus_session(c, 1.0);
+                app.follow(1.0);
+                assert_eq!(app.focus, BTreeSet::from([c + 2]));
+                app.flight = None;
+                if pan {
+                    app.end_focus(&egui::Context::default());
+                }
+                // the plan is written: for a moment the session has no card
+                with_session(&mut app, &session_in("sessions", c, "", ""), c, false);
+                app.follow(2.0);
+                assert!(app.focus.is_empty() && app.shown_session().is_some());
+                with_session(&mut app, &next, 3, false);
+                app.follow(3.0);
+                let tasks = BTreeSet::from([3, 4]);
+                assert_eq!(app.shown_session().map(|s| s.id), Some(3), "{name}");
+                assert_eq!(app.picks(), tasks, "{name}");
+                if pan {
+                    assert!(app.focus.is_empty() && app.flight.is_none(), "{name}");
+                } else {
+                    assert_eq!(app.focus, tasks, "{name}");
+                    assert_eq!(app.flight, Some(Flight::new(3.0)), "{name}");
+                }
+            }
+        }
+        // the agent of a play starts its session with another goal
+        let mut app = App::blank();
+        with_session(&mut app, &session_in("sessions", 4, goal, ""), 4, false);
+        app.focus_session(4, 1.0);
+        with_session(&mut app, &session_in("sessions", 3, goal, ""), 3, false);
+        assert_eq!(app.shown_session().map(|s| s.id), Some(3));
+        assert_eq!(app.focus, BTreeSet::from([3, 4]));
+        // an ended session of the same conversation is other work
+        let old = session_in("history", 1, r#"{"id":1}"#, r#","ended":5"#);
+        with_session(&mut app, &old, 1, false);
+        assert!(app.shown_session().is_none() && app.session_focus.is_none());
+    }
+
+    #[test]
+    fn a_focused_session_stays_focused_through_every_status_with_one_id() {
+        let mut app = App::blank();
+        let goal = r#"{"id":3},{"id":4}"#;
+        let running = |more: &str| session_in("sessions", 3, goal, more);
+        with_session(&mut app, &running(r#","mode":"planning""#), 3, true);
+        app.focus_session(3, 1.0);
+        for next in [
+            running(r#","mode":"plan ready","approve":true"#),
+            running(r#","mode":"implementing""#),
+            session_in("history", 3, goal, r#","ended":5"#),
+        ] {
+            with_session(&mut app, &next, 3, false);
+            assert_eq!(app.shown_session().map(|s| s.id), Some(3), "{next}");
+            assert_eq!(app.focus, BTreeSet::from([3, 4]), "{next}");
         }
     }
 
