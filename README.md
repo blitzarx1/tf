@@ -288,7 +288,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   that do not match its text: a part of the goal id, of the Claude session id or of the project, the
   id, title or description of a task of the plan (not the notes), and the project box under it
   keeps only the sessions of the chosen projects; a click on a task of either focuses it, and so
-  does a click on a task named in the details of the right bar (under `blocked by` and `blocks`,
+  does a click on a task named in the details of the right bar (under `blocked by`, `blocks`, `caused by` and `caused`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
   selected, its card has a golden border, and the view flies to it in two steps (a zoom out until the task is on the screen, none when it is
   there already; a fit to the task and its cones up to 3 generations on each side, that is 3 columns of the tree
@@ -298,8 +298,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   (the trees went in another order, the task got a link), the view flies to it again. A pan or a
   zoom by hand (space, `r` and Esc too) ends the focus and leaves the task selected; another
   selection ends it too. A link of a focused or selected task that leaves the view has two small
-  buttons where it leaves: an arrow (`←` to a task that blocks it, `→` to one it blocks) scales the
-  view until that task is on the screen too, and crossed arrows scale to the full cones on both
+  buttons where it leaves: an arrow (`←` to a task that blocks it or caused it, `→` to one it blocks) scales the
+  view until that task is on the screen too (a dashed link says which task another one came from, `^`, in
+  the colour of its type, and orders nothing; the solid ones say what blocks what), and crossed arrows scale to the full cones on both
   sides; the focus stays, and the pointer on them shows the hidden task in the right bar. Both bars hide, with the buttons in the corners of the graph or the keys `[` and `]`.
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected and the right bar shows its details while it stays

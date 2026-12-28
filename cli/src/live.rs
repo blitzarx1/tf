@@ -397,7 +397,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         ..Document::default()
     };
     let g = Graph::new(&joined);
-    let mut edges = BTreeSet::new();
+    let (mut edges, mut causes) = (BTreeSet::new(), BTreeSet::new());
     let mut root: Vec<usize> = (0..tasks.len()).collect();
     fn find(root: &mut [usize], mut i: usize) -> usize {
         while root[i] != i {
@@ -407,9 +407,12 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         i
     }
     for (id, _, _, _) in &tasks {
-        for &n in g.next(*id, Dir::Blocking) {
+        // a task is in the tree of the one it came from, as it is in the one of its blockers
+        let blocks = g.next(*id, Dir::Blocking).iter().map(|n| (n, true));
+        let caused = g.next(*id, Dir::Causes).iter().map(|n| (n, false));
+        for (&n, blocks) in blocks.chain(caused) {
             if let (Some(&a), Some(&b)) = (index.get(id), index.get(&n)) {
-                edges.insert((*id, n));
+                if blocks { &mut edges } else { &mut causes }.insert((*id, n));
                 let (ra, rb) = (find(&mut root, a), find(&mut root, b));
                 root[ra.max(rb)] = ra.min(rb); // the root is the first task of the tree
             }
@@ -495,11 +498,13 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             ));
         }
     }
-    let edges: Vec<String> = edges
-        .iter()
-        .filter(|(a, b)| shown.contains(a) && shown.contains(b))
-        .map(|(a, b)| format!("[{a},{b}]"))
-        .collect();
+    let pairs = |of: BTreeSet<(u64, u64)>| {
+        let shown = of
+            .iter()
+            .filter(|(a, b)| shown.contains(a) && shown.contains(b));
+        let pairs: Vec<String> = shown.map(|(a, b)| format!("[{a},{b}]")).collect();
+        pairs.join(",")
+    };
     let render = |s: &Session| {
         let tasks: Vec<String> = s
             .tasks
@@ -629,11 +634,12 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         })
         .collect();
     format!(
-        "{{\"all\":{all},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
+        "{{\"all\":{all},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"causes\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
         plans.join(","),
         tags.join(","),
         nodes.join(","),
-        edges.join(","),
+        pairs(edges),
+        pairs(causes),
         running.join(","),
         history.join(","),
         planned.join(","),
@@ -677,12 +683,13 @@ fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
                 k => format!(",\"type\":\"{}\"", k.name()),
             };
             format!(
-                "{{\"id\":{},\"title\":\"{}\"{kind},\"tags\":{},\"after\":{},\"before\":{},\"desc\":\"{}\"}}",
+                "{{\"id\":{},\"title\":\"{}\"{kind},\"tags\":{},\"after\":{},\"before\":{},\"cause\":{},\"desc\":\"{}\"}}",
                 d.id,
                 escape(&d.title),
                 list(&d.tags),
                 list(&d.after),
                 list(&d.before),
+                list(&d.cause),
                 escape(&d.desc)
             )
         })
@@ -3757,11 +3764,22 @@ mod tests {
     }
 
     #[test]
+    fn a_cause_is_a_link_of_its_own_and_joins_the_tree() {
+        let doc = "## [todo] a\n`1`\\\n`<2`\n\n## [done] q\n`2` `!question`\\\n`^1` `^3` `^99`\n\n## [done] old\n`3`\n";
+        let port = server(vec![src(P, doc)]);
+        let json = get(port, "/graph");
+        assert!(
+            json.contains("\"edges\":[[2,1]],\"causes\":[[1,2],[3,2]]"),
+            "{json}"
+        );
+    }
+
+    #[test]
     fn json_escapes_and_keeps_known_edges() {
         let json = one(DOC, &[], true);
         assert!(json.contains("{\"id\":1,\"title\":\"first \\\"one\\\"\",\"state\":\"done\",\"tags\":[\"t\"],\"root\":\"dev/p\",\"projects\":[\"dev/p\"],\"size\":2,\"body\":\"\",\"notes\":[],\"blocked\":false,\"noplay\":\"done: only an open task is played\",\"locked\":false}"), "{json}");
         assert!(json.ends_with(
-            "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"sessions\":[],\"history\":[],\"planned\":[],\"waiting\":[]}"
+            "\"edges\":[[1,2],[4,5],[6,7],[7,8]],\"causes\":[],\"sessions\":[],\"history\":[],\"planned\":[],\"waiting\":[]}"
         ));
     }
 
@@ -4355,7 +4373,7 @@ mod tests {
         assert!(call(port, "POST", "/plan/1/prepare", &body(2)).starts_with("HTTP/1.1 400"));
         assert!(call(port, "POST", "/plan/1/prepare", &body(9)).starts_with("HTTP/1.1 400"));
         let g = get(port, "/graph?all=1");
-        let want = "\"drafts\":[{\"id\":1,\"title\":\"clear\",\"type\":\"bug\",\"tags\":[\"live\"],\"after\":[\"2\"],\"before\":[],\"desc\":\"what\"}]";
+        let want = "\"drafts\":[{\"id\":1,\"title\":\"clear\",\"type\":\"bug\",\"tags\":[\"live\"],\"after\":[\"2\"],\"before\":[],\"cause\":[],\"desc\":\"what\"}]";
         assert!(g.contains(want), "{g}");
         // the task itself is as the owner typed it, and so it is when the plan is forgotten
         assert!(g.contains("{\"id\":1,\"title\":\"raw\""), "{g}");

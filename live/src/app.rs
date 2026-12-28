@@ -478,20 +478,24 @@ fn same_set(drawn: &[u64], want: &HashSet<u64>) -> bool {
 }
 
 /// The ends of the links that are in one list and not in the other.
-fn edge_ends(old: &[(u64, u64)], new: &[(u64, u64)]) -> Vec<u64> {
+fn edge_ends(old: &[(u64, u64, bool)], new: &[(u64, u64, bool)]) -> Vec<u64> {
     let mut ends: Vec<u64> = old
         .iter()
         .filter(|e| !new.contains(e))
         .chain(new.iter().filter(|e| !old.contains(e)))
-        .flat_map(|(a, b)| [*a, *b])
+        .flat_map(|(a, b, _)| [*a, *b])
         .collect();
     ends.sort_unstable();
     ends.dedup();
     ends
 }
 
-fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64)>) {
-    (i.nodes.iter().map(|t| t.id).collect(), i.edges.clone())
+/// The tasks and the links of a graph, a link with whether it is a `caused by`.
+fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64, bool)>) {
+    let edges = i.edges.iter().map(|(a, b)| (*a, *b, false));
+    let causes = i.causes.iter().map(|(a, b)| (*a, *b, true));
+    let links = edges.chain(causes).collect();
+    (i.nodes.iter().map(|t| t.id).collect(), links)
 }
 
 impl App {
@@ -617,11 +621,11 @@ impl App {
         let kept = |id: &u64| old_nodes.contains(id) && new_nodes.contains(id);
         let only_adds = old_edges
             .iter()
-            .filter(|(a, b)| kept(a) && kept(b))
+            .filter(|(a, b, _)| kept(a) && kept(b))
             .all(|e| new_edges.contains(e))
             && new_edges
                 .iter()
-                .filter(|(a, b)| kept(a) && kept(b))
+                .filter(|(a, b, _)| kept(a) && kept(b))
                 .all(|e| old_edges.contains(e));
         self.input = input;
         self.updates += 1;
@@ -900,6 +904,7 @@ impl App {
         let (step_along, step_across) = (size_along + s.level_gap, size_across + s.row_gap);
         let gaps = self.gaps();
         let forest = model::forest(shown, |_| true);
+        let order = model::order(shown);
         let mut at: HashMap<u64, (f32, f32)> = self
             .graph
             .nodes_iter()
@@ -968,7 +973,7 @@ impl App {
                 .filter(|t| !fresh.contains(t))
                 .map(|t| (*t, at[t].1))
                 .collect();
-            let layers = tree::layers(&tree, &shown.edges, &prior);
+            let layers = tree::layers(&tree, &order, &prior);
             for (t, (level, slot)) in &layers {
                 at.insert(
                     *t,
@@ -1039,9 +1044,9 @@ impl App {
             .nodes_iter()
             .map(|(_, n)| (n.payload().0, n.location()))
             .collect();
+        let order = model::order(shown);
         let near = |forward: bool| -> Vec<egui::Pos2> {
-            shown
-                .edges
+            order
                 .iter()
                 .filter_map(|(a, b)| match forward {
                     true if *b == id => at.get(a),
@@ -1474,6 +1479,13 @@ impl App {
                 if !picks.contains(&near) || on(near) != Some(true) || on(far) != Some(false) {
                     continue;
                 }
+                // two tasks may have a link each way: one place says where the other task is
+                if out
+                    .iter()
+                    .any(|e: &exits::Exit| (e.near, e.far) == (near, far))
+                {
+                    continue;
+                }
                 let at = |&(x, y): &(f32, f32)| place(egui::pos2(x, y)).into();
                 let mut line: Vec<(f32, f32)> = w.points.iter().map(at).collect();
                 if near == w.to {
@@ -1520,7 +1532,9 @@ impl App {
                             return;
                         }
                     };
-                    let blocks = self.input.edges.contains(&(far, near));
+                    let (edges, back) = (&self.input.edges, (near, far));
+                    let caused = self.input.causes.contains(&(far, near));
+                    let blocks = edges.contains(&(far, near)) || (caused && !edges.contains(&back));
                     let title = self.input.nodes.iter().find(|t| t.id == far);
                     let title = title.map_or("", |t| t.title.as_str());
                     ui.spacing_mut().item_spacing.x = EXIT_SIZE.x - 2.0 * EXIT_SIZE.y;
@@ -2013,8 +2027,12 @@ impl App {
             .collect();
         if self.view == View::Areas {
             // the cards move every frame: straight wires are cheap, so they are made each time
+            // and two between the same cards would be one line: the one that blocks is drawn
             let edges = if self.areas.links {
-                self.input_edges()
+                let (mut edges, causes) = self.links();
+                let joined: HashSet<_> = edges.iter().map(|(a, b)| (*b, *a)).collect();
+                edges.extend(causes.into_iter().filter(|c| !joined.contains(c)));
+                edges
             } else {
                 Vec::new()
             };
@@ -2025,21 +2043,48 @@ impl App {
                 let edges: Vec<_> = self.tag_view.tags.arrows().collect();
                 route::both_ways(&cards, &edges)
             } else {
-                route::route(&cards, &self.input_edges())
+                let (mut edges, causes) = self.links();
+                // a link to where the task came from may go back to the left, beside the one that blocks
+                let x = |id: &u64| cards.iter().find(|c| c.id == *id).map_or(0.0, |c| c.x0);
+                let (on, back): (Vec<_>, Vec<_>) =
+                    causes.into_iter().partition(|(a, b)| x(a) < x(b));
+                edges.extend(on);
+                let mut wires = route::route(&cards, &edges);
+                wires.append(&mut route::both_ways(&cards, &back));
+                wires
             };
             self.wires_for = Some(at);
         }
     }
 
-    /// The links between the drawn tasks.
-    fn input_edges(&self) -> Vec<(u64, u64)> {
+    /// The links between the drawn tasks: what blocks what, and what came from what. Of two links
+    /// from one task to the same other one the first kind stands.
+    #[allow(clippy::type_complexity)]
+    fn links(&self) -> (Vec<(u64, u64)>, Vec<(u64, u64)>) {
         let shown: HashSet<u64> = self.built_for.iter().copied().collect();
-        self.input
-            .edges
-            .iter()
-            .filter(|(a, b)| shown.contains(a) && shown.contains(b))
-            .copied()
-            .collect()
+        let within = |of: &[(u64, u64)]| -> Vec<(u64, u64)> {
+            let drawn = of
+                .iter()
+                .filter(|(a, b)| shown.contains(a) && shown.contains(b));
+            drawn.copied().collect()
+        };
+        let edges = within(&self.input.edges);
+        let mut causes = within(&self.input.causes);
+        causes.retain(|c| !edges.contains(c));
+        (edges, causes)
+    }
+
+    /// The wires that say where a task came from, each with the colour of the type of that task.
+    fn cause_colors(&self) -> HashMap<(u64, u64), Color32> {
+        let mut out = HashMap::new();
+        for (a, b) in &self.input.causes {
+            if !self.input.edges.contains(&(*a, *b)) {
+                let child = self.input.nodes.iter().find(|t| t.id == *b);
+                let color = child.and_then(|t| t.kind.color());
+                out.insert((*a, *b), color.unwrap_or(colors().muted));
+            }
+        }
+        out
     }
 
     /// Draws the wires over the graph: the links between lit tasks bright, the others dimmed. In the
@@ -2063,12 +2108,19 @@ impl App {
         let z = meta.canvas_to_screen_size(1.0);
         // the pan is stored relative to the widget; the cards are drawn with its top-left added
         let offset = area.left_top().to_vec2();
+        let causes = if tags {
+            HashMap::new()
+        } else {
+            self.cause_colors()
+        };
         for w in &self.wires {
             let lit = bright(w);
+            let cause = causes.get(&(w.from, w.to));
+            let color = cause.copied().unwrap_or(colors().wire);
             let color = if lit {
-                colors().wire
+                color
             } else {
-                colors().wire.gamma_multiply(0.16)
+                color.gamma_multiply(0.16)
             };
             let line: Vec<egui::Pos2> = route::rounded(&w.points, self.settings.corner)
                 .into_iter()
@@ -2091,13 +2143,16 @@ impl App {
                     head = Some(vec![tip, base + side, base - side]);
                 }
             }
-            painter.add(egui::Shape::line(
-                shaft,
-                egui::Stroke::new(
-                    (if lit && faded { 2.0 } else { 1.2 }) * self.settings.stroke * z,
-                    color,
-                ),
-            ));
+            let width = (if lit && faded { 2.0 } else { 1.2 }) * self.settings.stroke * z;
+            let stroke = egui::Stroke::new(width, color);
+            if cause.is_some() {
+                // from far away the dashes keep a size the eye can tell apart
+                let (dash, gap) = ((8.0 * z).max(3.0), (5.0 * z).max(2.0));
+                let dashes = egui::Shape::dashed_line(&shaft, stroke, dash, gap);
+                painter.extend(dashes);
+            } else {
+                painter.add(egui::Shape::line(shaft, stroke));
+            }
             if let Some(head) = head {
                 painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
             }
@@ -2211,7 +2266,9 @@ impl App {
             .nodes_iter()
             .map(|(i, n)| (i, n.payload().0, n.location(), n.dragged()))
             .collect();
-        let edges = self.input_edges();
+        let drawn: HashSet<u64> = cards.iter().map(|(_, id, _, _)| *id).collect();
+        let mut edges = model::order(&self.input);
+        edges.retain(|(a, b)| drawn.contains(a) && drawn.contains(b));
         let fresh = self.sim.is_none();
         if fresh {
             let shown = self.shown();
@@ -3592,12 +3649,14 @@ impl App {
                         }
                     });
                 }
-                for (heading, from_to) in [("blocked by", false), ("blocks", true)] {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(heading).strong());
-                    let ids: Vec<u64> = self
-                        .input
-                        .edges
+                let (edges, causes) = (&self.input.edges, &self.input.causes);
+                for (heading, links, from_to, always) in [
+                    ("blocked by", edges, false, true),
+                    ("blocks", edges, true, true),
+                    ("caused by", causes, false, false),
+                    ("caused", causes, true, false),
+                ] {
+                    let ids: Vec<u64> = links
                         .iter()
                         .filter_map(|(a, b)| {
                             if from_to {
@@ -3607,6 +3666,11 @@ impl App {
                             }
                         })
                         .collect();
+                    if ids.is_empty() && !always {
+                        continue;
+                    }
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(heading).strong());
                     if ids.is_empty() {
                         ui.label("none");
                     }
@@ -5500,6 +5564,39 @@ mod tests {
         assert!(!app.input.edges.contains(&(1, 4)));
     }
 
+    /// 1 blocks 2; 3 is a bug that came from 1; 4 is a question that came from 2 and unblocks it.
+    const CAME: &str = r#"{"nodes":[{"id":1,"title":"a","state":"done"},{"id":2,"title":"b","state":"todo"},
+        {"id":3,"title":"c","state":"todo","type":"bug"},{"id":4,"title":"d","state":"done","type":"question"}],
+        "edges":[[1,2],[4,2]],"causes":[[1,3],[2,4]]}"#;
+
+    #[test]
+    fn a_cause_stands_left_of_what_came_from_it_and_has_a_wire_of_its_own() {
+        let mut app = app(CAME);
+        let shown = app.shown();
+        app.redraw(&shown, &[1, 2, 3, 4], &[]);
+        let at = places(&app);
+        assert!(at[&1].0 < at[&3].0 && at[&4].0 < at[&2].0, "{at:?}");
+        app.route();
+        let wires: BTreeSet<_> = app.wires.iter().map(|w| (w.from, w.to)).collect();
+        assert_eq!(wires, BTreeSet::from([(1, 2), (4, 2), (1, 3), (2, 4)]));
+        // the two wires of a pair do not lie on each other
+        let of = |a, b| {
+            let w = app.wires.iter().find(|w| (w.from, w.to) == (a, b));
+            w.unwrap().points.clone()
+        };
+        let (blocks, back) = (of(4, 2), of(2, 4));
+        assert!(blocks[0].1 != back[back.len() - 1].1);
+        let colors = app.cause_colors();
+        assert_eq!(colors.get(&(1, 3)).copied(), model::Kind::Bug.color());
+        assert_eq!(colors.get(&(2, 4)).copied(), model::Kind::Question.color());
+        assert_eq!(colors.len(), 2);
+        // straight wires would be one line
+        app.view = View::Areas;
+        app.route();
+        let wires: BTreeSet<_> = app.wires.iter().map(|w| (w.from, w.to)).collect();
+        assert_eq!(wires, BTreeSet::from([(1, 2), (4, 2), (1, 3)]));
+    }
+
     #[test]
     fn a_plan_is_cards_among_the_tasks() {
         let mut app = planning();
@@ -5510,9 +5607,11 @@ mod tests {
         );
         // the declined proposal has none
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4, p1, p2, q1]));
-        for e in [(2, p1), (p1, p2), (1, q1)] {
+        for e in [(2, p1), (p1, p2), (q1, 1)] {
             assert!(app.input.edges.contains(&e), "{e:?}");
         }
+        // no earlier task left its case open: it came from the task being planned
+        assert_eq!(app.input.causes, [(1, q1)]);
         let label = |id| {
             let t = app.input.nodes.iter().find(|t| t.id == id).unwrap();
             model::label(t, 64)
@@ -5523,7 +5622,7 @@ mod tests {
         assert!(!model::play_does(&app.input, &[p1, q1]).can);
         // it is selected and focused like a task, with its cones
         app.click(p2, false);
-        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, p1, p2])));
+        assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, p1, p2, q1])));
         app.focus_on(p1, 1.0);
         assert_eq!(one(&app), Some(p1));
         // the search finds it by its title, never by the digits of its id

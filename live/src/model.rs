@@ -459,6 +459,9 @@ pub struct Input {
     pub nodes: Vec<Task>,
     #[serde(default)]
     pub edges: Vec<(u64, u64)>,
+    /// From a task to the ones that came from it (`caused by`): it says nothing about the order of the work.
+    #[serde(default)]
+    pub causes: Vec<(u64, u64)>,
     #[serde(default)]
     pub sessions: Vec<Session>,
     /// The sessions whose plan the owner saved, the newest first.
@@ -550,6 +553,9 @@ pub struct Rework {
     pub after: Vec<String>,
     #[serde(default)]
     pub before: Vec<String>,
+    /// The tasks it came from.
+    #[serde(default)]
+    pub cause: Vec<String>,
     /// Empty: the draft keeps its own.
     #[serde(default)]
     pub desc: String,
@@ -602,13 +608,14 @@ pub struct PlanView {
 }
 
 /// `input` with a card for every proposal that is not declined and for every question of its plans.
-/// A proposal is linked to what it waits for; a question is a leaf after the task it is about
-/// (`asked_of`), and stands alone while the plan has no task. A draft the plan reworks is drawn so,
+/// A proposal is linked to what it waits for; a question stands before the task it is about
+/// (`asked_of`) and after the ones that left its case open (`causes`), as the cli writes it at the
+/// approval, and alone while the plan has no task. A draft the plan reworks is drawn so,
 /// with its new links: it is in its tree before `tf.md` says it.
 pub fn with_plans(mut input: Input) -> Input {
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     let mut nodes = Vec::new();
-    let mut edges: Vec<(u64, u64)> = Vec::new();
+    let (mut edges, mut came): (Vec<(u64, u64)>, Vec<(u64, u64)>) = Default::default();
     let mut reworks: Vec<Rework> = Vec::new();
     for plan in &input.plans {
         let session = input.sessions.iter().find(|s| s.id == plan.goal);
@@ -656,11 +663,13 @@ pub fn with_plans(mut input: Input) -> Input {
         for d in plan.drafts.iter().filter(|d| known.contains(&d.id)) {
             edges.extend(d.after.iter().filter_map(end).map(|a| (a, d.id)));
             edges.extend(d.before.iter().filter_map(end).map(|b| (d.id, b)));
+            came.extend(d.cause.iter().filter_map(end).map(|c| (c, d.id)));
             reworks.push(d.clone());
         }
         for q in plan.questions.iter().filter(|q| !q.ends) {
             // the title of a card is one line; the bar has the text as it was asked
-            let line = q.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let line = without_causes(&q.text);
+            let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
             let mut t = card(q.card, &q.key, &line, State::Planning);
             t.kind = Kind::Question;
             if let Some(p) = t.plan.as_mut() {
@@ -668,7 +677,14 @@ pub fn with_plans(mut input: Input) -> Input {
             }
             nodes.push(t);
             let of = asked_of(&q.text, plan.goal, &standing, &known);
-            edges.extend(of.map(|of| (of, q.card)));
+            edges.extend(of.map(|of| (q.card, of)));
+            let mut from: Vec<u64> = causes(&q.text).iter().filter_map(end).collect();
+            if from.is_empty() {
+                let goal = Some(plan.goal).filter(|g| known.contains(g));
+                let planned = of.filter(|id| known.contains(id));
+                from.extend(planned.or(goal).or(of));
+            }
+            came.extend(from.into_iter().map(|c| (c, q.card)));
         }
     }
     for d in reworks {
@@ -701,10 +717,99 @@ pub fn with_plans(mut input: Input) -> Input {
             input.edges.push(e);
         }
     }
+    for c in came {
+        if !input.causes.contains(&c) {
+            input.causes.push(c);
+        }
+    }
     input
 }
 
-/// The card a question hangs after: the first proposal (by its key) or task (by its id) its text
+/// The text cut at the causes it names (`^123`, `^p1`): the pieces around them, and their names.
+fn cut_causes(text: &str) -> (Vec<&str>, Vec<String>) {
+    let (mut pieces, mut names) = (Vec::new(), Vec::new());
+    let (mut start, mut from) = (0, 0);
+    while let Some(at) = text[from..].find('^').map(|i| from + i) {
+        let rest = &text[at + 1..];
+        let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
+        let name = &rest[..end.unwrap_or(rest.len())];
+        let digits = name.strip_prefix('p').unwrap_or(name);
+        from = at + 1;
+        if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+            pieces.push(&text[start..at]);
+            names.push(name.to_string());
+            (start, from) = (from + name.len(), from + name.len());
+        }
+    }
+    pieces.push(&text[start..]);
+    (pieces, names)
+}
+
+/// The tasks a text names as a cause, as the cli reads them (`plan::causes`).
+fn causes(text: &str) -> Vec<String> {
+    cut_causes(text).1
+}
+
+/// The text without the causes it names, each with the brackets around it (`plan::without_causes`).
+fn without_causes(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('(') {
+        let close = rest[open + 1..].find(['(', ')']).map(|i| open + 1 + i);
+        let Some(close) = close.filter(|c| rest[*c..].starts_with(')')) else {
+            out.push_str(&rest[..=open]);
+            rest = &rest[open + 1..];
+            continue;
+        };
+        if causes(&rest[open..close]).is_empty() {
+            out.push_str(&rest[..=close]);
+        } else {
+            out.push_str(rest[..open].trim_end());
+        }
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    cut_causes(&out).0.concat().trim_end().to_string()
+}
+
+/// The links that place the cards, each from the left one to the right one: what blocks what, and what came
+/// from what where that makes no circle. A question that came from the task it unblocks stands before it.
+pub fn order(input: &Input) -> Vec<(u64, u64)> {
+    let mut out = input.edges.clone();
+    if input.causes.is_empty() {
+        return out;
+    }
+    let mut next: HashMap<u64, Vec<u64>> = HashMap::new();
+    for (a, b) in &out {
+        next.entry(*a).or_default().push(*b);
+    }
+    let mut causes = input.causes.clone();
+    causes.sort_unstable_by_key(|(a, b)| (*b, *a));
+    for (a, b) in causes {
+        let (mut stack, mut seen) = (vec![b], HashSet::from([b]));
+        while let Some(at) = stack.pop() {
+            let to = next.get(&at).into_iter().flatten();
+            stack.extend(to.copied().filter(|t| seen.insert(*t)));
+        }
+        if !seen.contains(&a) && !next.get(&a).is_some_and(|n| n.contains(&b)) {
+            next.entry(a).or_default().push(b);
+            out.push((a, b));
+        }
+    }
+    out
+}
+
+/// The tasks the task `id` came from, and the ones that came from it.
+fn kin(input: &Input, id: u64) -> impl Iterator<Item = u64> + '_ {
+    let causes = input.causes.iter();
+    causes.filter_map(move |(a, b)| match (*a == id, *b == id) {
+        (true, false) => Some(*b),
+        (false, true) => Some(*a),
+        _ => None,
+    })
+}
+
+/// The card a question stands before: the first proposal (by its key) or task (by its id) its text
 /// names, else the goal of the session when it is a task, else the first proposal.
 fn asked_of(
     text: &str,
@@ -716,7 +821,8 @@ fn asked_of(
         let key = standing.iter().find(|p| p.key == word).map(|p| p.card);
         key.or_else(|| word.parse().ok().filter(|id| known.contains(id)))
     };
-    text.split(|c: char| !c.is_alphanumeric())
+    without_causes(text)
+        .split(|c: char| !c.is_alphanumeric())
         .find_map(named)
         .or_else(|| known.contains(&goal).then_some(goal))
         .or_else(|| standing.first().map(|p| p.card))
@@ -821,7 +927,8 @@ pub fn label(t: &Task, title_chars: usize) -> String {
 }
 
 /// The tasks a task waits for and the tasks that wait for it, through any number of links, and the
-/// task itself: plain reachability along the edges, nothing of the rules of tf.
+/// task itself: plain reachability along the edges, nothing of the rules of tf. Where it came from and
+/// what came from it are one step: further on is no work of this task.
 pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
     let mut out = HashSet::from([id]);
     for forward in [true, false] {
@@ -837,6 +944,7 @@ pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
         }
         out.extend(seen);
     }
+    out.extend(kin(input, id));
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     out.retain(|t| known.contains(t));
     out
@@ -870,6 +978,9 @@ pub fn near(input: &Input, id: u64, n: usize) -> HashSet<u64> {
             generation = next;
         }
         out.extend(seen);
+    }
+    if n > 0 {
+        out.extend(kin(input, id));
     }
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     out.retain(|t| known.contains(t));
@@ -1327,6 +1438,12 @@ pub fn utc(secs: u64) -> String {
 
 /// `input` reduced to the tasks of `keep`; the edges with an end outside it go.
 pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
+    let within = |of: &[(u64, u64)]| {
+        let kept = of
+            .iter()
+            .filter(|(a, b)| keep.contains(a) && keep.contains(b));
+        kept.copied().collect()
+    };
     Input {
         all: input.all,
         nodes: input
@@ -1335,12 +1452,8 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
             .filter(|t| keep.contains(&t.id))
             .cloned()
             .collect(),
-        edges: input
-            .edges
-            .iter()
-            .filter(|(a, b)| keep.contains(a) && keep.contains(b))
-            .copied()
-            .collect(),
+        edges: within(&input.edges),
+        causes: within(&input.causes),
         sessions: input.sessions.clone(),
         planned: input.planned.clone(),
         history: input.history.clone(),
@@ -1351,7 +1464,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
     }
 }
 
-/// A tree: a connected part of the tasks along the edges.
+/// A tree: a connected part of the tasks along the links (`order`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tree {
     /// The project most of its tasks have; of several, the first by name. Empty when no task of it
@@ -1371,7 +1484,7 @@ pub fn forest(input: &Input, keep: impl Fn(u64) -> bool) -> Vec<Tree> {
     let index: HashMap<u64, usize> = nodes.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
     let mut near = vec![Vec::new(); nodes.len()];
     let mut blocked = HashSet::new();
-    for (a, b) in &input.edges {
+    for (a, b) in &order(input) {
         if let (Some(&a), Some(&b)) = (index.get(a), index.get(b)) {
             if a != b {
                 blocked.insert(nodes[b].id);
@@ -1450,7 +1563,7 @@ pub fn build(input: &Input, title_chars: usize) -> TaskGraph {
         let n = g.add_node_with_label(Payload(t.id), label(t, title_chars));
         index.insert(t.id, n);
     }
-    for (from, to) in &input.edges {
+    for (from, to) in &order(input) {
         if let (Some(a), Some(b)) = (index.get(from), index.get(to)) {
             g.add_edge_with_label(*a, *b, (), String::new());
         }
@@ -1464,7 +1577,7 @@ pub fn build(input: &Input, title_chars: usize) -> TaskGraph {
 pub fn add_task(g: &mut TaskGraph, input: &Input, t: &Task, title_chars: usize) -> NodeIndex {
     let index: HashMap<u64, NodeIndex> = g.nodes_iter().map(|(i, n)| (n.payload().0, i)).collect();
     let n = g.add_node_with_label(Payload(t.id), label(t, title_chars));
-    for (from, to) in &input.edges {
+    for (from, to) in &order(input) {
         let (a, b) = match (from == &t.id, to == &t.id) {
             (true, false) => (Some(n), index.get(to).copied()),
             (false, true) => (index.get(from).copied(), Some(n)),
@@ -1683,9 +1796,10 @@ mod tests {
     }
 
     #[test]
-    fn a_question_is_a_leaf_after_the_task_it_is_about() {
+    fn a_question_stands_before_the_task_it_is_about_and_after_its_cause() {
         // the plan of a session with the goal `goal`: two proposals, one declined, one question
-        let of = |goal: u64, text: &str, proposals: bool| -> Vec<(u64, u64)> {
+        type Links = Vec<(u64, u64)>;
+        let of = |goal: u64, text: &str, proposals: bool| -> (Links, Links) {
             let list = r#"{"key":"p1","card":91,"title":"no","declined":true},
                 {"key":"p2","card":92,"title":"a"},{"key":"p3","card":93,"title":"b"}"#;
             let list = if proposals { list } else { "" };
@@ -1694,17 +1808,72 @@ mod tests {
                 "plans":[{{"goal":{goal},"proposals":[{list}],
                 "questions":[{{"key":"q1","card":99,"text":"{text}"}}]}}]}}"#
             );
-            with_plans(serde_json::from_str(&json).unwrap()).edges
+            let i = with_plans(serde_json::from_str(&json).unwrap());
+            (i.edges, i.causes)
         };
-        // what the text names wins: a key, or the id of a task
-        assert_eq!(of(5, "p3: which colour?", true), [(93, 99)]);
-        assert_eq!(of(5, "is `6` needed?", true), [(6, 99)]);
+        // what the text names wins: a key, or the id of a task; it came from the task that is planned
+        assert_eq!(
+            of(5, "p3: which colour?", true),
+            (vec![(99, 93)], vec![(5, 99)])
+        );
+        assert_eq!(
+            of(5, "is `6` needed?", true),
+            (vec![(99, 6)], vec![(6, 99)])
+        );
+        // the cause it names is not what it is about
+        assert_eq!(
+            of(5, "which? (from ^6, ^p2, ^77)", true),
+            (vec![(99, 5)], vec![(6, 99), (92, 99)])
+        );
         // a declined key, a part of a word and an unknown number name nothing: the goal
-        assert_eq!(of(5, "p1, xp3 or 77?", true), [(5, 99)]);
+        assert_eq!(of(5, "p1, xp3 or 77?", true).0, [(99, 5)]);
         // no goal yet: the first proposal that stands
-        assert_eq!(of(TRANSIENT, "which?", true), [(92, 99)]);
+        assert_eq!(
+            of(TRANSIENT, "which?", true),
+            (vec![(99, 92)], vec![(92, 99)])
+        );
         // no task at all: it stands alone
-        assert_eq!(of(TRANSIENT, "which?", false), []);
+        assert_eq!(of(TRANSIENT, "which?", false), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_causes_of_a_text_are_read_as_the_cli_reads_them() {
+        assert_eq!(causes("Which (from ^12, ^p3)? 5^2 ^x"), ["12", "p3", "2"]);
+        for (text, left) in [
+            ("Which db? (from ^12)", "Which db?"),
+            (
+                "Which db (sqlite, or none)? ^p1",
+                "Which db (sqlite, or none)?",
+            ),
+            ("Which (^1) db?", "Which db?"),
+            ("ünï ((a ^1) ^ü (b", "ünï ( ^ü (b"),
+        ] {
+            assert_eq!(without_causes(text), left);
+        }
+    }
+
+    #[test]
+    fn a_cause_places_a_task_only_where_it_makes_no_circle() {
+        let mut i = input();
+        i.nodes = (1..7)
+            .map(|id| Task {
+                id,
+                ..i.nodes[0].clone()
+            })
+            .collect();
+        i.edges = vec![(4, 2), (2, 5)];
+        // 4 came from the task it unblocks, 1 and 3 came from each other
+        i.causes = vec![(2, 4), (3, 1), (1, 3), (5, 4), (4, 2), (2, 6)];
+        assert_eq!(order(&i), [(4, 2), (2, 5), (3, 1), (2, 6)]);
+        assert_eq!(cone(&i, 4), HashSet::from([2, 4, 5]));
+        i.edges = vec![(1, 2)];
+        i.causes = vec![(2, 3), (3, 4)];
+        // one step, and from the task itself only
+        assert_eq!(cone(&i, 1), HashSet::from([1, 2]));
+        assert_eq!(cone(&i, 2), HashSet::from([1, 2, 3]));
+        assert_eq!(near(&i, 3, 1), HashSet::from([2, 3, 4]));
+        assert_eq!(near(&i, 3, 0), HashSet::from([3]));
+        assert_eq!(only(&i, &HashSet::from([2, 3])).causes, [(2, 3)]);
     }
 
     #[test]
