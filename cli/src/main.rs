@@ -22,6 +22,7 @@ mod tfmd;
 mod transcript;
 mod update;
 mod version;
+mod work;
 
 use std::process::ExitCode;
 
@@ -39,6 +40,7 @@ commands:
   list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   context the headers of the tasks around the ones you work, level by level: tf context <task_id>... [--level cones|tags|project|all] [--limit N]
+  work    what was done for a finished task: the files of its commits, their diff, its approved plan: tf work <task_id> [--diff [<path>...] | --plan]
   tags    list the tags with the number of their tasks and what each means, or describe one: tf tags [--tag <tag>]... [--search <text>] | set <tag> <description>
   live    open the one live graph of every registered .tf: tf live [stop|restart] [--port <n>] [--no-open]
   session hand the tasks of a plan to the running tf live: tf session start|update|end ...
@@ -55,10 +57,10 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 23] = [
+const COMMANDS: [&str; 24] = [
     "init", "sync", "roots", "new", "prepare", "todo", "backlog", "done", "rip", "type", "list",
-    "deps", "context", "tags", "live", "session", "plan", "hook", "host", "resume", "skills",
-    "update", "version",
+    "deps", "context", "work", "tags", "live", "session", "plan", "hook", "host", "resume",
+    "skills", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -77,6 +79,7 @@ fn help(cmd: &str) -> Option<String> {
         "list" => list::USAGE.to_string(),
         "deps" => deps::USAGE.to_string(),
         "context" => context::USAGE.to_string(),
+        "work" => work::USAGE.to_string(),
         "tags" => tags::USAGE.to_string(),
         "live" => live::USAGE.to_string(),
         "session" => session::USAGE.to_string(),
@@ -152,6 +155,7 @@ fn main() -> ExitCode {
         Some("list") => list::run(&args[1..]),
         Some("deps") => deps::run(&args[1..]),
         Some("context") => context::run(&args[1..]),
+        Some("work") => work::run(&args[1..]),
         Some("tags") => tags::run(&args[1..]),
         Some("live") => live::run(&args[1..]),
         Some("session") => session::run(&args[1..]),

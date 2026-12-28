@@ -31,7 +31,8 @@ and before reading the code; the plan names the custom skills it applies, or say
    answer.
    Run `tf deps <id>` and `tf deps -r <id>` first (`## deps` of `tf`): the plan names what comes
    before the task and what the task affects. Then widen the context by the levels of rule 1 of
-   `tf`, from `tf context <id>` outwards, and stop at the first level that is enough.
+   `tf`, from `tf context <id>` outwards, and stop at the first level that is enough. For a finished task
+   the work builds on or changes, `tf work <id>` names the files before you search the code for them.
    Plan (plan mode, rule 3) the implementation and ask about anything it leaves open (rule 13 of
    `tf`: the tasks the plan derives go to the live page with `tf plan`, the questions with
    `AskUserQuestion`, always with options);

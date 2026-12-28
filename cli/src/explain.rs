@@ -204,6 +204,16 @@ pub fn explain(call: &str) -> String {
         "list" => list(&a),
         "deps" => deps(&a),
         "context" => context(&a),
+        "work" => {
+            let of = tasks(&a.ids());
+            if a.has(&["--plan"]) {
+                format!("read the approved plan of {of}")
+            } else if a.has(&["--diff"]) {
+                format!("read the changes made for {of}")
+            } else {
+                format!("see the files changed for {of}")
+            }
+        }
         "tags" => match (first, a.one(&["--search"])) {
             (Some("set"), _) => format!("describe the tag `{}`", a.0.get(1).map_or("", |t| t)),
             (_, Some(q)) => format!("search the tags for \"{q}\""),
@@ -272,6 +282,7 @@ mod tests {
                 "move task 5 to `done`, with its commits",
             ),
             ("tf new --agent 'a b' -t c", "write the new task \"a b\""),
+            ("tf work 5 --diff a.rs", "read the changes made for task 5"),
             ("tf help list", "read the help of `tf list`"),
             ("tf plan --help", "read the help of `tf plan`"),
         ] {

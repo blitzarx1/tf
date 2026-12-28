@@ -113,6 +113,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   open, a job (`!job`) never changes. The type of a task stays: a bug that is done is still a bug;
 * `tf type task|bug|question <id>...` sets the type of tasks, in any status, and moves nothing;
 * `tf list` lists and filters tasks, see [list](#list) below.
+* `tf work <id> [--diff [<path>...] | --plan]` says what was done for a finished task, from the commits and
+  the session on its header: the files each commit changed, with `--diff` the changes (of the named files
+  only), with `--plan` the plan you approved for it, read from the transcript of the session. An agent that
+  builds on the task reads this in place of searching the code. What is missing is said in a line.
 * `tf tags [--tag <tag>]... [--search <text>]` lists the tags of the nearest `.tf`, the ones with most
   tasks first: the tag, the number of its tasks in every status, and its description;
   `--search` finds a tag by its name (fuzzy) or by a sentence of its description.

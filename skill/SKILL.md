@@ -21,6 +21,7 @@ every time, and what it answers costs no reasoning.
 | what | use it | it saves |
 |-|-|-|
 | levels of context (rule 1) | `tf context <id>...`, then wider only when needed | reading a project to find the few tasks that matter |
+| the work of a finished task | `tf work <id>`, then `--diff <path>` or `--plan` | searching the code for what a task made and why |
 | the index | `tf list` with its filters, `tf deps`, `tf skills`, `tf roots` | opening files, following links by hand, guessing an order |
 | the tags (`base.md`, `## tags`) | `tf tags`, `tf tags --search <text>` | reading tasks to guess what a tag means |
 | saved plans (rule 13) | write the plan so that it is enough by itself; `tf -p <goal>` implements it | the conversation of the planning, which the implementation does not carry; investigating twice |
@@ -65,6 +66,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    decision, how something was made) read that task alone with `tf list --full --id <id>`. A level
    leaves out the rows of the levels before it, so never print one twice, and never list a whole
    project (`tf list --state all`) to look around.
+
+   **What was done for a finished task** is in its commits and its session. When the work builds on such a
+   task, or changes what it made, run `tf work <id>` before you search the code: it prints the files its
+   commits changed, in a few lines. `tf work <id> --diff <path>...` shows how it was made, for the files
+   you need (a whole diff may be long). `tf work <id> --plan` prints the plan the owner approved: read it
+   only when the reasons matter and the description, the notes and the `!question` tasks around it do not
+   say them. A diff and a plan are of their day: read a file as it is now before you change it. Never load
+   the transcript of an old session, and never resume or fork one for its context.
 
    * For `tf <n>` use `tf list --limit <n>` (`tf 1`: `--limit 1`). These are goals
      in file order. `tf list --next` gives the first work item, which may be a prerequisite.
