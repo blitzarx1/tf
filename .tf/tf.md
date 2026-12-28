@@ -1,8 +1,8 @@
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
 
-## [draft] when session is focused, it should also have focused border, not only its tasks but the card of session should also be highlighted.
-`1798449059`
+## [draft] tags description: agent formulates summary description for the tag 10 - 30 words. searchable in tags search. on every addition task to tag agent check the summary for correctness. if the task does not match description it creates separate tag for the task; the next task is blocked by it; the next task: tree graph of tags. (metagraph where nodes are tags, and node`s card on the right sidebar has tag name and description)
+`1798449930`
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -135,6 +135,66 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the link under the task counts says the reverse of what it should
+`1798449378` `!bug` `live`\
+`<1798448138`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@e2786dc`
+
+The words `all` and `matched` are the wrong way round. When nothing is hidden, the link is expected
+to offer the hiding, in other words to show only the matched tasks, so it should say `matched`. Now
+it says `all`.
+
+<details><summary>A</summary>
+
+A: Original wording: bug: all/matched should be reversed. when nothiing is hidden we expect this
+   button to hide, in other words show only matched so it should say matched, now it says all
+
+A: The link names what a click draws: `matched` while every task is drawn, `all` while only the
+   matched ones are.
+
+   The cause: `show_link` in `live/src/app.rs` wrote the current state, as the plan of `1798448138`
+   had said.
+
+   Committed in e2786dc on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
+
+## [done] the card of a focused session has the border of a focus
+`1798449059` `live`\
+`<1798191991`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@a9004d0`
+
+When a session is focused, not only its tasks have the focused border: the card of the session is
+highlighted with it too, so that the list of the sessions shows which one is in focus.
+
+<details><summary>A</summary>
+
+A: Original wording: when session is focused, it should also have focused border, not only its tasks
+   but the card of session should also be highlighted.
+
+A: The card of a focused session has the golden border of its tasks, and loses it with them: after
+   a pan, a zoom by hand or another selection.
+
+   * While it is focused the gold is over the frame of a card that waits for the owner.
+   * The rule is `focused_session` in `live/src/app.rs`: of two sessions with one id (a running one
+     and one of the history) only the one in focus has the border.
+
+   Committed in a9004d0 on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+</details>
 
 ## [done] the switch between all and matched tasks is a link under the task counts
 `1798448138` `live`\
