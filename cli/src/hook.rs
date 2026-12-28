@@ -144,6 +144,22 @@ pub enum Reply {
     NoCause,
     /// The text of each question and its answer.
     Answers(Vec<(String, String)>),
+    /// The owner changed the answers of these questions since the model got them: what it asks now
+    /// goes back to it.
+    Changed(Vec<(String, String)>),
+}
+
+/// The text of each question and its answer, as a JSON object.
+fn answers(list: &[(String, String)]) -> Value {
+    let pairs = list.iter().map(|(q, a)| (q.clone(), a.clone().into()));
+    Value::Object(pairs.collect::<Map<String, Value>>())
+}
+
+/// The pairs `answers` wrote.
+fn pairs(map: &Map<String, Value>) -> Vec<(String, String)> {
+    let said = map.iter();
+    said.filter_map(|(q, a)| Some((q.clone(), a.as_str()?.to_string())))
+        .collect()
 }
 
 impl Reply {
@@ -155,13 +171,8 @@ impl Reply {
             Reply::Unsaved(why) => json!({ "unsaved": why }),
             Reply::Keep(text) => json!({ "keep": text }),
             Reply::NoCause => json!({"cause": "missing"}),
-            Reply::Answers(list) => {
-                let map: Map<String, Value> = list
-                    .iter()
-                    .map(|(q, a)| (q.clone(), a.clone().into()))
-                    .collect();
-                json!({ "answers": map })
-            }
+            Reply::Answers(list) => json!({ "answers": answers(list) }),
+            Reply::Changed(list) => json!({ "changed": answers(list) }),
         }
     }
 
@@ -181,9 +192,9 @@ impl Reply {
         } else if let Some(said) = v["keep"].as_str() {
             Reply::Keep(said.into())
         } else if let Some(map) = v["answers"].as_object() {
-            let said = map.iter();
-            let said = said.filter_map(|(q, a)| Some((q.clone(), a.as_str()?.to_string())));
-            Reply::Answers(said.collect())
+            Reply::Answers(pairs(map))
+        } else if let Some(map) = v["changed"].as_object() {
+            Reply::Changed(pairs(map))
         } else {
             Reply::Terminal
         }
@@ -204,6 +215,16 @@ const SAVED_STOP: &str = "tf: the plan is saved. Start and follow it on the live
 /// What the model is told when a question of its plan names no cause. The owner reads it too, as the
 /// reason of a deny, so it starts with the outcome.
 pub const NO_CAUSE: &str = "tf: the owner has not seen the questions yet, ask them again with their cause. Name in each question the earlier task that left its case open, as `^<id>` at its end: `... (from ^1790000001)`. Find it with `tf context <id>` and `tf list --state all --search <words of the question>`. When no earlier task did, name the task you plan: its id, or the key of your proposal (`^p1`). An id or a key that does not exist is refused.";
+
+/// What stands before the changed answers of an owner; the log finds them by it.
+pub const CHANGED_WORDS: &str = "The new answers, from the tf live page:\n";
+
+/// What the model is told when the owner changed answers it has already.
+pub fn changed(list: &[(String, String)]) -> String {
+    let lines = list.iter().map(|(q, a)| format!("{q}\n-> {a}"));
+    let lines: Vec<String> = lines.collect();
+    format!("The owner changed an answer you already have, so this call is not decided: plan again with the new answer, which replaces the old one. Correct the proposals and the text of the plan, then ask what is still open or call ExitPlanMode again. {CHANGED_WORDS}{}", lines.join("\n\n"))
+}
 
 /// What the model is told when the plan was not saved.
 pub fn unsaved(why: &str) -> String {
@@ -242,6 +263,7 @@ fn decision(input: &Value, reply: &Reply) -> Option<Value> {
         Reply::Save => deny(SAVED),
         Reply::NoCause => deny(NO_CAUSE),
         Reply::Unsaved(why) => deny(&unsaved(why)),
+        Reply::Changed(list) => deny(&changed(list)),
         Reply::Answers(_) => {
             let mut input = input.clone();
             input["answers"] = reply.json()["answers"].clone();
@@ -586,6 +608,15 @@ mod tests {
         assert_eq!(keep["permissionDecision"], "deny");
         let why = keep["permissionDecisionReason"].as_str().unwrap();
         assert!(why.ends_with("\nsmaller"), "{why}");
+        let new = Reply::Changed(vec![("Which?".into(), "that".into())]);
+        assert_eq!(Reply::decode(&new.encode()), new);
+        let said = of(new).unwrap();
+        assert_eq!(said["permissionDecision"], "deny");
+        let why = said["permissionDecisionReason"].as_str().unwrap();
+        assert!(
+            why.ends_with(&format!("{CHANGED_WORDS}Which?\n-> that")),
+            "{why}"
+        );
         let back = of(Reply::decode(&Reply::NoCause.encode())).unwrap();
         assert_eq!(back["permissionDecision"], "deny");
         assert_eq!(back["permissionDecisionReason"], NO_CAUSE);

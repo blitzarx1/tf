@@ -645,6 +645,12 @@ pub struct PlanQuestion {
     pub text: String,
     #[serde(default)]
     pub answer: String,
+    /// The answer may still be changed: the plan is not approved.
+    #[serde(default)]
+    pub change: bool,
+    /// It was changed, and the model does not have the new one yet.
+    #[serde(default)]
+    pub changed: bool,
     #[serde(default)]
     pub awaits: Awaits,
     /// A word or two on what it is about; may be empty.

@@ -679,7 +679,12 @@ impl Tail {
         }
         // the words of the owner: from the page (`hook::decision`), or from the terminal
         let why = texts(&block["content"]).join("\n");
-        let words = [crate::hook::KEEP_WORDS, "the user said:\n"]
+        let marks = [
+            crate::hook::KEEP_WORDS,
+            crate::hook::CHANGED_WORDS,
+            "the user said:\n",
+        ];
+        let words = marks
             .iter()
             .find_map(|m| Some(why.split_once(m)?.1.trim().to_string()));
         let saved = why.contains(crate::hook::SAVED);

@@ -231,7 +231,10 @@ lands in another file in silence. The agent uses them so that every agent does t
     `p2`, or the id of a task), else the goal of the session, else the first proposal;
   * a question of the model waits on its card (`awaiting answer`, a breathing mark); its details have
     the options, a field for your own answer, and `answer in terminal`. The answers of the questions
-    asked together go to the model when the last one is given;
+    asked together go to the model when the last one is given. An answered question has `change the
+    answer` until the plan is approved: a plan that waits for its approval goes back to the agent at once
+    with the new answer, else the next question or plan of the agent does, so no plan made on the old
+    answer is approved on the page;
   * when the work is finished the agent asks how the session ends (a question with the header `End
     session`): the session card and the session view have a button for each option, a field to say
     in your own words what to do, and `answer in terminal`. In the session view they stay on top

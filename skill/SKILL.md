@@ -306,7 +306,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     of what the question is about: that task is still named by its key or id without `^`. A question of a plan with no
     `^`, or with one that does not exist, is sent back to you by the hook before the owner sees it. The question
     how a session ends has none. The hooks of tf (`tf
-    hook`) bring it to the page, and the owner's answer comes back as the result of the tool. A plan
+    hook`) bring it to the page, and the owner's answer comes back as the result of the tool. The owner
+    may change an answer until the plan is approved: your next question or plan then comes back with the
+    new one, which replaces the old. Plan again with it, and ask or end the plan again. A plan
     is ended with `ExitPlanMode`, never with the plan as text: it goes the same way, and only it
     gives the owner the option to start the implementation. The owner may approve the plan on the
     page, or refuse it with words that you get as the reason; then change the plan and call it

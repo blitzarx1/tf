@@ -123,6 +123,11 @@ pub struct Question {
 pub const END_HEADER: &str = "End session";
 
 impl Question {
+    /// Whether its answer may be changed as long as the plan is made: it is answered and about the work.
+    pub fn may_change(&self) -> bool {
+        self.answer.is_some() && self.planned && !self.ends()
+    }
+
     /// Whether it asks how the session ends.
     pub fn ends(&self) -> bool {
         self.header.trim().eq_ignore_ascii_case(END_HEADER)

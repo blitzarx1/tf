@@ -3235,6 +3235,13 @@ impl App {
                 let text = format!("sent to the model with the answers of the other {others}");
                 ui.label(RichText::new(text).small().color(muted));
             }
+            if q.changed {
+                let text = "changed: the agent gets it with its next question or plan";
+                ui.add(egui::Label::new(RichText::new(text).small().color(muted)).wrap());
+            }
+            if q.change && self.change_ui(ui, goal, q) {
+                return;
+            }
         }
         // what the model asked and got is said
         if q.awaits != model::Awaits::Page {
@@ -3251,6 +3258,38 @@ impl App {
         self.answer_ui(ui, goal, q, "bar", "your own answer");
     }
 
+    /// The button that opens the options of an answered question again, and them while it is open: until
+    /// the answer is another one. Whether it is open.
+    fn change_ui(&self, ui: &mut egui::Ui, goal: u64, q: &model::PlanQuestion) -> bool {
+        let id = egui::Id::unique(("plan change", goal, &q.key));
+        let opened = ui.data(|d| d.get_temp::<String>(id));
+        let mut open = opened.is_some_and(|answer| answer == q.answer);
+        let text = if open {
+            "keep the answer"
+        } else {
+            "change the answer"
+        };
+        let hint =
+            "until the plan is approved: a plan that waits for its approval goes back to the \
+                    agent at once, which plans again with the new answer";
+        ui.add_space(4.0);
+        if ui.button(text).on_hover_text(hint).clicked() {
+            open = !open;
+            // closed is open for no answer there is
+            let of = if open {
+                q.answer.clone()
+            } else {
+                String::new()
+            };
+            ui.data_mut(|d| d.insert_temp(id, of));
+        }
+        if open {
+            ui.add_space(6.0);
+            self.answer_ui(ui, goal, q, "change", "your own answer");
+        }
+        open
+    }
+
     /// The options of a question and the field for an answer of the owner's own, which says `hint`
     /// while it is empty. `place` tells two of the same question on the page apart.
     fn answer_ui(
@@ -3264,7 +3303,16 @@ impl App {
         let muted = colors().muted;
         let answer = |text: String| Self::say(goal, "answer", format!("{} {text}", q.key));
         let marked_id = egui::Id::unique(("plan marked", place, goal, &q.key));
-        let mut marked: BTreeSet<usize> = ui.data(|d| d.get_temp(marked_id)).unwrap_or_default();
+        // an answer that is changed starts from the one there is
+        let given = |label: &String| q.answer.split(", ").any(|a| a == label);
+        let given =
+            |i: &usize| q.answer == q.options[*i].label || q.multi && given(&q.options[*i].label);
+        let given: BTreeSet<usize> = (0..q.options.len()).filter(given).collect();
+        let marked = ui.data(|d| d.get_temp(marked_id));
+        let mut marked: BTreeSet<usize> = match q.multi {
+            true => marked.unwrap_or_else(|| given.clone()),
+            false => BTreeSet::new(),
+        };
         for (i, o) in q.options.iter().enumerate() {
             if q.multi {
                 let mut on = marked.contains(&i);
@@ -3281,7 +3329,7 @@ impl App {
             } else {
                 let b = egui::Button::new(RichText::new(&o.label).strong()).wrap();
                 let b = b.min_size(egui::vec2(ui.available_width(), 28.0));
-                if ui.add(b).clicked() {
+                if ui.add(b.selected(given.contains(&i))).clicked() {
                     answer(o.label.clone());
                 }
             }
@@ -3307,7 +3355,10 @@ impl App {
                     d.remove_temp::<BTreeSet<usize>>(marked_id);
                 });
             }
-            self.terminal_button(ui, goal);
+            // an answered question waits for nobody
+            if q.answer.is_empty() {
+                self.terminal_button(ui, goal);
+            }
         });
     }
 
@@ -5904,6 +5955,39 @@ mod tests {
             r#""edges":[[1,2],[2,3]]}"#,
             &format!(r#""edges":[[1,2],[2,3]],{plan}"#),
         ))
+    }
+
+    #[test]
+    fn an_answered_question_can_be_answered_again_while_the_plan_is_made() {
+        let mut app = planning();
+        let mut q = app.input.plans[0].questions[0].clone();
+        (q.answer, q.awaits, q.change) = ("a".into(), model::Awaits::No, true);
+        let text = drawn_text(|ui| app.question_ui(ui, 1, &q, 0));
+        assert!(
+            text.contains("answered: a") && text.contains("change the answer"),
+            "{text}"
+        );
+        assert!(!text.contains("your own answer"), "{text}");
+        // opened for the answer it has, it closes when the answer is another one
+        let mut opened = |q: &model::PlanQuestion, with: &str| {
+            drawn_text(|ui| {
+                let id = egui::Id::unique(("plan change", 1u64, &q.key));
+                ui.data_mut(|d| d.insert_temp(id, with.to_string()));
+                app.question_ui(ui, 1, q, 0)
+            })
+        };
+        let text = opened(&q, "a");
+        assert!(
+            text.contains("keep the answer") && text.contains("send"),
+            "{text}"
+        );
+        assert!(!text.contains("terminal"), "{text}");
+        assert!(!opened(&q, "b").contains("send"));
+        q.changed = true;
+        assert!(opened(&q, "b").contains("with its next question or plan"));
+        // the plan is approved: the answer stands
+        q.change = false;
+        assert!(!opened(&q, "a").contains("the answer\n") && !opened(&q, "a").contains("send"));
     }
 
     #[test]

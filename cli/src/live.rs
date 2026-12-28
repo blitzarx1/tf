@@ -635,7 +635,10 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         .filter(|(g, p)| !p.is_empty() && sessions.iter().any(|s| s.id == *g && s.ended.is_none()))
         .map(|(g, p)| {
             let asked = planners.iter().flat_map(Planner::asked).collect::<Vec<_>>();
-            plan_json(*g, p, &asked)
+            let of = sessions.iter().find(|s| s.id == *g);
+            let of = of.and_then(|s| s.claude.as_deref());
+            let planner = planners.iter().find(|x| Some(x.claude.as_str()) == of);
+            plan_json(*g, p, &asked, planner)
         })
         .collect();
     format!(
@@ -656,8 +659,9 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
 /// The plan of the session of the goal `g` as the page reads it: the reworked drafts, by the id of
 /// their task, and the proposals and the questions, each with the id of its card. `awaits` says where an unanswered question is answered: on the
 /// `page`, or in the `terminal` (a question of the model's own tool no hook waits for: its card is
-/// not in `asked`).
-fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
+/// not in `asked`). `change` says that its answer may be changed, `changed` that the model does not
+/// have the new one yet.
+fn plan_json(g: u64, p: &Plan, asked: &[u64], planner: Option<&Planner>) -> String {
     let list = |v: &[String]| {
         let v: Vec<String> = v.iter().map(|x| format!("\"{}\"", escape(x))).collect();
         format!("[{}]", v.join(","))
@@ -720,8 +724,10 @@ fn plan_json(g: u64, p: &Plan, asked: &[u64]) -> String {
                     )
                 })
                 .collect();
+            let change = q.may_change() && planner.is_some_and(Planner::takes_changes);
+            let changed = planner.is_some_and(|p| p.changed.iter().any(|(k, _)| *k == q.key));
             format!(
-                "{{\"key\":\"{}\",\"card\":{card},\"text\":\"{}\",\"answer\":\"{}\",\"awaits\":\"{awaits}\",\"header\":\"{}\",\"multi\":{},\"ends\":{},\"options\":[{}]}}",
+                "{{\"key\":\"{}\",\"card\":{card},\"text\":\"{}\",\"answer\":\"{}\",\"change\":{change},\"changed\":{changed},\"awaits\":\"{awaits}\",\"header\":\"{}\",\"multi\":{},\"ends\":{},\"options\":[{}]}}",
                 q.key,
                 escape(&q.text),
                 escape(q.answer.as_deref().unwrap_or("")),
@@ -888,6 +894,9 @@ struct Planner {
     mode: Mode,
     text: String,
     waits: Vec<(u64, Asked, Option<Reply>)>,
+    /// The questions whose answer the owner changed since the model got it, by key, each with the
+    /// answer the model has: its next question or plan goes back with the new ones.
+    changed: Vec<(String, String)>,
 }
 
 impl Planner {
@@ -895,6 +904,12 @@ impl Planner {
         self.waits
             .iter()
             .any(|(_, asked, reply)| *asked == Asked::Plan && reply.is_none())
+    }
+
+    /// Whether an answer may still change: until the plan is approved, and not while the terminal asks
+    /// for the approval, for the page cannot take the plan back from there.
+    fn takes_changes(&self) -> bool {
+        self.mode == Mode::Planning || self.awaits_approval()
     }
 
     /// The cards of the questions its hooks wait for.
@@ -1730,6 +1745,7 @@ impl State {
                 mode: Mode::Planning,
                 text: String::new(),
                 waits: Vec::new(),
+                changed: Vec::new(),
             }),
         }
         if let Some(id) = self.session_of(claude) {
@@ -1805,13 +1821,11 @@ impl State {
                     Some(id) => id,
                     None => return None,
                 };
+                if let Some(reply) = self.changes(claude).filter(|_| planned) {
+                    return self.sends_back(claude, reply);
+                }
                 if planned && !questions.iter().all(|q| self.has_cause(session, q)) {
-                    let n = self.waits(claude, Asked::Questions(Vec::new()))?;
-                    let waits = self.planner(claude)?.waits.iter_mut();
-                    waits
-                        .filter(|w| w.0 == n)
-                        .for_each(|w| w.2 = Some(Reply::NoCause));
-                    return Some(n);
+                    return self.sends_back(claude, Reply::NoCause);
                 }
                 let mut asked = Vec::new();
                 for q in questions {
@@ -1824,6 +1838,9 @@ impl State {
             }
             Event::Exit { text } => {
                 self.plans_now(claude, root);
+                if let Some(reply) = self.changes(claude) {
+                    return self.sends_back(claude, reply);
+                }
                 let p = self.planner(claude)?;
                 (p.mode, p.text) = (Mode::Ready, text);
                 self.run_is(claude, RunState::Ready);
@@ -1880,7 +1897,86 @@ impl State {
     fn approved(&mut self, claude: &str) {
         if let Some(p) = self.planner(claude) {
             p.mode = Mode::Implementing;
+            p.changed.clear();
         }
+    }
+
+    /// A hook that gets this reply at once: the owner does not see what it asks.
+    fn sends_back(&mut self, claude: &str, reply: Reply) -> Option<u64> {
+        let n = self.waits(claude, Asked::Questions(Vec::new()))?;
+        let mut waits = self.planner(claude)?.waits.iter_mut();
+        waits.find(|w| w.0 == n)?.2 = Some(reply);
+        Some(n)
+    }
+
+    /// The changed answers the model does not have yet, as the reply that gives them; it has them
+    /// then.
+    fn changes(&mut self, claude: &str) -> Option<Reply> {
+        let session = self.session_of(claude);
+        let changed = std::mem::take(&mut self.planner(claude)?.changed);
+        let (_, plan) = self.plans.iter().find(|(g, _)| Some(*g) == session)?;
+        let now = changed.iter().filter_map(|(key, _)| {
+            let q = plan.questions.iter().find(|q| q.key == *key)?;
+            Some((q.text.clone(), q.answer.clone()?))
+        });
+        let now: Vec<_> = now.collect();
+        (!now.is_empty()).then_some(Reply::Changed(now))
+    }
+
+    /// The owner answers a question on the page, or answers it again. The answers of questions asked
+    /// together go to the model with the last one: until then a new one only takes the place of
+    /// the old. After that the model has to hear of it: a plan that waits for its approval goes back
+    /// at once, for it was made with the old answer, else its next question or plan does.
+    fn answered(
+        &mut self,
+        session: u64,
+        key: String,
+        text: String,
+    ) -> Result<String, &'static str> {
+        let of = self.plans.iter().find(|(g, _)| *g == session);
+        let q = of.and_then(|(_, p)| p.questions.iter().find(|q| q.key == key));
+        let old = q.and_then(|q| Some((q.answer.clone()?, q.may_change())));
+        let new = text.trim().to_string();
+        let answer = plan::Event::Answer(key.clone(), text);
+        let Some((old, may)) = old.filter(|(old, _)| *old != new) else {
+            return self.plan_event(session, answer);
+        };
+        if new.is_empty() {
+            return Err("the new answer is empty");
+        }
+        let claude = self.running(session)?.claude.clone().unwrap_or_default();
+        let p = self.planner(&claude).filter(|p| may && p.takes_changes());
+        let p = p.ok_or("an answer changes only until the plan is approved")?;
+        let on_the_way = p.waits.iter().any(|(_, asked, _)| {
+            matches!(asked, Asked::Questions(keys) if keys.iter().any(|(k, _)| *k == key))
+        });
+        if !on_the_way {
+            match p.changed.iter().position(|(k, _)| *k == key) {
+                // the model has this one: nothing changed for it
+                Some(i) if p.changed[i].1 == new => drop(p.changed.remove(i)),
+                Some(_) => {}
+                None => p.changed.push((key, old)),
+            }
+        }
+        let said = self.plan_event(session, answer)?;
+        if self.planner(&claude).is_some_and(|p| p.awaits_approval()) {
+            if let Some(reply) = self.changes(&claude) {
+                self.back_to_planning(&claude, reply);
+            }
+        }
+        Ok(said)
+    }
+
+    /// The plan that waits for its approval goes back to the model with this reply.
+    fn back_to_planning(&mut self, claude: &str, reply: Reply) {
+        if let Some(p) = self.planner(claude) {
+            let mut waits = p.waits.iter_mut();
+            if let Some(w) = waits.find(|w| w.1 == Asked::Plan && w.2.is_none()) {
+                w.2 = Some(reply);
+            }
+            (p.mode, p.text) = (Mode::Planning, String::new());
+        }
+        self.run_is(claude, RunState::Planning);
     }
 
     /// Notes that a hook waits; a session with no planner (it asks outside plan mode) gets one.
@@ -1892,6 +1988,7 @@ impl State {
                 mode: Mode::Implementing,
                 text: String::new(),
                 waits: Vec::new(),
+                changed: Vec::new(),
             });
         }
         self.planner(claude)?.waits.push((n, asked, None));
@@ -1986,9 +2083,7 @@ impl State {
             p.mode = Mode::Implementing;
             self.run_is(&claude, RunState::Implementing);
         } else {
-            wait.2 = Some(Reply::Keep(body.trim().to_string()));
-            (p.mode, p.text) = (Mode::Planning, String::new());
-            self.run_is(&claude, RunState::Planning);
+            self.back_to_planning(&claude, Reply::Keep(body.trim().to_string()));
         }
         Ok(())
     }
@@ -2741,6 +2836,13 @@ fn plan_request(
                 .parse::<u64>()
                 .map_err(|_| "bad session id")
                 .and_then(|g| {
+                    if *what == "answer" {
+                        let (k, t) = key_text(body)?;
+                        let said = st.answered(g, k, t);
+                        // a plan that goes back wakes its hook, also when the picture is the same
+                        shared.changed.notify_all();
+                        return said;
+                    }
                     let ev = match *what {
                         "add" => plan::parse_add(body)?,
                         "prepare" => {
@@ -2749,10 +2851,6 @@ fn plan_request(
                                 return Err("only a draft is prepared");
                             }
                             plan::Event::Prepare(d)
-                        }
-                        "answer" => {
-                            let (k, t) = key_text(body)?;
-                            plan::Event::Answer(k, t)
                         }
                         "edit" => {
                             let (k, t) = key_text(body)?;
@@ -4588,6 +4686,66 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_changes_until_the_plan_is_approved_and_the_model_hears_of_it() {
+        // a hook of a terminal and the host of a background agent are told the same
+        for path in ["/hook", "/host"] {
+            let port = server(vec![src(P, DOC)]);
+            let _page = page(port);
+            call_as(port, "POST", "/session", "2", &me());
+            let asks = |body: &'static str| {
+                thread::spawn(move || {
+                    let said = call_as(port, "POST", path, body, &me());
+                    said.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
+                })
+            };
+            let say = |body: &str| call(port, "POST", "/plan/2/answer", body);
+            let ok = |body: &str| assert!(say(body).starts_with("HTTP/1.1 200"), "{body}");
+            let waits = asks(ASK);
+            until(port, "\"awaits\":\"page\"");
+            // the first answer changes before the second is given: the model gets the last one only
+            ok("q1 sqlite");
+            ok("q1 none");
+            ok("q2 yes");
+            let got = waits.join().unwrap();
+            assert!(
+                got.contains(":\"none\"") && !got.contains("sqlite"),
+                "{got}"
+            );
+            let g = get(port, "/graph");
+            assert!(g.contains("\"change\":true,\"changed\":false"), "{g}");
+            // the model plans on: its next call goes back, once
+            ok("q1 sqlite");
+            assert!(get(port, "/graph")
+                .contains("\"answer\":\"sqlite\",\"change\":true,\"changed\":true"));
+            let back = asks(EXIT).join().unwrap();
+            assert_eq!(back, r#"{"changed":{"Which db? (from ^7)":"sqlite"}}"#);
+            assert!(!get(port, "/graph").contains("\"changed\":true"));
+            // back to the answer the model has: there is nothing to tell
+            ok("q1 none");
+            ok("q1 sqlite");
+            assert!(!get(port, "/graph").contains("\"changed\":true"));
+            // a plan that waits goes back at once
+            let waits = asks(EXIT);
+            until(port, "\"approve\":true");
+            ok("q2 no");
+            assert_eq!(
+                waits.join().unwrap(),
+                r#"{"changed":{"Now? (from ^7)":"no"}}"#
+            );
+            until(port, "\"mode\":\"planning\"");
+            assert!(say("q2 ").starts_with("HTTP/1.1 400"));
+            // after the approval the answers stand
+            let waits = asks(EXIT);
+            until(port, "\"approve\":true");
+            call(port, "POST", "/plan/2/start", "");
+            assert_eq!(waits.join().unwrap(), r#"{"start":true}"#);
+            assert!(say("q2 yes").starts_with("HTTP/1.1 400"));
+            let g = get(port, "/graph");
+            assert!(g.contains("\"answer\":\"no\",\"change\":false"), "{g}");
+        }
+    }
+
+    #[test]
     fn the_plan_is_approved_or_kept_on_the_page() {
         let port = server(vec![src(P, DOC)]);
         let _page = page(port);
@@ -5566,6 +5724,7 @@ mod tests {
             mode: Mode::Planning,
             text: String::new(),
             waits: Vec::new(),
+            changed: Vec::new(),
         };
         // the hooks know better: it plans again
         assert!(!implements(&s, &[], std::slice::from_ref(&p)));
