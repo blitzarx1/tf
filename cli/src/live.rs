@@ -24,6 +24,7 @@ use crate::hook::{self, Event, Reply};
 use crate::index;
 use crate::live_assets;
 use crate::plan::{self, Plan};
+use crate::resume::Handed;
 use crate::store::{self, Store};
 use crate::tags;
 use crate::tfmd::graph::{Dir, Graph};
@@ -412,8 +413,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 .find(|s| s.ended.is_none() && s.tasks.iter().any(|(t, _)| t == id))
                 .filter(|_| t.group() == 0);
             let (state, session) = match (holder, &t.session) {
-                (Some(s), _) => ("inprogress", s.claude.clone().map(|c| (c, s.run, &s.root))),
-                (None, Some(c)) => (pic.name(), Some((c.clone(), None, home_of))),
+                (Some(s), _) => ("inprogress", s.claude.clone()),
+                (None, Some(c)) => (pic.name(), Some(c.clone())),
                 (None, None) => (pic.name(), None),
             };
             // an open task of a saved plan is planned: only the page knows that state too
@@ -422,8 +423,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 true => "planned",
                 false => state,
             };
-            let session = session.map_or(String::new(), |(c, run, root)| {
-                let resume = claude::resume_line(root, &c, run);
+            let session = session.map_or(String::new(), |c| {
+                let resume = claude::resume_line(&c);
                 format!(
                     ",\"session\":\"{}\",\"resume\":\"{}\"",
                     escape(&c),
@@ -531,7 +532,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         });
         // the session of Claude Code and the line that resumes it, for a click on the page
         let claude = s.claude.as_ref().map_or(String::new(), |c| {
-            let resume = claude::resume_line(&s.root, c, s.run);
+            let resume = claude::resume_line(c);
             format!(
                 ",\"claude\":\"{}\",\"resume\":\"{}\"",
                 escape(c),
@@ -758,7 +759,7 @@ pub(crate) struct Session {
     pub(crate) ended: Option<u64>,
     pub(crate) run: Option<u64>,
     /// The Claude Code session the agent works in (a UUID), when it said (`Tf-Claude`) or the
-    /// server named it: `claude --resume` opens it.
+    /// server named it: `tf resume` opens it.
     pub(crate) claude: Option<String>,
     /// The plan the owner saved. With `ended` set it waits for its start; while a session that
     /// implements it runs, it is kept for the case that its agent fails.
@@ -1015,6 +1016,10 @@ struct State {
     starter: Starter,
     /// The agents it started, oldest first.
     runs: Vec<Run>,
+    /// The processes of the ones that run, by the number of the run: each leads a group of its own.
+    procs: HashMap<u64, u32>,
+    /// The agents the owner took over in a terminal, by run: the mode their work goes on in.
+    handed: HashMap<u64, &'static str>,
     /// Where the sessions and the started agents are kept, so that they outlive the server; None:
     /// they live in memory only.
     store: Option<Store>,
@@ -1047,6 +1052,8 @@ impl State {
             waiting: HashMap::new(),
             starter,
             runs: Vec::new(),
+            procs: HashMap::new(),
+            handed: HashMap::new(),
             store: None,
             logs: HashMap::new(),
             saved: (Vec::new(), Vec::new()),
@@ -1381,7 +1388,7 @@ impl State {
 
     /// A request of the agent `run` of the server (the header `Tf-Run`). One that comes after its
     /// process ended comes from the session the owner resumed in a terminal
-    /// (the line that resumes it carries the number): the agent is resumed. True when it changed.
+    /// (`tf resume` gives it the number): the agent is resumed. True when it changed.
     fn heard(&mut self, run: u64) -> bool {
         let over =
             |r: &&mut Run| r.n == run && matches!(r.state, RunState::Done | RunState::Stopped);
@@ -1744,9 +1751,8 @@ impl State {
             // an agent in the background ends now: its note tells `watch` that the owner ended it.
             // Its state stays until then, for its last words are not the ones of a resumed one
             let run = self.running(session)?.run;
-            let mut runs = self.runs.iter_mut();
-            if let Some(r) = runs.find(|r| Some(r.n) == run && r.state.runs()) {
-                r.note = IN_TERMINAL.into();
+            if let Some(n) = run {
+                self.take_over(n);
             }
             return Ok(());
         }
@@ -1764,6 +1770,49 @@ impl State {
             self.run_is(&claude, RunState::Planning);
         }
         Ok(())
+    }
+
+    /// The owner goes on in a terminal with the work of the agent `run`, whose process ends: its note
+    /// tells `watch` so. False when its process does not run.
+    fn take_over(&mut self, run: u64) -> bool {
+        let mut runs = self.runs.iter_mut();
+        let Some(r) = runs.find(|r| r.n == run && r.state.runs()) else {
+            return false;
+        };
+        r.note = IN_TERMINAL.into();
+        let mode = match r.state {
+            RunState::Implementing => "auto",
+            _ => "plan",
+        };
+        self.handed.insert(run, mode);
+        true
+    }
+
+    /// The session of the Claude Code session `claude`: the running one, else the last that ended.
+    fn last_of(&self, claude: &str) -> Option<&Session> {
+        let of = |s: &&Session| s.claude.as_deref() == Some(claude);
+        self.sessions
+            .iter()
+            .filter(of)
+            .max_by_key(|s| s.ended.unwrap_or(u64::MAX))
+    }
+
+    /// What `tf resume` needs to open the session `claude`, once no agent of the server runs on it.
+    fn handed(&self, claude: &str) -> Option<Handed> {
+        let s = self.last_of(claude)?;
+        let run = s.run.and_then(|n| self.runs.iter().find(|r| r.n == n));
+        let mode = run.and_then(|r| match r.note.as_str() {
+            IN_TERMINAL => Some(self.handed.get(&r.n).copied().unwrap_or("plan")),
+            UNSEEN => Some("auto"),
+            LOST => Some("plan"),
+            _ => None,
+        });
+        Some(Handed {
+            root: s.root.clone(),
+            run: s.run,
+            mode: mode.map(String::from),
+            lost: run.is_some_and(|r| [LOST, UNSEEN].contains(&r.note.as_str())),
+        })
     }
 
     /// The plan is approved and written: it is gone, and the tasks it wrote are told to the agents
@@ -2059,6 +2108,8 @@ impl State {
                         cmd.env_remove(&key);
                     }
                 }
+                // the agent and what it starts are one group: `tf resume` ends all of it
+                std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
                 cmd.spawn()
             });
         let mut run = Run {
@@ -2086,6 +2137,7 @@ impl State {
         };
         match child {
             Some(child) => {
+                self.procs.insert(n, child.id());
                 let shared = Arc::clone(shared);
                 thread::spawn(move || watch(&shared, child, n, &path_of));
                 "started claude".into()
@@ -2115,6 +2167,7 @@ fn watch(shared: &Shared, mut child: std::process::Child, n: u64, path_of: &str)
         }
     };
     let mut st = shared.state.lock().unwrap();
+    st.procs.remove(&n);
     let hint = "install it or put it on that PATH, then `tf live restart`";
     let run = st.runs.iter().find(|r| r.n == n);
     let was = run.map(|r| r.state);
@@ -2540,6 +2593,52 @@ fn hook_request(
     respond(s, "200 OK", "text/plain", reply.encode().as_bytes())
 }
 
+/// How long an agent has to end when the owner takes its session over, before it is killed, and the
+/// longest time `POST /resume` takes.
+const TERM_WAIT: Duration = Duration::from_secs(10);
+pub const HAND_OVER: Duration = Duration::from_secs(15);
+
+/// Ends the process group `group` with the signal `signal`.
+fn signal_group(signal: &str, group: u32) {
+    let mut kill = Command::new("kill");
+    let _ = kill.args([signal, "--", &format!("-{group}")]).status();
+}
+
+/// `POST /resume` (body: a Claude Code session): the owner opens the session in a terminal (`tf
+/// resume`). An agent of the server that runs on it is ended, and the answer (`Handed`) comes when
+/// its process is gone: a session is never open twice.
+fn resume(s: &mut TcpStream, shared: &Shared, method: &str, claude: &str) -> std::io::Result<()> {
+    if method != "POST" {
+        return respond(s, "405 Method Not Allowed", "text/plain", b"POST only");
+    }
+    let mut st = shared.state.lock().unwrap();
+    let run = st.last_of(claude).and_then(|x| x.run);
+    if let Some(n) = run.filter(|n| st.take_over(*n)) {
+        let group = st.procs.get(&n).copied();
+        for (signal, wait) in [("-TERM", TERM_WAIT), ("-KILL", HAND_OVER - TERM_WAIT)] {
+            let runs = |st: &State| st.runs.iter().any(|r| r.n == n && r.state.runs());
+            if !runs(&st) {
+                break;
+            }
+            group.into_iter().for_each(|g| signal_group(signal, g));
+            let until = Instant::now() + wait;
+            while runs(&st) && Instant::now() < until {
+                st = shared.changed.wait_timeout(st, WATCH).unwrap().0;
+            }
+        }
+        if st.runs.iter().any(|r| r.n == n && r.state.runs()) {
+            let why = b"the agent the live runs on this session does not end";
+            return respond(s, "409 Conflict", "text/plain", why);
+        }
+    }
+    let handed = st.handed(claude);
+    drop(st);
+    match handed {
+        Some(h) => respond(s, "200 OK", "text/plain", h.encode().as_bytes()),
+        None => respond(s, "404 Not Found", "text/plain", b"no such session"),
+    }
+}
+
 /// `POST /pick` (body: the ids the page has picked, empty for none) and `GET /pick` (the ids, one
 /// per line: with a `Tf-Root` header only the picks that live in that home folder). The ids no
 /// file has are skipped.
@@ -2793,7 +2892,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         };
     }
     let posts = [
-        "/play", "/pick", "/session", "/opened", "/layout", "/hook", "/host",
+        "/play", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -2814,6 +2913,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         let body = String::from_utf8_lossy(&body);
         return match path {
             "/play" => play(&mut s, shared, method, query, &body, root),
+            "/resume" => resume(&mut s, shared, method, body.trim()),
             "/pick" => pick(&mut s, shared, method, &body, root),
             "/layout" => layout(&mut s, shared, method, &body),
             p if p.starts_with("/plan/") || p == "/changes" => {
@@ -3505,14 +3605,12 @@ mod tests {
         s.claude = Some(u.to_string());
         s.run = Some(7);
         let json = one(&doc, std::slice::from_ref(&s), true);
-        let resume = |c: &str, run: &str| {
-            format!("\"session\":\"{c}\",\"resume\":\"cd '{P}' && {run}claude --resume {c}\"")
-        };
-        // an open task of the session: in progress, with the session of the agent and its run
+        let resume = |c: &str| format!("\"session\":\"{c}\",\"resume\":\"tf resume {c}\"");
+        // an open task of the session: in progress, with the session of the agent
         for id in [1, 2] {
             let n = whole(&json, id);
             assert!(n.contains("\"state\":\"inprogress\""), "{n}");
-            assert!(n.contains(&resume(u, "TF_AGENT_RUN=7 ")), "{n}");
+            assert!(n.contains(&resume(u)), "{n}");
         }
         // a backlog task or a closed one of the session keeps its state; the chip is the session
         let n = whole(&json, 4);
@@ -3522,7 +3620,7 @@ mod tests {
         );
         let n = whole(&json, 5);
         assert!(
-            n.contains("\"state\":\"done\"") && n.contains(&resume(v, "")),
+            n.contains("\"state\":\"done\"") && n.contains(&resume(v)),
             "{n}"
         );
         // a task no session holds, and a done one with no chip, have none
@@ -4376,9 +4474,11 @@ mod tests {
         assert!(whole(&json, 10).ends_with("\"noplay\":\"\",\"locked\":false}"));
         // a resumed one is the session of an agent that works: the page does not end it
         assert!(call(port, "POST", "/play", "7").ends_with("dev/a: started claude\n"));
-        let json = until(port, "\"state\":\"stopped\"");
-        let n = json.split("TF_AGENT_RUN=").last().unwrap();
-        let n: u64 = n[..n.find(' ').unwrap()].parse().unwrap();
+        // the one of the history stopped before
+        let json = until_times(port, "\"state\":\"stopped\"", 2);
+        let n = json.split("\"sessions\":[").nth(1).unwrap();
+        let n = n.split("/.tf/.agents/").nth(1).unwrap();
+        let n: u64 = n.split('.').next().unwrap().parse().unwrap();
         let said = format!("Tf-Root: {a}\r\nTf-Run: {n}\r\n");
         assert!(call_as(port, "POST", "/session", "3 7", &said).ends_with("\r\n\r\n3"));
         let json = get(port, "/graph?all=1");
@@ -4486,22 +4586,11 @@ mod tests {
             "{json}"
         );
         assert!(json.contains("\"waiting\":[]}"));
-        // the line that resumes it carries its number, which is the one the agent was started with
-        let cd = format!(
-            "\"resume\":\"cd '{}' && TF_AGENT_RUN=",
-            home.join("dev/a").display()
-        );
-        let n = json.split_once(&cd).unwrap_or_else(|| panic!("{json}")).1;
-        let (n, after) = n.split_at(n.find(' ').unwrap());
-        assert!(after.starts_with(" claude --resume "), "{json}");
         // the session is the one the server named: the id and the line are the same one
-        let named = after[" claude --resume ".len()..]
-            .split('"')
-            .next()
-            .unwrap()
-            .to_string();
-        assert!(json.contains(&format!("\"claude\":\"{named}\"")), "{json}");
-        let n: u64 = n.parse().unwrap();
+        let of = json.split("\"claude\":\"").nth(1).unwrap();
+        let named = of.split('"').next().unwrap().to_string();
+        let line = format!("\"claude\":\"{named}\",\"resume\":\"tf resume {named}\"");
+        assert!(json.contains(&line), "{json}");
         // a play that comes while it plans starts an agent of its own, in the project as in another
         let r = call(port, "POST", "/play", "7 20");
         assert!(
@@ -4520,6 +4609,9 @@ mod tests {
             .collect();
         said.sort();
         assert_eq!(said.len(), 3);
+        // the agent was started with the number of its run
+        let n = said[0].split_once("as claude run ").unwrap().1;
+        let n = n.split(' ').next().unwrap().to_string();
         assert!(said[0].contains("args -p /tf -t 10 --permission-mode plan --session-id "));
         assert!(said[0].contains(&format!("as claude run {n} in a\n")));
         assert!(said[2].contains("-t 7 ") && said[2].ends_with(" in a\n"));
@@ -4540,7 +4632,10 @@ mod tests {
         let own = format!("{said}Tf-Claude: {u}\r\n");
         call_as(port, "POST", "/session", "3 10", &own);
         let json = get(port, "/graph");
-        assert!(json.contains(&format!("\"claude\":\"{u}\",\"resume\":\"cd '{a}' && TF_AGENT_RUN={n} claude --resume {u}\"")), "{json}");
+        assert!(
+            json.contains(&format!("\"claude\":\"{u}\",\"resume\":\"tf resume {u}\"")),
+            "{json}"
+        );
         assert!(
             json.contains("{\"id\":3,\"root\":\"dev/a\"")
                 && !json.contains("{\"id\":10,\"root\":\"dev/a\""),
@@ -4625,8 +4720,8 @@ mod tests {
         assert_eq!(waits.join().unwrap(), "null");
         // its last hook is no word of a resumed session, and its error is no failure
         let json = get(port, "/graph?all=1");
-        let n = json.split("TF_AGENT_RUN=").nth(1).unwrap();
-        let n = n.split(' ').next().unwrap();
+        let n = json.split("/.tf/.agents/").last().unwrap();
+        let n = n.split('.').next().unwrap();
         let who = format!("Tf-Root: {a}\r\nTf-Claude: {claude}\r\nTf-Run: {n}\r\n");
         call_as(
             port,
@@ -4644,6 +4739,58 @@ mod tests {
         // the owner resumed it
         call_as(port, "POST", "/hook", PROMPT, &who);
         until(port, "\"state\":\"resumed\"");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_session_taken_over_in_a_terminal_has_no_other_agent() {
+        // the agent and a process it started, which outlives it when only the agent is ended
+        let (home, port) = desk("resume", "echo $$ > pid; sleep 60 & echo $! > child; wait");
+        let a = home.join("dev/a");
+        assert!(call(port, "POST", "/play", "10").ends_with("started claude\n"));
+        let json = until(port, "\"state\":\"planning\"");
+        let of = json.split("\"claude\":\"").nth(1).unwrap();
+        let claude = of.split('"').next().unwrap().to_string();
+        let pid = |file: &str| {
+            for _ in 0..250 {
+                let text = std::fs::read_to_string(a.join(file)).unwrap_or_default();
+                if text.ends_with('\n') {
+                    return text.trim().to_string();
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no {file}");
+        };
+        let pids = [pid("pid"), pid("child")];
+        let runs = |pid: &String| {
+            let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
+            let stat = String::from_utf8(out.unwrap().stdout).unwrap();
+            !stat.trim().is_empty() && !stat.starts_with('Z')
+        };
+        assert!(pids.iter().all(runs));
+        let hand = || {
+            let said = call(port, "POST", "/resume", &claude);
+            assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+            Handed::decode(said.split_once("\r\n\r\n").unwrap().1)
+        };
+        // the answer comes when the process is gone, with the mode its work goes on in
+        let handed = hand();
+        assert!(!runs(&pids[0]) && !runs(&pids[1]));
+        assert_eq!(handed.mode.as_deref(), Some("plan"));
+        assert_eq!((&handed.root, handed.lost), (&a, false));
+        let json = until(port, "\"state\":\"stopped\"");
+        assert!(json.contains(IN_TERMINAL), "{json}");
+        // the terminal speaks: it is the same session, and nothing is cut any more
+        let n = handed.run.unwrap();
+        let who = format!(
+            "Tf-Root: {}\r\nTf-Claude: {claude}\r\nTf-Run: {n}\r\n",
+            a.display()
+        );
+        call_as(port, "POST", "/hook", PROMPT, &who);
+        until(port, "\"state\":\"resumed\"");
+        assert_eq!(hand().mode, None);
+        let none = call(port, "POST", "/resume", CLAUDE);
+        assert!(none.starts_with("HTTP/1.1 404"), "{none}");
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -4792,8 +4939,8 @@ mod tests {
             show.contains("\r\n\r\n10 ") && show.contains("\n\ndo it\n"),
             "{show}"
         );
-        let n = json.split("TF_AGENT_RUN=").nth(1).unwrap();
-        let n = n.split(' ').next().unwrap();
+        let n = json.split("/.tf/.agents/").last().unwrap();
+        let n = n.split('.').next().unwrap();
         let root = home.join("dev/a").display().to_string();
         let who = format!("Tf-Root: {root}\r\nTf-Run: {n}\r\n");
         call_as(port, "POST", "/session", "10 7", &who);
@@ -5051,7 +5198,7 @@ mod tests {
         // while the process runs its words are the ones of the planning agent
         assert!(!st.heard(5));
         assert_eq!(st.runs[0].state, RunState::Planning);
-        // it stopped and the owner resumes it in a terminal: the line gave the number, so
+        // it stopped and the owner resumes it in a terminal: `tf resume` gave the number, so
         // the first word of that session says the agent is resumed, and the session it starts
         // takes the place of the one that was there, whatever its goal: one session, not two
         st.runs[0].state = RunState::Stopped;

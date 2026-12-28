@@ -9,6 +9,7 @@ mod list;
 mod live;
 mod live_assets;
 mod plan;
+mod resume;
 mod session;
 mod skills;
 mod store;
@@ -42,6 +43,7 @@ commands:
   plan    propose tasks while in plan mode, nothing written until the approval: tf plan add|prepare|commit ...
   hook    what Claude Code runs as a hook, so that the live follows a session in plan mode: tf hook [--install]
   host    what Claude Code runs for an agent the live started, so that its questions and its plan wait on the page: tf host <session>
+  resume  open a session of Claude Code in this terminal, in place of the agent the live runs on it: tf resume <session>
   skills  list the custom skills of the nearest .tf and of the ones above it: tf skills
   update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it
           is the latest: tf update [--force]
@@ -51,10 +53,10 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 22] = [
+const COMMANDS: [&str; 23] = [
     "init", "sync", "roots", "new", "prepare", "todo", "backlog", "done", "rip", "type", "list",
-    "deps", "context", "tags", "live", "session", "plan", "hook", "host", "skills", "update",
-    "version",
+    "deps", "context", "tags", "live", "session", "plan", "hook", "host", "resume", "skills",
+    "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -79,6 +81,7 @@ fn help(cmd: &str) -> Option<String> {
         "plan" => plan::USAGE.to_string(),
         "hook" => hook::USAGE.to_string(),
         "host" => host::USAGE.to_string(),
+        "resume" => resume::USAGE.to_string(),
         "skills" => skills::USAGE.to_string(),
         "update" => "usage: tf update [--force]\n  updates tf in ~/.tf to the latest version and lists the files touched; does nothing when it\n  is the latest\n  --force, -f  update anyway".to_string(),
         "version" => "usage: tf version\n  prints the version of this tf: tag and commit".to_string(),
@@ -153,6 +156,7 @@ fn main() -> ExitCode {
         Some("plan") => plan::run(&args[1..]),
         Some("hook") => hook::run(&args[1..]),
         Some("host") => host::run(&args[1..]),
+        Some("resume") => resume::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
         Some("type") => task::run_type(&args[1..]),
         Some(c @ ("todo" | "backlog" | "done" | "rip")) => {

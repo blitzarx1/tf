@@ -1886,7 +1886,7 @@ mod tests {
     fn a_session_carries_the_agent_the_live_started() {
         let i: Input = serde_json::from_str(
             r#"{"nodes":[],"sessions":[
-                {"id":1,"root":"dev/a","claude":"u-1","resume":"cd '/h/dev/a' && claude --resume u-1","tasks":[],"agent":{"name":"claude","state":"plan ready",
+                {"id":1,"root":"dev/a","claude":"u-1","resume":"tf resume u-1","tasks":[],"agent":{"name":"claude","state":"plan ready",
                  "log":"~/.tf/.agents/5.log","note":""}},
                 {"id":2,"tasks":[]}],
               "waiting":["dev/a"]}"#,
@@ -1899,7 +1899,7 @@ mod tests {
         );
         assert_eq!(i.sessions[1].agent, None);
         assert_eq!(i.sessions[0].claude, "u-1");
-        assert_eq!(i.sessions[0].resume, "cd '/h/dev/a' && claude --resume u-1");
+        assert_eq!(i.sessions[0].resume, "tf resume u-1");
         assert_eq!(i.sessions[1].claude, "");
         assert_eq!(i.waiting.len(), 1);
     }
@@ -2142,7 +2142,7 @@ mod tests {
     fn in_progress_is_a_state_of_the_live_with_its_own_chip_colour_and_session() {
         let i: Input = serde_json::from_str(
             r#"{"nodes":[
-                {"id":1,"title":"held","state":"inprogress","locked":true,"session":"u-1","resume":"cd '/h' && claude --resume u-1"},
+                {"id":1,"title":"held","state":"inprogress","locked":true,"session":"u-1","resume":"tf resume u-1"},
                 {"id":2,"title":"free","state":"todo"}]}"#,
         )
         .unwrap();

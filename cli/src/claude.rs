@@ -2,13 +2,14 @@
 //! started in the background in plan mode. Its questions and its plan wait on the page (`tf host`,
 //! its permission host), and after `start implementation` it goes on with the work, in the auto mode
 //! of Claude Code. For a plan the owner saved it is started in that mode at once, with nothing but
-//! the plan (`tf -p <goal>`). The owner may resume its session in a terminal once its process ended.
+//! the plan (`tf -p <goal>`). The owner may take its session over in a terminal at any time (`tf
+//! resume`): the agent ends then, and the terminal goes on with its work.
 //!
 //! The start line gets a session id the orchestrator makes (a UUID), so the resume line is known at
-//! once. The resume line sets `TF_AGENT_RUN={run}` for the session it opens: the `tf session`
-//! commands of the resumed session then say which agent of the orchestrator they are (the header
-//! `Tf-Run`), and the session they start takes the place of the one the orchestrator registered,
-//! whatever its goal. A session resumed without that variable is not known as that agent.
+//! once. The session `tf resume` opens has `TF_AGENT_RUN` with the number of the run: its `tf
+//! session` commands then say which agent of the orchestrator they are (the header `Tf-Run`), and
+//! the session they start takes the place of the one the orchestrator registered, whatever its
+//! goal. A session resumed without that variable is not known as that agent.
 //!
 //! The start line is run by `sh`, with the `PATH` of the login shell of the owner (`shell_path`),
 //! not the one of the process that started the server: `claude` is found the same from a terminal,
@@ -59,14 +60,10 @@ fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// The shell line the owner pastes in a terminal to open the session `session` of Claude Code in
-/// the home folder `root`; `run` is the agent of the orchestrator, when it started that session.
-pub fn resume_line(root: &Path, session: &str, run: Option<u64>) -> String {
-    let run = run.map_or(String::new(), |n| format!("TF_AGENT_RUN={n} "));
-    format!(
-        "cd {} && {run}claude --resume {session}",
-        quote(&root.to_string_lossy())
-    )
+/// The shell line the owner pastes in a terminal to open the session `session` of Claude Code
+/// there; `tf resume` ends the agent the live runs on it first, so that it is never open twice.
+pub fn resume_line(session: &str) -> String {
+    format!("tf resume {session}")
 }
 
 /// A UUID (version 4) for a session the orchestrator names: from the random source of the system,

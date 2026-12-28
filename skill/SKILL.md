@@ -259,7 +259,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     You are in the auto mode then: an action that would still need a permission is denied, so go on
     without it or ask the owner with `AskUserQuestion`. `tf session wait` returns at once for you:
     another play starts another agent. When a tool says that the owner goes on in a terminal, end
-    the turn: they resume this session with the line of the page. That line sets `TF_AGENT_RUN`
+    the turn: they resume this session with the line of the page. `tf resume` sets `TF_AGENT_RUN`
     (never unset or change it), by which the live knows the resumed session as the agent it started;
     from then on you work as any session does, `tf session wait` included.
 

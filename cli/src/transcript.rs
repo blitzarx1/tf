@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// The entries a line may have at most: the place of an entry is the place of its line times this.
@@ -236,6 +236,33 @@ impl Tail {
     }
 }
 
+/// The transcript of the session `claude` below `projects`, whatever folder it was started in.
+fn find(projects: &Path, claude: &str) -> Option<PathBuf> {
+    let name = format!("{claude}.jsonl");
+    let dirs = fs::read_dir(projects).ok()?.flatten();
+    let mut found: Vec<PathBuf> = dirs
+        .map(|d| d.path().join(&name))
+        .filter(|p| p.is_file())
+        .collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// The folder the session `claude` was started in, as its transcript says; Claude Code finds a
+/// session only from there. None when there is no transcript, or the folder is gone.
+pub fn folder(home: &Path, claude: &str) -> Option<PathBuf> {
+    let file = File::open(find(&home.join(PROJECTS), claude)?).ok()?;
+    let lines = BufReader::new(file).lines().map_while(Result::ok);
+    let mut said = lines.filter_map(|l| {
+        let v: Value = serde_json::from_str(&l).ok()?;
+        Some(PathBuf::from(v["cwd"].as_str()?))
+    });
+    said.next().filter(|p| p.is_dir())
+}
+
+/// Where Claude Code keeps the transcripts, below the home.
+const PROJECTS: &str = ".claude/projects";
+
 /// The reader of the transcripts of a home.
 pub struct Reader {
     projects: PathBuf,
@@ -245,21 +272,9 @@ pub struct Reader {
 impl Reader {
     pub fn new(home: &Path) -> Reader {
         Reader {
-            projects: home.join(".claude/projects"),
+            projects: home.join(PROJECTS),
             tails: HashMap::new(),
         }
-    }
-
-    /// The transcript of the session `claude`, whatever folder it was started in.
-    fn find(&self, claude: &str) -> Option<PathBuf> {
-        let name = format!("{claude}.jsonl");
-        let dirs = fs::read_dir(&self.projects).ok()?.flatten();
-        let mut found: Vec<PathBuf> = dirs
-            .map(|d| d.path().join(&name))
-            .filter(|p| p.is_file())
-            .collect();
-        found.sort();
-        found.into_iter().next()
     }
 
     /// What the session `claude` said since the last reading; `last` is the place of the last entry
@@ -267,7 +282,7 @@ impl Reader {
     /// again, the log was dropped) it reads on from there.
     pub fn read(&mut self, claude: &str, last: Option<u64>) -> Vec<Entry> {
         if self.tails.get(claude).is_none_or(|t| t.last != last) {
-            let Some(path) = self.find(claude) else {
+            let Some(path) = find(&self.projects, claude) else {
                 return Vec::new();
             };
             let tail = Tail {

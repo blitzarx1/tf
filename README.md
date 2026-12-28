@@ -177,8 +177,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   each action by itself; what auto mode would still ask you is denied, because there is no terminal
   to ask in. An agent that ended with no approved plan is `stopped`, and one that went wrong is
   `failed`, with the file of its output in `~/.tf/.agents`. `continue in terminal` ends the agent
-  while it waits. On its own row the block has the id of the Claude Code session: once the agent
-  ended, a click copies the line that resumes it, to paste in a terminal. The line sets `TF_AGENT_RUN` for
+  while it waits. On its own row the block has the id of the Claude Code session: a click copies
+  `tf resume <session>`, to paste in a terminal, at any time. A session has one agent: when the live
+  still runs it in the background, `tf resume` ends that agent first, and the terminal goes on with
+  its work in the same mode (the step it was in is done again). A session that is open in another
+  terminal is not opened twice. The command sets `TF_AGENT_RUN` for
   the session it opens, so the live knows the resumed session as the one it started: the block turns
   to `resumed`, and whatever goal that session starts with, it stays one session on the page. A
   session resumed another way (the picker of `claude --resume`) is not known as that one. The
@@ -568,7 +571,7 @@ status changes. Then come the tags in backticks (areas of work, chosen by the ag
 what each means is in `.tf/tags.md`, see `tf tags`);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
 A done task has a last line with the session: the UUID of the Claude Code session that closed it,
-which `tf done` writes by itself (`claude --resume <uuid>` opens it), and the commits of the work after
+which `tf done` writes by itself (`tf resume <uuid>` opens it), and the commits of the work after
 it (`@5fb9daf`), which `tf done <id> --commit <ref>` writes when git knows them.
 Lines that have nothing to say are left out. A title is one sentence that starts in lowercase. The
 full format is in `skill/base.md`.

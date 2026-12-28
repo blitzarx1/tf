@@ -3143,7 +3143,10 @@ impl App {
             return;
         }
         let short: String = claude.chars().take(8).collect();
-        let hint = format!("click to copy the command that resumes it:\n{resume}");
+        let hint = format!(
+            "click to copy the command that opens it in a terminal:\n{resume}\n\
+             an agent that runs it in the background ends, and the terminal goes on with its work"
+        );
         self.copy_row(ui, &format!("session {short}"), resume, &hint);
     }
 
