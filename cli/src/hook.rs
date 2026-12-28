@@ -137,6 +137,8 @@ pub enum Reply {
     Unsaved(String),
     /// The plan is not approved, with what the owner says.
     Keep(String),
+    /// A question of a plan names no task that left its case open: it goes back to the model.
+    NoCause,
     /// The text of each question and its answer.
     Answers(Vec<(String, String)>),
 }
@@ -149,6 +151,7 @@ impl Reply {
             Reply::Save => json!({"save": true}),
             Reply::Unsaved(why) => json!({ "unsaved": why }),
             Reply::Keep(text) => json!({ "keep": text }),
+            Reply::NoCause => json!({"cause": "missing"}),
             Reply::Answers(list) => {
                 let map: Map<String, Value> = list
                     .iter()
@@ -170,6 +173,8 @@ impl Reply {
             Reply::Start
         } else if v["save"] == true {
             Reply::Save
+        } else if v["cause"] == "missing" {
+            Reply::NoCause
         } else if let Some(said) = v["keep"].as_str() {
             Reply::Keep(said.into())
         } else if let Some(map) = v["answers"].as_object() {
@@ -192,6 +197,10 @@ pub const SAVED: &str = "The plan is saved, nothing failed: its tasks are in tf.
 
 /// What the terminal of the owner shows as the reason of the stop.
 const SAVED_STOP: &str = "tf: the plan is saved. Start and follow it on the live page: it runs in the background, not in this terminal";
+
+/// What the model is told when a question of its plan names no cause. The owner reads it too, as the
+/// reason of a deny, so it starts with the outcome.
+pub const NO_CAUSE: &str = "tf: the owner has not seen the questions yet, ask them again with their cause. Name in each question the earlier task that left its case open, as `^<id>` at its end: `... (from ^1790000001)`. Find it with `tf context <id>` and `tf list --state all --search <words of the question>`. When no earlier task did, name the task you plan: its id, or the key of your proposal (`^p1`). An id or a key that does not exist is refused.";
 
 /// What the model is told when the plan was not saved.
 pub fn unsaved(why: &str) -> String {
@@ -228,6 +237,7 @@ fn decision(input: &Value, reply: &Reply) -> Option<Value> {
         Reply::Start => allow(input.clone()),
         Reply::Keep(said) => deny(&keep(said)),
         Reply::Save => deny(SAVED),
+        Reply::NoCause => deny(NO_CAUSE),
         Reply::Unsaved(why) => deny(&unsaved(why)),
         Reply::Answers(_) => {
             let mut input = input.clone();
@@ -547,6 +557,9 @@ mod tests {
         assert_eq!(keep["permissionDecision"], "deny");
         let why = keep["permissionDecisionReason"].as_str().unwrap();
         assert!(why.ends_with("\nsmaller"), "{why}");
+        let back = of(Reply::decode(&Reply::NoCause.encode())).unwrap();
+        assert_eq!(back["permissionDecision"], "deny");
+        assert_eq!(back["permissionDecisionReason"], NO_CAUSE);
         let said = of(Reply::Answers(vec![("Which?".into(), "A, my own".into())])).unwrap();
         assert_eq!(said["permissionDecision"], "allow");
         assert_eq!(said["updatedInput"]["questions"], input["questions"]);

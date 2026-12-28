@@ -149,10 +149,13 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    its chips (one level). A link is written on one task only, `<id` on the
    blocked one (`base.md`, `## links`); never write the other side. To see the deps of a task, and
    what it affects, run `tf deps` (`## deps`) instead of following the chips by hand.
+   Where a task came from is another link, `^<id>` (`--cause`): a bug names the task that caused it, a
+   question the one that left its case open. It orders nothing, so never write `<` for it: `<` is only for
+   what must be done first or what the work builds on.
 
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> --agent
    [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...]
-   [-b] [-q|--bug]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
+   [--cause <id>...] [-b] [-q|--bug]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
    todo|backlog|done|rip <id>...`, `tf type task|bug|question <id>...`. `tf new --batch <title>...` makes one task of each quoted
    title, with no description (several pieces of work at once). A new task goes to the end of its
    group, as in a queue (the owner's priority is the order of the file, and what is typed later
@@ -171,7 +174,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    they are written right after `tf plan commit`. Rule 2 still holds: ask before running
    them on `tf.md`. A draft is reworked in the plan (rule 13) and written by `tf plan
    commit`, or with no live view by `tf prepare <id> --title <title> [-d -] [-t <tag>...]
-   [--after <id>...] [--before <id>...] [--bug|-q]` (`tf-task`, `## Draft`).
+   [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q]` (`tf-task`, `## Draft`).
 
 10. Pushes: the work goes on the session branch (`## projects`, Branches) and is pushed there. A
     push or a merge to the default branch of a repository (`main`, `master`, or what `origin/HEAD`
@@ -272,7 +275,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     at the end of the plan: the owner sees it in the graph, as a card with a dashed border.
     The first step of every plan is its drafts (`[draft]`), before you read any code: rework each one
     from its words and a search of `tf.md`, and send it with `tf plan prepare <goal> <id> --title
-    <title> [-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--bug|-q]` (`tf-task`,
+    <title> [-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--cause <id|pN>...] [--bug|-q]` (`tf-task`,
     `## Draft`). The page draws it so at once, in the tree of its links, and `tf.md` stays as it is.
     Send it again, in full, when the planning changes the title, the text or the mapping.
     A task that the work needs and that is not written (a blocker, a follow-up) is proposed with
@@ -281,7 +284,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     key, `p2`, or the id), else after the goal, else after the first proposal; with several tasks
     name the one it is about. Every question for the owner goes through `AskUserQuestion`, with the
     options you would choose from, the one you recommend first; the owner may always answer in their
-    own words. Never write a question in chat or only in the text of the plan. The hooks of tf (`tf
+    own words. Never write a question in chat or only in the text of the plan.
+    **The cause of a question** is found in plan mode, before you ask it: the earlier task that left its case
+    open. Look for it by the levels of rule 1 and with `--search` and the words of the question, and
+    name it at the end of the question as `^<id>`: `How are they kept apart? (from ^1790000001)`. When no earlier task
+    did, name the task you plan: its id, or the key of your proposal (`^p1`). This is no note
+    of what the question is about: that task is still named by its key or id without `^`. A question of a plan with no
+    `^`, or with one that does not exist, is sent back to you by the hook before the owner sees it. The question
+    how a session ends has none. The hooks of tf (`tf
     hook`) bring it to the page, and the owner's answer comes back as the result of the tool. A plan
     is ended with `ExitPlanMode`, never with the plan as text: it goes the same way, and only it
     gives the owner the option to start the implementation. The owner may approve the plan on the
@@ -300,7 +310,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     under the lock of the file it writes the proposals that stand as `[todo]` tasks, in order,
     prepares the drafts as `tf prepare` does, and writes
     every answered question as a closed question task (`[done]` `!question`, the answer as its `C:`, in the
-    owner's words), a `<` link of the task it is about: never write the answers anywhere else. The
+    owner's words), a `<` link of the task it is about and with `^` for its cause: never write the answers anywhere else. The
     decisions behind a task are read there later (`tf context <id>` lists them);
     the approval of the plan is the approval of that edit. `tf plan discard <goal>` forgets the plan.
     The plan lives in the memory of the live server only: a restart loses it, and you propose it

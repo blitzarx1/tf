@@ -62,7 +62,7 @@ property, and the lines go in this order:
 ## [todo] <title>
 `<id>` `!<type>` `<tag>` `<tag>`\
 `/<path>` `/<path>`\
-`<<id>` `<<id>` `><id>`\
+`<<id>` `<<id>` `><id>` `^<id>`\
 `<session>` `@<commit>` `@<commit>`
 ```
 
@@ -76,7 +76,8 @@ property, and the lines go in this order:
    the task (the folder that contains that `.tf`). The path is that folder's content or below, never
    above it: no `..`, no `~`, no absolute path outside it. A project is a git repository, and its
    path is the root of that repository; a plain subfolder is not a project (see `## projects`).
-3. The links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`).
+3. The links: first the tasks this task is blocked by (`<`), then the tasks it blocks (`>`),
+   then the tasks it came from (`^`, "caused by"); so a tag may not start with `^`.
 4. The session, only on a done task (`[done]`): the id of the Claude Code session that closed it, a UUID
    (`d746a8bc-01a1-4548-94b5-e74de1e25e00`), recognised by its shape, so a tag may not look like
    one. `tf done` writes it from `CLAUDE_CODE_SESSION_ID`, nothing outside Claude; any other state
@@ -95,6 +96,7 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
 
 * `<123` is "previous": task 123 is done first, and this task is blocked by it.
 * `>123` is "next": task 123 is done after, and this task blocks it.
+* `^123` is "caused by": this task came from task 123. It orders nothing: see below.
 * A line of links reads in the order of the work: in `123 > 345 > 857` the task 123 is done first
   and 857 last.
 * The deps of a task are its upper cone: the tasks that block it, directly or through others,
@@ -112,6 +114,15 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
   files, and `tf deps` prints a task of another `.tf` with the home folder of its `.tf` after an
   `@` (`123[todo]@dev/app`).
 * Nothing else ties tasks together: there are no epics, no splits and no priority.
+
+`^123` says where a task came from, and nothing more. Task 123 is not done first because of it, no task
+waits for it, `tf deps` does not follow it and it is no weight. It is written on the task that came from
+123, only there, and it may name a task of another `tf.md`. Any task may have it; tf writes it for two types:
+
+* a bug: the task whose work caused it;
+* a question of a plan: the earlier task that left its case open, or, when none did, the task that was planned.
+  The task the question is about has the link `<question`: the answer unblocks it. So a question stands
+  between the task it came from and the one it unblocks; when both are the same task, that task has both links with it.
 
 The graph of links orders the work:
 

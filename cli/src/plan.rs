@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 pub const USAGE: &str =
     "usage: tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]
-       tf plan prepare <goal> <task_id> --title <title> [-d <text>|-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--bug|-q]
+       tf plan prepare <goal> <task_id> --title <title> [-d <text>|-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--cause <id|pN>...] [--bug|-q]
        tf plan list <goal>
        tf plan answers <goal>
        tf plan changes <since>
@@ -39,7 +39,9 @@ pub const USAGE: &str =
             the lock of the file, in order, the drafts are prepared (`tf prepare`), and every question
             the owner answered becomes a closed question task (`[done]` `!question`, the answer as its
             `C:` note), with the tags of the task it is about, which it blocks: the task its text names
-            by key or id, else the goal, else the first new task; the plan is then gone
+            by key or id, else the goal, else the first new task. A `^<id>` in its text (`(from ^123)`)
+            is the task that left its case open: the question is caused by it (`^123`), and with none
+            by the task being planned; the plan is then gone
   discard   forget the plan without writing anything
   show      print a plan the owner saved (`save as plan` on the page): its tasks, then its text. When
             a task was changed since, it says which and fails: the plan is outdated
@@ -85,6 +87,8 @@ pub struct Rework {
     pub tags: Vec<String>,
     pub after: Vec<String>,
     pub before: Vec<String>,
+    /// The tasks it came from.
+    pub cause: Vec<String>,
     /// Empty: the draft keeps its own.
     pub desc: String,
     /// The type it gets; a plain task: the draft keeps its own.
@@ -127,7 +131,8 @@ impl Question {
     /// The title of its task: the sentence that asks, without the task it names in front
     /// (`Task 12:`, `p1:`), with a lowercase start.
     fn title(&self) -> String {
-        let text = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let text = without_causes(&self.text);
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let names = |s: &str| {
             let word = s.split_whitespace().last().unwrap_or("");
             let key = word.strip_prefix('p').unwrap_or(word);
@@ -264,7 +269,8 @@ impl Plan {
                     return Err("the title is one non-empty line");
                 }
                 good_tags(&d.tags)?;
-                if !d.after.iter().chain(&d.before).all(|a| self.links_to(a)) {
+                let mut links = d.after.iter().chain(&d.before).chain(&d.cause);
+                if !links.all(|a| self.links_to(a)) {
                     return Err("a link is a task id or the key of an earlier proposal");
                 }
                 let id = d.id;
@@ -327,7 +333,7 @@ impl Plan {
     }
 
     /// Whether `a` can be the end of a link: a task id, or the key of a proposal that stands.
-    fn links_to(&self, a: &str) -> bool {
+    pub fn links_to(&self, a: &str) -> bool {
         a.parse::<u64>().is_ok() || self.proposals.iter().any(|p| p.key == a && !p.declined)
     }
 
@@ -367,13 +373,14 @@ impl Plan {
         }
         for d in &self.drafts {
             out.push_str(&format!(
-                "d\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                "d\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 d.id,
                 d.kind.name(),
                 esc(&d.title),
                 d.tags.join(","),
                 d.after.join(","),
                 d.before.join(","),
+                d.cause.join(","),
                 esc(&d.desc)
             ));
         }
@@ -412,7 +419,7 @@ impl Plan {
                     desc: unesc(desc),
                     declined: *state == "declined",
                 }),
-                ["d", id, kind, title, tags, after, before, desc] => {
+                ["d", id, kind, title, tags, after, before, cause, desc] => {
                     if let (Ok(id), Some(kind)) = (id.parse(), kind_of(kind)) {
                         plan.drafts.push(Rework {
                             id,
@@ -420,6 +427,7 @@ impl Plan {
                             tags: list(tags),
                             after: list(after),
                             before: list(before),
+                            cause: list(cause),
                             desc: unesc(desc),
                             kind,
                         });
@@ -538,7 +546,12 @@ pub fn prepare_body(d: &Rework) -> String {
         d.kind.name(),
         d.title
     );
-    for (name, values) in [("tag", &d.tags), ("after", &d.after), ("before", &d.before)] {
+    for (name, values) in [
+        ("tag", &d.tags),
+        ("after", &d.after),
+        ("before", &d.before),
+        ("cause", &d.cause),
+    ] {
         for v in values {
             out.push_str(&format!("{name}: {v}\n"));
         }
@@ -557,6 +570,7 @@ pub fn parse_prepare(body: &str) -> Result<Rework, &'static str> {
         tags: vec![],
         after: vec![],
         before: vec![],
+        cause: vec![],
         desc: desc.to_string(),
         kind: Kind::Task,
     };
@@ -570,6 +584,7 @@ pub fn parse_prepare(body: &str) -> Result<Rework, &'static str> {
             Some(("tag", v)) => d.tags.push(v.to_string()),
             Some(("after", v)) => d.after.push(v.to_string()),
             Some(("before", v)) => d.before.push(v.to_string()),
+            Some(("cause", v)) => d.cause.push(v.to_string()),
             _ => return Err("body is header lines, a blank line, the description"),
         }
     }
@@ -637,6 +652,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                 tags: vec![],
                 after: vec![],
                 before: vec![],
+                cause: vec![],
                 desc: String::new(),
                 kind: Kind::Task,
             };
@@ -649,7 +665,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                     }
                     "--bug" => (d.kind, opt) = (Kind::Bug, ""),
                     "-q" => (d.kind, opt) = (Kind::Question, ""),
-                    "--title" | "-d" | "-t" | "--after" | "--before" => opt = w,
+                    "--title" | "-d" | "-t" | "--after" | "--before" | "--cause" => opt = w,
                     w if task::is_flag(w) => return Err(format!("unknown option `{w}`")),
                     w => match opt {
                         "--title" => words.push(w),
@@ -658,6 +674,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                         "-t" => d.tags.push(w.to_string()),
                         "--after" => d.after.push(w.to_string()),
                         "--before" => d.before.push(w.to_string()),
+                        "--cause" => d.cause.push(w.to_string()),
                         _ => return Err(format!("unexpected `{w}`")),
                     },
                 }
@@ -711,8 +728,28 @@ fn resolve(after: &[String], made: &[(String, u64)]) -> Result<Vec<u64>, String>
         .collect()
 }
 
+/// The tasks a text names as a cause: the id or the key after each `^` (`(from ^123)`), in order.
+pub fn causes(text: &str) -> Vec<String> {
+    cause_marks()
+        .captures_iter(text)
+        .map(|c| c[1].to_string())
+        .collect()
+}
+
+fn cause_marks() -> regex::Regex {
+    regex::Regex::new(r"\^(p?\d+)\b").unwrap()
+}
+
+/// The text without the causes it names, each with the brackets around it.
+pub fn without_causes(text: &str) -> String {
+    let brackets = regex::Regex::new(r"\s*\([^()]*\^p?\d+\b[^()]*\)").unwrap();
+    let text = brackets.replace_all(text, "");
+    cause_marks().replace_all(&text, "").trim_end().to_string()
+}
+
 /// The task a question is about, as the page draws it (`model::asked_of`): the first proposal (by its
-/// key) or task (by its id) its text names, else the goal, else the first new task.
+/// key) or task (by its id) its text names, else the goal, else the first new task. A cause (`^`) is
+/// not what it is about.
 fn asked_of(
     text: &str,
     goal: u64,
@@ -724,7 +761,8 @@ fn asked_of(
         let key = made.iter().find(|(k, _)| k == word).map(|(_, id)| *id);
         key.or_else(|| word.parse().ok().filter(known))
     };
-    text.split(|c: char| !c.is_alphanumeric())
+    without_causes(text)
+        .split(|c: char| !c.is_alphanumeric())
         .find_map(named)
         .or(Some(goal).filter(known))
         .or_else(|| made.first().map(|(_, id)| *id))
@@ -749,6 +787,7 @@ pub fn write(
             desc: p.desc.clone(),
             after: resolve(&p.after, &made)?,
             before: vec![],
+            cause: vec![],
             pic: Pic::Todo,
             kind: Kind::Task,
             first: false,
@@ -786,6 +825,7 @@ pub fn write(
             desc: d.desc.clone(),
             after: links(&d.after)?,
             before: links(&d.before)?,
+            cause: links(&d.cause)?,
             pic: Pic::Todo,
             kind: d.kind,
             first: false,
@@ -799,7 +839,25 @@ pub fn write(
     for q in plan.questions.iter().rev().filter(|q| q.planned) {
         let Some(answer) = &q.answer else { continue };
         let of = asked_of(&q.text, goal, &made, doc);
-        let id = task::new_answered(doc, &q.title(), &q.desc(), answer, of, now, others)?;
+        let is_new = |id: &u64| made.iter().any(|(_, m)| m == id);
+        let known = |id: &u64| doc.find(*id).is_some() || others.file.contains_key(id);
+        let mut from = vec![];
+        for name in causes(&q.text) {
+            let key = made.iter().find(|(k, _)| *k == name).map(|(_, id)| *id);
+            match key.or_else(|| name.parse().ok().filter(known)) {
+                Some(id) if !from.contains(&id) => from.push(id),
+                Some(_) => {}
+                None => msg.push_str(&format!(", no task {name} to name as a cause")),
+            }
+        }
+        // no earlier task left the case open: it came from the planning of this one
+        if from.is_empty() {
+            let planned = of.filter(|id| !is_new(id));
+            let goal = Some(goal).filter(|g| doc.find(*g).is_some());
+            from.extend(planned.or(goal).or(of));
+        }
+        let (title, desc) = (q.title(), q.desc());
+        let id = task::new_answered(doc, &title, &desc, answer, of, from, now, others)?;
         asked.insert(0, id);
     }
     if !asked.is_empty() {
@@ -1228,6 +1286,7 @@ mod tests {
             tags: vec!["live".into()],
             after: vec![],
             before: vec![],
+            cause: vec![],
             desc: String::new(),
             kind: Kind::Task,
         }
@@ -1245,6 +1304,7 @@ mod tests {
         let last = Rework {
             after: vec!["p1".into(), "p2".into()],
             before: vec!["12".into()],
+            cause: vec!["p1".into(), "12".into()],
             desc: "tab\there".into(),
             kind: Kind::Bug,
             ..rework(10, "the thing")
@@ -1274,7 +1334,7 @@ mod tests {
         );
         let text = doc.render();
         assert!(
-            text.contains("## [todo] the thing\n`10` `!bug` `live`\\\n`<100` `>12`\n"),
+            text.contains("## [todo] the thing\n`10` `!bug` `live`\\\n`<100` `>12` `^100` `^12`\n"),
             "{text}"
         );
         assert!(text.contains("A: Original wording: teh thing"), "{text}");
@@ -1306,7 +1366,7 @@ mod tests {
         };
         for (text, planned) in [
             (
-                "Task 5: It has no store. Which db does it get? It stays.",
+                "Task 5: It has no store. Which db does it get? It stays. (from ^4, ^p1, ^77)",
                 true,
             ),
             ("Now or later?", true),
@@ -1327,12 +1387,15 @@ mod tests {
         // the cli reads the plan of the server
         let p = Plan::decode(&p.encode());
         let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
-        assert!(msg.ends_with("questions 103 102 101"), "{msg}");
+        assert!(
+            msg.ends_with(", no task 77 to name as a cause, questions 103 102 101"),
+            "{msg}"
+        );
         assert_eq!(ids, [100, 103, 102, 101]);
         let text = doc.render();
-        let first = "## [done] which db does it get?\n`103` `!question` `cli`\n\nTask 5: It has no store. Which db does it get? It stays.\n\n* sqlite (Recommended): a file\n* none\n\n<details><summary>C</summary>\n\nC: sqlite,\n\n   my own words\n\n</details>\n\n## [done] now or later?\n`102` `!question` `live`\n";
+        let first = "## [done] which db does it get?\n`103` `!question` `cli`\\\n`^4` `^100`\n\nTask 5: It has no store. Which db does it get? It stays. (from ^4, ^p1, ^77)\n\n* sqlite (Recommended): a file\n* none\n\n<details><summary>C</summary>\n\nC: sqlite,\n\n   my own words\n\n</details>\n\n## [done] now or later?\n`102` `!question` `live`\\\n`^10`\n";
         assert!(text.contains(first), "{text}");
-        assert!(text.contains("## [done] API or cli?\n`101` `!question` `live`\n"));
+        assert!(text.contains("## [done] API or cli?\n`101` `!question` `live`\\\n`^10`\n"));
         assert!(text.contains("## [todo] goal\n`10` `live`\\\n`<102`\n\nBody."));
         assert!(
             text.contains("## [todo] one\n`100` `live`\\\n`<101`\n"),
@@ -1344,6 +1407,24 @@ mod tests {
         );
         assert!(!text.contains("Go on") && !text.contains("Not answered"));
         assert!(Document::parse(&text).diagnostics.is_empty());
+    }
+
+    #[test]
+    fn a_cause_is_no_part_of_the_title_and_not_what_a_question_is_about() {
+        assert_eq!(causes("Which (from ^12, ^p3)? 5^2 ^x"), ["12", "p3", "2"]);
+        for (text, left) in [
+            ("Which db? (from ^12)", "Which db?"),
+            (
+                "Which db (sqlite, or none)? ^p1",
+                "Which db (sqlite, or none)?",
+            ),
+            ("Which (^1) db?", "Which db?"),
+        ] {
+            assert_eq!(without_causes(text), left);
+        }
+        let doc = Document::parse("## [todo] a\n`1`\n\n## [todo] b\n`2`\n");
+        assert_eq!(asked_of("Which? (from ^2)", 1, &[], &doc), Some(1));
+        assert_eq!(asked_of("Task 2: which? (from ^1)", 1, &[], &doc), Some(2));
     }
 
     #[test]
@@ -1359,6 +1440,8 @@ mod tests {
         let mut doc = Document::parse("## [todo] other\n`1`\n");
         let (_, ids) = write(&mut doc, &Others::default(), &p, 99, 200).unwrap();
         assert_eq!(doc.tasks[doc.find(ids[0]).unwrap()].blocked_by, [ids[1]]);
+        // nothing else is there: it came from the planning of the new task
+        assert_eq!(doc.tasks[doc.find(ids[1]).unwrap()].causes, [ids[0]]);
     }
 
     #[test]

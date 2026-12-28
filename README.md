@@ -90,7 +90,7 @@ folder holds the current folder with the longest path, else `~/.tf`. Under a `.t
 registered (a fresh clone, a copy) they fail and say to run `tf init` there, so that a task never
 lands in another file in silence. The agent uses them so that every agent does the same thing:
 
-* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b] [-q|--bug]`
+* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [-b] [-q|--bug]`
   writes a task with a fresh id (`[todo]` with `--agent`, which the agent always passes; without it a `[draft]`
   draft, a task of the owner that is not prepared: the agent proposes its title, its description
   and its tags in its plan, and they are written at the approval; `-t`
@@ -99,11 +99,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   with `-b`); `--first` puts it before the first task of the group instead. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
-  ids and cycles are refused), `-b` creates the task in the backlog; `-q` makes it a question
+  ids and cycles are refused), `--cause` the `^` links (what the task came from), `-b` creates the task in the backlog; `-q` makes it a question
   (`!question`) and `--bug` a bug (`!bug`), in whatever status;
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
   same options and no description, the first title first of them;
-* `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]`
+* `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q]`
   turns a draft into an open task: the agent gives a reworked title (required) and description
   (each made from the other when the draft has only one of them), the first tags and the first links both ways (what blocks it, what
   it blocks), and the cli keeps your original words in an `A:` note. The plan may change or extend that mapping later. The id, the projects, the
@@ -205,7 +205,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   under a lock of the file; every writer of a `tf.md` takes that lock, so two agents queue, and `tf
   plan changes <n>` tells an agent what the others wrote meanwhile. Each question you answered becomes
   a task of its own, `[done]` `!question`: the question and its options, your answer as its `C:` note,
-  the tags of the task it is about, and a `<` link of that task. So it stays in the tree and in the
+  the tags of the task it is about, and a `<` link of that task. Its `^` link names the earlier task that
+  left its case open: the agent finds it before it asks and writes it in the question (`(from ^123)`), and a question of a
+  plan without one goes back to the agent before you see it. With no such task it is the task that was planned. So it stays in the tree and in the
   session on the page after the implementation starts, and is searched and filtered as any task.
   `tf plan prepare` is how a draft is reworked while the agent plans, the first thing it does: the
   page draws the draft at once with its new title, tags and links, in the tree they put it in, with a
@@ -396,6 +398,7 @@ the one with that home folder; a row then starts with the absolute path of its `
 tf list -b -r auth
 tf list --tag cli --blocked
 tf list --project /backend --link '<123'
+tf list --state all --type bug --link '^123'
 tf list --state all --scope all -r 'parser.rs'
 tf list --state all --search 'sesion serch'
 tf list --sort graph
@@ -410,7 +413,7 @@ tf list --root ~/dev/backend --state all -r auth
   listed only with `--type job`, `--state all` or `--id`. `-b` / `--backlog` adds backlog. Exact `--id` queries default to all states.
 * `--project` matches an exact chip (`/` for no project), `--tag` an exact tag.
   `--link 123` matches direct neighbors on either side. Quote `'<123'` for tasks that
-  depend on 123 or `'>123'` for tasks that 123 depends on. Either end can declare the edge.
+  depend on 123 or `'>123'` for tasks that 123 depends on, `'^123'` for tasks that came from 123. Either end can declare the edge.
   Combine filters to narrow results. Repeated states, types, projects and IDs give alternatives.
   Repeated tags and links must all match.
 * `-r` / `--regex` uses Rust regex syntax, case sensitive unless you add `(?i)`.
@@ -598,6 +601,9 @@ blocked by.
 * `>123` is "next": task 123 is done after, and this task blocks it;
 * a line of links reads in the order of the work: in `123 > 345 > 857` the task 123 is done first
   and 857 last; 857 is blocked by 345, and 345 is blocked by 123;
+* `^123` is "caused by": this task came from task 123, as a bug from the work that caused it, or a question of
+  a plan from the task that left its case open. It says where the task came from and orders nothing: nothing
+  waits for it, and `tf deps` does not follow it. It is written on the task that came from 123;
 * a link is written on one task, or on both, on the links line of the header, the `<` chips before
   the `>` chips: `>345` on 123 and `<123` on 345 are the same link. The agent writes only the `<` on
   the blocked task. A link may name a task of another registered `.tf` by its id: the cli builds one

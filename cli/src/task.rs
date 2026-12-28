@@ -19,7 +19,7 @@ pub(crate) fn check_tag(tag: &str) -> Result<(), String> {
     let bad = tag.is_empty()
         || tag.chars().all(|c| c.is_ascii_digit())
         || is_session_id(tag)
-        || tag.starts_with(['#', '<', '>', '/', '@', '!'])
+        || tag.starts_with(['#', '<', '>', '^', '/', '@', '!'])
         || tag.contains(|c: char| c.is_whitespace() || c == '`');
     if bad {
         Err(format!("`{tag}` is not a valid tag"))
@@ -54,6 +54,8 @@ pub struct NewTask {
     pub after: Vec<u64>,
     /// The tasks the new one blocks (`>id` chips).
     pub before: Vec<u64>,
+    /// The tasks the new one came from (`^id` chips).
+    pub cause: Vec<u64>,
     pub pic: Pic,
     pub kind: Kind,
     /// Put it before the first task of its group (`--first`), not after the last one.
@@ -67,6 +69,7 @@ impl Default for NewTask {
             desc: String::new(),
             after: vec![],
             before: vec![],
+            cause: vec![],
             pic: Pic::Todo,
             kind: Kind::Task,
             first: false,
@@ -79,7 +82,7 @@ impl Default for NewTask {
 /// task that `before` already blocks.
 fn check_links(doc: &Document, n: &NewTask, others: &Others) -> Result<(), String> {
     let all = others.with(doc);
-    for id in n.after.iter().chain(&n.before) {
+    for id in n.after.iter().chain(&n.before).chain(&n.cause) {
         if all.find(*id).is_none() {
             return Err(format!("no task with id {id}"));
         }
@@ -103,6 +106,7 @@ fn header_lines(
     projects: &[String],
     after: &[u64],
     before: &[u64],
+    causes: &[u64],
 ) -> Vec<String> {
     let chips = |v: &[String]| {
         let v: Vec<String> = v.iter().map(|c| format!("`{c}`")).collect();
@@ -119,6 +123,7 @@ fn header_lines(
         .iter()
         .map(|i| format!("<{i}"))
         .chain(before.iter().map(|i| format!(">{i}")))
+        .chain(causes.iter().map(|i| format!("^{i}")))
         .collect();
     if !links.is_empty() {
         header.push(wrap_words("", "", &chips(&links)).join("\n"));
@@ -153,7 +158,7 @@ pub fn new_task(
     while doc.find(id).is_some() || others.file.contains_key(&id) {
         id += 1;
     }
-    let header = header_lines(id, n.kind, &n.tags, &[], &n.after, &n.before);
+    let header = header_lines(id, n.kind, &n.tags, &[], &n.after, &n.before, &n.cause);
     let mut text = format!("## {} {title}\n{}", n.pic.mark(), header.join("\n"));
     let desc = markdown(&n.desc);
     if !desc.is_empty() {
@@ -292,6 +297,7 @@ pub fn prepare(
         &old.projects,
         &joined(&old.blocked_by, &n.after),
         &joined(&old.blocking, &n.before),
+        &joined(&old.causes, &n.cause),
     );
     let mut lines = vec![format!("## {} {title}", n.pic.mark())];
     lines.extend(header.iter().flat_map(|h| h.lines()).map(str::to_string));
@@ -340,13 +346,15 @@ pub fn prepare(
 
 /// Writes a question the owner answered: a closed question (`[done]` `!question`) at the top of the
 /// closed tasks, with the answer as its `C:` note, in the owner's words. `of` is the task it was
-/// asked about: that task gets the link `<question`, and the question its tags. Returns the id.
+/// asked about: that task gets the link `<question`, and the question its tags. `causes` are the
+/// tasks that left its case open (`^`). Returns the id.
 pub fn new_answered(
     doc: &mut Document,
     title: &str,
     desc: &str,
     answer: &str,
     of: Option<u64>,
+    causes: Vec<u64>,
     now: u64,
     others: &Others,
 ) -> Result<u64, String> {
@@ -356,6 +364,7 @@ pub fn new_answered(
         tags: tags.unwrap_or_default(),
         desc: desc.into(),
         kind: Kind::Question,
+        cause: causes,
         ..NewTask::default()
     };
     let id = new_task(doc, title, &n, now, others)?;
@@ -377,6 +386,7 @@ pub fn new_answered(
             &old.projects,
             &after,
             &old.blocking,
+            &old.causes,
         );
         let mut lines = vec![old.lines[0].clone()];
         lines.extend(header.iter().flat_map(|h| h.lines()).map(str::to_string));
@@ -615,7 +625,7 @@ pub(crate) fn edit_path(
     Ok(msg)
 }
 
-pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [-b] [-q|--bug]
+pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [-b] [-q|--bug]
   The task goes to the end of its group, as in a queue: after the last open task, or after the
   last task of the backlog with -b.
   --first   put it before the first task of its group instead
@@ -629,6 +639,8 @@ pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] 
   --before  the new task blocks these tasks (`>id` chips)
             a link may name a task of another registered .tf (`tf list --all`); the chip is
             written on the new task only
+  --cause   the new task came from these tasks (`^id` chips): for a bug the one that caused it, for a
+            question the one that left its case open. It orders nothing, and nothing waits for it
   -b        create it in the backlog ([backlog])
   --bug     its type is bug (the chip `!bug`): something that works wrong, worked root cause first
   -q        its type is question (`!question`): it is answered, not implemented";
@@ -654,6 +666,7 @@ fn parse_new(
         Desc,
         After,
         Before,
+        Cause,
         Nothing,
     }
     let (mut title, mut n, mut cur, mut agent) = (vec![], NewTask::default(), In::Title, false);
@@ -667,6 +680,7 @@ fn parse_new(
             "-d" => cur = In::Desc,
             "--after" => cur = In::After,
             "--before" => cur = In::Before,
+            "--cause" => cur = In::Cause,
             // a word of its own, as `--agent`: the title may come before or after it
             "--bug" => {
                 if n.kind != Kind::Task {
@@ -686,14 +700,14 @@ fn parse_new(
                 In::Title => title.push(s),
                 In::Tags => n.tags.push(s.to_string()),
                 In::Desc => desc.push(s),
-                In::After | In::Before => {
+                In::After | In::Before | In::Cause => {
                     let id = s
                         .parse::<u64>()
                         .map_err(|_| format!("`{s}` is not a task id"))?;
-                    if cur == In::After {
-                        n.after.push(id)
-                    } else {
-                        n.before.push(id)
+                    match cur {
+                        In::After => n.after.push(id),
+                        In::Before => n.before.push(id),
+                        _ => n.cause.push(id),
                     }
                 }
                 In::Nothing => return Err(format!("unexpected `{s}`")),
@@ -746,7 +760,7 @@ pub fn run_new(args: &[String]) -> ExitCode {
     code
 }
 
-pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--bug|-q]
+pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q]
   Prepares a draft ([draft]): the agent rewrites the words of the owner, and the cli keeps the
   original title and description in an `A:` note of the task. The draft becomes an open task
   ([todo]) and keeps its id, its projects, its notes and its place in the file. Any other task is
@@ -754,8 +768,9 @@ pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d
   --title   the new title, one line; required
   -d        the new description (markdown); `-d -` reads it from stdin; without it the one of the
             draft stays
-  -t, --after, --before
-            the first tags and links, both ways (what blocks it, what it blocks), as in `tf new`
+  -t, --after, --before, --cause
+            the first tags and links, both ways (what blocks it, what it blocks), and where it
+            came from, as in `tf new`
   --bug     its type is bug (`!bug`)
   -q        its type is question (`!question`)
             without either the draft keeps the type it has";
@@ -1502,11 +1517,49 @@ mod tests {
     }
 
     #[test]
+    fn a_cause_is_written_last_kept_checked_and_never_waited_for() {
+        let mut d =
+            Document::parse("## [todo] a\n`1`\n\n## [draft] b\n`2`\\\n`^1`\n\n## [todo] c\n`3`\n");
+        let none = Others::default();
+        let n = NewTask {
+            after: vec![3],
+            cause: vec![1, 3],
+            ..NewTask::default()
+        };
+        prepare(&mut d, 2, "b", &n, &none).unwrap();
+        let text = d.render();
+        assert!(text.contains("`2`\\\n`<3` `^1` `^3`\n"), "{text}");
+        let id = new_answered(&mut d, "q", "", "a", Some(2), vec![1], 50, &none).unwrap();
+        let text = d.render();
+        assert!(text.contains("`2`\\\n`<3` `<50` `^1` `^3`\n"), "{text}");
+        assert!(text.contains("`50` `!question`\\\n`^1`\n"), "{text}");
+        assert_eq!(id, 50);
+        let unknown = NewTask {
+            cause: vec![9],
+            ..NewTask::default()
+        };
+        let e = new_task(&mut d, "x", &unknown, 60, &none).unwrap_err();
+        assert!(e.contains("no task with id 9"), "{e}");
+        // 1 is open, and closes nothing off
+        let bug = NewTask {
+            cause: vec![1],
+            ..NewTask::default()
+        };
+        let bug = new_task(&mut d, "x", &bug, 70, &none).unwrap();
+        set_state(&mut d, &[bug], State::Done, &none, Closing::default()).unwrap();
+        assert!(check_tag("^1").is_err());
+    }
+
+    #[test]
     fn arguments_of_prepare() {
         let none = || Err("no stdin".to_string());
-        let (id, title, n) =
-            parse_prepare(&args("7 -t a b --title new words --after 3 --bug"), none).unwrap();
+        let (id, title, n) = parse_prepare(
+            &args("7 -t a b --title new words --after 3 --cause 4 5 --bug"),
+            none,
+        )
+        .unwrap();
         assert_eq!((id, title.as_str(), n.kind), (7, "new words", Kind::Bug));
+        assert_eq!(n.cause, [4, 5]);
         assert_eq!(
             (n.tags, n.after),
             (vec!["a".to_string(), "b".into()], vec![3])

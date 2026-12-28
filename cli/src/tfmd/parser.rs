@@ -123,6 +123,8 @@ pub struct Task {
     pub blocked_by: Vec<u64>,
     /// The `>` chips: the tasks this one blocks.
     pub blocking: Vec<u64>,
+    /// The `^` chips: the tasks this one came from (`caused by`). They order nothing.
+    pub causes: Vec<u64>,
     pub has_fold: bool,
     /// The session chip: the UUID of the agent session that closed the task, the last header line.
     pub session: Option<String>,
@@ -196,6 +198,7 @@ impl Task {
             projects: vec![],
             blocked_by: vec![],
             blocking: vec![],
+            causes: vec![],
             has_fold: false,
             session: None,
             commits: Vec::new(),
@@ -353,6 +356,14 @@ impl Task {
         } else if let Some(rest) = chip.strip_prefix('>') {
             match number(rest) {
                 Some(id) => self.blocking.push(id),
+                None => diags.push(Diagnostic {
+                    line,
+                    message: format!("bad link `{chip}`"),
+                }),
+            }
+        } else if let Some(rest) = chip.strip_prefix('^') {
+            match number(rest) {
+                Some(id) => self.causes.push(id),
                 None => diags.push(Diagnostic {
                     line,
                     message: format!("bad link `{chip}`"),

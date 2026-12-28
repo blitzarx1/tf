@@ -18,7 +18,9 @@ pub const USAGE: &str =
   The headers of the tasks around the given ones, in every status, as `tf list` prints them. Each
   level leaves out the rows of the levels before it: go to the next one only when you need more.
   cones    (default) the given tasks, with all they are blocked by and all they block, directly or
-           through others, in the order of the work; tasks of other registered .tf included
+           through others, in the order of the work; then the tasks the given ones came from
+           (`caused by`, the `^` chips) and the ones that came from them; tasks of other
+           registered .tf included
   tags     the tasks of the nearest .tf that share a tag with the given ones, most shared first
   project  the rest of the nearest .tf
   all      the tasks of every other registered .tf
@@ -76,6 +78,12 @@ fn ids_of(doc: &Document, all: &Document, ids: &[u64], level: Level) -> Vec<u64>
         let down = g.cone(id, Dir::Blocking, |_| true).0;
         // each cone has the task itself
         cones.extend(up.into_iter().chain(down).filter(|t| seen.insert(*t)));
+    }
+    // where the given tasks came from and what came from them: one step, for it leads to no work
+    for &id in ids {
+        let from = g.next(id, Dir::CausedBy).iter();
+        let next = from.chain(g.next(id, Dir::Causes)).copied();
+        cones.extend(next.filter(|t| seen.insert(*t)));
     }
     if level == Level::Cones {
         return cones;
@@ -186,6 +194,17 @@ mod tests {
         assert_eq!(level(&[3, 1], Level::Cones), [9, 1, 2, 3]);
         assert_eq!(level(&[6, 4], Level::Cones), [6, 4]);
         assert_eq!(level(&[6, 4], Level::Tags), [2, 5, 1]);
+    }
+
+    #[test]
+    fn the_cones_end_with_where_the_tasks_came_from_and_what_came_from_them() {
+        let doc = Document::parse(
+            "## [done] a\n`1`\n\n## [todo] bug\n`2`\\\n`^1`\n\n## [todo] next\n`3`\\\n`^2` `<2`\n\n## [todo] far\n`4`\\\n`^1`\n",
+        );
+        let of = |id| ids_of(&doc, &doc, &[id], Level::Cones);
+        // one step: 4 came from the cause of 2
+        assert_eq!(of(2), [2, 3, 1]);
+        assert_eq!(of(1), [1, 2, 4]);
     }
 
     #[test]

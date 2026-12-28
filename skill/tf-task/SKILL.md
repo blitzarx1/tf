@@ -19,7 +19,8 @@ Custom skills (rule 11 of `tf`) apply to the plan, to writing the task and to th
 are discovered first: if `tf skills` was not run in this session yet, run it now, before plan mode
 and before reading the code; the plan names the custom skills it applies, or says none was found.
 
-3. Task or bug (`!bug`; find its root cause first, and name it in the plan before the fix): its
+3. Task or bug (`!bug`; find its root cause first, and name it in the plan before the fix, with
+   the task whose work caused it, which the bug gets as `^<id>`, or say that none did): its
    description and its `C:` are the spec (`A:` holds earlier agent notes). Project files are
    changed only as `## projects` says: on the session branch in the project folder, or, only when
    the task spans several repositories, in the task's
@@ -57,7 +58,7 @@ the first step of its plan, before the code is read, is the preparation:
   vocabulary with their descriptions (`tf tags`), a new tag named as new and described in the plan; a
   link of the task is a hint only;
 * the links of the first mapping, both ways: what blocks the task (`--after`) and what it unblocks
-  (`--before`), found by the search of rule 9, each with its reason; and the projects the agent
+  (`--before`), and for a bug what caused it (`--cause`), found by the search of rule 9, each with its reason; and the projects the agent
   spots. When nothing is found the plan says what was searched. The mapping is a start: the
   planning that follows may change it or add to it;
 * the agent sends all of it to the live page at once (rule 13 of `tf`), so that the draft stands in

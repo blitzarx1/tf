@@ -78,6 +78,16 @@ fn list(args: &str) -> String {
     run(DATA, &format!("list {args}"), 0)
 }
 #[test]
+fn a_cause_is_a_neighbor_with_a_sign_of_its_own() {
+    let data =
+        "## [done] a\n`1`\n\n## [todo] bug\n`2` `!bug`\\\n`^1`\n\n## [todo] c\n`3`\\\n`<1`\n";
+    let list = |args: &str| run(data, &format!("list -i --state all --link {args}"), 0);
+    assert_eq!(list("^1"), "2\n");
+    assert_eq!(list("1"), "2\n3\n");
+    assert_eq!(list("2"), "1\n");
+    assert_eq!(list("<1"), "3\n");
+}
+#[test]
 fn filters() {
     assert_eq!(list("-i"), "10\n9\n2\n");
     assert_eq!(list("-bi --sort id"), "1\n2\n3\n9\n10\n");

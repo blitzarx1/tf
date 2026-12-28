@@ -1792,6 +1792,14 @@ impl State {
                     Some(id) => id,
                     None => return None,
                 };
+                if planned && !questions.iter().all(|q| self.has_cause(session, q)) {
+                    let n = self.waits(claude, Asked::Questions(Vec::new()))?;
+                    let waits = self.planner(claude)?.waits.iter_mut();
+                    waits
+                        .filter(|w| w.0 == n)
+                        .for_each(|w| w.2 = Some(Reply::NoCause));
+                    return Some(n);
+                }
                 let mut asked = Vec::new();
                 for q in questions {
                     let q = plan::Question { planned, ..q };
@@ -1828,6 +1836,23 @@ impl State {
             },
         }
         None
+    }
+
+    /// Whether the question of the plan of the session names the tasks it came from (`^<id>`), all of
+    /// them there. In a session with no work of tf, and for the end of a session, there is nothing to name.
+    fn has_cause(&self, session: u64, q: &plan::Question) -> bool {
+        let plan = self.plans.iter().find(|(g, _)| *g == session);
+        let plan = plan.map(|(_, p)| p);
+        let works = plan.is_some_and(|p| !p.proposals.is_empty() || !p.drafts.is_empty());
+        if q.ends() || (plan::transient(session) && !works) {
+            return true;
+        }
+        let known = |name: &String| match name.parse() {
+            Ok(id) => self.known(id),
+            Err(_) => plan.is_some_and(|p| p.links_to(name)),
+        };
+        let causes = plan::causes(&q.text);
+        !causes.is_empty() && causes.iter().all(known)
     }
 
     /// The plan of the Claude Code session was approved, or it left plan mode.
@@ -4364,8 +4389,8 @@ mod tests {
     const PROMPT: &str = r#"{"hook_event_name":"UserPromptSubmit","permission_mode":"plan"}"#;
     const LEFT: &str = r#"{"hook_event_name":"UserPromptSubmit","permission_mode":"default"}"#;
     const ASK: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"plan","tool_name":"AskUserQuestion",
-        "tool_input":{"questions":[{"question":"Which db?","header":"DB","options":[{"label":"sqlite","description":"a file"},{"label":"none"}]},
-        {"question":"Now?","options":[{"label":"yes"},{"label":"no"}]}]}}"#;
+        "tool_input":{"questions":[{"question":"Which db? (from ^7)","header":"DB","options":[{"label":"sqlite","description":"a file"},{"label":"none"}]},
+        {"question":"Now? (from ^7)","options":[{"label":"yes"},{"label":"no"}]}]}}"#;
     const EXIT: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"plan","tool_name":"ExitPlanMode","tool_input":{"plan":"do it"}}"#;
 
     /// The id of the only session the page shows, and that session.
@@ -4470,17 +4495,17 @@ mod tests {
         assert!(!hook.is_finished());
         say("answer", "q2 yes");
         let reply: serde_json::Value = serde_json::from_str(&hook.join().unwrap()).unwrap();
-        assert_eq!(reply["answers"]["Which db?"], "a file of my own");
-        assert_eq!(reply["answers"]["Now?"], "yes");
+        assert_eq!(reply["answers"]["Which db? (from ^7)"], "a file of my own");
+        assert_eq!(reply["answers"]["Now? (from ^7)"], "yes");
         // answered in the terminal instead: the page shows it when the tool is done
         let again: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"plan","tool_name":"AskUserQuestion",
-            "tool_input":{"questions":[{"question":"More?","options":[{"label":"yes"},{"label":"no"}]}]}}"#;
+            "tool_input":{"questions":[{"question":"More? ^7","options":[{"label":"yes"},{"label":"no"}]}]}}"#;
         let hook = hooked(port, again);
         until(port, "\"awaits\":\"page\"");
         say("terminal", "");
         assert_eq!(hook.join().unwrap(), "null");
         until(port, "\"awaits\":\"terminal\"");
-        let done = r#"{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","tool_response":{"answers":{"More?":"no"}}}"#;
+        let done = r#"{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","tool_response":{"answers":{"More? ^7":"no"}}}"#;
         call_as(port, "POST", "/hook", done, &me());
         assert!(!get(port, "/graph").contains("\"awaits\":\"terminal\""));
     }
@@ -5051,7 +5076,10 @@ mod tests {
         assert!(!waits.is_finished());
         say("answer", "q1 sqlite");
         say("answer", "q2 my own");
-        assert!(waits.join().unwrap().contains("\"Now?\":\"my own\""));
+        assert!(waits
+            .join()
+            .unwrap()
+            .contains("\"Now? (from ^7)\":\"my own\""));
         // the plan waits, is refused, waits again and is approved
         let waits = host(&claude, EXIT);
         let json = until(port, "\"state\":\"plan ready\"");
@@ -5105,7 +5133,7 @@ mod tests {
     fn a_question_is_of_the_plan_whoever_asks_it_while_the_agent_plans() {
         // the host of a background agent does not know the mode (`tf host`)
         const HOSTED: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"default","tool_name":"AskUserQuestion",
-            "tool_input":{"questions":[{"question":"Which?","options":[{"label":"this"}]}]}}"#;
+            "tool_input":{"questions":[{"question":"Which? (from ^7)","options":[{"label":"this"}]}]}}"#;
         let port = server(vec![src(P, DOC)]);
         call_as(port, "POST", "/session", "2", &me());
         let planned = |answer: &str| {
@@ -5125,6 +5153,46 @@ mod tests {
         let approved = r#"{"hook_event_name":"PostToolUse","tool_name":"ExitPlanMode"}"#;
         call_as(port, "POST", "/hook", approved, &me());
         assert!(!planned("that"));
+    }
+
+    #[test]
+    fn a_question_of_a_plan_with_no_known_cause_goes_back_to_the_model() {
+        let port = server(vec![src(P, DOC)]);
+        let ask = |path: &str, mode: &str, header: &str, text: &str| {
+            let body = format!(
+                r#"{{"hook_event_name":"PreToolUse","permission_mode":"{mode}","tool_name":"AskUserQuestion",
+                "tool_input":{{"questions":[{{"question":"{text}","header":"{header}","options":[{{"label":"a"}}]}}]}}}}"#
+            );
+            let said = call_as(port, "POST", path, &body, &me());
+            said.split("\r\n\r\n").nth(1).unwrap().to_string()
+        };
+        let back = r#"{"cause":"missing"}"#;
+        // a session of Claude Code with no work of tf is left alone (no page is open: the terminal asks)
+        call_as(port, "POST", "/hook", PROMPT, &me());
+        assert_eq!(ask("/hook", "plan", "", "Which?"), "null");
+        call_as(port, "POST", "/hook", LEFT, &me());
+        call_as(port, "POST", "/session", "2", &me());
+        call_as(port, "POST", "/hook", PROMPT, &me());
+        for text in [
+            "Which?",
+            "Which? (from ^99)",
+            "Which? ^p1",
+            "Which? ^7 ^99",
+            "Task 7: which?",
+        ] {
+            assert_eq!(ask("/hook", "plan", "", text), back, "{text}");
+            // the host of a background agent waits for the owner, but not with this
+            assert_eq!(ask("/host", "default", "", text), back, "{text}");
+        }
+        // the owner has seen none of them
+        assert!(get(port, "/graph").contains("\"plans\":[]"));
+        assert_eq!(ask("/hook", "plan", "", "Which? (from ^7)"), "null");
+        call(port, "POST", "/plan/2/add", "title: new\n\n");
+        assert_eq!(ask("/hook", "plan", "", "Which one? (from ^p1)"), "null");
+        assert_eq!(ask("/hook", "plan", "End session", "Done?"), "null");
+        let approved = r#"{"hook_event_name":"PostToolUse","tool_name":"ExitPlanMode"}"#;
+        call_as(port, "POST", "/hook", approved, &me());
+        assert_eq!(ask("/hook", "default", "", "Go on?"), "null");
     }
 
     #[test]

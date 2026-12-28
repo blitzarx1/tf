@@ -28,7 +28,8 @@ pub const USAGE: &str =
   --id ID          exact ID (defaults to all states)
   --project PATH   exact project chip, / for the home folder
   --tag TAG        require this tag
-  --link ID        direct neighbor, '<ID' for a prerequisite, '>ID' for a dependent
+  --link ID        direct neighbor, '<ID' for a prerequisite, '>ID' for a dependent,
+                   '^ID' for a task that came from ID (`caused by`)
                    (a link may name a task of another registered .tf: its state counts for
                    --ready, --blocked and --sort graph, and --next may return it, with its file)
   Repeat states, types, IDs, projects or roots for alternatives, tags or links to require each.
@@ -157,6 +158,8 @@ fn parse(args: &[String]) -> Result<Query<'_>, String> {
                         (Some(Dir::BlockedBy), number(n)?)
                     } else if let Some(n) = v.strip_prefix('>') {
                         (Some(Dir::Blocking), number(n)?)
+                    } else if let Some(n) = v.strip_prefix('^') {
+                        (Some(Dir::CausedBy), number(n)?)
                     } else {
                         (None, number(v)?)
                     });
@@ -248,7 +251,7 @@ impl Query<'_> {
                 }))
             && self.tags.iter().all(|&tag| t.tags.iter().any(|v| v == tag))
             && self.links.iter().all(|&(dir, n)| {
-                [Dir::BlockedBy, Dir::Blocking]
+                [Dir::BlockedBy, Dir::Blocking, Dir::CausedBy, Dir::Causes]
                     .into_iter()
                     .any(|d| dir.is_none_or(|x| x == d) && g.next(id, d).contains(&n))
             })

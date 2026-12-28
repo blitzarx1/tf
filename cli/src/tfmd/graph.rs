@@ -1,5 +1,6 @@
 //! The graph of links. A link needs to be written on one side only: `<A` on B and `>B` on A are
-//! the same edge, so the graph is the union of both.
+//! the same edge, so the graph is the union of both. A `^A` on B says where B came from: it is kept
+//! apart, and no order of the work follows it.
 
 use super::parser::{Document, Kind, Pic};
 use std::collections::{HashMap, HashSet};
@@ -10,11 +11,17 @@ pub enum Dir {
     BlockedBy,
     /// Follow the tasks a task blocks.
     Blocking,
+    /// The tasks a task came from (`^`): no order, nothing waits for them.
+    CausedBy,
+    /// The tasks that came from a task.
+    Causes,
 }
 
 pub struct Graph {
     blocked_by: HashMap<u64, Vec<u64>>,
     blocking: HashMap<u64, Vec<u64>>,
+    caused_by: HashMap<u64, Vec<u64>>,
+    causes: HashMap<u64, Vec<u64>>,
     pics: HashMap<u64, Pic>,
     kinds: HashMap<u64, Kind>,
     /// The tasks that hold back the ones they block (`Task::is_open`).
@@ -35,6 +42,8 @@ impl Graph {
         let mut g = Graph {
             blocked_by: HashMap::new(),
             blocking: HashMap::new(),
+            caused_by: HashMap::new(),
+            causes: HashMap::new(),
             pics: HashMap::new(),
             kinds: HashMap::new(),
             open: HashSet::new(),
@@ -55,6 +64,10 @@ impl Graph {
             for &n in t.blocking.iter().filter(|n| ids.contains(n)) {
                 push(&mut g.blocking, id, n);
             }
+            for &c in t.causes.iter().filter(|c| ids.contains(c)) {
+                push(&mut g.caused_by, id, c);
+                push(&mut g.causes, c, id);
+            }
         }
         for t in &doc.tasks {
             let Some(id) = t.id else { continue };
@@ -72,6 +85,8 @@ impl Graph {
         let map = match dir {
             Dir::BlockedBy => &self.blocked_by,
             Dir::Blocking => &self.blocking,
+            Dir::CausedBy => &self.caused_by,
+            Dir::Causes => &self.causes,
         };
         map.get(&id).map_or(&[], Vec::as_slice)
     }
@@ -260,6 +275,20 @@ mod tests {
         let g = Graph::new(&d);
         let open = |id| g.is_open(id);
         assert_eq!(g.cone(3, Dir::BlockedBy, open).0, [2, 3]);
+    }
+
+    #[test]
+    fn a_cause_is_kept_apart_and_orders_nothing() {
+        // the question 2 came from 1 and unblocks it: both ways, and no cycle
+        let d = Document::parse(
+            "## [todo] a\n`1`\\\n`<2`\n\n## [todo] q\n`2`\\\n`^1` `^9`\n\n## [todo] bug\n`3`\\\n`^1`\n",
+        );
+        let g = Graph::new(&d);
+        assert_eq!(g.next(2, Dir::CausedBy), [1]);
+        assert_eq!(g.next(1, Dir::Causes), [2, 3]);
+        assert_eq!(g.cone(1, Dir::BlockedBy, |_| true), (vec![2, 1], false));
+        assert_eq!(g.cone(1, Dir::Blocking, |_| true), (vec![1], false));
+        assert_eq!(g.cone(3, Dir::BlockedBy, |_| true), (vec![3], false));
     }
 
     #[test]

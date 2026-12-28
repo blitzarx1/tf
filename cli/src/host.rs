@@ -49,6 +49,9 @@ fn decision(input: &Value, reply: &Reply) -> Value {
         Reply::Unsaved(why) => {
             return json!({"behavior": "deny", "message": hook::unsaved(why)});
         }
+        Reply::NoCause => {
+            return json!({"behavior": "deny", "message": hook::NO_CAUSE});
+        }
         Reply::Keep(text) => return json!({"behavior": "deny", "message": hook::keep(text)}),
         Reply::Terminal => {
             return json!({"behavior": "deny", "message": OVER, "interrupt": true});
@@ -181,6 +184,9 @@ mod tests {
         assert_eq!(keep["behavior"], "deny");
         assert!(keep["message"].as_str().unwrap().ends_with("\nsmaller"));
         assert_eq!(keep["interrupt"], Value::Null);
+        let back = call("AskUserQuestion", json!({}), Some(Reply::NoCause));
+        assert_eq!(back["message"], hook::NO_CAUSE);
+        assert_eq!(back["interrupt"], Value::Null);
         // a saved plan ends the turn, one that could not be saved does not
         let saved = call("ExitPlanMode", plan.clone(), Some(Reply::Save));
         assert_eq!(saved["interrupt"], true);
