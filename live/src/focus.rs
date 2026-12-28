@@ -63,11 +63,16 @@ pub fn centred(on: Pos2, zoom: f32, size: Vec2) -> Frame {
     }
 }
 
+/// How far a move is at the part `t` of its time, 0 to 1: slow at the two ends.
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// The frame on the way from `from` (`t` 0) to `to` (`t` 1): the point in the middle of the graph
 /// moves along a line of the canvas and the zoom by equal factors, both slow at the two ends.
 pub fn blend(from: Frame, to: Frame, t: f32, size: Vec2) -> Frame {
-    let t = t.clamp(0.0, 1.0);
-    let t = t * t * (3.0 - 2.0 * t);
+    let t = ease(t);
     let (a, b) = (from.middle(size), to.middle(size));
     let zoom = from.zoom * (to.zoom / from.zoom).powf(t);
     centred(a + (b - a) * t, zoom, size)
@@ -135,6 +140,11 @@ impl Flight {
             from: None,
             since: now,
         }
+    }
+
+    /// Since when the flight is in its last phase, the fit; None while it zooms out.
+    pub fn fits_since(&self) -> Option<f64> {
+        (self.phase == Phase::Cones).then_some(self.since)
     }
 
     /// The frame the flight started on: `view`, the frame the page has, the first time it is

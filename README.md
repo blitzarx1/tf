@@ -296,7 +296,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   columns are between them in the graph, which lies under it in a shade. The tasks a filter leaves
   out go up too, faded. The layer is laid out anew for each focus, and its cards cannot be dragged;
   the graph under it keeps its places. The view flies to the layer in two steps: a zoom out until the
-  task is on the screen, none when it is there already, and a fit to the whole layer. You can pan and
+  task is on the screen, none when it is there already, and a fit to the whole layer. The cards rise
+  from their places in the graph while the shade comes, and go back down when the focus ends; from one
+  focus to the next the cards that stay move to their new places. A change of tab makes the layer anew. You can pan and
   zoom in the layer, and space fits it again. Esc and `r` bring the cards back to the graph and leave
   the task selected; a click beside the cards, another selection and a change of a filter end the
   focus too. A link of a focused or selected task that leaves the view has two small

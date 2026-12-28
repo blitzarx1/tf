@@ -2,11 +2,16 @@
 //! their own, so that they stand close to each other however far apart they are in the graph, the
 //! ground. Pure functions: which tasks go up and where their cards stand. The same input gives the
 //! same places. The page draws the ground, a shade over it and the layer (`App::raise`).
+//!
+//! `Motion` is the way of the cards between the two: up when a focus begins, down when it ends, and
+//! from one place of the layer to another when the focus or the tasks change. A new motion starts
+//! where the cards are at that moment, so nothing jumps.
 
+use crate::focus::{ease, PHASE_SECS};
 use crate::model::{self, Input};
 use crate::tree;
 use eframe::egui::{Pos2, Vec2};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The tasks that go up: the focused ones and those at most `n` links from one of them.
 pub fn members(input: &Input, focus: &BTreeSet<u64>, n: usize) -> HashSet<u64> {
@@ -60,10 +65,174 @@ pub fn anchor(places: &mut HashMap<u64, Pos2>, fixed: &HashMap<u64, Pos2>) {
     }
 }
 
+/// How a card in the air is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub at: Pos2,
+    /// 0 on the ground, 1 in the layer.
+    pub height: f32,
+    /// 1 as it is, 0 not seen: a task that is not drawn on the ground comes and goes in the air.
+    pub seen: f32,
+}
+
+impl Spot {
+    /// In the layer, at `at`.
+    pub fn up(at: Pos2) -> Self {
+        let (height, seen) = (1.0, 1.0);
+        Spot { at, height, seen }
+    }
+
+    fn to(self, end: Spot, t: f32) -> Spot {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Spot {
+            at: self.at.lerp(end.at, t),
+            height: mix(self.height, end.height),
+            seen: mix(self.seen, end.seen),
+        }
+    }
+}
+
+/// The cards on their way, all in the same time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Motion {
+    /// Where each card starts, and its place in the layer; None for one that goes to the ground.
+    ways: BTreeMap<u64, (Spot, Option<Pos2>)>,
+    /// How dark the shade over the ground is at the start and at the end, 0 to 1.
+    shade: (f32, f32),
+    /// When it started; None while it waits.
+    since: Option<f64>,
+}
+
+impl Motion {
+    /// The way of the cards that are in the air now, `air`, and of the ones that go up from the
+    /// `ground`, to their places `to` in the layer; the ones with no place there go down. `shade`
+    /// is how dark it is now. It waits for `start`.
+    pub fn new(
+        air: &BTreeMap<u64, Spot>,
+        to: &HashMap<u64, Pos2>,
+        ground: &HashMap<u64, Pos2>,
+        shade: f32,
+    ) -> Self {
+        let from = |id: &u64, end: Pos2| match (air.get(id), ground.get(id)) {
+            (Some(spot), _) => *spot,
+            (None, Some(at)) => Spot {
+                at: *at,
+                height: 0.0,
+                seen: 1.0,
+            },
+            (None, None) => Spot {
+                seen: 0.0,
+                ..Spot::up(end)
+            },
+        };
+        let up = to.iter().map(|(id, p)| (*id, (from(id, *p), Some(*p))));
+        let left = air.iter().filter(|(id, _)| !to.contains_key(id));
+        let down = left.map(|(id, spot)| (*id, (*spot, None)));
+        Motion {
+            ways: up.chain(down).collect(),
+            shade: (shade, if to.is_empty() { 0.0 } else { 1.0 }),
+            since: None,
+        }
+    }
+
+    pub fn start(&mut self, now: f64) {
+        self.since.get_or_insert(now);
+    }
+
+    pub fn waits(&self) -> bool {
+        self.since.is_none()
+    }
+
+    /// The part of its time that is over at `now`, 0 to 1.
+    pub fn part(&self, now: f64) -> f32 {
+        let part = |since: f64| ((now - since) / PHASE_SECS).clamp(0.0, 1.0) as f32;
+        self.since.map_or(0.0, part)
+    }
+
+    /// Every card of it at the time `now`. A card that goes down goes to where its card on the
+    /// `ground` is now.
+    pub fn spots(&self, ground: &HashMap<u64, Pos2>, now: f64) -> BTreeMap<u64, Spot> {
+        let t = ease(self.part(now));
+        let spot = |(id, (from, to)): (&u64, &(Spot, Option<Pos2>))| {
+            let end = match (to, ground.get(id)) {
+                (Some(at), _) => Spot::up(*at),
+                (None, Some(at)) => Spot {
+                    at: *at,
+                    height: 0.0,
+                    seen: 1.0,
+                },
+                (None, None) => Spot { seen: 0.0, ..*from },
+            };
+            (*id, from.to(end, t))
+        };
+        self.ways.iter().map(spot).collect()
+    }
+
+    /// How dark the shade over the ground is at the time `now`, 0 to 1.
+    pub fn shade(&self, now: f64) -> f32 {
+        self.shade.0 + (self.shade.1 - self.shade.0) * ease(self.part(now))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use eframe::egui::pos2;
+
+    fn on_ground(at: Pos2) -> Spot {
+        Spot {
+            at,
+            height: 0.0,
+            seen: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_card_rises_from_its_place_on_the_ground_to_the_one_in_the_layer() {
+        let ground = HashMap::from([(1, pos2(0.0, 0.0)), (2, pos2(50.0, 0.0))]);
+        let to = HashMap::from([(1, pos2(100.0, 40.0)), (3, pos2(7.0, 7.0))]);
+        let mut m = Motion::new(&BTreeMap::new(), &to, &ground, 0.0);
+        // it waits for its start, however long
+        assert!(m.waits());
+        assert_eq!(m.spots(&ground, 99.0)[&1], on_ground(pos2(0.0, 0.0)));
+        m.start(10.0);
+        let half = m.spots(&ground, 10.0 + PHASE_SECS / 2.0);
+        assert_eq!((half[&1].at, half[&1].height), (pos2(50.0, 20.0), 0.5));
+        // a task that is not on the ground comes at its place
+        assert_eq!((half[&3].at, half[&3].seen), (pos2(7.0, 7.0), 0.5));
+        assert!(!half.contains_key(&2), "it stays on the ground");
+        assert_eq!(m.shade(10.0 + PHASE_SECS / 2.0), 0.5);
+        let end = m.spots(&ground, 11.0);
+        assert_eq!(end[&1], Spot::up(to[&1]));
+        assert_eq!((m.part(11.0), m.shade(11.0)), (1.0, 1.0));
+    }
+
+    #[test]
+    fn a_motion_that_is_cut_goes_on_from_where_the_cards_are() {
+        let ground = HashMap::from([(1, pos2(0.0, 0.0)), (2, pos2(0.0, 90.0))]);
+        let to = HashMap::from([(1, pos2(100.0, 0.0)), (2, pos2(100.0, 90.0))]);
+        let mut up = Motion::new(&BTreeMap::new(), &to, &ground, 0.0);
+        up.start(0.0);
+        let cut = PHASE_SECS / 2.0;
+        // another focus: 2 stays in the layer at another place, 1 goes down
+        let next = HashMap::from([(2, pos2(100.0, 0.0))]);
+        let air = up.spots(&ground, cut);
+        let mut m = Motion::new(&air, &next, &ground, up.shade(cut));
+        m.start(cut);
+        assert_eq!(m.spots(&ground, cut), air);
+        assert_eq!(m.shade(cut), 0.5);
+        // the ground card moved meanwhile: 1 lands on it
+        let ground = HashMap::from([(1, pos2(5.0, 5.0)), (2, pos2(0.0, 90.0))]);
+        let end = m.spots(&ground, 9.0);
+        assert_eq!(end[&1], on_ground(pos2(5.0, 5.0)));
+        assert_eq!(end[&2], Spot::up(pos2(100.0, 0.0)));
+        // the focus ends: all go down and the shade goes
+        let mut down = Motion::new(&end, &HashMap::new(), &HashMap::new(), 1.0);
+        down.start(9.0);
+        assert_eq!(down.shade(10.0), 0.0);
+        let gone = down.spots(&HashMap::new(), 10.0);
+        assert_eq!((gone[&2].at, gone[&2].seen), (pos2(100.0, 0.0), 0.0));
+    }
 
     const STEP: Vec2 = Vec2::new(100.0, 10.0);
 

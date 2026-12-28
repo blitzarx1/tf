@@ -7,13 +7,16 @@
 use crate::model::{transient, Kind, Payload};
 use crate::theme::{self, colors};
 use eframe::egui::{
-    epaint::{text::LayoutJob, RectShape, TextShape},
+    epaint::{shape_transform::adjust_colors, text::LayoutJob, RectShape, TextShape},
     Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
 };
 use egui_graphs::{DisplayNode, DrawContext, NodeProps};
-use petgraph::{stable_graph::IndexType, EdgeType};
+use petgraph::{
+    stable_graph::{DefaultIx, IndexType},
+    Directed, EdgeType,
+};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The default size of a card in the canvas units; the layout spaces the nodes by it.
 pub const W: f32 = 240.0;
@@ -24,6 +27,7 @@ thread_local! {
     static FOCUSED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static REWORKED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static AWAITING: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
+    static SEEN: RefCell<BTreeMap<u64, f32>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Names the focused tasks: their cards have the golden border.
@@ -39,6 +43,11 @@ pub fn set_reworked(ids: BTreeSet<u64>) {
 /// Names the questions that wait for an answer.
 pub fn set_awaiting(ids: BTreeSet<u64>) {
     AWAITING.with(|f| *f.borrow_mut() = ids);
+}
+
+/// Says how much of a card is seen, 0 (not drawn) to 1, for the cards that are not wholly there.
+pub fn set_seen(of: BTreeMap<u64, f32>) {
+    SEEN.with(|s| *s.borrow_mut() = of);
 }
 
 /// How bright a mark that breathes is at the time `t` of the page, 0.4 to 1.
@@ -115,6 +124,12 @@ fn id_line(line: &str) -> (String, Option<Kind>) {
 }
 
 impl Card {
+    /// The shapes of the card with its middle at `at`, for a painter other than the graph view.
+    pub fn shapes_at(mut self, at: Pos2, ctx: &DrawContext) -> Vec<Shape> {
+        self.pos = at;
+        DisplayNode::<Payload, (), Directed, DefaultIx>::shapes(&mut self, ctx)
+    }
+
     /// The tags as a row of chips at the bottom of the card, in the colour of the tag; the ones
     /// that do not fit the width are one `+N` chip.
     fn tag_chips(
@@ -205,7 +220,9 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         let rect =
             Rect::from_center_size(ctx.meta.canvas_to_screen_pos(self.pos), Vec2::new(w, h) * z);
         // out of view: laying out its texts is most of the work of a card
-        if !ctx.painter.clip_rect().intersects(rect) {
+        let seen = SEEN.with(|s| s.borrow().get(&self.id).copied());
+        let seen = seen.unwrap_or(1.0);
+        if !ctx.painter.clip_rect().intersects(rect) || seen <= 0.0 {
             return Vec::new();
         }
         let accent = self.color.unwrap_or(colors().muted);
@@ -323,6 +340,11 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         shapes.push(TextShape::new(id_pos, id_galley, colors().muted).into());
         shapes.push(TextShape::new(title_pos, title_galley, colors().text).into());
         self.tag_chips(ctx, rect, x, &tags, &fade, &mut shapes);
+        if seen < 1.0 {
+            for s in &mut shapes {
+                adjust_colors(s, move |c| *c = c.gamma_multiply(seen));
+            }
+        }
         shapes
     }
 
