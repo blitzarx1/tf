@@ -12,7 +12,7 @@
 //! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
 //! is not empty, else the tasks that are in the cones of the selection and in the filtered set
 //! (what the search and the chips let through). The filters have priority over the cones of a
-//! selection: they fade them, or hide them; only a hover with ctrl lights whole cones. A selection and a focus are transient: a change of
+//! selection: they fade them, or hide them; only a hover lights whole cones. A selection and a focus are transient: a change of
 //! any filter drops them (`drop_picks`); a task picked after it is drawn and has its own look
 //! whatever the filters say. The link under the task counts is a switch of what is drawn,
 //! every task or only the filtered set; it names what a click draws. In the details the tags and the paths of the
@@ -366,14 +366,10 @@ pub struct App {
     /// The box of the projects of the left bar: only the sessions of the chosen projects are
     /// listed (of every project when none is chosen).
     session_projects: Pick,
-    /// Ctrl is pressed in this frame: only then a hover lights the cones of its tasks and fades the
-    /// rest (`lit`). Without it the whole graph would flicker at every move of the pointer; the
-    /// selected look and the preview of the right bar need no key.
-    ctrl: bool,
     /// The log of the session that is shown: its goal and the entries.
     log: Option<(u64, Vec<model::LogEntry>)>,
     /// The task whose link (a task of a session, of the details, of a multiselect) the pointer is
-    /// on in this frame: its card looks selected, with its cones lit if `ctrl`, while it lasts. A look
+    /// on in this frame: its card looks selected, with its cones lit, while it lasts. A look
     /// only: the selection, the details and the picks the server gets do not change.
     link_hover: Cell<Option<u64>>,
     /// The task of a hovered link of a session card: the right bar previews it (`shown_details`).
@@ -384,7 +380,7 @@ pub struct App {
     /// like a hovered link (`marked`) and the right bar previews it.
     card_hover: Option<u64>,
     /// The session whose card the pointer is on in this frame: its tasks look selected, with their
-    /// cones lit if `ctrl`, and the right bar previews its summary. A look only, as `link_hover`.
+    /// cones lit, and the right bar previews its summary. A look only, as `link_hover`.
     session_hover: Cell<Option<u64>>,
     /// The session whose card was clicked: its tasks are the focus, and the right bar has its
     /// summary, until the selection changes.
@@ -565,7 +561,6 @@ impl App {
             axis: None,
             session_text: Pick::default(),
             session_projects: Pick::default(),
-            ctrl: false,
             log: None,
             link_hover: Cell::new(None),
             link_preview: Cell::new(None),
@@ -2168,8 +2163,8 @@ impl App {
 
     /// The tasks that stay lit while the rest is faded, None when nothing is faded: the highlight
     /// of the cli, else the tasks in the cones of the selection, when there is one, and in the
-    /// filtered set, when the filters leave a task out: they fade the cones of a selection too. With
-    /// `ctrl` the whole cones of what is hovered are lit as well, whatever the filters say. The
+    /// filtered set, when the filters leave a task out: they fade the cones of a selection too. The
+    /// whole cones of what is hovered are lit as well, whatever the filters say. The
     /// selected and the focused card have their own look, which no filter changes.
     fn lit(&self) -> Option<HashSet<u64>> {
         if !self.cli_highlight.is_empty() {
@@ -2178,11 +2173,7 @@ impl App {
         let filtered = self.filtered();
         let filtered = (filtered.len() < self.input.nodes.len()).then_some(filtered);
         let picks = self.picks();
-        let hovered = if self.ctrl {
-            self.hovered()
-        } else {
-            BTreeSet::new()
-        };
+        let hovered = self.hovered();
         if picks.is_empty() && hovered.is_empty() {
             return filtered;
         }
@@ -4378,7 +4369,6 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.take_messages();
         theme::follow(ui, self.layout.theme.unwrap_or(theme::DEFAULT));
-        self.ctrl = ui.input(|i| i.modifiers.ctrl);
         // the bars name the hovered link again in this frame, before the cards are painted
         self.link_hover.set(None);
         self.link_preview.set(None);
@@ -6579,8 +6569,7 @@ mod tests {
         assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
         assert_eq!(drawn(&app), BTreeSet::from([1, 4]), "the ground");
-        // a hover with ctrl lights them there too
-        app.ctrl = true;
+        // a hover lights them there too
         app.card_hover = Some(1);
         assert_eq!(lit(&app), Some(lifted(&app)));
     }
@@ -7009,7 +6998,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hover_of_a_link_and_of_a_session_card_needs_no_key() {
+    fn the_pointer_hovers_a_link_and_a_session_card() {
         let app = planning();
         let ctx = egui::Context::default();
         // what the pointer at `at` hovers: the link at the top, or the session card under it
@@ -7044,33 +7033,8 @@ mod tests {
     }
 
     #[test]
-    fn a_hover_lights_the_cones_and_fades_the_rest_only_with_ctrl() {
-        let mut app = app(FOUR);
-        for ctrl in [false, true] {
-            app.ctrl = ctrl;
-            app.selected = None;
-            app.card_hover = Some(1);
-            // the look and the preview are there either way
-            assert_eq!(app.marked(), BTreeSet::from([1]));
-            assert_eq!(app.shown_details(), Some(1));
-            assert_eq!(lit(&app), ctrl.then(|| BTreeSet::from([1, 2, 3])));
-            // a selection fades with no key, and a hover adds its cones to it with ctrl
-            app.card_hover = Some(4);
-            app.selected = Some(1);
-            assert_eq!(app.marked(), BTreeSet::from([1, 4]));
-            let cones = if ctrl {
-                vec![1, 2, 3, 4]
-            } else {
-                vec![1, 2, 3]
-            };
-            assert_eq!(lit(&app), Some(BTreeSet::from_iter(cones)));
-        }
-    }
-
-    #[test]
     fn a_hovered_link_adds_its_task_to_the_look_of_the_selection_only() {
         let mut app = app(FOUR);
-        app.ctrl = true;
         // no pick, no hover: nothing marked, nothing faded
         assert!(app.marked().is_empty());
         assert_eq!(lit(&app), None);
@@ -7096,13 +7060,12 @@ mod tests {
     }
 
     #[test]
-    fn a_hover_with_ctrl_lights_the_whole_cones_whatever_the_filters_say() {
+    fn a_hover_lights_the_whole_cones_whatever_the_filters_say() {
         let mut app = app(FOUR);
         // the todo chip leaves 2 and 3 out
         app.filters.chips.todo = true;
-        app.card_hover = Some(2);
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 4])));
-        app.ctrl = true;
+        app.card_hover = Some(2);
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
         // the cones of a selection are cut by the filters, the ones of the hovered task are not
         app.selected = Some(1);
@@ -7111,13 +7074,13 @@ mod tests {
         // the selected task itself is hovered
         app.card_hover = Some(1);
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-        app.ctrl = false;
+        app.card_hover = None;
         assert_eq!(lit(&app), Some(BTreeSet::from([1])));
         // with `match` it draws no card more
         app.selected = None;
         app.filters.show = Show::Match;
         let before = drawn(&app);
-        app.ctrl = true;
+        app.card_hover = Some(1);
         assert_eq!(drawn(&app), before);
         assert_eq!(before, BTreeSet::from([1, 4]));
     }
