@@ -1461,7 +1461,14 @@ pub struct Preset {
     past: bool,
 }
 
-pub const PRESETS: [Preset; 4] = [
+/// The preset the page opens with.
+pub const OPENS_WITH: Preset = Preset {
+    name: "last 3d",
+    back: 2,
+    past: false,
+};
+
+pub const PRESETS: [Preset; 5] = [
     Preset {
         name: "today",
         back: 0,
@@ -1473,6 +1480,7 @@ pub const PRESETS: [Preset; 4] = [
         past: true,
     },
     // today is one of the days
+    OPENS_WITH,
     Preset {
         name: "last 7d",
         back: 6,
@@ -1773,6 +1781,7 @@ mod tests {
                 at("2026-12-31"),
                 Some("2026-12-31 23:59 UTC".to_string()),
             ),
+            ("last 3d", at("2026-12-30"), None),
             ("last 7d", at("2026-12-26"), None),
             ("last 30d", at("2026-12-03"), None),
         ];

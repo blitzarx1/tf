@@ -505,7 +505,16 @@ fn shape(i: &Input) -> (Vec<u64>, Vec<(u64, u64, bool)>) {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::register(&cc.egui_ctx);
-        Self::blank()
+        let mut app = Self::blank();
+        app.open_filters(now_secs());
+        app
+    }
+
+    /// The filters the page opens with, at the time `now`. They are no change of a filter: nothing
+    /// is picked yet that one would drop.
+    fn open_filters(&mut self, now: u64) {
+        self.filters.span = model::OPENS_WITH.span(now);
+        self.filtered_by = self.filters.key();
     }
 
     /// The app before the first graph; it needs no egui context.
@@ -5046,6 +5055,36 @@ mod tests {
         show(vec![button(true)]);
         show(vec![button(false)]);
         show(Vec::new())
+    }
+
+    #[test]
+    fn the_page_opens_with_the_last_three_days_lit_and_the_older_tasks_faded() {
+        // 2027-01-01, noon: the first of the three days is 2026-12-30
+        let now = 1798761600 + 43200;
+        let first = 1798761600 - 2 * 86400;
+        let mut app = App::blank();
+        app.open_filters(now);
+        let (old, new) = (first - 1, first);
+        app.apply(
+            serde_json::from_str(&format!(
+                r#"{{"nodes":[{{"id":{old},"title":"a","state":"todo"}},
+                {{"id":{new},"title":"b","state":"todo"}}]}}"#
+            ))
+            .unwrap(),
+        );
+        assert_eq!(drawn(&app), BTreeSet::from([old, new]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([new])));
+        // it is no change of a filter: a task picked at once stays picked
+        app.selected = Some(old);
+        app.drop_picks();
+        assert_eq!(app.selected, Some(old));
+        // the chip is on, and a click on it takes the limits off
+        app.selected = None;
+        let axis = (old, new);
+        click_text("last 3d", |ui| {
+            time_row(ui, &mut app.filters.span, axis, now)
+        });
+        assert_eq!(lit(&app), None);
     }
 
     #[test]
