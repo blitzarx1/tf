@@ -1936,7 +1936,9 @@ impl App {
         let node = front.hovered_node().and_then(|i| front.node(i))?;
         let id = node.payload().0;
         let z = meta.canvas_to_screen_size(1.0);
-        let middle = meta.canvas_to_screen_pos(node.location());
+        // the graph view counts from its own corner, as in `on_canvas`
+        let corner = graph.rect.left_top().to_vec2();
+        let middle = meta.canvas_to_screen_pos(node.location()) + corner;
         let size = egui::Vec2::from(card::size()) * z;
         let rect = egui::Rect::from_center_size(middle, size);
         match card::spot(ui.ctx(), rect, z, id, at)? {
@@ -6548,6 +6550,60 @@ mod tests {
             eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
         });
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_click_on_the_icon_after_the_time_copies_the_id_and_selects_nothing() {
+        /// The right end of the first time drawn on a card, on the screen.
+        fn time_end(s: &egui::Shape) -> Option<egui::Pos2> {
+            match s {
+                egui::Shape::Vec(v) => v.iter().find_map(time_end),
+                egui::Shape::Text(t) if t.galley.text().starts_with(&model::utc(1)) => {
+                    Some(t.visual_bounding_rect().right_center())
+                }
+                _ => None,
+            }
+        }
+        // the graph is beside the bar of the sessions, or has the corner of the page
+        for (bar, focused) in [(true, false), (true, true), (false, false)] {
+            let ctx = egui::Context::default();
+            let mut app = app(FOUR);
+            app.left_open = bar;
+            let mut at = None;
+            let mut show = |app: &mut App, events| {
+                let size = egui::vec2(1600.0, 900.0);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
+                });
+                out.textures_delta.clear();
+                out.shapes.iter().rev().find_map(|s| time_end(&s.shape))
+            };
+            if focused {
+                app.focus_on(2, 0.0);
+            }
+            for _ in 0..200 {
+                at = show(&mut app, Vec::new());
+            }
+            app.selected = None;
+            let icon = at.expect("a card shows its time") + egui::vec2(9.0, 0.0);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: icon,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            for event in [egui::Event::PointerMoved(icon), button(true), button(false)] {
+                show(&mut app, vec![event]);
+            }
+            show(&mut app, Vec::new());
+            assert!(app.copied.borrow().is_some(), "{bar} {focused} {icon:?}");
+            assert_eq!(app.selected, None, "{bar} {focused}");
+        }
     }
 
     #[test]
