@@ -1,5 +1,8 @@
-## [draft] when session changes status it looses focus on the session card and looses `focus` for tasks
-`1798445672`
+## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
+`1798446252`
+
+## [draft] time filters presets: today, yesterday, last week, last month; chips below the sliders which set the sliders to corresponding locations
+`1798446574`
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -132,6 +135,45 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a focused session loses its focus when its status changes
+`1798445672` `!bug` `live` `dynamic-plan-mode`\
+`<1798191991` `<1798444828`\
+`da69465b-410b-4d0b-a06c-79348db05b3a` `@a77c21c`
+
+A click on a session card focuses the session: the right bar shows it and its tasks are focused.
+When the session changes its status, both are lost. They must stay: the session is followed through
+the changes of its status, and so are its tasks.
+
+<details><summary>A · A</summary>
+
+A: Original wording: when session changes status it looses focus on the session card and looses
+   `focus` for tasks
+
+A: A focused session stays in the right bar and its tasks stay focused through every change of its
+   status.
+
+   Root cause: the page remembered the session by its id, and the id changes when the plan of a
+   session with no task yet is approved or saved, or when the agent of a play starts with another
+   first task.
+
+   * The page finds the session by its Claude Code session then (`successor` in `live/src/app.rs`),
+     among the running ones, then the saved plans, never in the history.
+   * When the proposals become tasks, the tasks are focused and the view flies to them; after a pan
+     they are only selected.
+
+   Committed in a77c21c on the branch `focus-generations-and-tree-order`; the owner chose "close,
+   commit, push, merge into `main` and push".
+
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/focus-generations-and-tree-order?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, and reload the open page.
+
+   Note: a single proposed card that was focused by itself, not through its session, still loses
+   the focus when the plan is written.
+
+</details>
 
 ## [done] the tree view has only the horizontal layout
 `1798445613` `live` `graph`\
