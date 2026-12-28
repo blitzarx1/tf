@@ -30,7 +30,6 @@
 
 use crate::areas;
 use crate::card;
-use crate::exits::{self, What};
 use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::lift::{self, Motion, Spot};
@@ -412,9 +411,8 @@ pub struct App {
     focus: BTreeSet<u64>,
     /// Where the cards of the focus were in the last frame: when one moves, the view follows.
     focus_at: BTreeMap<u64, egui::Pos2>,
-    /// The flight of the view to its goal, while it runs.
+    /// The flight of the view to the focused tasks, while it runs.
     flight: Option<Flight>,
-    goal: Goal,
     /// How many generations on each side of the focused task the flight zooms in on.
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
@@ -584,7 +582,6 @@ impl App {
             focus: BTreeSet::new(),
             focus_at: BTreeMap::new(),
             flight: None,
-            goal: Goal::Focus,
             focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
             play_goal: None,
@@ -1272,7 +1269,7 @@ impl App {
         self.selected = Some(id);
         self.focus = BTreeSet::from([id]);
         self.session_focus = None;
-        self.fly(Goal::Focus, now);
+        self.fly(now);
     }
 
     /// A task has no card in the tab `tags`: the tree opens for a focus.
@@ -1282,10 +1279,9 @@ impl App {
         }
     }
 
-    /// Starts a flight of the view to `goal` at the time `now` of the page. It changes no selection
-    /// and no focus.
-    fn fly(&mut self, goal: Goal, now: f64) {
-        self.goal = goal;
+    /// Starts a flight of the view to the focused tasks at the time `now` of the page. It changes
+    /// no selection and no focus.
+    fn fly(&mut self, now: f64) {
         self.held = false;
         self.flight = Some(Flight::new(now));
     }
@@ -1296,7 +1292,7 @@ impl App {
         self.show_tasks();
         self.session_landed = false;
         self.pick_session(id);
-        self.fly(Goal::Focus, now);
+        self.fly(now);
         if self.focus.is_empty() {
             self.flight = None;
         }
@@ -1375,8 +1371,7 @@ impl App {
         if self.session_focus.is_some_and(other) {
             self.session_focus = None;
         }
-        // a flight of the buttons on the links needs no focus
-        if self.focus.is_empty() && self.goal == Goal::Focus {
+        if self.focus.is_empty() {
             self.flight = None;
         }
     }
@@ -1387,7 +1382,7 @@ impl App {
     /// the focus (`end_focus`). A press only ends the flight: it may take a card, which does not
     /// move the view.
     fn take_view(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        if self.focus.is_empty() && self.flight.is_none() && self.focused_session().is_none() {
+        if self.focus.is_empty() && self.focused_session().is_none() {
             return;
         }
         let typed = ui.ctx().egui_wants_keyboard_input();
@@ -1448,7 +1443,7 @@ impl App {
             && self.replay.is_none()
             && self.grab.is_none();
         if (moved || others) && still && !self.fit && !self.held {
-            self.fly(Goal::Focus, now);
+            self.fly(now);
         }
     }
 
@@ -1531,7 +1526,7 @@ impl App {
         // at the end of a replay
         let back = was.is_none() && self.flight.is_none();
         if changed || back {
-            self.fly(Goal::Focus, now);
+            self.fly(now);
         }
         // the ground has no pointer over it while the layer is there
         if let Some(i) = self.graph.hovered_node() {
@@ -1567,8 +1562,7 @@ impl App {
     fn move_cards(&mut self, now: f64) {
         let moved = self.motion.is_some();
         if let Some(m) = &mut self.motion {
-            let flight = self.flight.filter(|_| self.goal == Goal::Focus);
-            match flight.map(|f| f.fits_since()) {
+            match self.flight.map(|f| f.fits_since()) {
                 Some(None) => {}
                 Some(Some(since)) => m.start(since),
                 None => m.start(now),
@@ -1646,32 +1640,11 @@ impl App {
         }
     }
 
-    /// The bounds the flight to the goal goes by: of what must be on the screen first, and of what
-    /// the view is fitted to. None when nothing of it is drawn.
+    /// The bounds a flight goes by: of the focused tasks, which must be on the screen first, and of
+    /// these with their generations (the layer), which the view is fitted to. While the cards wait
+    /// to go up the focused ones are where they wait. None when nothing of it is drawn.
     fn flight_bounds(&self) -> Option<(egui::Rect, egui::Rect)> {
         let cards = self.cards();
-        let of = |ids: &mut dyn Iterator<Item = u64>| {
-            ids.filter_map(|id| cards.get(&id).copied())
-                .reduce(|a, b| a.union(b))
-        };
-        match self.goal {
-            Goal::Focus => self.focus_bounds(&cards),
-            Goal::Link { near, far } => {
-                let (near, far) = (cards.get(&near)?, cards.get(&far)?);
-                Some((*near, near.union(*far)))
-            }
-            Goal::Cones => {
-                let picks = of(&mut self.picks().into_iter())?;
-                let cones = self.fit_ids();
-                let cones = cones.unwrap_or_else(|| cards.keys().copied().collect());
-                Some((picks, of(&mut cones.into_iter())?))
-            }
-        }
-    }
-
-    /// The bounds of the focused tasks, and of these with their generations: of the layer. While
-    /// the cards wait to go up the focused ones are where they wait.
-    fn focus_bounds(&self, cards: &HashMap<u64, egui::Rect>) -> Option<(egui::Rect, egui::Rect)> {
         let of = |ids: &mut dyn Iterator<Item = &u64>, cards: &HashMap<u64, egui::Rect>| {
             let cards = ids.filter_map(|id| cards.get(id).copied());
             cards.reduce(|a, b| a.union(b))
@@ -1681,119 +1654,12 @@ impl App {
         let task = if waits {
             of(&mut self.focus.iter(), &placed(self.front()))
         } else {
-            of(&mut self.focus.iter(), cards)
+            of(&mut self.focus.iter(), &cards)
         };
-        Some((task?, of(&mut near.iter(), cards)?))
+        Some((task?, of(&mut near.iter(), &cards)?))
     }
 
-    /// The links of the picks that leave the graph `rect`, drawn in the frame `view`: the card of
-    /// the picked task is on the screen, the one at the other end is wholly out of it. None while
-    /// the view moves by itself, and none when no links are drawn.
-    fn exits(&self, view: Frame, rect: egui::Rect) -> Vec<exits::Place> {
-        if self.flight.is_some() || self.replay.is_some() || !self.settings.wires {
-            return Vec::new();
-        }
-        let offset = rect.left_top().to_vec2() + view.pan;
-        let place = |p: egui::Pos2| (p.to_vec2() * view.zoom + offset).to_pos2();
-        let cards = self.cards();
-        let on = |id: u64| {
-            let card = cards.get(&id)?;
-            let card = egui::Rect::from_min_max(place(card.min), place(card.max));
-            Some(card.intersects(rect))
-        };
-        let picks = self.picks();
-        let mut out = Vec::new();
-        for w in self.lift.as_ref().map_or(&self.wires, |l| &l.wires) {
-            for (near, far) in [(w.from, w.to), (w.to, w.from)] {
-                if !picks.contains(&near) || on(near) != Some(true) || on(far) != Some(false) {
-                    continue;
-                }
-                // two tasks may have a link each way: one place says where the other task is
-                if out
-                    .iter()
-                    .any(|e: &exits::Exit| (e.near, e.far) == (near, far))
-                {
-                    continue;
-                }
-                let at = |&(x, y): &(f32, f32)| place(egui::pos2(x, y)).into();
-                let mut line: Vec<(f32, f32)> = w.points.iter().map(at).collect();
-                if near == w.to {
-                    line.reverse();
-                }
-                if let Some((side, at)) = exits::leaves(&line, rect) {
-                    out.push(exits::Exit {
-                        near,
-                        far,
-                        side,
-                        at,
-                    });
-                }
-            }
-        }
-        exits::place(&out, rect, EXIT_SIZE)
-    }
-
-    /// The two buttons on every link that leaves the graph `rect` (`exits`): an arrow, to the task
-    /// at its other end, and crossed arrows, to the full cones of the picks. Both only move the
-    /// view. Returns the hidden task whose buttons the pointer is on.
-    fn exits_ui(&mut self, ui: &egui::Ui, rect: egui::Rect) -> Option<u64> {
-        let meta = MetadataFrame::new(None).load(ui);
-        let view = Frame {
-            zoom: meta.zoom,
-            pan: meta.pan,
-        };
-        let (mut hovered, mut goal) = (None, None);
-        for (i, e) in self.exits(view, rect).iter().enumerate() {
-            let key = match e.what {
-                What::Link { near, far } => (near, far),
-                What::More(_) => (0, i as u64),
-            };
-            // an area of its own: a click on it does not reach the graph under it
-            egui::Area::new(egui::Id::unique(("exit", key)))
-                .fixed_pos(e.rect.min)
-                .constrain(false)
-                .fade_in(false)
-                .show(ui.ctx(), |ui| {
-                    let (near, far) = match e.what {
-                        What::Link { near, far } => (near, far),
-                        What::More(n) => {
-                            ui.label(RichText::new(format!("+{n}")).small().weak());
-                            return;
-                        }
-                    };
-                    let (edges, back) = (&self.input.edges, (near, far));
-                    let caused = self.input.causes.contains(&(far, near));
-                    let blocks = edges.contains(&(far, near)) || (caused && !edges.contains(&back));
-                    let title = self.input.nodes.iter().find(|t| t.id == far);
-                    let title = title.map_or("", |t| t.title.as_str());
-                    ui.spacing_mut().item_spacing.x = EXIT_SIZE.x - 2.0 * EXIT_SIZE.y;
-                    ui.horizontal(|ui| {
-                        let icon = if blocks { Icon::Left } else { Icon::Right };
-                        let link = icon_button(ui, icon)
-                            .on_hover_text(format!("scale to `{title}`, the focus stays"));
-                        let cones = icon_button(ui, Icon::Crossed).on_hover_text(
-                            "scale to all it is blocked by and blocks, the focus stays",
-                        );
-                        if link.hovered() || cones.hovered() {
-                            hovered = Some(far);
-                        }
-                        if link.clicked() {
-                            goal = Some(Goal::Link { near, far });
-                        }
-                        if cones.clicked() {
-                            goal = Some(Goal::Cones);
-                        }
-                    });
-                });
-        }
-        if let Some(goal) = goal {
-            self.fly(goal, ui.input(|i| i.time));
-            ui.ctx().request_repaint();
-        }
-        hovered
-    }
-
-    /// One frame of the flight to the goal: the two frames it goes to are counted from
+    /// One frame of the flight to the focused tasks: the two frames it goes to are counted from
     /// the view the flight started on and the places the cards have now (`flight_bounds`), and the
     /// view is put where the flight is at this time.
     fn step_flight(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
@@ -1801,11 +1667,10 @@ impl App {
             return;
         };
         // a new focus has no layer yet: the flight starts when it has
-        if self.goal == Goal::Focus
-            && self
-                .lift
-                .as_ref()
-                .is_some_and(|l| l.key.focus != self.focus)
+        if self
+            .lift
+            .as_ref()
+            .is_some_and(|l| l.key.focus != self.focus)
         {
             ui.ctx().request_repaint();
             return;
@@ -4518,15 +4383,12 @@ impl eframe::App for App {
                 }
                 ui.ctx().request_repaint();
             }
-            // the card under the pointer, or the hidden one of a link whose buttons are under it:
-            // lit like a hovered link and previewed in the right bar
-            let hidden = self.exits_ui(ui, out.response.rect);
+            // the card under the pointer: lit like a hovered link and previewed in the right bar
             let front = self.front();
             let card = front.hovered_node().and_then(|i| front.node(i));
             let card = card.map(|n| n.payload().0);
-            let hover = hidden.or(card);
-            if hover != self.card_hover {
-                self.card_hover = hover;
+            if card != self.card_hover {
+                self.card_hover = card;
                 // the next frame shows it, also when the pointer stands still
                 ui.ctx().request_repaint();
             }
@@ -4625,17 +4487,6 @@ fn show_graph(ui: &mut egui::Ui, graph: &mut TaskGraph) -> GraphViewResponse {
     .inner
 }
 
-/// Where a flight of the view goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Goal {
-    /// The focused tasks with some generations of their cones.
-    Focus,
-    /// A link of an opened task and the task it hides, both cards together.
-    Link { near: u64, far: u64 },
-    /// The picks with their full cones.
-    Cones,
-}
-
 /// What the cost of a session is.
 const COST_HINT: &str =
     "what the session added so far: its tokens at the public prices of the Claude \
@@ -4644,62 +4495,6 @@ const COST_HINT: &str =
 
 /// How much of the ground the shade over it hides.
 const GROUND_SHADE: f32 = 0.72;
-
-/// The size of the two buttons of a link that leaves the screen: two squares and a gap.
-const EXIT_SIZE: egui::Vec2 = egui::vec2(46.0, 22.0);
-
-#[derive(Clone, Copy)]
-enum Icon {
-    Left,
-    Right,
-    /// Two crossed arrows, each with two heads.
-    Crossed,
-}
-
-/// A small square button with a drawn icon: a font may lack the sign.
-fn icon_button(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
-    let size = egui::Vec2::splat(EXIT_SIZE.y);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let (fill, color) = if response.hovered() {
-        (colors().paper_hot, colors().text)
-    } else {
-        (colors().paper, colors().muted)
-    };
-    let painter = ui.painter();
-    let border = egui::Stroke::new(1.0, color.gamma_multiply(0.6));
-    painter.rect(rect, 4.0, fill, border, egui::StrokeKind::Inside);
-    let stroke = egui::Stroke::new(1.5, color);
-    // from the middle to the tip, with its head
-    let arrow = |x: f32, y: f32, head: f32| {
-        let along = egui::vec2(x, y);
-        let (tip, back) = (rect.center() + along, along.normalized() * head);
-        let side = back.rot90() * 0.8;
-        painter.line_segment([rect.center(), tip], stroke);
-        painter.line_segment([tip, tip - back + side], stroke);
-        painter.line_segment([tip, tip - back - side], stroke);
-    };
-    let tail = |x: f32| {
-        painter.line_segment([rect.center(), rect.center() + egui::vec2(x, 0.0)], stroke);
-    };
-    match icon {
-        Icon::Left => {
-            arrow(-6.0, 0.0, 4.0);
-            tail(6.0);
-        }
-        Icon::Right => {
-            arrow(6.0, 0.0, 4.0);
-            tail(-6.0);
-        }
-        Icon::Crossed => {
-            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-                // small heads: the ones of two arrows must not meet
-                arrow(x * 6.5, y * 6.5, 2.8);
-            }
-        }
-    }
-    response
-}
 
 /// The `tf` mark: two letters of a 5x7 pixel font, drawn as squares (no font, the same everywhere).
 fn logo(ui: &mut egui::Ui) {
@@ -6690,124 +6485,6 @@ mod tests {
             eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
         });
         out.textures_delta.clear();
-    }
-
-    #[test]
-    fn a_link_of_an_opened_task_that_leaves_the_view_has_its_buttons() {
-        let rect = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(1500.0, 900.0));
-        let mut app = chain();
-        app.route();
-        let on = |bounds| focus::fit(bounds, rect.size(), MAX_FIT_ZOOM);
-        let links = |app: &App, view| -> Vec<What> {
-            let all = app.exits(view, rect).into_iter();
-            all.map(|e| e.what).collect()
-        };
-        // the last three cards of the chain are on the screen
-        let end = |app: &App| on(app.cards()[&6].union(app.cards()[&8]));
-        app.click(8, false);
-        let view = end(&app);
-        app.flight = Some(Flight::new(0.0));
-        assert_eq!(links(&app, view), [], "in a flight");
-        app.flight = None;
-        // 7 is linked too, and its card is there
-        assert_eq!(links(&app, view), [What::Link { near: 8, far: 1 }]);
-        assert!(app.exits(view, rect)[0].rect.left() < rect.left() + 20.0);
-        // the opened task itself is out of the view
-        let away = on(app.cards()[&3]);
-        assert_eq!(links(&app, away), []);
-        // nothing is hidden in the view a flight to the link ends with, nor in the full cones
-        for goal in [Goal::Link { near: 8, far: 1 }, Goal::Cones] {
-            app.goal = goal;
-            let (_, close) = app.flight_bounds().unwrap();
-            assert_eq!(inside(&app, close).len(), 8);
-            assert_eq!(links(&app, on(close)), []);
-        }
-        // in the layer of a focus both cards are there, until the owner looks at one alone
-        app.focus_on(8, 0.0);
-        app.raise(0.0);
-        app.flight = None;
-        let (task, all) = app.flight_bounds().unwrap();
-        assert_eq!(links(&app, on(all)), []);
-        let alone = focus::centred(task.center(), 5.0, rect.size());
-        let hidden = links(&app, alone);
-        assert!(hidden.contains(&What::Link { near: 8, far: 1 }) && hidden.len() == 2);
-        // the other way
-        app.click(1, false);
-        app.raise(0.0);
-        let view = on(app.cards()[&1].union(app.cards()[&3]));
-        assert_eq!(links(&app, view), [What::Link { near: 1, far: 8 }]);
-        app.settings.wires = false;
-        assert_eq!(links(&app, view), [], "no links are drawn");
-        app.settings.wires = true;
-        app.click(1, true);
-        assert_eq!(links(&app, view), [], "nothing is selected");
-    }
-
-    #[test]
-    fn the_buttons_of_a_link_move_the_view_and_keep_the_focus() {
-        let button = |pos, pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::default(),
-        };
-        for (x, goal) in [(11.0, Goal::Link { near: 8, far: 1 }), (35.0, Goal::Cones)] {
-            for focused in [true, false] {
-                let ctx = egui::Context::default();
-                let mut app = chain();
-                (app.left_open, app.right_open) = (false, false);
-                keep(&mut app);
-                for _ in 0..3 {
-                    frame(&mut app, &ctx, Vec::new());
-                }
-                app.focus_on(8, -10.0);
-                for _ in 0..3 {
-                    frame(&mut app, &ctx, Vec::new());
-                }
-                assert_eq!((app.flight, one(&app)), (None, Some(8)));
-                if !focused {
-                    app.end_focus(&ctx);
-                }
-                // 8 is at the left side of the page, and what blocks it is out of it
-                let at = app.cards()[&8].center();
-                let none = std::iter::empty();
-                let mut out = Outbox::default();
-                let view = (1.0, 130.0 - at.x, 450.0 - at.y);
-                app.layout.keep(app.view, view, none, &mut out, 0.0);
-                app.restore_frame = true;
-                for _ in 0..3 {
-                    frame(&mut app, &ctx, Vec::new());
-                }
-                let id = egui::Id::unique(("exit", (8_u64, 1_u64)));
-                let area = ctx.memory(|m| m.area_rect(id)).unwrap();
-                let pos = area.left_center() + egui::vec2(x, 0.0);
-                frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
-                frame(&mut app, &ctx, Vec::new());
-                assert_eq!(
-                    app.shown_details(),
-                    Some(1),
-                    "a hover shows the hidden task"
-                );
-                frame(&mut app, &ctx, vec![button(pos, true)]);
-                frame(&mut app, &ctx, vec![button(pos, false)]);
-                frame(&mut app, &ctx, Vec::new());
-                assert!(app.flight.is_some(), "{goal:?}");
-                assert_eq!(app.goal, goal);
-                assert_eq!(one(&app), focused.then_some(8));
-                assert_eq!(app.selected, Some(8));
-                // the owner takes the view: the flight ends, with a focus and without one
-                let wheel = egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0.0, 30.0),
-                    phase: egui::TouchPhase::Move,
-                    source: egui::MouseWheelSource::Wheel,
-                    modifiers: egui::Modifiers::default(),
-                };
-                frame(&mut app, &ctx, vec![wheel]);
-                assert_eq!((app.flight, one(&app)), (None, focused.then_some(8)));
-                assert_eq!(app.selected, Some(8));
-            }
-        }
     }
 
     /// The graph `FOUR` with the sessions `lists` (the json of `sessions`, `planned`, `history`)
