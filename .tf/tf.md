@@ -144,7 +144,7 @@ switch them
 The levels of the tree view always go left to right. The switch in `visual` goes, with the code that
 serves the other direction.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: The tree view is always drawn left to right; the row `layout` of `visual` is gone, and so are the
    vertical branches of `live/src/app.rs` and `route_vertical` of `live/src/route.rs`.
@@ -160,6 +160,8 @@ A: The tree view is always drawn left to right; the row `layout` of `visual` is 
 
    Note: cards arranged while the layout was vertical keep their places; `r` lays the tree out
    again.
+
+A: Follow-up: merged into `main` and pushed, as the owner asked.
 
 </details>
 
