@@ -321,7 +321,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
   view flies to them with their cones, and the card of the session has the golden border too while
-  the focus lasts. The session stays focused when its status changes, also when
+  the focus lasts, also when it has no task yet. The session stays focused when its status changes, also when
   its proposals become tasks. The details then have a summary of the session, with no
   links, and its log (its times are in UTC): your messages, the ones of the agent, the questions with your answers, the
   plans (folded) and each `tf` command of the agent with the size of its output (folded: a click shows

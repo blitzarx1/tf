@@ -1358,11 +1358,14 @@ impl App {
         all.find(|s| s.id == id)
     }
 
-    /// The session in focus: the clicked one, while the view holds on to its tasks. It is the one
-    /// `session` finds: another of the history may have its id.
+    /// The session in focus: the clicked one, while the view holds on to its tasks. One with no
+    /// card has nothing to hold on to: it is in focus until the owner ends that (`end_focus`). It is
+    /// the one `session` finds: another of the history may have its id.
     fn focused_session(&self) -> Option<&model::Session> {
-        let id = self.session_focus.filter(|_| !self.focus.is_empty())?;
-        self.session(id)
+        let id = self.session_focus?;
+        let bare = || !self.session_landed && self.session_cards(id).is_empty();
+        let focused = !self.focus.is_empty() || bare();
+        self.session(id).filter(|_| focused)
     }
 
     /// The cards of the session `id`; none for one the page does not know.
@@ -1395,7 +1398,7 @@ impl App {
     /// the focus (`end_focus`). A press only ends the flight: it may take a card, which does not
     /// move the view.
     fn take_view(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        if self.focus.is_empty() && self.flight.is_none() {
+        if self.focus.is_empty() && self.flight.is_none() && self.focused_session().is_none() {
             return;
         }
         let typed = ui.ctx().egui_wants_keyboard_input();
@@ -1420,7 +1423,7 @@ impl App {
 
     /// The focused tasks are only selected from now on: the view does not follow them any more.
     fn end_focus(&mut self, ctx: &egui::Context) {
-        if !self.focus.is_empty() {
+        if !self.focus.is_empty() || self.focused_session().is_some() {
             self.focus.clear();
             self.session_landed = true;
             self.flight = None;
@@ -7110,6 +7113,44 @@ mod tests {
             assert_eq!(app.shown_session().map(|s| s.id), Some(3), "{next}");
             assert_eq!(app.focus, BTreeSet::from([3, 4]), "{next}");
         }
+    }
+
+    #[test]
+    fn a_clicked_session_with_no_task_is_in_focus() {
+        let bare = |app: &mut App| {
+            with_session(app, &session_in("sessions", 9, "", ""), 9, false);
+            app.focus_session(9, 1.0);
+            app.hold_focus();
+        };
+        let focused = |app: &App| app.focused_session().map(|s| s.id);
+        let mut app = App::blank();
+        bare(&mut app);
+        assert!(app.focus.is_empty() && app.flight.is_none());
+        assert_eq!(focused(&app), Some(9));
+        // Esc takes the border off, and the summary stays
+        let ctx = egui::Context::default();
+        press(&mut app, &ctx, 2.0, &[(egui::Key::Escape, false)]);
+        assert_eq!(focused(&app), None);
+        assert_eq!(app.shown_session().map(|s| s.id), Some(9));
+        // a click on its card brings it back, another selection ends it
+        app.focus_session(9, 3.0);
+        assert_eq!(focused(&app), Some(9));
+        app.click(1, false);
+        app.hold_focus();
+        assert!(focused(&app).is_none() && app.shown_session().is_none());
+        // its first task gets the focus
+        bare(&mut app);
+        with_session(
+            &mut app,
+            &session_in("sessions", 9, r#"{"id":3}"#, ""),
+            9,
+            false,
+        );
+        assert_eq!(focused(&app), Some(9));
+        assert_eq!(app.focus, BTreeSet::from([3]));
+        // and one that is gone leaves nothing
+        with_session(&mut app, r#""sessions":[]"#, 9, false);
+        assert!(focused(&app).is_none());
     }
 
     #[test]
