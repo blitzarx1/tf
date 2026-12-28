@@ -228,15 +228,17 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     live view); the picked tasks are tasks of the plan, one line each, and are added after the
     approval. The owner may also press play on the page for one task or a multiselect: right after
     the start run `tf session wait` as a background command, one per session: it exits when a play of
-    a task of your project comes, printing the ids on one line, and only then you run it again.
-    While your session runs a play
-    starts another agent, so the wait gets one only after the end of the session. When the live stops
+    a task of your project comes, printing the ids on one line, and then you run it again at once,
+    so that your terminal stays in the list of the page. The owner chooses there who gets a play: a
+    terminal that waits, the last used first, or a new agent in the background. So a play may come while
+    you work another task: finish the step you are in, then plan the tasks of the play. When the live stops
     it connects again by itself. A live that is down is no news: never tell the
     owner about it, and never check or start it yourself before the next command of `tf`. The tasks
     of a play are worked
-    as `tf -t <id>`, or as `tf <n>` for several, in the same session. Hand them to the live at
+    as `tf -t <id>`, or as `tf <n>` for several, in the same session. The page shows
+    them in your session already; say that you took them at
     once, before plan mode and before anything else: `tf session update <goal> --add <id>` for
-    each (with no session yet, `tf session start <id>...`). A task of a running session is locked
+    each (with no session of your own yet, `tf session start <id>...`). A task of a running session is locked
     on the page: it has no play, so nobody plays it a second time while you plan. Then plan mode
     (rule 3), the plan in `tf deps` order, and `--add` after the approval for the tasks the plan
     grows by. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no session has; a play you

@@ -54,6 +54,9 @@ pub enum Msg {
     Highlight(HashSet<u64>),
     /// The log of the session of that goal.
     Log(u64, Vec<model::LogEntry>),
+    /// What the server answered to a play: a line `session <goal>` for each session that has the
+    /// tasks now, then what was done in words.
+    Played(String),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -64,8 +67,9 @@ thread_local! {
     static ALL: Cell<bool> = const { Cell::new(true) };
     /// The picked tasks (the selection) when they changed; the page sends them to the server.
     static PICK: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
-    /// The tasks of a click on the play button; the page sends them to the server.
-    static PLAY: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
+    /// The tasks of a click on the play button and who gets them (a terminal, `new`, or empty: the
+    /// rule of the server); the page sends them to the server.
+    static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
     /// What the owner did to a plan: the goal, the action (`answer`, `decline`, `restore`,
@@ -104,7 +108,7 @@ pub fn take_end() -> Option<u64> {
 
 /// The tasks the owner sent to the running session with the play button, if any since the last
 /// call.
-pub fn take_play() -> Option<Vec<u64>> {
+pub fn take_play() -> Option<(Vec<u64>, String)> {
     PLAY.with(|p| p.borrow_mut().take())
 }
 
@@ -415,6 +419,10 @@ pub struct App {
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
+    /// The goal of the session the last play made, until the graph has it and the view focuses it.
+    play_goal: Option<u64>,
+    /// Why the last play did nothing, and the tasks that were picked then; empty when it did.
+    play_refused: (BTreeSet<u64>, String),
     /// The resume line copied last and the time of the page it was copied at: its row says so.
     copied: std::cell::RefCell<Option<(String, f64)>>,
     /// The ids of the tasks the graph was built for.
@@ -537,6 +545,8 @@ impl App {
             goal: Goal::Focus,
             focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
+            play_goal: None,
+            play_refused: (BTreeSet::new(), String::new()),
             copied: std::cell::RefCell::new(None),
             built_for: Vec::new(),
             layout: Layout::default(),
@@ -560,6 +570,7 @@ impl App {
                 Msg::Graph(input) => self.apply(input),
                 Msg::Highlight(h) => self.cli_highlight = h,
                 Msg::Log(goal, entries) => self.log = Some((goal, entries)),
+                Msg::Played(said) => self.played(&said),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -568,6 +579,27 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    /// A play was answered: its session is focused as soon as the graph has it. With no session the
+    /// answer says why, under the button.
+    fn played(&mut self, said: &str) {
+        let goal = said.lines().find_map(|l| l.strip_prefix("session "));
+        self.play_goal = goal.and_then(|g| g.parse().ok());
+        let why = match self.play_goal {
+            Some(_) => String::new(),
+            None => said.trim().to_string(),
+        };
+        self.play_refused = (self.picks(), why);
+    }
+
+    /// Focuses the session of the last play once it is there.
+    fn focus_played(&mut self, now: f64) {
+        let there = |s: &&model::Session| Some(s.id) == self.play_goal;
+        if let Some(id) = self.input.sessions.iter().find(there).map(|s| s.id) {
+            self.play_goal = None;
+            self.focus_session(id, now);
         }
     }
 
@@ -2567,6 +2599,10 @@ impl App {
             if let Some(started) = &s.agent {
                 self.started_ui(ui, started);
             }
+            if s.sent {
+                let text = RichText::new("waits for the terminal").color(colors().blue);
+                ui.label(text.strong());
+            }
             Self::mode_ui(ui, s);
             self.session_id_ui(ui, &s.claude, &s.resume);
             self.commits_ui(ui, &s.commits);
@@ -3558,10 +3594,76 @@ impl App {
         };
         // the hint says what the click does: who plans it, in each project, and what it leaves
         let hint = [play.lines, play.skipped.clone()].concat().join("\n");
-        if ui.button(text).on_hover_text(&hint).clicked() {
-            PLAY.with(|p| *p.borrow_mut() = Some(play.ids));
+        let send = |to: &str| {
+            PLAY.with(|p| *p.borrow_mut() = Some((play.ids.clone(), to.to_string())));
+        };
+        // whether the list of who may get the play is open, for these tasks
+        let open = egui::Id::unique(("play list", ids));
+        let clicked = ui.button(text).on_hover_text(&hint).clicked();
+        if play.terminals.is_empty() {
+            if clicked {
+                send("");
+            }
+        } else {
+            let mut shown = ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) != clicked;
+            if shown {
+                if let Some(to) = self.play_list_ui(ui, &play.terminals) {
+                    send(&to);
+                    shown = false;
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(open, shown));
+        }
+        let (picked, why) = &self.play_refused;
+        if !why.is_empty() && picked.iter().eq(ids.iter().collect::<BTreeSet<_>>()) {
+            let text = RichText::new(why).small();
+            ui.add(egui::Label::new(text.color(colors().orange)).wrap());
         }
         play.skipped
+    }
+
+    /// Who may get a play: the terminals that listen, the last used first and recommended, then a new
+    /// agent in the background. Returns the one that was clicked.
+    fn play_list_ui(&self, ui: &mut egui::Ui, terminals: &[model::Terminal]) -> Option<String> {
+        let mut to = None;
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            for (i, t) in terminals.iter().enumerate() {
+                let short: String = t.claude.chars().take(8).collect();
+                let mut text = format!("terminal {short}");
+                if t.at > 0 {
+                    let since = ago(now_secs().saturating_sub(t.at));
+                    text.push_str(&format!(" · used {since} ago"));
+                }
+                if t.busy {
+                    text.push_str(" · works");
+                }
+                let mut text = RichText::new(text);
+                if i == 0 {
+                    text = text.strong();
+                }
+                let hint = "the agent in that terminal gets the tasks and plans them there";
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(text).on_hover_text(hint).clicked() {
+                        to = Some(t.claude.clone());
+                    }
+                    if i == 0 {
+                        ui.label(RichText::new("recommended").small().color(colors().green));
+                    }
+                });
+                let goal = t
+                    .goal
+                    .and_then(|g| self.input.nodes.iter().find(|n| n.id == g));
+                let last = goal.map_or("no task of tf yet", |n| n.title.as_str());
+                let last = RichText::new(last).small().color(colors().muted);
+                ui.add(egui::Label::new(last).truncate());
+            }
+            let hint = "the live starts claude in the background: it asks and waits on this page";
+            let new = ui.button("new session in the background");
+            if new.on_hover_text(hint).clicked() {
+                to = Some("new".into());
+            }
+        });
+        to
     }
 
     /// The tasks a play does not take, a small line for each, with the reason.
@@ -3815,6 +3917,7 @@ impl eframe::App for App {
             set_layout_state(ui, state, None);
             self.relayout = false;
         }
+        self.focus_played(ui.input(|i| i.time));
         self.step_replay(ui.ctx());
         self.step_areas(ui.ctx());
         if self.view == View::Tags {
@@ -4790,6 +4893,45 @@ mod tests {
         app.multi = BTreeSet::from([1, 3]);
         let text = drawn_text(|ui| app.panel(ui));
         assert!(text.contains("▶ plan 1 of 2 tasks"), "{text}");
+    }
+
+    #[test]
+    fn a_play_offers_the_terminals_and_its_session_is_focused_when_it_comes() {
+        let mut app = app(TWO);
+        app.input.nodes[0].root = "dev/a".into();
+        app.selected = Some(1);
+        app.input.terminals = serde_json::from_str(
+            r#"[{"claude":"aaaaaaaa-1","root":"dev/a","at":60,"goal":2,"busy":true},
+                {"claude":"bbbbbbbb-2","root":"dev/a"}]"#,
+        )
+        .unwrap();
+        // the last used stands first and is the recommended one, a new session is the last choice
+        let list = app.input.terminals.clone();
+        let text = drawn_text(|ui| {
+            app.play_list_ui(ui, &list);
+        });
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
+        assert!(at("terminal aaaaaaaa") < at("recommended"));
+        assert!(at("recommended") < at("terminal bbbbbbbb"));
+        assert!(at("terminal bbbbbbbb") < at("new session in the background"));
+        assert!(text.contains("· works") && text.contains("no task of tf yet"));
+        // the list is closed until the button is clicked
+        let text = drawn_text(|ui| app.panel(ui));
+        assert!(text.contains("▶ plan") && !text.contains("recommended"));
+        // the server refused: the reason is under the button of those tasks, and nothing is focused
+        app.played("that terminal does not listen any more\n");
+        assert!(drawn_text(|ui| app.panel(ui)).contains("does not listen any more"));
+        // it made a session: the view goes to it as soon as the graph has it
+        app.played("session 1\ndev/a: goes to the terminal\n");
+        assert!(!drawn_text(|ui| app.panel(ui)).contains("does not listen"));
+        app.focus_played(1.0);
+        assert!(app.focus.is_empty());
+        let sent =
+            r#"{"id":1,"sent":true,"claude":"aaaaaaaa-1","tasks":[{"id":1,"status":"pending"}]}"#;
+        app.input.sessions = vec![serde_json::from_str(sent).unwrap()];
+        app.focus_played(2.0);
+        assert_eq!((app.session_focus, app.play_goal), (Some(1), None));
+        assert_eq!(app.focus, BTreeSet::from([1]));
     }
 
     #[test]

@@ -122,6 +122,23 @@ pub struct SessionTask {
 
 /// A session of an agent: the tasks of its plan in order, the first is the goal that names it, and
 /// the unix time of its last update.
+/// A Claude Code session in a terminal that listens for a play.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Terminal {
+    pub claude: String,
+    /// The project it listens in (`Task::root`): it gets the tasks that live there.
+    pub root: String,
+    /// The unix time it was used last, to the minute; 0 when it is not known.
+    #[serde(default)]
+    pub at: u64,
+    /// The goal of the last session it worked.
+    #[serde(default)]
+    pub goal: Option<u64>,
+    /// That session runs.
+    #[serde(default)]
+    pub busy: bool,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub id: u64,
@@ -140,6 +157,9 @@ pub struct Session {
     /// waits, or whose process ended and that nobody resumed.
     #[serde(default)]
     pub ends: bool,
+    /// The owner sent it to a terminal whose agent has not said a word of it yet.
+    #[serde(default)]
+    pub sent: bool,
     /// The Claude Code session the agent works in (a UUID); empty when the live does not know it.
     #[serde(default)]
     pub claude: String,
@@ -415,6 +435,10 @@ pub struct Input {
     /// runs: it gets a play of a task that lives there. Elsewhere the live starts an agent.
     #[serde(default)]
     pub waiting: Vec<String>,
+    /// The terminal sessions that listen for a play, the last used first: the owner may send a play to
+    /// one of them.
+    #[serde(default)]
+    pub terminals: Vec<Terminal>,
     /// The plans the agents of the running sessions propose in plan mode (kept in the memory of the
     /// server only): nothing of them is in `tf.md` before the approval.
     #[serde(default)]
@@ -826,6 +850,9 @@ pub struct Play {
     pub lines: Vec<String>,
     /// A line for each task that is not taken: its id and why, in the words of the live.
     pub skipped: Vec<String>,
+    /// The terminals the owner may send it to, the last used first; none when the taken tasks are
+    /// of several projects.
+    pub terminals: Vec<Terminal>,
 }
 
 /// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`);
@@ -850,7 +877,9 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
         })
         .collect();
     let skipped = picked.iter().filter(|t| !t.noplay.is_empty());
+    let there = |t: &&Terminal| roots.len() == 1 && roots.contains(t.root.as_str());
     Play {
+        terminals: input.terminals.iter().filter(there).cloned().collect(),
         ids: taken.iter().map(|t| t.id).collect(),
         can,
         lines,
@@ -1249,6 +1278,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         planned: input.planned.clone(),
         history: input.history.clone(),
         waiting: input.waiting.clone(),
+        terminals: input.terminals.clone(),
         plans: input.plans.clone(),
         tags: input.tags.clone(),
     }
@@ -1836,6 +1866,18 @@ mod tests {
             ]
         );
         assert!(!play_does(&i, &[]).can);
+        // the terminals of the project are offered, for the tasks of one project only
+        let terminal = |claude: &str, root: &str| Terminal {
+            claude: claude.into(),
+            root: root.into(),
+            at: 0,
+            goal: None,
+            busy: false,
+        };
+        i.terminals = vec![terminal("u-2", "dev/b"), terminal("u-1", "dev/a")];
+        let offered = |ids: &[u64]| play_does(&i, ids).terminals;
+        assert_eq!(offered(&[a]), [terminal("u-1", "dev/a")]);
+        assert!(offered(&[a, b]).is_empty() && offered(&[c]).is_empty());
     }
 
     #[test]

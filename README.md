@@ -153,7 +153,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   may still work), with the line that resumes it.
 * The agent the live starts by itself is Claude Code. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
-  the page goes to the agent that waits in the project of the task while no session runs there; else
+  the page goes to the terminal you choose in the list of `plan`; else
   the server starts `claude` in the background, in plan mode (it changes nothing before you approve
   the plan). So you can plan many tasks at once, each with an agent of its own; a task that is being
   planned is locked, so no two agents plan the same one.
@@ -263,16 +263,20 @@ lands in another file in silence. The agent uses them so that every agent does t
   multiselect, asks an agent to plan it, whether a session runs or an agent only waits (a bare
   `tf`): `tf session wait [--timeout <secs>]` blocks until a play comes and prints its ids on one
   line (exit 3 on a timeout, none by default), and the agent runs it in the background; when the live
-  stops it connects again by itself, in silence. A play goes to an agent of
-  the project of the task, the first that waits there while no session runs in it, else to a new one; a multiselect over several projects is split,
-  each agent gets the tasks of its project. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
+  stops it connects again by itself, in silence. You choose who gets a play: a click
+  on `plan` lists the terminal sessions that wait in the project of the task, the last used first (`recommended`;
+  `works` marks one that has a session now), then `new session in the background`. With no terminal
+  that waits the click starts the background session at once. A terminal waits once tf was used in it (type `tf` there).
+  The session is on the page at once, and focused: until the agent of the terminal says its first word its block says `waits
+  for the terminal` and has an `end` button. A multiselect over several projects has no list: it is split,
+  the agent that waits in a project while no session runs there gets its tasks, else a new one. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
   that waits to be taken, is locked (`· locked` on its card). There is no
   button where it can plan nothing, only the reason, and of
   a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
   to every `POST /play`. The lock ends with the session; a session whose plan is ready and that
   nobody resumed has an `end` button on its block for that, the only session the page ends. The
-  hint of the button says which of the two a click does. The page shows a block
+  hint of the button says who gets the tasks when there is no list. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
   ones (the last 50, kept in `~/.tf/.tf.db`); the search box on top of the bar hides the sessions
   that do not match its text: a part of the goal id, of the Claude session id or of the project, the

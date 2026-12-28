@@ -260,6 +260,13 @@ pub fn folder(home: &Path, claude: &str) -> Option<PathBuf> {
     said.next().filter(|p| p.is_dir())
 }
 
+/// The unix time the session `claude` was used last: when its transcript was written.
+pub fn used(home: &Path, claude: &str) -> Option<u64> {
+    let at = fs::metadata(find(&home.join(PROJECTS), claude)?).ok()?;
+    let at = at.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+    at.ok().map(|d| d.as_secs())
+}
+
 /// Where Claude Code keeps the transcripts, below the home.
 const PROJECTS: &str = ".claude/projects";
 

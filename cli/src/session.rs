@@ -31,8 +31,9 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
   wait      wait until the owner presses play on the live page for tasks of this project and print
             their ids on one line: the tasks to pick and plan together (`tf deps` order is yours
             to apply). Add them to your session at once (`update <goal> --add`, or `start`): a
-            task of a running session is locked on the page and is not played twice. When two
-            agents wait in one project, the first to wait gets the play. It waits as long as it
+            task of a running session is locked on the page and is not played twice. The
+            owner chooses on the page which waiting terminal gets a play, also one that works
+            already (the list has the last used first). It waits as long as it
             takes: when the live view stops it connects again by itself, in silence, until one
             runs. With `--timeout` it exits 3 after that many seconds with no play. A background
             command: the agent is told when it exits, so one per agent is enough.
@@ -266,6 +267,11 @@ pub fn run(args: &[String]) -> ExitCode {
             return match wait_for_play(&port, &root, limit, PAUSE) {
                 Ok(Some(ids)) => {
                     print!("{ids}");
+                    // a conversation that was cleared meanwhile does not know what it waited for
+                    eprintln!(
+                        "the owner pressed `plan` on the tf live page for these tasks: work them as `/tf -t {}`",
+                        ids.trim()
+                    );
                     ExitCode::SUCCESS
                 }
                 Ok(None) => ExitCode::from(3),

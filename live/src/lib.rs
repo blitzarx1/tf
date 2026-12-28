@@ -62,7 +62,14 @@ mod web {
         serde_json::to_string(&crate::app::take_pick()).unwrap_or_else(|_| "null".into())
     }
 
-    /// The tasks of a click on the play button as a JSON array, else `null`.
+    /// The answer of the server to a play: the page focuses the session it made.
+    #[wasm_bindgen]
+    pub fn played(answer: &str) {
+        send(Msg::Played(answer.to_string()));
+    }
+
+    /// A click on the play button as JSON `[tasks, to]`, else `null`; `to` is who the owner chose: a
+    /// terminal, `new`, or empty for the rule of the server.
     #[wasm_bindgen]
     pub fn take_play() -> String {
         serde_json::to_string(&crate::app::take_play()).unwrap_or_else(|_| "null".into())

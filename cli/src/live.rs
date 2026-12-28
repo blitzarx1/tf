@@ -5,7 +5,7 @@
 //! writes a `tf.md`.
 //!
 //! The server is the orchestrator of the plays, by rule and with no reasoning: a play of the page
-//! goes to the agent that waits in the project of its tasks while no session runs there; else the
+//! goes to the terminal the owner chose of the ones that wait (`tf session wait`); else the
 //! server starts Claude Code in the background: its questions and its plan wait on the page
 //! (`claude`). So any number of plans go on side by side. Implementations do so only when they
 //! cannot meet (`held`).
@@ -319,6 +319,42 @@ struct Desk<'a> {
     planners: &'a [Planner],
     /// How many entries the log of each session has.
     logs: Option<&'a HashMap<u64, usize>>,
+    /// The terminal sessions that listen for a play, the last used first.
+    terminals: &'a [Terminal],
+    /// The sessions a play made for a terminal whose agent has not said a word of it yet, by goal.
+    unheard: &'a [u64],
+}
+
+/// A Claude Code session in a terminal that listens for a play (`tf session wait`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Terminal {
+    claude: String,
+    root: PathBuf,
+    /// The unix time it was used last.
+    at: u64,
+    /// The goal of the last session it worked; None when it worked none.
+    goal: Option<u64>,
+    /// That session runs.
+    busy: bool,
+}
+
+/// The terminals as the page reads them, with a comma after them; nothing when there is none. The
+/// time is the one of the minute: a session that works would change the graph all the time.
+fn terminals_json(all: &[Terminal], home: Option<&Path>) -> String {
+    let one = |t: &Terminal| {
+        let goal = t.goal.map_or(String::new(), |g| format!(",\"goal\":{g}"));
+        format!(
+            "{{\"claude\":\"{}\",\"root\":\"{}\",\"at\":{},\"busy\":{}{goal}}}",
+            escape(&t.claude),
+            escape(&index::label(&t.root, home)),
+            t.at / 60 * 60,
+            t.busy
+        )
+    };
+    match all.iter().map(one).collect::<Vec<_>>() {
+        list if list.is_empty() => String::new(),
+        list => format!("\"terminals\":[{}],", list.join(",")),
+    }
 }
 
 /// The sessions go out as they are, with their tasks that the files have: the running ones
@@ -336,6 +372,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         plans,
         planners,
         logs,
+        terminals,
+        unheard,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -483,8 +521,12 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         // the page may end it: see `State::ends_from_the_page`
         let ends = match run {
             Some(r) if s.ended.is_none() && r.state.ends() => ",\"ends\":true",
-            _ if plan::transient(s.id) => ",\"ends\":true",
+            _ if plan::transient(s.id) || unheard.contains(&s.id) => ",\"ends\":true",
             _ => "",
+        };
+        let sent = match s.ended.is_none() && unheard.contains(&s.id) {
+            true => ",\"sent\":true",
+            false => "",
         };
         // what Claude Code said by itself: how far the plan is, and the plan that waits
         let planner = planners
@@ -540,7 +582,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             )
         });
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{claude}{agent}{mode}{why}{commits}{log},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{ended}{ends}{sent}{claude}{agent}{mode}{why}{commits}{log},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -579,7 +621,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         })
         .collect();
     format!(
-        "{{\"all\":{all},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],\"waiting\":[{}]}}",
+        "{{\"all\":{all},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
         plans.join(","),
         tags.join(","),
         nodes.join(","),
@@ -587,6 +629,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         running.join(","),
         history.join(","),
         planned.join(","),
+        terminals_json(terminals, home),
         labels(waiting)
     )
 }
@@ -1012,6 +1055,13 @@ struct State {
     /// The `tf session wait` requests that are pending, by home folder: an agent listens for a
     /// play there, with or without a session.
     waiting: HashMap<PathBuf, usize>,
+    /// The Claude Code sessions of those requests, with the home folder each listens in, one entry
+    /// for each request: the owner may choose the terminal a play goes to.
+    listening: Vec<(String, PathBuf)>,
+    /// The plays for a terminal the owner chose, by its Claude Code session, oldest first.
+    sent: HashMap<String, VecDeque<Vec<u64>>>,
+    /// The sessions such a play made whose agent has not said a word yet, by goal.
+    unheard: Vec<u64>,
     /// How the server starts Claude Code for a play nobody takes.
     starter: Starter,
     /// The agents it started, oldest first.
@@ -1050,6 +1100,9 @@ impl State {
             picked: Vec::new(),
             plays: HashMap::new(),
             waiting: HashMap::new(),
+            listening: Vec::new(),
+            sent: HashMap::new(),
+            unheard: Vec::new(),
             starter,
             runs: Vec::new(),
             procs: HashMap::new(),
@@ -1218,7 +1271,76 @@ impl State {
 
     /// The tasks of the plays nobody took yet.
     fn queued(&self) -> Vec<u64> {
-        self.plays.values().flatten().flatten().copied().collect()
+        let sent = self.sent.values().flatten().flatten();
+        let plays = self.plays.values().flatten().flatten();
+        plays.chain(sent).copied().collect()
+    }
+
+    /// The terminals that listen for a play, the last used first.
+    fn terminals(&self) -> Vec<Terminal> {
+        let mut seen = HashSet::new();
+        let each = self.listening.iter().filter(|(c, _)| seen.insert(c));
+        let mut all: Vec<Terminal> = each
+            .map(|(claude, root)| {
+                let last = self.last_of(claude).filter(|s| !plan::transient(s.id));
+                let used = |home| transcript::used(home, claude);
+                Terminal {
+                    claude: claude.clone(),
+                    root: root.clone(),
+                    at: self.home.as_deref().and_then(used).unwrap_or(0),
+                    goal: last.map(|s| s.id),
+                    busy: last.is_some_and(|s| s.ended.is_none()),
+                }
+            })
+            .collect();
+        all.sort_by(|a, b| (b.at, &a.claude).cmp(&(a.at, &b.claude)));
+        all
+    }
+
+    /// The oldest play the agent `claude` that waits in `root` gets: one the owner sent to it, else
+    /// one of the project.
+    fn take_play(&mut self, root: &Path, claude: Option<&str>) -> Option<Vec<u64>> {
+        let own = claude.and_then(|c| self.sent.get_mut(c));
+        own.and_then(VecDeque::pop_front)
+            .or_else(|| self.plays.get_mut(root)?.pop_front())
+    }
+
+    fn has_play(&self, root: &Path, claude: Option<&str>) -> bool {
+        let own = claude.and_then(|c| self.sent.get(c));
+        [own, self.plays.get(root)]
+            .into_iter()
+            .flatten()
+            .any(|q| !q.is_empty())
+    }
+
+    /// A word of the agent `claude`: the sessions a play made for it are its own from now on. True
+    /// when that changed something.
+    fn spoke(&mut self, claude: &str) -> bool {
+        let of = |s: &&Session| s.claude.as_deref() == Some(claude);
+        let ids: Vec<u64> = self.sessions.iter().filter(of).map(|s| s.id).collect();
+        let before = self.unheard.len();
+        self.unheard.retain(|g| !ids.contains(g));
+        before != self.unheard.len()
+    }
+
+    /// Sends the play `ids`, tasks of `root`, to the terminal of the session `claude`, which the
+    /// owner chose. Its session holds them at once: the one that runs, or a new one, which waits
+    /// for the first word of the agent. An error when the terminal does not listen there.
+    fn send_play(&mut self, claude: &str, root: &Path, ids: Vec<u64>) -> Result<(), String> {
+        if !self.listening.iter().any(|(c, r)| c == claude && r == root) {
+            return Err("that terminal does not listen any more: choose another one".into());
+        }
+        let runs = self.session_of(claude).filter(|id| !plan::transient(*id));
+        if let Some(goal) = runs {
+            for id in &ids {
+                self.update(goal, &format!("add {id}"))?;
+            }
+        } else {
+            let goal = self.begin(&ids, Some(root), None, Some(claude))?;
+            self.unheard.push(goal);
+        }
+        self.sent.entry(claude.into()).or_default().push_back(ids);
+        Ok(())
     }
 
     /// Why a play does not take the task `id`; None when it does, and for an id no file has.
@@ -1234,7 +1356,7 @@ impl State {
     /// touches no agent that works; it frees the tasks the session locks. A session with no goal
     /// yet may go too: it holds no task, and comes back with the next word of its Claude Code.
     fn ends_from_the_page(&self, goal: u64) -> bool {
-        if plan::transient(goal) {
+        if plan::transient(goal) || self.unheard.contains(&goal) {
             return true;
         }
         let running = |s: &&Session| s.id == goal && s.ended.is_none();
@@ -1248,6 +1370,7 @@ impl State {
         let home = self.home.as_deref();
         let waiting: Vec<PathBuf> = self.waiters().into_iter().collect();
         let queued = self.queued();
+        let terminals = self.terminals();
         let desk = Desk {
             sessions: &self.sessions,
             runs: &self.runs,
@@ -1256,6 +1379,8 @@ impl State {
             plans: &self.plans,
             planners: &self.planners,
             logs: Some(&self.logs),
+            terminals: &terminals,
+            unheard: &self.unheard,
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -1381,6 +1506,8 @@ impl State {
             }
         }
         self.sessions.push(s);
+        // the agent of a terminal speaks, maybe as another Claude Code session (after `/clear`)
+        self.unheard.retain(|g| *g != goal);
         self.count_logs();
         self.unpick(&root);
         Ok(goal)
@@ -1460,6 +1587,11 @@ impl State {
         s.saved = None;
         let (root, claude) = (s.root.clone(), s.claude.clone());
         self.plans.retain(|(g, _)| *g != goal);
+        // a play its terminal did not take goes with its session
+        if self.unheard.contains(&goal) {
+            self.unheard.retain(|g| *g != goal);
+            claude.iter().for_each(|c| drop(self.sent.remove(c)));
+        }
         // a session that never had a goal leaves no history
         if plan::transient(goal) {
             let gone = self.sessions.iter().find(|s| s.id == goal).cloned();
@@ -2022,8 +2154,15 @@ impl State {
     }
 
     /// Hands the tasks `ids` of one play to who takes them in each project (`play`), and says what was
-    /// done, a line for each project and for each task that is skipped; an error when none is left.
-    fn dispatch(&mut self, shared: &Arc<Shared>, ids: &[u64]) -> Result<String, String> {
+    /// done: a line `session <goal>` for each session that has them now, then a line for each project
+    /// and for each task that is skipped; an error when none is left. `to` is what the owner chose:
+    /// `new` for an agent of the server, or the Claude Code session of a terminal that listens.
+    fn dispatch(
+        &mut self,
+        shared: &Arc<Shared>,
+        ids: &[u64],
+        to: Option<&str>,
+    ) -> Result<String, String> {
         let mut groups: Vec<(PathBuf, Vec<u64>)> = Vec::new();
         // the tasks no play takes, each with its reason: they are skipped, and named
         let mut skipped: Vec<String> = Vec::new();
@@ -2050,11 +2189,19 @@ impl State {
                 false => format!("no task to play\n{}", skipped.concat()),
             });
         }
+        let terminal = to.filter(|t| *t != "new");
+        if terminal.is_some() && groups.len() > 1 {
+            return Err("a terminal gets the tasks of its own project only".into());
+        }
         let waiters = self.waiters();
         let mut said = String::new();
+        let first: Vec<u64> = groups.iter().map(|(_, ids)| ids[0]).collect();
         for (r, ids) in groups {
             let label = index::label(&r, self.home.as_deref());
-            let did = if waiters.contains(&r) {
+            let did = if let Some(claude) = terminal {
+                self.send_play(claude, &r, ids)?;
+                "goes to the terminal".to_string()
+            } else if to.is_none() && waiters.contains(&r) {
                 self.plays.entry(r).or_default().push_back(ids);
                 "goes to the waiting agent".to_string()
             } else {
@@ -2063,7 +2210,11 @@ impl State {
             said.push_str(&format!("{label}: {did}\n"));
         }
         said.push_str(&skipped.concat());
-        Ok(said)
+        let holds = |id: &u64| {
+            let of = |s: &&Session| s.ended.is_none() && s.tasks.iter().any(|(t, _)| t == id);
+            Some(format!("session {}\n", self.sessions.iter().find(of)?.id))
+        };
+        Ok(first.iter().filter_map(holds).collect::<String>() + &said)
     }
 
     /// Starts the agent of the server on the tasks `ids` of the home folder `root`, in the
@@ -2468,7 +2619,7 @@ fn plan_request(
                     st.count_logs();
                     let ids: Vec<u64> = s.tasks.iter().map(|t| t.0).collect();
                     match *what {
-                        "again" => st.dispatch(shared, &ids).unwrap_or_else(|e| e),
+                        "again" => st.dispatch(shared, &ids, None).unwrap_or_else(|e| e),
                         _ => "ok".to_string(),
                     }
                 }),
@@ -2696,9 +2847,10 @@ fn hung_up(s: &TcpStream) -> bool {
     s.set_nonblocking(false).is_err() || gone
 }
 
-/// `POST /play` (body: the ids of one click on the play button) and `GET /play[?wait=<secs>]`
+/// `POST /play[?to=<terminal>|new]` (body: the ids of one click on the play button) and `GET /play[?wait=<secs>]`
 /// with a `Tf-Root` header. A play is for the agents of the project its tasks live in: the ids
-/// are split by home folder, and for each folder: an agent waits there (`tf session wait`) with no
+/// are split by home folder. With `to` the owner chose who gets them: the terminal of that Claude
+/// Code session, which listens and may work already, or an agent of the server. Without it, for each folder: an agent waits there (`tf session wait`) with no
 /// session running, and takes them; else the server starts its agent on them. The answer says
 /// what was done, a line for each project. An agent takes the oldest play of its own home folder,
 /// the ids on one line, or `204` when there is none (after the wait). A click is refused as a
@@ -2712,11 +2864,12 @@ fn play(
     method: &str,
     query: &str,
     body: &str,
-    root: Option<&Path>,
+    (root, claude): (Option<&Path>, Option<&str>),
 ) -> std::io::Result<()> {
     let mut st = shared.state.lock().unwrap();
     match method {
         "POST" => {
+            let to = query.split('&').find_map(|p| p.strip_prefix("to="));
             let Some(ids) = ids_of(body) else {
                 return respond(
                     s,
@@ -2725,7 +2878,7 @@ fn play(
                     b"body is the played ids",
                 );
             };
-            let said = st.dispatch(shared, &ids);
+            let said = st.dispatch(shared, &ids, to);
             st.render_and_tell(shared);
             shared.changed.notify_all();
             match said {
@@ -2744,10 +2897,12 @@ fn play(
                 .find_map(|p| p.strip_prefix("wait=")?.parse().ok())
                 .unwrap_or(0)
                 .min(MAX_WAIT);
-            let none = |st: &State| st.plays.get(root).is_none_or(VecDeque::is_empty);
+            let none = |st: &State| !st.has_play(root, claude);
             if wait > 0 && none(&st) {
                 // the page learns from the graph that an agent waits
                 *st.waiting.entry(root.to_path_buf()).or_default() += 1;
+                let listener = claude.map(|c| (c.to_string(), root.to_path_buf()));
+                st.listening.extend(listener.clone());
                 st.render_and_tell(shared);
                 let until = Instant::now() + Duration::from_secs(wait);
                 let mut gone = false;
@@ -2769,12 +2924,17 @@ fn play(
                     *n = n.saturating_sub(1);
                 }
                 st.waiting.retain(|_, n| *n > 0);
+                let at = st
+                    .listening
+                    .iter()
+                    .position(|l| Some(l) == listener.as_ref());
+                at.map(|i| st.listening.remove(i));
                 st.render_and_tell(shared);
                 if gone {
                     return Ok(());
                 }
             }
-            match st.plays.get_mut(root).and_then(VecDeque::pop_front) {
+            match st.take_play(root, claude) {
                 Some(ids) => {
                     // a play that is taken waits no more: its tasks are locked by the session
                     // the agent adds them to, which it does at once
@@ -2883,6 +3043,13 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         }
     }
     let path = target.split('?').next().unwrap_or("");
+    // a wait for a play is no word of the agent: it stands there before and after a play
+    if let Some(c) = claude.as_deref().filter(|_| path != "/play") {
+        let mut st = shared.state.lock().unwrap();
+        if st.spoke(c) {
+            st.render_and_tell(shared);
+        }
+    }
     let query = target.split_once('?').map_or("", |(_, q)| q);
     if let Some(goal) = log_of(path).filter(|_| method == "GET") {
         let log = shared.state.lock().unwrap().log_json(goal);
@@ -2912,7 +3079,10 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         reader.read_exact(&mut body)?;
         let body = String::from_utf8_lossy(&body);
         return match path {
-            "/play" => play(&mut s, shared, method, query, &body, root),
+            "/play" => {
+                let who = (root, claude.as_deref());
+                play(&mut s, shared, method, query, &body, who)
+            }
             "/resume" => resume(&mut s, shared, method, body.trim()),
             "/pick" => pick(&mut s, shared, method, &body, root),
             "/layout" => layout(&mut s, shared, method, &body),
@@ -4485,6 +4655,76 @@ mod tests {
         assert!(json.contains("\"state\":\"resumed\"") && !json.contains("\"ends\":true"));
         let r = call_as(port, "DELETE", "/session/3", "", &page(&a));
         assert!(r.starts_with("HTTP/1.1 409"), "{r}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_play_goes_to_the_terminal_the_owner_chose_and_its_session_is_there_at_once() {
+        let (home, port) = desk("terminal", FAKE);
+        let a = home.join("dev/a").to_string_lossy().into_owned();
+        let (old, new) = (CLAUDE, "a993a36e-22d7-4d0e-a8e0-1f3ae4593832");
+        let folder = home.join(".claude/projects/p");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (id, at) in [(old, 6_000), (new, 12_000)] {
+            let file = std::fs::File::create(folder.join(format!("{id}.jsonl"))).unwrap();
+            let at = std::time::UNIX_EPOCH + Duration::from_secs(at);
+            file.set_modified(at).unwrap();
+        }
+        let who = |claude: &str| format!("Tf-Root: {a}\r\nTf-Claude: {claude}\r\n");
+        let wait = |claude: &str| {
+            let who = who(claude);
+            thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", &who))
+        };
+        // the terminal that was used last comes first
+        let waits = [wait(old), wait(new)];
+        let json = until(port, "\"terminals\":[{\"claude\":\"a993a36e");
+        let json = match json.contains(&format!("\"claude\":\"{old}\"")) {
+            true => json,
+            false => until(port, &format!("{{\"claude\":\"{old}\"")),
+        };
+        let list = json.split("\"terminals\":").nth(1).unwrap();
+        assert!(list.starts_with(&format!(
+            "[{{\"claude\":\"{new}\",\"root\":\"dev/a\",\"at\":12000,\"busy\":false}},{{\"claude\":\"{old}\""
+        )), "{list}");
+        // the owner chooses the other one: only that wait ends, and the session is there
+        let r = call(port, "POST", &format!("/play?to={old}"), "7");
+        assert!(
+            r.ends_with("\r\n\r\nsession 7\ndev/a: goes to the terminal\n"),
+            "{r}"
+        );
+        let [first, second] = waits;
+        assert!(first.join().unwrap().ends_with("\r\n\r\n7\n"));
+        assert!(!second.is_finished());
+        let json = get(port, "/graph");
+        assert!(json.contains("\"ends\":true,\"sent\":true"), "{json}");
+        // its first word makes the session its own; it works, and may get another play
+        call_as(port, "POST", "/session", "7", &who(old));
+        assert!(!get(port, "/graph").contains("\"sent\":true"));
+        let again = wait(old);
+        until(port, "\"busy\":true,\"goal\":7");
+        let r = call(port, "POST", &format!("/play?to={old}"), "3");
+        assert!(r.contains("\r\n\r\nsession 7\n"), "{r}");
+        assert!(again.join().unwrap().ends_with("\r\n\r\n3\n"));
+        // one that does not listen, or not in that project, gets nothing, and nothing is started
+        for (to, id) in [(old, "10"), (new, "20")] {
+            let r = call(port, "POST", &format!("/play?to={to}"), id);
+            assert!(
+                r.starts_with("HTTP/1.1 409") && r.contains("does not listen"),
+                "{r}"
+            );
+        }
+        // the page ends a session its terminal said nothing of, and the task is free
+        call(port, "POST", &format!("/play?to={new}"), "10");
+        second.join().unwrap();
+        let page = format!("Tf-Root: {a}\r\nOrigin: http://127.0.0.1:{port}\r\n");
+        assert!(call_as(port, "DELETE", "/session/10", "", &page).starts_with("HTTP/1.1 200"));
+        assert!(whole(&get(port, "/graph"), 10).contains("\"locked\":false"));
+        // `new` starts an agent, also when a terminal listens
+        let last = wait(new);
+        until(port, "\"terminals\":[{\"claude\":\"a993a36e");
+        let r = call(port, "POST", "/play?to=new", "10");
+        assert!(r.ends_with("session 10\ndev/a: started claude\n"), "{r}");
+        drop(last);
         std::fs::remove_dir_all(home).unwrap();
     }
 
