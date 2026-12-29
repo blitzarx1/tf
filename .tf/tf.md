@@ -1,3 +1,6 @@
+## [draft] show current version somewhere in live ui footer or header. and the button update to the lates when the current version differs from the version in main. stable version is version with semver tag, others are dev versions
+`1798542625`
+
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
 
@@ -138,6 +141,95 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a session ends after everything the owner chose is done, the deploy included
+`1798542937` `!bug` `skill`\
+`<1798540236` `^1798540236`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@45c66fb`
+
+The owner's words: "session should end when ending option is finished. on last session the session
+ended, but it ending task was still in progress (updating clie and restarting)"
+
+Root cause: rules 5 and 8 of `tf-followup` put the deploy after `tf session end`, because the deploy
+restarts the server. Running sessions are stored in `.tf.db` and are there after a restart, so the
+end can come last.
+
+<details><summary>A</summary>
+
+A: `tf session end` is the last action, after the pushes and the deploy (`tf-followup`, rules 5 and
+   8; `## deploy` in `AGENTS.md`). A running session is there again after the restart; a test holds
+   that.
+
+   Committed in 45c66fb on the branch `page-and-terminal-in-step`. The owner chose: close,
+   commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/page-and-terminal-in-step?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, then reload the open page once.
+
+   Note: agent sessions that already run keep the old text of the skills.
+
+</details>
+
+## [done] an agent that starts its session with another first task has two sessions on the page
+`1798542938` `!bug` `live` `cli`\
+`<1797843336` `^1797843336`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@624beae`
+
+The owner's words: "then i refreshed the page and there was one more session but without questions,
+but both session were handling the same tasks."
+
+Root cause: the server replaces a running session only when the goal is the same or the live started
+the agent. An agent of a terminal that starts again with the same tasks in another order gets a
+second session, and the first one stays running.
+
+<details><summary>A</summary>
+
+A: An agent has one running session. When it starts again with one of its tasks, in any order, the
+   new session takes the place of the old one, with its questions and its plan. With other tasks
+   only, the old one ends. A play its terminal has not taken yet stays.
+
+   Committed in 624beae on the branch `page-and-terminal-in-step`. The owner chose: close,
+   commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/page-and-terminal-in-step?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, then reload the open page once.
+
+</details>
+
+## [done] the live page stops following the server without a sign: answered questions stay open on it
+`1798542939` `!bug` `live` `cli` `dynamic-plan-mode`\
+`<1798191989` `^1797368579`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@624beae`
+
+The owner's words: "after i answered question in terminal the ui desynced: terminal asked 1 more
+question and ui was seill showing the old questions as ununswered. [...] i expect independently from
+where i answer terminal and ui states are synced."
+
+Root cause: the server had the answers, but the stream of updates of the page was closed and the
+page did not notice. It never opens a closed stream again, a new stream does not say what was
+missed, and a failed load is not repeated. With no page connected the server sends the next
+questions to the terminal.
+
+<details><summary>A</summary>
+
+A: The page notices a lost or silent stream, opens it again and loads what it missed. Meanwhile it
+   says `connection lost, reconnecting`.
+
+   * A stream sends `graph` at its start and `beat` every 5 seconds; the page opens a new one after
+     15 silent seconds, or when the old one is closed.
+   * The graph is loaded once at a time, and a load that fails is tried again.
+
+   Checked in Chrome with the stream cut, silent and dropped for a moment. Why Firefox lost it is
+   not known, and it was not tried there. A question that is open in the terminal is answered there
+   only.
+
+   Committed in 624beae on the branch `page-and-terminal-in-step`. The owner chose: close,
+   commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/page-and-terminal-in-step?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, then reload the open page once.
+
+</details>
 
 ## [done] the title of a cancelled task is struck through on its card in the explorer
 `1798540564` `live`\
