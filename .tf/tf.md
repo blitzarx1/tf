@@ -1,5 +1,56 @@
-## [draft] show current version somewhere in live ui footer or header. and the button update to the lates when the current version differs from the version in main. stable version is version with semver tag, others are dev versions
-`1798542625`
+## [draft] at the top righ area (next to tf logo) add info on amount of sessions planning, sessions planned and sessions implementing right now, like a smal status area, with green, blue nad cyan indicators
+`1798546861`
+
+## [draft] when agent terminal session is planning, implementing, and we chosed som tasks for planning in ui, the busy session should not be available for selection
+`1798546364` `session`
+
+It must be shown in the list of available session, but should be faded and said that the session is busy.
+
+## [todo] new tasks are planned and implemented in an existing session, an ended one included
+`1798546033` `session` `live` `cli` `skill`\
+`<1798545992` `<1797603623` `<1797437626` `<1798453990` `<1798453063` `<1798546878` `<1798546882`
+`<1798546883`
+
+Allow to plan and to implement tasks in a session that exists already, also in one that has ended,
+and not only in a new one. The same session runs again: its card goes from `history` to `running`,
+with the same log and the old tasks, and its agent resumes the same Claude conversation.
+
+The owner chooses the session:
+
+* in the list of `▶ plan`;
+* in the same list at `start implementation` of a saved plan;
+* on the card of the session in the left bar, for the tasks selected in the graph.
+
+The page shows the size of the conversation before the choice. A session whose background agent
+works is not offered, and the page says why.
+
+<details><summary>A</summary>
+
+A: Original wording: allow to plan, implement tasks in existing, ended sessions
+
+</details>
+
+## [todo] a session has a title and a summary, kept true by a session hook while the session runs
+`1798545992` `session` `live` `cli`\
+`<1797436173` `<1798546877` `<1798546879` `<1798546880` `<1798546881`
+
+A session has a title and a summary of its own, which always say what the session is about now. They
+are updated while the session is active, at the points where they are worth rethinking:
+
+* the start of the planning;
+* the end of the planning;
+* the end of the implementation.
+
+The session hook `title` writes them, with Haiku. The page shows them on the card and in the view of
+the session, and the search of the sessions finds them.
+
+<details><summary>A</summary>
+
+A: Original wording: session title, summary; while session is active it should constantly update it
+   title, summary. good points for rethinking title, summary - planning start, planning end,
+   implementation end
+
+</details>
 
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
@@ -9,6 +60,20 @@
 
 ## [draft] keybindings for mac users (no mouse)
 `1798534073`
+
+## [todo] session hooks: tf runs a predefined agent call at the points of a session
+`1798546877` `session` `live` `cli`\
+`<1798191989` `<1798195586`
+
+At fixed points of a session the live runs a small agent call by itself, a session hook. The points
+are the start of the planning, the plan that is ready, and the end of the implementation.
+
+* A hook is a markdown file `.tf/hook/<name>.md`: its frontmatter has the points and the model, and
+  the text below it is the prompt.
+* tf ships the hook `title` inside the cli. The owner may add hooks in any `.tf`. The nearest file
+  wins, and one named like a shipped hook replaces it.
+* The call gets the tasks and the log of the session. It has no tools and changes no file.
+* `tf session hooks` lists the hooks that apply in a folder.
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -141,6 +206,215 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the live page shows the version of tf and updates it on a click
+`1798542625` `live` `cli` `install`\
+`<1797413707` `<1797347620` `<1798546286` `<1798546287`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@3485df7`
+
+The header of the page shows which version of tf runs. Next to it is the button `check for updates`;
+only a click on it asks the repository which version `main` has. When that one differs, a button
+updates tf to it.
+
+A stable version is one with a semver tag; every other one is a dev version, and the page says which
+it is.
+
+<details><summary>A</summary>
+
+A: Original wording: show current version somewhere in live ui footer or header. and the button
+   update to the lates when the current version differs from the version in main. stable version is
+   version with semver tag, others are dev versions
+
+A: The row under the logo shows the version of tf: green for a stable one (three numbers in a semver
+   tag), grey for a dev one. `check for updates` asks the repository, on this click only. When
+   `main` has another version, `update to ...` runs `tf update` and restarts the live.
+
+   * The restart waits while an agent plans, or works in the background; `restart now` does not.
+   * An open page loads itself again when the server has another version, not while a text field
+     has the focus.
+   * A failed update leaves the old server running and says why; the output is in
+     `~/.tf/.update.log`.
+
+   Checked in Chrome with a real update from a test repository. `restart now`, a failed update and
+   a stable version are covered by tests only.
+
+   Committed in 3485df7 on the branch `version-on-the-page`. The owner chose: close, commit, push,
+   merge into main and push, deploy now. Merge request:
+   https://github.com/blitzarx1/tf/compare/version-on-the-page?expand=1
+
+   Deploy: `tf update`, then `tf live restart`, then reload the open page by hand for the last
+   time.
+
+</details>
+
+## [done] what should happen to an ended session when you send new tasks to it?
+`1798546883` `!question` `session` `live` `cli` `skill`\
+`^1798469387`
+
+Task 1798546033: what should happen to an ended session when you send new tasks to it? Its agent
+resumes the same Claude conversation, so it knows everything said there. That is new: today the
+skill forbids resuming an old session for its context, because reading a long conversation again
+costs many tokens. (from ^1798469387)
+
+* The same session runs again (Recommended): Its card moves from `history` to `running`, with the
+  same log and cost, the old tasks and the new ones. The title and the summary are updated. The page
+  shows the size of the conversation before you choose it.
+* A new card on the old conversation: The old card stays in `history` as it was. A new session
+  starts beside it, with the new tasks only, and its agent remembers the old conversation.
+* A new conversation with a digest: No old conversation is loaded. A fresh agent gets the title, the
+  summary and the tasks of the old session. The cheapest, but the agent does not remember the
+  details.
+
+<details><summary>C</summary>
+
+C: The same session runs again (Recommended)
+
+</details>
+
+## [done] where do you choose the session for the tasks?
+`1798546882` `!question` `session` `live` `cli` `skill`\
+`^1798453063`
+
+Task 1798546033: where do you choose the session for the tasks? (from ^1798453063)
+
+* In the list of `▶ plan`, and for a saved plan (Recommended): The list has the open terminals, then
+  the ended sessions of the project by title, then `new session in the background`. `start
+  implementation` of a saved plan gets the same list.
+* Only in the list of `▶ plan`: A saved plan still always starts with a fresh agent, as today: its
+  text is written to be enough by itself.
+* On the card of the session: You pick the tasks in the graph, then press `plan here` on the card of
+  an ended session in the left bar. The list of `▶ plan` stays as it is.
+
+<details><summary>C</summary>
+
+C: in the list of plan, and for saved plans, and also when task selected or multiselected in the
+   session card on the left there is option to plan selected tasks in this session
+
+</details>
+
+## [done] how do we make sure that the agent really updates the title and the summary at the three points (planning starts, planning ends, implementation ends)?
+`1798546881` `!question` `session` `live` `cli`\
+`^1797436173`
+
+Task 1798545992: how do we make sure that the agent really updates the title and the summary at the
+three points (planning starts, planning ends, implementation ends)? (from ^1797436173)
+
+* The live checks it (Recommended): The agent writes them with a `tf session` command. When it ends
+  the plan or asks how the session ends without having done it in that phase, tf sends it back once
+  to do it. Between these points the skill asks for an update when the work changes direction.
+* Only a rule in the skill: Simpler, nothing is ever sent back. But an agent may forget it, and then
+  the card shows an old title.
+
+<details><summary>C</summary>
+
+C: lets think of session hooks functionality and implement this hooks with predefined agents calls
+   to summrize and title
+
+</details>
+
+## [done] who may define such hooks?
+`1798546880` `!question` `session` `live` `cli`\
+`^1797436173`
+
+Task 1798545992, session hooks: tf runs a predefined agent call by itself when the planning starts,
+when the plan is ready and when the implementation is finished. The call reads the log of the
+session and gives the title and the summary. Who may define such hooks? (from ^1797436173)
+
+* tf ships one, you may add your own (Recommended): A hook is a markdown file in
+  `.tf/hook/<name>.md`: at its top the points it runs at and the model, below it the prompt. tf
+  ships `title`. A file of yours with the same name replaces it, found as custom skills are. Serves
+  the value Approachable.
+* Only the built-in one: The points and the title call are inside the cli, with no files to edit.
+  Less to build. Your own hooks may come later as another task.
+* Your own, and shell commands too: As the first option, and a hook may also be a command instead of
+  a prompt, for example a notification. The most flexible, and more to build and to test.
+
+<details><summary>C</summary>
+
+C: tf ships one, you may add your own (Recommended)
+
+</details>
+
+## [done] which model writes the title and the summary?
+`1798546879` `!question` `session` `live` `cli`\
+`^1797436173`
+
+Task 1798545992: which model writes the title and the summary? Each call sends the words of the
+session (yours, the agent's, the answers, the plan, at most about 30,000 characters) to Claude, as
+the session itself does already. (from ^1797436173)
+
+* Haiku (Recommended): The smallest and cheapest one, made for short tasks like this. Three calls
+  for a usual session.
+* Sonnet: Better words for long or tangled sessions, at a higher price for each call.
+* The model of the session: The same model that does the work. The most expensive for a title.
+
+<details><summary>C</summary>
+
+C: Haiku (Recommended)
+
+</details>
+
+## [done] what should the page do with it?
+`1798546878` `!question` `session` `live` `cli` `skill`\
+`^1797603623`
+
+Task 1798546033: a session whose background agent is working right now cannot take new tasks: the
+process gets no new prompt until it ends. What should the page do with it? Terminals that listen
+take tasks while they work already. (from ^1797603623)
+
+* Queue the tasks until it is finished (Recommended): The tasks join the session at once, marked as
+  waiting. When the agent ends its work, the live resumes the same conversation with them, in plan
+  mode.
+* Do not offer it: The session is in the list, grey, with the reason. You send the tasks when it has
+  finished. Simpler to build.
+
+<details><summary>C</summary>
+
+C: Do not offer it
+
+</details>
+
+## [done] when may it ask?
+`1798546287` `!question` `live` `cli` `install`\
+`^1797413707`
+
+Task 1798542625: to know the version in `main`, the live server has to ask GitHub (`git ls-remote`:
+public repository, about a second, nothing about your tasks is sent). This touches your core value
+Local. When may it ask? (from ^1797413707)
+
+* When the page opens, then once an hour while it is open (Recommended): The button appears by
+  itself. With no page open nothing is asked. Offline, the page shows only the version it runs.
+* Only when I click the version: The strictest reading of Local: no request without you. The button
+  appears only after your click finds a newer version.
+* Once, when the page opens: One request for each time the page is loaded. A page that stays open
+  for days does not notice a new version.
+
+<details><summary>C</summary>
+
+C: only when click, `check for updates` (button near version)
+
+</details>
+
+## [done] what should the button do while such an agent is planning?
+`1798546286` `!question` `live` `cli` `install`\
+`^1797603642`
+
+Task 1798542625: the update builds tf (under a minute on this machine last time) and then has to
+restart the live server. A restart loses the plans that background agents are making. What should
+the button do while such an agent is planning? (from ^1797603642)
+
+* Install, and restart when no agent plans (Recommended): The page says `installed, restarts when
+  the plans are done`, restarts by itself then, and offers `restart now` marked as danger.
+* Refuse until the plans are done: The button is grey and says which session it waits for. Nothing
+  is built before that.
+* Warn, then update and restart at once: A second click confirms it. The plans being made are lost,
+  and their agents show as failed.
+
+<details><summary>C</summary>
+
+C: Install, and restart when no agent plans (Recommended)
+
+</details>
 
 ## [done] a session ends after everything the owner chose is done, the deploy included
 `1798542937` `!bug` `skill`\
