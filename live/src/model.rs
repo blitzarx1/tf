@@ -1402,6 +1402,13 @@ pub fn session_cards(input: &Input, session: &Session) -> BTreeSet<u64> {
     input.nodes.iter().filter(of).map(|t| t.id).collect()
 }
 
+/// The tags of a session: the ones of its cards.
+pub fn session_tags<'a>(input: &'a Input, session: &Session) -> BTreeSet<&'a str> {
+    let cards = session_cards(input, session);
+    let tasks = input.nodes.iter().filter(|t| cards.contains(&t.id));
+    tasks.flat_map(|t| &t.tags).map(String::as_str).collect()
+}
+
 /// The payload of a node: the id of its task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Payload(pub u64);
@@ -1602,7 +1609,7 @@ pub fn groomable(input: &Input, ids: &[u64]) -> Vec<u64> {
     ids.iter().copied().filter(may).collect()
 }
 
-/// The values of a search box and how they go together: any of them is enough (OR), or, with
+/// The values of one mode of a search and how they go together: any of them is enough (OR), or, with
 /// `all`, every one must match (AND). No value lets everything through.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Values {
@@ -1661,7 +1668,7 @@ pub fn find(input: &Input, texts: &Values, tags: &Values, projects: &Values) -> 
         .collect()
 }
 
-/// Whether a session matches the texts of the search box of the left bar. A text (ignoring case)
+/// Whether a session matches the texts of the search of the left bar. A text (ignoring case)
 /// matches when it is a piece of the id of its goal or of its Claude session id, when it
 /// fuzzy-matches its project, when it finds its title and its summary as it finds a task, or when it finds a task of the session as `find` does: one of the
 /// graph, or one its plan proposes. No text matches every

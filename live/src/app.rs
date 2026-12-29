@@ -308,8 +308,6 @@ struct Pick {
     /// The switch of the box: every value must match (AND), not any of them (OR).
     all: bool,
     query: String,
-    /// The list of names under the box is open.
-    open: bool,
 }
 
 impl Pick {
@@ -318,9 +316,10 @@ impl Pick {
         Values::new(self.sel.clone(), self.all)
     }
 
-    /// The texts of a text box: the chosen ones and the one that is being typed.
+    /// The texts of a search: the chosen ones and the one that is being typed. A lone `:` is the
+    /// start of `:p` or `:t`, and no text yet.
     fn texts(&self) -> Values {
-        let typed = std::iter::once(self.query.as_str());
+        let typed = Some(self.query.as_str()).filter(|q| *q != ":");
         Values::texts(self.sel.iter().map(String::as_str).chain(typed), self.all)
     }
 
@@ -366,6 +365,66 @@ impl Filters {
     }
 }
 
+/// What the search over a bar finds: `/` opens it for the tasks, ctrl+/ for the sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Tasks,
+    Sessions,
+}
+
+/// What the search goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    Text,
+    Projects,
+    Tags,
+}
+
+impl By {
+    /// The mode a typed text switches to, and what is left of the text.
+    fn typed(text: &str) -> Option<(By, &str)> {
+        let projects = text.strip_prefix(":p").map(|rest| (By::Projects, rest));
+        projects.or_else(|| text.strip_prefix(":t").map(|rest| (By::Tags, rest)))
+    }
+
+    /// The word on the chip of the mode.
+    fn name(self) -> &'static str {
+        match self {
+            By::Text => "text",
+            By::Projects => "project",
+            By::Tags => "tag",
+        }
+    }
+
+    /// What a value means, for its hover: a tag has a description.
+    fn mean(self, tags: &[model::Tag], value: &str) -> String {
+        match self {
+            By::Tags => model::tag_hint(tags, value),
+            _ => String::new(),
+        }
+    }
+
+    /// The colour of a value.
+    fn color(self, value: &str) -> Color32 {
+        match self {
+            By::Text => colors().grey,
+            By::Projects => theme::project(value),
+            By::Tags => theme::tag(value),
+        }
+    }
+}
+
+/// The open search: an input over the top of a bar. What is typed is the `query` of its `Pick`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Overlay {
+    of: Of,
+    by: By,
+    /// The name under the input that the arrow keys chose.
+    at: Option<usize>,
+    /// Opened in this frame: the click that did it is no click beside it.
+    fresh: bool,
+}
+
 pub struct App {
     /// The left bar (the sessions) and the right bar (the details) are shown.
     left_open: bool,
@@ -392,12 +451,16 @@ pub struct App {
     /// The times of the first and the last task the page has got: the axis of the time filter. It
     /// only widens, for the server leaves the closed tasks out when none of them can pass.
     axis: Option<(u64, u64)>,
-    /// The search box of the left bar: only the sessions that match its texts are listed. Not
+    /// The search that is open over a bar.
+    overlay: Option<Overlay>,
+    /// The texts of the search of the sessions: only the ones that match are listed. Not
     /// a filter of the page, so it does not touch the selection or the focus.
     session_text: Pick,
-    /// The box of the projects of the left bar: only the sessions of the chosen projects are
-    /// listed (of every project when none is chosen).
+    /// The projects of that search: only the sessions of the chosen ones are listed (of every
+    /// project when none is chosen).
     session_projects: Pick,
+    /// The tags of that search: a session has the tags of its tasks.
+    session_tags: Pick,
     /// The log of the session that is shown: its goal and the entries.
     log: Option<(u64, Vec<model::LogEntry>)>,
     /// The task whose link (a task of a session, of the details, of a multiselect) the pointer is
@@ -596,6 +659,8 @@ impl App {
             axis: None,
             session_text: Pick::default(),
             session_projects: Pick::default(),
+            session_tags: Pick::default(),
+            overlay: None,
             log: None,
             link_hover: Cell::new(None),
             link_preview: Cell::new(None),
@@ -1820,16 +1885,6 @@ impl App {
             self.replay = None;
             return;
         }
-        // `/` focuses the search box; its text event is dropped so the slash is not typed
-        if !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.key_pressed(egui::Key::Slash) && !i.modifiers.any())
-        {
-            ctx.input_mut(|i| {
-                i.events
-                    .retain(|e| !matches!(e, egui::Event::Text(t) if t == "/"))
-            });
-            ctx.memory_mut(|m| m.request_focus(egui::Id::new(SEARCH_ID)));
-        }
         if self.view != View::Tags
             && !ctx.egui_wants_keyboard_input()
             && ctx.input(|i| i.key_pressed(egui::Key::P) && !i.modifiers.any())
@@ -2140,7 +2195,6 @@ impl App {
         let pick = &mut self.filters.tags;
         pick.sel = BTreeSet::from([tag]);
         pick.query.clear();
-        pick.open = false;
     }
 
     /// A click on a path chip of the details: the project is the only one of the search.
@@ -2148,7 +2202,6 @@ impl App {
         let pick = &mut self.filters.projects;
         pick.sel = BTreeSet::from([project]);
         pick.query.clear();
-        pick.open = false;
     }
 
     /// A selection and a focus are transient: a change of any filter (the text of the search,
@@ -2522,36 +2575,210 @@ impl App {
         }
     }
 
-    /// The tag box and the project box of the search.
-    fn group_search_ui(&mut self, ui: &mut egui::Ui) {
-        let mut tags: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut projects: BTreeMap<&str, usize> = BTreeMap::new();
-        for t in &self.input.nodes {
-            for g in &t.tags {
-                *tags.entry(g).or_default() += 1;
+    /// The values of one mode of a search.
+    fn pick(&mut self, of: Of, by: By) -> &mut Pick {
+        match (of, by) {
+            (Of::Tasks, By::Text) => &mut self.filters.text,
+            (Of::Tasks, By::Projects) => &mut self.filters.projects,
+            (Of::Tasks, By::Tags) => &mut self.filters.tags,
+            (Of::Sessions, By::Text) => &mut self.session_text,
+            (Of::Sessions, By::Projects) => &mut self.session_projects,
+            (Of::Sessions, By::Tags) => &mut self.session_tags,
+        }
+    }
+
+    /// The names under the input of a search, the closest first, each with the number of its tasks
+    /// or sessions; none in the full text.
+    fn names(&mut self, of: Of, by: By) -> Vec<(String, usize)> {
+        let pick = self.pick(of, by);
+        let (chosen, query) = (pick.sel.clone(), pick.query.clone());
+        let nodes = &self.input.nodes;
+        let (count, tags) = match (of, by) {
+            (_, By::Text) => return Vec::new(),
+            (Of::Tasks, By::Projects) => (count(nodes.iter().flat_map(|t| &t.projects)), &[][..]),
+            (Of::Tasks, By::Tags) => (
+                count(nodes.iter().flat_map(|t| &t.tags)),
+                &self.input.tags[..],
+            ),
+            (Of::Sessions, By::Projects) => (session_counts(&self.input), &[][..]),
+            (Of::Sessions, By::Tags) => (session_tag_counts(&self.input), &self.input.tags[..]),
+        };
+        let fit = fit(&count, tags, &chosen, &query);
+        let first = fit.into_iter().take(NAMES);
+        first.map(|(name, n)| (name.to_string(), n)).collect()
+    }
+
+    /// Opens a search in the full text, in place of the one that is open.
+    fn open_overlay(&mut self, of: Of) {
+        self.close_overlay();
+        self.overlay = Some(Overlay {
+            of,
+            by: By::Text,
+            at: None,
+            fresh: true,
+        });
+    }
+
+    /// Closes the search. What is typed and not kept as a value goes, so that nothing the page does
+    /// not show filters it.
+    fn close_overlay(&mut self) {
+        if let Some(o) = self.overlay.take() {
+            self.pick(o.of, o.by).query.clear();
+        }
+    }
+
+    /// The search over a bar: its keys and its input. It stands on the top of its bar (`left` the
+    /// sessions, `right` the filters), or in that corner of the page while the bar is hidden.
+    fn overlay_ui(
+        &mut self,
+        ctx: &egui::Context,
+        left: Option<egui::Rect>,
+        right: Option<egui::Rect>,
+    ) {
+        // a text field that has the keyboard keeps it; ctrl+/ goes from one search to the other
+        let slash = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key: egui::Key::Slash,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => Some(*modifiers),
+                _ => None,
+            })
+        });
+        let free = !ctx.egui_wants_keyboard_input();
+        match slash {
+            Some(m) if !m.any() && free => {
+                self.open_overlay(Of::Tasks);
+                // the slash is not typed in the input
+                ctx.input_mut(|i| {
+                    i.events
+                        .retain(|e| !matches!(e, egui::Event::Text(t) if t == "/"))
+                });
             }
-            for g in &t.projects {
-                *projects.entry(g).or_default() += 1;
+            Some(m)
+                if m.ctrl
+                    && !(m.alt || m.shift || m.mac_cmd)
+                    && (free || self.overlay.is_some()) =>
+            {
+                self.open_overlay(Of::Sessions)
+            }
+            _ => {}
+        }
+        let Some(mut o) = self.overlay else { return };
+        let key = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        if key(egui::Key::Escape) {
+            self.close_overlay();
+            ctx.request_repaint();
+            return;
+        }
+        if self.pick(o.of, o.by).query.is_empty() && key(egui::Key::Backspace) {
+            (o.by, o.at) = (By::Text, None);
+        }
+        let names = self.names(o.of, o.by);
+        if key(egui::Key::ArrowDown) && !names.is_empty() {
+            let next = o.at.map_or(0, |at| at + 1);
+            o.at = Some(next.min(names.len() - 1));
+        }
+        if key(egui::Key::ArrowUp) {
+            o.at = o.at.and_then(|at| at.checked_sub(1));
+        }
+
+        let page = ctx.content_rect();
+        let (bar, x) = match o.of {
+            Of::Tasks => (right, page.right() - OVERLAY_WIDTH - 8.0),
+            Of::Sessions => (left, page.left() + 8.0),
+        };
+        // with no bar it is under the button that shows the bar
+        let hidden = || {
+            let at = egui::pos2(x.max(page.left()), page.top() + 36.0);
+            egui::Rect::from_min_size(at, egui::vec2(OVERLAY_WIDTH.min(page.width()), 0.0))
+        };
+        let place = bar.map_or_else(hidden, |bar| bar.shrink(4.0));
+        let id = egui::Id::unique(SEARCH_ID);
+        // the input has the keyboard as long as it is open
+        if !ctx.memory(|m| m.has_focus(id)) {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+        let mut taken = None;
+        let area = egui::Area::new(egui::Id::unique("search-overlay"))
+            .fixed_pos(place.left_top())
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let frame = egui::Frame::popup(ui.style());
+                let width = place.width() - frame.total_margin().sum().x;
+                frame.show(ui, |ui| {
+                    ui.set_width(width);
+                    let typed = input_ui(ui, self.pick(o.of, o.by), o, id);
+                    if typed.changed() {
+                        o.at = None;
+                    }
+                    let tags = self.input.tags.clone();
+                    for by in [By::Text, By::Projects, By::Tags] {
+                        chips_ui(ui, self.pick(o.of, by), by, &tags);
+                    }
+                    if o.by == By::Text {
+                        return;
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        for (i, (name, n)) in names.iter().enumerate() {
+                            let mut chip = chip(&format!("{name} {n}"), o.by.color(name));
+                            if o.at == Some(i) {
+                                chip = chip.stroke(egui::Stroke::new(2.0, colors().gold));
+                            }
+                            if hover(ui.add(chip), &o.by.mean(&tags, name)).clicked() {
+                                taken = Some(name.clone());
+                            }
+                        }
+                        if names.is_empty() {
+                            ui.weak(format!("no such {}", o.by.name()));
+                        }
+                    });
+                });
+            });
+
+        // the input has what was typed in this frame
+        let pick = self.pick(o.of, o.by);
+        let mut close = false;
+        if let Some((by, rest)) = By::typed(&pick.query) {
+            let rest = rest.trim_start().to_string();
+            pick.query.clear();
+            (o.by, o.at) = (by, None);
+            self.pick(o.of, by).query = rest;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let empty = self.pick(o.of, o.by).query.trim().is_empty();
+            if empty && o.at.is_none() {
+                close = true;
+            } else if o.by == By::Text {
+                self.pick(o.of, o.by).take_text();
+            } else {
+                let names = self.names(o.of, o.by);
+                let name = names.into_iter().nth(o.at.unwrap_or(0));
+                taken = name.map(|(name, _)| name);
             }
         }
-        pick_ui(
-            ui,
-            &mut self.filters.tags,
-            &tags,
-            &self.input.tags,
-            "tag",
-            "search",
-            theme::tag,
-        );
-        pick_ui(
-            ui,
-            &mut self.filters.projects,
-            &projects,
-            &[],
-            "project",
-            "search",
-            theme::project,
-        );
+        if let Some(name) = taken {
+            let pick = self.pick(o.of, o.by);
+            pick.sel.insert(name);
+            pick.query.clear();
+            o.at = None;
+        }
+        let beside = ctx.input(|i| {
+            let at = i.pointer.interact_pos();
+            i.pointer.any_click() && at.is_some_and(|p| !area.response.rect.contains(p))
+        });
+        close |= beside && !o.fresh;
+        // the bars, the names and the mode are drawn with it in the next frame
+        if close || o.fresh || self.overlay != Some(o) || ctx.input(|i| !i.events.is_empty()) {
+            ctx.request_repaint();
+        }
+        o.fresh = false;
+        self.overlay = Some(o);
+        if close {
+            self.close_overlay();
+        }
     }
 
     /// One frame of the force layout: the cards are read from the graph (a dragged one stays in the
@@ -2800,22 +3027,14 @@ impl App {
             );
             return;
         }
-        text_ui(
-            ui,
-            &mut self.session_text,
-            "search session id, task, text",
-            egui::Id::new(SESSION_SEARCH_ID),
-        );
-        let counts = session_counts(&self.input);
-        pick_ui(
-            ui,
-            &mut self.session_projects,
-            &counts,
-            &[],
-            "project",
-            "sessions",
-            theme::project,
-        );
+        let picks = [
+            (By::Text, &mut self.session_text),
+            (By::Projects, &mut self.session_projects),
+            (By::Tags, &mut self.session_tags),
+        ];
+        if values_ui(ui, "ctrl+/", picks, &self.input.tags) {
+            self.open_overlay(Of::Sessions);
+        }
         let [running, planned, history] = self.visible_sessions();
         if running.is_empty() && planned.is_empty() && history.is_empty() {
             ui.add_space(4.0);
@@ -2852,15 +3071,24 @@ impl App {
         }
     }
 
-    /// The running sessions, the saved plans and the history that match the search boxes of the bar:
-    /// the text and the chosen projects.
+    /// The running sessions, the saved plans and the history that match the search of the bar:
+    /// the texts, the chosen projects and the chosen tags.
     fn visible_sessions(&self) -> [Vec<&model::Session>; 3] {
         fn pick<'a>(app: &App, all: &'a [model::Session]) -> Vec<&'a model::Session> {
             let texts = app.session_text.texts();
             let projects = app.session_projects.names();
+            let tags = app.session_tags.names();
+            let tagged = |s: &model::Session| {
+                if tags.is_empty() {
+                    return true;
+                }
+                let has = model::session_tags(&app.input, s);
+                tags.pass(|t| has.contains(t.as_str()))
+            };
             all.iter()
                 .filter(|s| model::session_matches(&app.input, s, &texts))
                 .filter(|s| projects.pass(|p| *p == s.root))
+                .filter(|s| tagged(s))
                 .collect()
         }
         [
@@ -3895,18 +4123,23 @@ impl App {
         }
     }
 
-    /// The bar of the sessions. A width that is dragged stays.
-    fn sessions_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    /// The bar of the sessions. A width that is dragged stays. Returns where it is.
+    fn sessions_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
         egui::Panel::left("sessions")
             .default_size(280.0)
-            .show(ui, |ui| in_the_room(ui, content));
+            .show(ui, |ui| in_the_room(ui, content))
+            .response
+            .rect
     }
 
     /// The right bar: it opens at a third of the page and keeps the width the owner drags it to.
-    fn details_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    /// Returns where it is.
+    fn details_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
         egui::Panel::right("details")
             .default_size(ui.ctx().content_rect().width() / 3.0)
-            .show(ui, |ui| in_the_room(ui, content));
+            .show(ui, |ui| in_the_room(ui, content))
+            .response
+            .rect
     }
 
     /// Two small buttons in the top corners of the graph hide and show the bars; they stay when a
@@ -3987,13 +4220,14 @@ impl App {
             count = format!("{pass} match · {count}");
         }
         let f = &mut self.filters;
-        text_ui(
-            ui,
-            &mut f.text,
-            "search id, title, text",
-            egui::Id::new(SEARCH_ID),
-        );
-        self.group_search_ui(ui);
+        let picks = [
+            (By::Text, &mut f.text),
+            (By::Projects, &mut f.projects),
+            (By::Tags, &mut f.tags),
+        ];
+        if values_ui(ui, "/", picks, &self.input.tags) {
+            self.open_overlay(Of::Tasks);
+        }
         // one row says how far a task is, one what it is, one how much it is wanted: a task passes when
         // all of them let it through
         let c = &mut self.filters.chips;
@@ -5028,14 +5262,15 @@ impl eframe::App for App {
                 self.right_open = !self.right_open;
             }
         }
-        if self.left_open {
+        let left = self.left_open.then(|| {
             Self::sessions_bar(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.sessions_ui(ui));
-            });
-        }
-        if self.right_open {
-            Self::details_bar(ui, |ui| self.panel(ui));
-        }
+            })
+        });
+        let right = self
+            .right_open
+            .then(|| Self::details_bar(ui, |ui| self.panel(ui)));
+        self.overlay_ui(ui.ctx(), left, right);
         self.drop_picks();
         let shown = self.shown_session().filter(|s| s.log > 0);
         LOG.with(|l| l.set(shown.map(|s| (s.id, s.log))));
@@ -5462,25 +5697,17 @@ fn logo(ui: &mut egui::Ui) {
     }
 }
 
-/// The id of the text search box, so that `/` can focus it.
+/// The id of the input of the open search.
 const SEARCH_ID: &str = "search";
 
-/// The id of the search box of the left bar.
-const SESSION_SEARCH_ID: &str = "session-search";
+/// How many names a search offers.
+const NAMES: usize = 5;
 
-/// A search box: flat, tall, full width, with its hint inside; both search boxes look like this.
+/// The width of a search whose bar is hidden.
+const OVERLAY_WIDTH: f32 = 360.0;
+
+/// A text box: flat, tall, full width, with its hint inside.
 fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) -> egui::Response {
-    flat_input_to(ui, f32::INFINITY, text, hint, id)
-}
-
-/// `flat_input` of a given width.
-fn flat_input_to(
-    ui: &mut egui::Ui,
-    width: f32,
-    text: &mut String,
-    hint: &str,
-    id: egui::Id,
-) -> egui::Response {
     ui.scope(|ui| {
         let v = ui.visuals_mut();
         v.extreme_bg_color = colors().input;
@@ -5494,7 +5721,7 @@ fn flat_input_to(
                 .id(id)
                 .hint_text(hint)
                 .margin(egui::vec2(8.0, 7.0))
-                .desired_width(width),
+                .desired_width(f32::INFINITY),
         )
     })
     .inner
@@ -5549,14 +5776,14 @@ fn in_the_room(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
     ui.advance_cursor_after_rect(room);
 }
 
-/// The two names of the switch of a search box.
+/// The two names of the switch of a search.
 const MODES: [&str; 2] = ["or", "and"];
 
 fn mode_text(name: &str) -> RichText {
     RichText::new(name).size(12.0)
 }
 
-/// The width of the switch of a search box: the wider name fits, so that a click moves nothing.
+/// The width of the switch of a search: the wider name fits, so that a click moves nothing.
 fn mode_width(ui: &egui::Ui) -> f32 {
     let wide = |name| {
         let text = egui::WidgetText::from(mode_text(name));
@@ -5576,126 +5803,96 @@ fn hover(r: egui::Response, text: &str) -> egui::Response {
     r.on_hover_text(text)
 }
 
-/// The box of a search with its switch at the right: `or` finds what matches any of the values,
-/// `and` what matches all of them. The chosen values are chips over it; a click takes one out, and
-/// a hover says what it means (`mean`), when there is something to say.
-fn box_ui(
-    ui: &mut egui::Ui,
-    pick: &mut Pick,
-    hint: &str,
-    id: egui::Id,
-    color: impl Fn(&str) -> Color32,
-    mean: impl Fn(&str) -> String,
-) -> egui::Response {
-    let mut remove = None;
-    if !pick.sel.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            for name in &pick.sel {
-                let r = ui.add(chip(&format!("{name} ×"), color(name)));
-                if hover(r, &mean(name)).clicked() {
-                    remove = Some(name.clone());
-                }
+/// The input of the search `o`: the chip of the mode (none in the full text), the text, and the switch at
+/// the right: `or` finds what matches any of the values, `and` what matches all of them.
+fn input_ui(ui: &mut egui::Ui, pick: &mut Pick, o: Overlay, id: egui::Id) -> egui::Response {
+    let hint = match (o.by, o.of) {
+        (By::Text, Of::Tasks) => "search tasks   :p project   :t tag",
+        (By::Text, Of::Sessions) => "search sessions   :p project   :t tag",
+        (By::Projects, _) => "search project",
+        (By::Tags, _) => "search tag",
+    };
+    let frame = egui::Frame::new()
+        .fill(colors().input)
+        .corner_radius(3.0)
+        .inner_margin(egui::Margin::symmetric(6, 4));
+    let row = frame.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            if o.by != By::Text {
+                let says = "backspace in the empty input goes back to the full text";
+                ui.add(chip(o.by.name(), colors().blue).sense(egui::Sense::hover()))
+                    .on_hover_text(says);
             }
-        });
+            let mode_w = mode_width(ui);
+            let width = ui.available_width() - mode_w - ui.spacing().item_spacing.x;
+            let text = egui::TextEdit::singleline(&mut pick.query)
+                .id(id)
+                .hint_text(hint)
+                .frame(egui::Frame::NONE)
+                .vertical_align(egui::Align::Center)
+                .desired_width(width);
+            let r = ui.add_sized([width, ui.spacing().interact_size.y], text);
+            let says = match pick.all {
+                true => "every value must match; a click makes it any of them",
+                false => "any value is enough; a click asks for all of them",
+            };
+            let mode = egui::Button::new(mode_text(MODES[usize::from(pick.all)]));
+            let mode = ui.add_sized([mode_w, r.rect.height()], mode.selected(pick.all));
+            if mode.on_hover_text(says).clicked() {
+                pick.all = !pick.all;
+            }
+            r
+        })
+        .inner
+    });
+    row.inner
+}
+
+/// The values chosen in one mode of a search, as chips; a click takes one out. Between them stands
+/// how they go together. Nothing is drawn when there is none.
+fn chips_ui(ui: &mut egui::Ui, pick: &mut Pick, by: By, tags: &[model::Tag]) {
+    if pick.sel.is_empty() {
+        return;
     }
+    let mut remove = None;
+    ui.horizontal_wrapped(|ui| {
+        for (i, name) in pick.sel.iter().enumerate() {
+            if i > 0 {
+                let word = MODES[usize::from(pick.all)];
+                ui.label(RichText::new(word).small().weak());
+            }
+            let r = ui.add(chip(&format!("{name} ×"), by.color(name)));
+            if hover(r, &by.mean(tags, name)).clicked() {
+                remove = Some(name.clone());
+            }
+        }
+    });
     if let Some(name) = remove {
         pick.sel.remove(&name);
     }
-    ui.horizontal(|ui| {
-        let mode_w = mode_width(ui);
-        let width = ui.available_width() - mode_w - ui.spacing().item_spacing.x;
-        let r = flat_input_to(ui, width, &mut pick.query, hint, id);
-        let (name, says) = if pick.all {
-            (
-                MODES[1],
-                "every value of this box must match; a click makes it any of them",
-            )
-        } else {
-            (
-                MODES[0],
-                "any value of this box is enough; a click asks for all of them",
-            )
-        };
-        let mode = egui::Button::new(mode_text(name)).selected(pick.all);
-        if ui
-            .add_sized([mode_w, r.rect.height()], mode)
-            .on_hover_text(says)
-            .clicked()
-        {
-            pick.all = !pick.all;
-        }
-        r
-    })
-    .inner
 }
 
-/// A search box for texts: enter makes a value of what is typed, and the box waits for the next.
-/// What is typed counts as a value before that too.
-fn text_ui(ui: &mut egui::Ui, pick: &mut Pick, hint: &str, id: egui::Id) {
-    let grey = colors().grey;
-    let r = box_ui(ui, pick, hint, id, |_| grey, |_| String::new())
-        .on_hover_text("enter keeps the text as a value, so that you can add another");
-    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-        pick.take_text();
-        r.request_focus();
-    }
-}
-
-/// One box of the search by a group: the chosen names as chips, a box, and the five names that fit
-/// the text, as chips of their colour with the number of their tasks. `tags` has what the names mean,
-/// for the search and the hover (nothing for a group that is no tag). `what` names the group, and
-/// `salt` tells apart two boxes of the same group.
-fn pick_ui(
+/// What a bar shows of its search: a link that opens it, with its key, and the chosen values.
+/// Returns whether the link was clicked.
+fn values_ui(
     ui: &mut egui::Ui,
-    pick: &mut Pick,
-    count: &BTreeMap<&str, usize>,
+    key: &str,
+    picks: [(By, &mut Pick); 3],
     tags: &[model::Tag],
-    what: &str,
-    salt: &str,
-    color: fn(&str) -> Color32,
-) {
-    let id = egui::Id::new((what, salt));
-    let mean = |name: &str| model::tag_hint(tags, name);
-    let resp = box_ui(ui, pick, &format!("search {what}"), id, color, mean);
-    if resp.has_focus() {
-        pick.open = true;
+) -> bool {
+    let open = ui.horizontal(|ui| {
+        let link = ui.link("search");
+        ui.label(RichText::new(key).small().weak());
+        link.on_hover_text("by text, `:p` by project, `:t` by tag")
+            .clicked()
+    });
+    for (by, pick) in picks {
+        chips_ui(ui, pick, by, tags);
     }
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        pick.open = false;
-    }
-    let mut list_rect = resp.rect;
-    if pick.open {
-        let fit = fit(count, tags, &pick.sel, &pick.query);
-        let mut chosen = None;
-        ui.horizontal_wrapped(|ui| {
-            for (name, n) in fit.iter().take(5) {
-                let r = ui.add(chip(&format!("{name} {n}"), color(name)));
-                let r = hover(r, &mean(name));
-                list_rect = list_rect.union(r.rect);
-                if r.clicked() {
-                    chosen = Some(name.to_string());
-                }
-            }
-            if fit.is_empty() {
-                ui.weak(format!("no such {what}"));
-            }
-        });
-        if let Some(name) = chosen {
-            pick.sel.insert(name);
-            pick.query.clear();
-            pick.open = false;
-        }
-    }
-    // a click anywhere else closes the list
-    if pick.open && ui.input(|i| i.pointer.any_click()) {
-        let at = ui.input(|i| i.pointer.interact_pos());
-        if at.is_some_and(|p| !list_rect.contains(p)) {
-            pick.open = false;
-        }
-    }
+    open.inner
 }
 
-/// The names of a group that fit the text of its box and are not chosen yet, as a task is found
+/// The names of a group that fit the typed text and are not chosen yet, as a task is found
 /// (`tf_search::task`): a fuzzy match of the name, the closest first, then one of a sentence
 /// in what the tag means; then the one with more tasks, then by name.
 fn fit<'a>(
@@ -5716,8 +5913,29 @@ fn fit<'a>(
     fit.into_iter().map(|(_, g, n)| (g, n)).collect()
 }
 
-/// The number of sessions, running, planned and ended, of each project (`Session::root`), for the project
-/// box of the left bar.
+/// How many times each name comes.
+fn count<'a>(names: impl Iterator<Item = &'a String>) -> BTreeMap<&'a str, usize> {
+    let mut out = BTreeMap::new();
+    for name in names {
+        *out.entry(name.as_str()).or_default() += 1;
+    }
+    out
+}
+
+/// The number of sessions that have each tag (`model::session_tags`).
+fn session_tag_counts(input: &Input) -> BTreeMap<&str, usize> {
+    let mut out = BTreeMap::new();
+    for tag in input
+        .all_sessions()
+        .flat_map(|s| model::session_tags(input, s))
+    {
+        *out.entry(tag).or_default() += 1;
+    }
+    out
+}
+
+/// The number of sessions, running, planned and ended, of each project (`Session::root`), for the search
+/// of the left bar.
 fn session_counts(input: &Input) -> BTreeMap<&str, usize> {
     let mut out = BTreeMap::new();
     for s in input.all_sessions() {
@@ -6057,7 +6275,6 @@ mod tests {
         // what is typed in the box of the tags is no filter until a tag is chosen
         app.click(1, false);
         app.filters.tags.query = "cl".into();
-        app.filters.tags.open = true;
         app.drop_picks();
         assert_eq!(app.selected, Some(1));
     }
@@ -6238,41 +6455,217 @@ mod tests {
             assert!(link.top() >= counts.bottom(), "under the counts");
             assert!(link.top() < place(&texts, "visual").unwrap());
             assert!(!texts.iter().any(|(t, _)| t == from || t == "match"));
-            // the search is the first row
-            let first = texts.iter().map(|(_, r)| r.top()).fold(f32::MAX, f32::min);
-            assert_eq!(place(&texts, "search id"), Some(first));
+            // the link of the search is the first thing
+            assert_eq!(texts[0].0, "search");
+        }
+    }
+
+    fn key_with(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    fn typed(text: &str) -> egui::Event {
+        egui::Event::Text(text.into())
+    }
+
+    /// Presses `key` with no modifier for one frame of the page, and draws one more.
+    fn hit(app: &mut App, ctx: &egui::Context, key: egui::Key) {
+        frame(app, ctx, vec![key_with(key, egui::Modifiers::NONE)]);
+        frame(app, ctx, vec![]);
+    }
+
+    /// Presses `/`, as a browser sends it: the key and its text.
+    fn slash(app: &mut App, ctx: &egui::Context) {
+        let key = key_with(egui::Key::Slash, egui::Modifiers::NONE);
+        frame(app, ctx, vec![key, typed("/")]);
+        frame(app, ctx, vec![]);
+    }
+
+    /// Presses ctrl+/.
+    fn ctrl_slash(app: &mut App, ctx: &egui::Context) {
+        let key = key_with(egui::Key::Slash, egui::Modifiers::CTRL);
+        frame(app, ctx, vec![key]);
+        frame(app, ctx, vec![]);
+    }
+
+    /// Clicks at `pos` with the main button.
+    fn click_at(app: &mut App, ctx: &egui::Context, pos: egui::Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
+            frame(app, ctx, vec![event]);
+        }
+        frame(app, ctx, vec![]);
+    }
+
+    /// What is searched and how, while a search is open.
+    fn open(app: &App) -> Option<(Of, By)> {
+        app.overlay.map(|o| (o.of, o.by))
+    }
+
+    const TAGS: &str = r#"{"nodes":[
+        {"id":1,"title":"a","state":"todo","tags":["live"],"projects":["/x"]},
+        {"id":2,"title":"b","state":"todo","tags":["live","list"],"projects":["/y"]}],
+        "sessions":[{"id":1,"root":"p","tasks":[{"id":1}]},{"id":2,"root":"p","tasks":[{"id":2}]}]}"#;
+
+    #[test]
+    fn the_keys_open_the_search_of_a_bar_and_esc_closes_only_it() {
+        let ctx = egui::Context::default();
+        let mut app = app(TAGS);
+        frame(&mut app, &ctx, vec![]);
+        app.focus_on(2, 0.0);
+        frame(&mut app, &ctx, vec![]);
+        slash(&mut app, &ctx);
+        assert_eq!(open(&app), Some((Of::Tasks, By::Text)));
+        assert_eq!(app.filters.text.query, "", "the slash is not typed");
+        ctrl_slash(&mut app, &ctx);
+        assert_eq!(open(&app), Some((Of::Sessions, By::Text)));
+        frame(&mut app, &ctx, vec![typed("b/r")]);
+        assert_eq!(app.session_text.query, "b/r");
+        hit(&mut app, &ctx, egui::Key::Escape);
+        assert_eq!(open(&app), None);
+        assert_eq!(app.session_text.query, "", "a text that is not kept goes");
+        assert_eq!(one(&app), Some(2), "the focus is not touched");
+        hit(&mut app, &ctx, egui::Key::Escape);
+        assert_eq!(one(&app), None, "the next one ends the focus");
+        // the same for a replay, here one that waits long for its next task
+        app.replay = Some(Replay {
+            order: vec![1, 2],
+            shown: 1,
+            next_at: 1e9,
+            set: app.filters.key(),
+        });
+        slash(&mut app, &ctx);
+        assert!(app.replay.is_some());
+        hit(&mut app, &ctx, egui::Key::Escape);
+        assert!(app.overlay.is_none() && app.replay.is_some());
+        // with the bars hidden it opens too
+        (app.left_open, app.right_open) = (false, false);
+        slash(&mut app, &ctx);
+        assert_eq!(open(&app), Some((Of::Tasks, By::Text)));
+    }
+
+    #[test]
+    fn a_prefix_switches_the_mode_and_backspace_in_the_empty_input_goes_back() {
+        for of in [Of::Tasks, Of::Sessions] {
+            let ctx = egui::Context::default();
+            let mut app = app(TAGS);
+            frame(&mut app, &ctx, vec![]);
+            app.click(1, false);
+            app.open_overlay(of);
+            frame(&mut app, &ctx, vec![]);
+            frame(&mut app, &ctx, vec![typed(":")]);
+            assert_eq!(app.selected, Some(1), "a lone colon filters nothing");
+            frame(&mut app, &ctx, vec![typed("p")]);
+            assert_eq!(open(&app), Some((of, By::Projects)));
+            assert_eq!(app.pick(of, By::Text).query, "");
+            assert_eq!(app.pick(of, By::Projects).query, "");
+            frame(&mut app, &ctx, vec![typed(":t li")]);
+            assert_eq!(open(&app), Some((of, By::Tags)));
+            assert_eq!(app.pick(of, By::Tags).query, "li");
+            hit(&mut app, &ctx, egui::Key::Backspace);
+            hit(&mut app, &ctx, egui::Key::Backspace);
+            assert_eq!(open(&app), Some((of, By::Tags)));
+            hit(&mut app, &ctx, egui::Key::Backspace);
+            assert_eq!(open(&app), Some((of, By::Text)));
         }
     }
 
     #[test]
-    fn enter_makes_a_value_of_the_typed_text_and_keeps_the_box() {
+    fn enter_keeps_a_text_or_takes_a_name_and_closes_the_empty_input() {
         let ctx = egui::Context::default();
-        let mut pick = Pick::default();
-        let id = egui::Id::new(SEARCH_ID);
-        let frame = |pick: &mut Pick, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| text_ui(ui, pick, "hint", id));
-            out.textures_delta.clear();
-            ctx.memory(|m| m.has_focus(id))
+        let mut app = app(TAGS);
+        frame(&mut app, &ctx, vec![]);
+        slash(&mut app, &ctx);
+        // the text and the enter of one frame go together
+        let enter = key_with(egui::Key::Enter, egui::Modifiers::NONE);
+        frame(&mut app, &ctx, vec![typed("One"), enter]);
+        assert_eq!(app.filters.text.sel, BTreeSet::from(["one".to_string()]));
+        assert!(app.filters.text.query.is_empty());
+        // the input waits for the next: the closest name is taken with no arrow
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![typed(":t")]);
+        frame(&mut app, &ctx, vec![typed("lis")]);
+        hit(&mut app, &ctx, egui::Key::Enter);
+        let tags = |app: &App| app.filters.tags.sel.iter().cloned().collect::<Vec<_>>();
+        assert_eq!(tags(&app), ["list"]);
+        // the arrows choose one, and none again above the first
+        hit(&mut app, &ctx, egui::Key::ArrowDown);
+        hit(&mut app, &ctx, egui::Key::ArrowUp);
+        assert_eq!(app.overlay.unwrap().at, None);
+        hit(&mut app, &ctx, egui::Key::ArrowDown);
+        hit(&mut app, &ctx, egui::Key::ArrowDown);
+        assert_eq!(app.overlay.unwrap().at, Some(0), "there is one name left");
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(tags(&app), ["list", "live"]);
+        // a name that does not exist is not taken
+        frame(&mut app, &ctx, vec![typed("zzz")]);
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!((tags(&app).len(), app.overlay.is_some()), (2, true));
+        app.filters.tags.query.clear();
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(open(&app), None);
+        assert_eq!(tags(&app).len(), 2, "the values stay");
+    }
+
+    #[test]
+    fn the_link_opens_the_search_and_a_click_beside_it_closes_it() {
+        let ctx = egui::Context::default();
+        let mut app = app(TAGS);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        // the link of the sessions stands at the top of the left bar
+        let mut y = 8.0;
+        while app.overlay.is_none() && y < 60.0 {
+            click_at(&mut app, &ctx, egui::pos2(20.0, y));
+            y += 4.0;
+        }
+        assert_eq!(open(&app), Some((Of::Sessions, By::Text)));
+        // a click in it keeps it, and the input keeps the keyboard
+        click_at(&mut app, &ctx, egui::pos2(60.0, 20.0));
+        frame(&mut app, &ctx, vec![typed("x")]);
+        assert_eq!(app.session_text.query, "x");
+        click_at(&mut app, &ctx, egui::pos2(700.0, 850.0));
+        assert_eq!(open(&app), None);
+    }
+
+    #[test]
+    fn a_bar_shows_the_values_as_chips_and_a_click_takes_one_out() {
+        let mut app = app(TAGS);
+        app.filters.tags.sel = BTreeSet::from(["list".to_string(), "live".to_string()]);
+        app.filters.tags.all = true;
+        app.filters.text.sel = BTreeSet::from(["one".to_string()]);
+        let texts = click_text("live ×", |ui| app.filters_ui(ui));
+        let has = |t: &str| texts.iter().any(|(text, _)| text == t);
+        assert!(has("search") && has("one ×") && has("list ×") && !has("live ×"));
+        assert!(!has("and"), "one value has no mode");
+        assert_eq!(app.filters.tags.sel, BTreeSet::from(["list".to_string()]));
+        app.session_tags.sel = BTreeSet::from(["list".to_string(), "live".to_string()]);
+        app.session_tags.all = true;
+        assert!(drawn_text(|ui| app.sessions_ui(ui)).contains("and"));
+        // both tags are of the session 2 only, any of them of both
+        let ids = |app: &App| {
+            let [running, ..] = app.visible_sessions();
+            running.iter().map(|s| s.id).collect::<Vec<_>>()
         };
-        frame(&mut pick, vec![]);
-        ctx.memory_mut(|m| m.request_focus(id));
-        frame(&mut pick, vec![egui::Event::Text("One".into())]);
-        assert_eq!((pick.query.as_str(), pick.sel.len()), ("One", 0));
-        let enter = egui::Event::Key {
-            key: egui::Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(&mut pick, vec![enter]);
-        assert!(frame(&mut pick, vec![]), "the box waits for the next value");
-        assert_eq!(pick.sel, BTreeSet::from(["one".to_string()]));
-        assert!(pick.query.is_empty());
+        assert_eq!(ids(&app), [2]);
+        app.session_tags.all = false;
+        assert_eq!(ids(&app), [1, 2]);
+        assert_eq!(
+            session_tag_counts(&app.input),
+            BTreeMap::from([("list", 1), ("live", 2)])
+        );
     }
 
     #[test]
@@ -6283,11 +6676,10 @@ mod tests {
         app.filters.chips.bug = true;
         app.filters.tags.sel = BTreeSet::from(["cli".to_string(), "docs".to_string()]);
         app.filters.tags.query = "li".into();
-        app.filters.tags.open = true;
         app.filter_by_tag("live".into());
-        // the chosen tags are replaced, the box of the tags is as after a choice
+        // the chosen tags are replaced, nothing is typed any more
         assert_eq!(app.filters.tags.sel, BTreeSet::from(["live".to_string()]));
-        assert!(app.filters.tags.query.is_empty() && !app.filters.tags.open);
+        assert!(app.filters.tags.query.is_empty());
         // the rest of the filters stays
         assert_eq!(app.filters.text.query, "b");
         assert!(app.filters.chips.bug && app.filters.projects.sel.is_empty());
@@ -7258,6 +7650,7 @@ mod tests {
                 &mut app.filters.projects,
                 &mut app.session_text,
                 &mut app.session_projects,
+                &mut app.session_tags,
             ] {
                 pick.all = true;
             }
@@ -7277,18 +7670,27 @@ mod tests {
     }
 
     #[test]
-    fn the_row_of_a_search_box_fits_the_bar_with_either_switch() {
-        for all in [false, true] {
-            drawn_text(|ui| {
-                let mut pick = Pick {
-                    all,
-                    ..Default::default()
-                };
-                let room = ui.max_rect().width();
-                let row = ui.scope(|ui| text_ui(ui, &mut pick, "search", egui::Id::unique("row")));
-                let has = row.response.rect.width();
-                assert!(has <= room, "{all}: {has} in {room}");
-            });
+    fn the_input_of_a_search_fits_its_bar_in_every_mode_with_either_switch() {
+        for by in [By::Text, By::Projects, By::Tags] {
+            for all in [false, true] {
+                drawn_text(|ui| {
+                    let mut pick = Pick {
+                        all,
+                        ..Default::default()
+                    };
+                    let o = Overlay {
+                        of: Of::Tasks,
+                        by,
+                        at: None,
+                        fresh: false,
+                    };
+                    let room = ui.max_rect().width();
+                    let id = egui::Id::unique("row");
+                    let row = ui.scope(|ui| input_ui(ui, &mut pick, o, id));
+                    let has = row.response.rect.width();
+                    assert!(has <= room, "{by:?} {all}: {has} in {room}");
+                });
+            }
         }
     }
 

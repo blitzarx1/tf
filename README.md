@@ -347,10 +347,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   nobody resumed has an `end` button on its block for that, the only session the page ends. The
   hint of the button says who gets the tasks in each project. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
-  ones (the last 50, kept in `~/.tf/.tf.db`); the search box on top of the bar hides the sessions
+  ones (the last 50, kept in `~/.tf/.tf.db`); the search of the bar (`ctrl+/`) hides the sessions
   that do not match its text: a part of the goal id, of the Claude session id or of the project, its title or its summary, the
-  id, title or description of a task of the plan (not the notes), and the project box under it
-  keeps only the sessions of the chosen projects; a click on a task of either focuses it, and so
+  id, title or description of a task of the plan (not the notes), and with `:p` or `:t` it
+  keeps only the sessions of the chosen projects or tags; a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by`, `blocks`, `caused by` and `caused`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
   selected, its card has a golden border, and it goes up to a layer above the graph with its cones up
@@ -411,13 +411,19 @@ lands in another file in silence. The agent uses them so that every agent does t
   The chips under the interval set it at once: `today`, `yesterday`, `last 3d`, `last 7d` and
   `last 30d` (today is one of their days), in days of UTC; a click on the one that is on takes the
   limits off. The page opens with `last 3d` on: the older tasks are faded.
-  Every search box, of the sessions too, takes several values as chips: enter keeps a typed text,
-  and what you type counts at once. The switch at the right of a box says how its values go
-  together: `or` (any of them, the default) or `and` (all of them). The boxes narrow each other.
+  The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the
+  sessions; so does the link `search` of the bar. It searches the text; `:p` at its start switches it to the
+  projects and `:t` to the tags, which a chip in the input says, and backspace in the empty input goes
+  back to the text. A text counts while you type it, and enter keeps it as a value. Of the projects and
+  the tags it offers five names: enter takes the first, `↑` and `↓` choose another, a click takes one.
+  Esc, enter in the empty input or a click beside it closes the search: a text that was not kept goes, and
+  the values stay in the bar as chips, where a click takes one out. The switch at the right of the
+  input says how the values of its mode go together: `or` (any of them, the default) or `and` (all of
+  them). The texts, the projects and the tags narrow each other. A session has the tags of its tasks.
   The searches are fuzzy: the letters of a typed word stand in order inside one word, not next to each
   other (`srch` finds `search`), and all the words you type stand in one sentence of the title or of the
   description; so the letters of a tag or a project are in its name. The ids match as typed. A session is found by its project and by
-  its tasks in the same way. The box of the tags also finds a tag by its
+  its tasks in the same way. The search of the tags also finds a tag by its
   description, after the ones found by name; the pointer on a tag there, or in the details of a task,
   shows the description.
   The link under the task counts names what a click on it draws: `matched`, only the filtered set, while
@@ -499,7 +505,7 @@ tf list --root ~/dev/backend --state all -r auth
 * `-r` / `--regex` uses Rust regex syntax, case sensitive unless you add `(?i)`.
   `--scope header` searches the raw heading and chips (default), `text` the title and
   description, `all` the entire entry including notes.
-* `--search` finds a task as the search box of the live page does, with the same code: the letters of
+* `--search` finds a task as the search of the live page does, with the same code: the letters of
   each word in order inside one word, all the words in one sentence of the title or of the description, or
   a piece of the id. The closest title comes first, then the closest description. It goes with the filters, not with `--regex` or `--sort`.
 * `--sort file` preserves file order. `id` sorts numerically and `weight` by the number of
@@ -816,7 +822,7 @@ instructions. Name the three biggest risks of the plan, one short line each.
 * `tf session hooks` lists the ones for the current folder, and `tf session hooks <name>` prints the file
   of one, to copy and change;
 * tf ships the hook `title`: it gives a session its title and its summary, so that its card says what the
-  work is about and not only which task it started with, and the search box of the sessions finds it by these
+  work is about and not only which task it started with, and the search of the sessions finds it by these
   words. A `title.md` of yours takes its place; its answer is always `{"title": "...", "summary": "..."}`, and
   another answer leaves the words as they are;
 * tf ships the hook `groom` (`on: grooming`), which does the work of the `groom` button. It reads the task, what blocks it and

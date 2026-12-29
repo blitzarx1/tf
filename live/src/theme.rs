@@ -48,7 +48,7 @@ pub struct Colors {
     /// A card, and one that is hovered or selected.
     pub paper: Color32,
     pub paper_hot: Color32,
-    /// Under the text of a search box.
+    /// Under the text of a text box and of the search.
     pub input: Color32,
     pub text: Color32,
     pub muted: Color32,
