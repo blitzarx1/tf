@@ -10,6 +10,7 @@ mod list;
 mod live;
 mod live_assets;
 mod live_update;
+mod models;
 mod plan;
 mod price;
 mod resume;

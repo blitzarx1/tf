@@ -73,7 +73,7 @@ thread_local! {
     /// The tasks of a click on the play button and who gets them (a terminal, `goal:<id>` for a session
     /// that is there, `new`, or empty: the
     /// rule of the server); the page sends them to the server.
-    static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
+    static PLAY: RefCell<Option<(Vec<u64>, String, String)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
     static UPDATE: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -123,9 +123,9 @@ pub fn typing() -> bool {
     TYPING.with(Cell::get)
 }
 
-/// The tasks the owner sent to the running session with the play button, if any since the last
-/// call.
-pub fn take_play() -> Option<(Vec<u64>, String)> {
+/// The tasks the owner sent with the play button, to whom, and the model of the agent, if any since the
+/// last call.
+pub fn take_play() -> Option<(Vec<u64>, String, String)> {
     PLAY.with(|p| p.borrow_mut().take())
 }
 
@@ -3058,13 +3058,27 @@ impl App {
         ui.add_space(4.0);
         let start = RichText::new("▶ start implementation").color(colors().ink);
         let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
-        let hint = "approve the plan: the agent leaves plan mode and starts the work";
         let plan = self.input.plans.iter().find(|p| p.goal == s.id);
         let proposes = plan.is_some_and(|p| p.proposals.iter().any(|x| !x.declined));
+        // another agent gets the plan by its tasks: with none only this one may go on
+        let runs = s.agent.as_ref().filter(|a| a.state.runs());
+        let own = runs.is_none().then_some("this terminal");
+        let model = match proposes || !s.tasks.is_empty() {
+            true => self.models_ui(ui, ("start", s.id), own),
+            false => String::new(),
+        };
+        let name = self.input.models.iter().find(|m| m.id == model);
+        let same = name.is_none_or(|m| runs.is_some_and(|a| a.model == m.name));
+        let hint = match same {
+            true => "approve the plan: the agent leaves plan mode and starts the work",
+            false => {
+                "approve the plan: it is saved, and a new agent with this model reads and implements it"
+            }
+        };
         ui.horizontal_wrapped(|ui| {
             let start = ui.add_enabled(s.held.is_empty(), start);
             if start.on_hover_text(hint).clicked() {
-                Self::say(s.id, "start", String::new());
+                Self::say(s.id, "start", model);
             }
             // a plan with no task has nothing to be kept for
             if proposes || !s.tasks.is_empty() {
@@ -3112,6 +3126,7 @@ impl App {
             ui.add(egui::Label::new(RichText::new(text).color(colors().orange)).wrap());
         }
         Self::held_ui(ui, s);
+        let model = self.models_ui(ui, ("start", s.id), None);
         let sessions = model::sessions_of(&self.input, &s.root);
         // whether the list of who may implement it is open
         let list = egui::Id::unique(("start list", s.id));
@@ -3124,7 +3139,7 @@ impl App {
             let start = ui.add_enabled(may, start);
             if start.on_hover_text(hint).clicked() {
                 if sessions.is_empty() {
-                    Self::say(s.id, "implement", String::new());
+                    Self::say(s.id, "implement", model.clone());
                 }
                 open = !open;
             }
@@ -3148,13 +3163,16 @@ impl App {
                     to = Some(id.to_string());
                 }
                 if let Some(to) = to {
+                    let to = format!("{to} {model}").trim().to_string();
                     Self::say(s.id, "implement", to);
                     open = false;
                 }
             });
         }
         ui.data_mut(|d| d.insert_temp(list, open));
-        if let Some((_, why)) = self.start_refused.as_ref().filter(|r| r.0 == s.id) {
+        let refused = self.start_refused.as_ref().filter(|r| r.0 == s.id);
+        let why = refused.map_or(&s.refused, |r| &r.1);
+        if !why.is_empty() {
             let text = RichText::new(why).small().color(colors().orange);
             ui.add(egui::Label::new(text).wrap());
         }
@@ -3179,10 +3197,13 @@ impl App {
             "terminal" => "the agent in its terminal gets the selected tasks and plans them there",
             _ => "the session runs again with the selected tasks: an agent in the background goes on with its conversation",
         };
+        let model = self.input.models.first();
+        let model = model.filter(|_| s.takes != "terminal");
+        let model = model.map_or(String::new(), |m| format!(", with {}", m.name));
         let size = Self::size_of(s).map_or(String::new(), |s| format!("\n{s} it has read already"));
         let b = ui.add_enabled(s.busy.is_empty(), egui::Button::new(text).small());
-        if b.on_hover_text(format!("{hint}{size}")).clicked() {
-            PLAY.with(|p| *p.borrow_mut() = Some((ids, format!("goal:{}", s.id))));
+        if b.on_hover_text(format!("{hint}{model}{size}")).clicked() {
+            PLAY.with(|p| *p.borrow_mut() = Some((ids, format!("goal:{}", s.id), String::new())));
         }
         if !s.busy.is_empty() {
             let text = RichText::new(&s.busy).small().color(colors().muted);
@@ -3751,9 +3772,12 @@ impl App {
             model::AgentState::Implementing if finalizing => model::FINALIZING,
             state => state.name(),
         };
-        let state = RichText::new(format!("{} · {name}", a.name))
-            .color(a.state.color())
-            .strong();
+        let state = RichText::new(match a.model.as_str() {
+            "" => format!("{} · {name}", a.name),
+            model => format!("{} · {model} · {name}", a.name),
+        })
+        .color(a.state.color())
+        .strong();
         ui.label(state);
         if !a.note.is_empty() {
             ui.add(egui::Label::new(RichText::new(&a.note).small().color(muted)).wrap());
@@ -4208,33 +4232,65 @@ impl App {
             (all, taken) => format!("▶ plan {taken} of {all} tasks"),
         };
         // the hint says what the click does: who plans it, in each project, and what it leaves
-        let hint = [play.lines, play.skipped.clone()].concat().join("\n");
-        let send = |to: &str| {
-            PLAY.with(|p| *p.borrow_mut() = Some((play.ids.clone(), to.to_string())));
-        };
+        let hint = [play.lines.clone(), play.skipped.clone()]
+            .concat()
+            .join("\n");
         // whether the list of who may get the play is open, for these tasks
         let open = egui::Id::unique(("play list", ids));
         let clicked = ui.button(text).on_hover_text(&hint).clicked();
-        if play.terminals.is_empty() && play.sessions.is_empty() {
-            if clicked {
-                send("");
+        let mut shown = ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) != clicked;
+        if shown {
+            if let Some((to, model)) = self.play_list_ui(ui, &play) {
+                PLAY.with(|p| *p.borrow_mut() = Some((play.ids.clone(), to, model)));
+                shown = false;
             }
-        } else {
-            let mut shown = ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) != clicked;
-            if shown {
-                if let Some(to) = self.play_list_ui(ui, &play.terminals, &play.sessions) {
-                    send(&to);
-                    shown = false;
-                }
-            }
-            ui.data_mut(|d| d.insert_temp(open, shown));
         }
+        ui.data_mut(|d| d.insert_temp(open, shown));
         let (picked, why) = &self.play_refused;
         if !why.is_empty() && picked.iter().eq(ids.iter().collect::<BTreeSet<_>>()) {
             let text = RichText::new(why).small();
             ui.add(egui::Label::new(text.color(colors().orange)).wrap());
         }
         play.skipped
+    }
+
+    /// The models an agent may run with, for the choice `key`: the default is selected until the owner picks
+    /// another one, which stays for this choice. `own` is a first choice that is no model of the list:
+    /// the terminal that goes on with its own. Returns the id of the selected one, empty for `own`.
+    fn models_ui(
+        &self,
+        ui: &mut egui::Ui,
+        key: impl std::hash::Hash + std::fmt::Debug,
+        own: Option<&str>,
+    ) -> String {
+        let models = &self.input.models;
+        let Some(default) = models.first() else {
+            return String::new();
+        };
+        let id = egui::Id::unique(("model", key));
+        let first = || own.map_or(default.id.clone(), |_| String::new());
+        let was = ui.data(|d| d.get_temp::<String>(id));
+        let was = was.filter(|w| own.is_some() || !w.is_empty());
+        let mut picked = was.unwrap_or_else(first);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("model").small().color(colors().muted));
+            if let Some(own) = own {
+                let hint = "the agent in the terminal goes on, with the model it runs with";
+                let b = ui.selectable_label(picked.is_empty(), own);
+                if b.on_hover_text(hint).clicked() {
+                    picked.clear();
+                }
+            }
+            for m in models {
+                let hint = format!("{}\n{} for a million tokens", m.good, m.price);
+                let b = ui.selectable_label(picked == m.id, &m.name);
+                if b.on_hover_text(hint).clicked() {
+                    picked = m.id.clone();
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, picked.clone()));
+        picked
     }
 
     /// A choice of a list; the recommended one says so. True when it was clicked.
@@ -4280,15 +4336,14 @@ impl App {
 
     /// Who may get a play: the terminals that listen, the last used first and recommended, then the ones
     /// that work, faded, for they take none now, then the last sessions that ended, then a new agent
-    /// in the background. Returns the one that was clicked.
-    fn play_list_ui(
-        &self,
-        ui: &mut egui::Ui,
-        terminals: &[model::Terminal],
-        sessions: &[u64],
-    ) -> Option<String> {
+    /// in the background. The model is the one of the agents in the background: a terminal keeps its own.
+    /// Returns the one that was clicked, with the model.
+    fn play_list_ui(&self, ui: &mut egui::Ui, play: &model::Play) -> Option<(String, String)> {
+        let (terminals, sessions) = (&play.terminals, &play.sessions);
         let mut to = None;
+        let mut model = String::new();
         egui::Frame::group(ui.style()).show(ui, |ui| {
+            model = self.models_ui(ui, ("play", &play.ids), None);
             let (busy, free): (Vec<_>, Vec<_>) = terminals.iter().partition(|t| t.busy);
             let none_free = free.is_empty();
             for (i, t) in free.into_iter().chain(busy).enumerate() {
@@ -4311,7 +4366,9 @@ impl App {
                 if first {
                     text = text.strong();
                 }
-                let hint = "the agent in that terminal gets the tasks and plans them there";
+                let hint =
+                    "the agent in that terminal gets the tasks and plans them there, with the \
+                            model it runs with";
                 let works = "its session is busy: it takes tasks again when that one has ended";
                 ui.horizontal_wrapped(|ui| {
                     let b = ui.add_enabled(!t.busy, egui::Button::new(text));
@@ -4335,11 +4392,16 @@ impl App {
             }
             let hint = "the live starts claude in the background: it asks and waits on this page";
             let first = none_free && !terminals.is_empty();
-            if Self::offer(ui, "new session in the background", hint, first) {
-                to = Some("new".into());
+            // the tasks of several projects go to the agent of each, as the lines say
+            let (name, hint, new) = match play.lines.len() {
+                0 | 1 => ("new session in the background", hint.to_string(), "new"),
+                _ => ("a session in each project", play.lines.join("\n"), ""),
+            };
+            if Self::offer(ui, name, &hint, first) {
+                to = Some(new.into());
             }
         });
-        to
+        to.map(|to| (to, model))
     }
 
     /// The tasks a play does not take, a small line for each, with the reason.
@@ -5902,7 +5964,7 @@ mod tests {
         app.input.history = serde_json::from_str(&format!("[{}]", all.join(","))).unwrap();
         assert_eq!(model::sessions_of(&app.input, "dev/a"), [5]);
         let text = drawn_text(|ui| {
-            app.play_list_ui(ui, &[], &[5]);
+            app.play_list_ui(ui, &play(&[], &[5]));
         });
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
         assert!(at("the login") < at("142.0k tokens"));
@@ -5919,6 +5981,114 @@ mod tests {
         assert!(grey.contains("selected here") && grey.contains("its agent works now"));
         app.selected = None;
         assert!(!card(&app, 0).contains("selected here"));
+    }
+
+    /// A play of the task 1 in one project, with who may get it.
+    fn play(terminals: &[model::Terminal], sessions: &[u64]) -> model::Play {
+        model::Play {
+            ids: vec![1],
+            can: true,
+            lines: vec!["dev/a: starts claude".into()],
+            terminals: terminals.to_vec(),
+            sessions: sessions.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    const MODELS: &str = r#"[{"model":"m-big","name":"Big 5","good":"most tasks","price":"$4 in, $20 out"},
+        {"model":"m-small","name":"Small 5","good":"small ones","price":"$1 in, $2 out"}]"#;
+
+    /// Clicks the texts one after the other in what `draw` draws, on one page.
+    fn click_all(texts: &[&str], mut draw: impl FnMut(&mut egui::Ui)) {
+        let ctx = egui::Context::default();
+        let mut show = |events: Vec<egui::Event>| {
+            let size = egui::vec2(600.0, 2000.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| draw(ui));
+            out.textures_delta.clear();
+            let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.visual_bounding_rect()))
+                }
+                _ => None,
+            });
+            texts.collect::<Vec<_>>()
+        };
+        for text in texts {
+            show(Vec::new());
+            let drawn = show(Vec::new());
+            let at = drawn.iter().find(|(t, _)| t == text);
+            let pos = at.unwrap_or_else(|| panic!("no `{text}` in {drawn:?}"));
+            let pos = pos.1.center();
+            show(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                show(vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                }]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_play_goes_with_the_model_the_owner_picked_else_with_the_default() {
+        let mut app = app(TWO);
+        app.input.models = serde_json::from_str(MODELS).unwrap();
+        app.input.nodes[0].root = "dev/a".into();
+        let sent = |texts: &[&str]| {
+            let _ = take_play();
+            click_all(texts, |ui| {
+                app.play_button(ui, &[1]);
+            });
+            take_play()
+        };
+        let new = "new session in the background";
+        // the button only opens the list: nothing starts before the model is seen
+        assert_eq!(sent(&["▶ plan"]), None);
+        let to = |model: &str| Some((vec![1], "new".to_string(), model.to_string()));
+        assert_eq!(sent(&["▶ plan", new]), to("m-big"));
+        assert_eq!(sent(&["▶ plan", "Small 5", new]), to("m-small"));
+    }
+
+    #[test]
+    fn a_plan_starts_with_a_model_and_a_terminal_goes_on_with_its_own_first() {
+        let mut app = app(TWO);
+        app.input.models = serde_json::from_str(MODELS).unwrap();
+        let said = |texts: &[&str], more: &str| {
+            let json = format!(
+                r#"{{"id":1,"mode":"plan ready","approve":true,"tasks":[{{"id":1}}]{more}}}"#
+            );
+            let s: model::Session = serde_json::from_str(&json).unwrap();
+            let _ = take_plan();
+            click_all(texts, |ui| app.approve_ui(ui, &s));
+            take_plan()
+        };
+        let start = "▶ start implementation";
+        let is = |model: &str| vec![(1, "start", model.to_string())];
+        assert_eq!(said(&[start], ""), is(""));
+        assert_eq!(said(&["Small 5", start], ""), is("m-small"));
+        assert_eq!(said(&["Small 5", "this terminal", start], ""), is(""));
+        let agent = r#","agent":{"name":"claude","state":"plan ready","model":"Small 5"}"#;
+        assert_eq!(said(&[start], agent), is("m-big"));
+        assert_eq!(said(&["Small 5", start], agent), is("m-small"));
+        // a saved one: a new agent with the model, or the session that is chosen; a refusal is said
+        let json = r#"{"id":1,"root":"dev/a","ended":5,"refused":"another one runs","saved":{"changed":[]},"tasks":[{"id":1}]}"#;
+        let s: model::Session = serde_json::from_str(json).unwrap();
+        let _ = take_plan();
+        click_all(&["Small 5", start], |ui| app.saved_ui(ui, &s));
+        assert_eq!(take_plan(), [(1, "implement", "m-small".to_string())]);
+        let text = drawn_text(|ui| app.saved_ui(ui, &s));
+        assert!(text.contains("another one runs") && !text.contains("this terminal"));
+        let done = r#"{"id":2,"root":"dev/a","ended":5,"title":"the login","takes":"background","tasks":[]}"#;
+        app.input.history = vec![serde_json::from_str(done).unwrap()];
+        click_all(&[start, "the login"], |ui| app.saved_ui(ui, &s));
+        assert_eq!(take_plan(), [(1, "implement", "2 m-big".to_string())]);
     }
 
     #[test]
@@ -6060,7 +6230,7 @@ mod tests {
         let list = app.input.terminals.clone();
         let offers = |of: &[model::Terminal]| {
             drawn_text(|ui| {
-                app.play_list_ui(ui, of, &[]);
+                app.play_list_ui(ui, &play(of, &[]));
             })
         };
         let sent = |name: &str| {
@@ -6068,9 +6238,9 @@ mod tests {
             let all = offers(&list);
             let name = all.lines().find(|l| l.starts_with(name)).unwrap();
             click_text(name, |ui| {
-                to = app.play_list_ui(ui, &list, &[]).or(to.take());
+                to = app.play_list_ui(ui, &play(&list, &[])).or(to.take());
             });
-            to
+            to.map(|(to, _)| to)
         };
         assert_eq!(sent("terminal aaaaaaaa"), None);
         assert_eq!(sent("terminal bbbbbbbb").as_deref(), Some("bbbbbbbb-2"));

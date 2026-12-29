@@ -258,6 +258,9 @@ pub struct Session {
     /// The owner saved its plan, and it waits for its start.
     #[serde(default)]
     pub saved: Option<SavedPlan>,
+    /// Why the start with another model did not go on after its plan was saved; mostly empty.
+    #[serde(default)]
+    pub refused: String,
     /// Why its plan must not be implemented now, beside the implementations that run; empty when
     /// it may.
     #[serde(default)]
@@ -590,6 +593,9 @@ impl AgentState {
 pub struct Started {
     pub name: String,
     pub state: AgentState,
+    /// The name of the model it runs with; empty for a run of before.
+    #[serde(default)]
+    pub model: String,
     #[serde(default)]
     pub log: String,
     #[serde(default)]
@@ -711,6 +717,9 @@ pub struct Note {
 /// goes from the blocking task to the blocked one.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Input {
+    /// The models the owner may pick for an agent of the live, the default first.
+    #[serde(default)]
+    pub models: Vec<Model>,
     /// The version of tf that serves the page.
     #[serde(default)]
     pub version: Version,
@@ -746,6 +755,21 @@ pub struct Input {
     /// What the tags mean.
     #[serde(default)]
     pub tags: Vec<Tag>,
+}
+
+/// A model of the list of the server.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Model {
+    /// The id a play and a start name it by.
+    #[serde(rename = "model")]
+    pub id: String,
+    pub name: String,
+    /// What it is good for.
+    #[serde(default)]
+    pub good: String,
+    /// The prices of a million tokens.
+    #[serde(default)]
+    pub price: String,
 }
 
 /// The version of tf the server runs, and how far its update from the page is.
@@ -1857,6 +1881,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         planned: input.planned.clone(),
         history: input.history.clone(),
         waiting: input.waiting.clone(),
+        models: input.models.clone(),
         terminals: input.terminals.clone(),
         plans: input.plans.clone(),
         tags: input.tags.clone(),

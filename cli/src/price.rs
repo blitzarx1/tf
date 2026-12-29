@@ -52,6 +52,11 @@ fn of(name: &str, prompt: u64) -> Option<Price> {
     })
 }
 
+/// What a million tokens cost, in thousandths of a dollar: the input and the output of a short request.
+pub fn per_million(name: &str) -> Option<(u64, u64)> {
+    of(name, 0).map(|p| (p.input, p.output))
+}
+
 /// The models that have a fast mode, at twice the price.
 const FAST: [&str; 5] = ["fable-5-2", "mythos-5-2", "opus-5-6", "opus-5-5", "opus-5"];
 

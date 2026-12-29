@@ -110,8 +110,8 @@
       setInterval(async () => {
         const play = JSON.parse(take_play());
         if (!play) return;
-        const [ids, to] = play;
-        const url = to ? `play?to=${to}` : "play";
+        const [ids, to, model] = play;
+        const url = `play?to=${to}&model=${model}`;
         const said = await fetch(url, { method: "POST", body: ids.join(" ") });
         // what the server did, or why it did nothing
         played(await said.text());

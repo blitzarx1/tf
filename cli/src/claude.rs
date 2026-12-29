@@ -15,6 +15,7 @@
 //! not the one of the process that started the server: `claude` is found the same from a terminal,
 //! from another agent and from an editor that never reads the startup files of the shell.
 
+use crate::models::Model;
 use crate::{host, live};
 use serde_json::json;
 use std::io::{BufRead, BufReader};
@@ -33,10 +34,10 @@ pub enum Work<'a> {
     Implement(u64),
 }
 
-/// The shell line that starts Claude Code for `work`, as the session `session`; it is run
-/// in the home folder of the project. `tf` is the program that answers for the owner (`tf host`).
+/// The shell line that starts Claude Code for `work` with the model `model`, as the session `session`; it
+/// is run in the home folder of the project. `tf` is the program that answers for the owner (`tf host`).
 /// With `again` the session is there already, and the agent goes on in it with all it knows.
-pub fn start_line(work: Work, session: &str, again: bool, tf: &Path) -> String {
+pub fn start_line(work: Work, model: &Model, session: &str, again: bool, tf: &Path) -> String {
     let host = json!({"mcpServers": {"tf": {
         "command": tf.to_string_lossy(),
         "args": ["host", session],
@@ -51,7 +52,8 @@ pub fn start_line(work: Work, session: &str, again: bool, tf: &Path) -> String {
     };
     let how = if again { "--resume" } else { "--session-id" };
     format!(
-        "claude -p \"/tf {command}\" --permission-mode {mode} {how} {session} --mcp-config {} --permission-prompt-tool {}",
+        "claude -p \"/tf {command}\" --model {} --permission-mode {mode} {how} {session} --mcp-config {} --permission-prompt-tool {}",
+        model.id,
         quote(&host.to_string()),
         host::TOOL,
     )
@@ -190,6 +192,20 @@ mod tests {
         assert_eq!(e, "no answer in 0.1 s");
         let e = shell_path(Path::new("/no/such/shell-of-tf"), wait).unwrap_err();
         assert!(e.starts_with("cannot start it: "), "{e}");
+    }
+
+    #[test]
+    fn the_start_line_names_the_model_also_when_the_session_goes_on() {
+        for m in &crate::models::ALL {
+            let new = start_line(Work::Plan(&[1, 2]), m, "s", false, Path::new("/tf"));
+            let start = format!(
+                "claude -p \"/tf -t 1 2\" --model {} --permission-mode plan --session-id s ",
+                m.id
+            );
+            assert!(new.starts_with(&start), "{new}");
+            let on = start_line(Work::Implement(1), m, "s", true, Path::new("/tf"));
+            assert!(on.contains(&format!("--model {} ", m.id)) && on.contains("--resume s "));
+        }
     }
 
     #[test]

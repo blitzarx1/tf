@@ -13,7 +13,7 @@
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
 
-use crate::live::{HookText, Part, Run, RunState, Saved, Session, Status};
+use crate::live::{HookText, Part, Planned, Run, RunState, Saved, Session, Status};
 use crate::transcript::{Entry, Kind, Usage};
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
@@ -91,6 +91,17 @@ CREATE TABLE IF NOT EXISTS run (
     state  TEXT NOT NULL,       -- planning, plan ready, resumed, failed
     log    TEXT NOT NULL,       -- the file of its output
     note   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS run_model (
+    n     INTEGER PRIMARY KEY,  -- the run
+    model TEXT NOT NULL         -- the id of the model it was started with
+);
+CREATE TABLE IF NOT EXISTS session_planned (
+    session INTEGER PRIMARY KEY, -- a session whose plan was made in another conversation
+    claude  TEXT NOT NULL,      -- that Claude Code session
+    first   INTEGER NOT NULL,   -- the places of the planning in its log
+    last    INTEGER NOT NULL,
+    ended   INTEGER NOT NULL    -- the unix time the planning ended
 );
 CREATE TABLE IF NOT EXISTS view (
     name  TEXT PRIMARY KEY,     -- the tab of the page: tree, areas
@@ -259,6 +270,9 @@ impl Store {
         let mut titles = self
             .db
             .prepare("SELECT title, summary FROM session_title WHERE session = ?1")?;
+        let mut planned = self
+            .db
+            .prepare("SELECT claude, first, last, ended FROM session_planned WHERE session = ?1")?;
         let mut finals = self
             .db
             .prepare("SELECT 1 FROM session_final WHERE session = ?1")?;
@@ -325,6 +339,16 @@ impl Store {
             for t in of {
                 (s.title, s.summary) = t?;
             }
+            let of = planned.query_map([s.id as i64], |r| {
+                let n = |i| r.get::<_, i64>(i).map(|n| n as u64);
+                Ok(Planned {
+                    claude: r.get(0)?,
+                    first: n(1)?,
+                    last: n(2)?,
+                    ended: n(3)?,
+                })
+            })?;
+            s.planned = of.last().transpose()?;
             s.finalizing = finals.exists([s.id as i64])?;
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
             if let Some(text) = of.last() {
@@ -340,7 +364,7 @@ impl Store {
         }
         let mut rows = self
             .db
-            .prepare("SELECT n, agent, state, log, note FROM run ORDER BY n")?;
+            .prepare("SELECT run.n, agent, state, log, note, coalesce(model, '') FROM run LEFT JOIN run_model ON run_model.n = run.n ORDER BY run.n")?;
         let rows = rows.query_map([], |r| {
             Ok(Run {
                 n: r.get::<_, i64>(0)? as u64,
@@ -349,6 +373,7 @@ impl Store {
                 state: RunState::named(&r.get::<_, String>(2)?).unwrap_or(RunState::Failed),
                 log: PathBuf::from(r.get::<_, String>(3)?),
                 note: r.get(4)?,
+                model: r.get(5)?,
             })
         })?;
         let runs = rows.collect::<rusqlite::Result<Vec<Run>>>()?;
@@ -367,7 +392,8 @@ impl Store {
         tx.execute_batch(
             "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
              DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;
-             DELETE FROM session_part; DELETE FROM session_final; DELETE FROM session_service;",
+             DELETE FROM session_part; DELETE FROM session_final; DELETE FROM session_service;
+             DELETE FROM session_planned; DELETE FROM run_model;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -392,6 +418,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_title (session, title, summary) VALUES (?1, ?2, ?3)",
                     params![s.id as i64, s.title, s.summary],
+                )?;
+            }
+            if let Some(p) = &s.planned {
+                tx.execute(
+                    "INSERT INTO session_planned (session, claude, first, last, ended) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![s.id as i64, p.claude, p.first as i64, p.last as i64, p.ended as i64],
                 )?;
             }
             if s.finalizing {
@@ -440,6 +472,10 @@ impl Store {
             tx.execute(
                 "INSERT INTO run (n, agent, state, log, note) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![r.n as i64, r.agent, r.state.name(), text(&r.log), r.note],
+            )?;
+            tx.execute(
+                "INSERT INTO run_model (n, model) VALUES (?1, ?2)",
+                params![r.n as i64, r.model],
             )?;
         }
         tx.commit()
@@ -727,6 +763,12 @@ mod tests {
                 run: Some(1798000000),
                 claude: Some("d746a8bc-01a1-4548-94b5-e74de1e25e00".into()),
                 finalizing: true,
+                planned: Some(Planned {
+                    claude: "c".into(),
+                    first: 3,
+                    last: END,
+                    ended: 90,
+                }),
                 ..Session::default()
             },
         ];
@@ -736,6 +778,7 @@ mod tests {
             state: RunState::Ready,
             log: PathBuf::from("/h/.tf/.agents/1798000000.log"),
             note: "a note\nof two lines".into(),
+            model: "claude-opus-5-6".into(),
         }];
         (sessions, runs)
     }
