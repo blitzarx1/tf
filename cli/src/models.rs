@@ -44,6 +44,11 @@ pub fn find(text: &str) -> Option<&'static Model> {
     ALL.iter().find(|m| price::name(m.id) == text)
 }
 
+/// The name of the model `text` for a reader: a model that is not in the list keeps its short name.
+pub fn called(text: &str) -> String {
+    find(text).map_or(price::name(text).to_string(), |m| m.name.into())
+}
+
 /// The model of a request: the default when it names none, an error when it is not in the list.
 pub fn asked(text: &str) -> Result<&'static Model, String> {
     match text.trim() {

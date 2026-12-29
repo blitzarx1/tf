@@ -343,6 +343,8 @@ struct Desk<'a> {
     grooms: Option<&'a serde_json::Value>,
     /// The sessions a model is looked for now, to implement their plan.
     looks: &'a [u64],
+    /// The model of each running session that has no agent of the server, by goal.
+    models: Option<&'a HashMap<u64, String>>,
 }
 
 /// A Claude Code session in a terminal that listens for a play (`tf session wait`).
@@ -356,6 +358,8 @@ struct Terminal {
     goal: Option<u64>,
     /// A session of it runs, also one with no task yet: it takes no play.
     busy: bool,
+    /// The name of the model of its last answer; empty when it is not known.
+    model: String,
 }
 
 /// Who works the tasks the owner sends to a session that is there already.
@@ -382,11 +386,12 @@ fn terminals_json(all: &[Terminal], home: Option<&Path>) -> String {
     let one = |t: &Terminal| {
         let goal = t.goal.map_or(String::new(), |g| format!(",\"goal\":{g}"));
         format!(
-            "{{\"claude\":\"{}\",\"root\":\"{}\",\"at\":{},\"busy\":{}{goal}}}",
+            "{{\"claude\":\"{}\",\"root\":\"{}\",\"at\":{},\"busy\":{},\"model\":\"{}\"{goal}}}",
             escape(&t.claude),
             escape(&index::label(&t.root, home)),
             t.at / 60 * 60,
-            t.busy
+            t.busy,
+            escape(&t.model)
         )
     };
     match all.iter().map(one).collect::<Vec<_>>() {
@@ -418,6 +423,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         update,
         grooms,
         looks,
+        models: running_models,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -631,6 +637,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let mode = match s.refused.is_empty() {
             true => mode,
             false => format!("{mode},\"refused\":\"{}\"", escape(&s.refused)),
+        };
+        let works = running_models.and_then(|m| m.get(&s.id));
+        let mode = match works.filter(|m| !m.is_empty()) {
+            Some(m) => format!("{mode},\"model\":\"{}\"", escape(m)),
+            None => mode,
         };
         // the model for the implementation, or that it is looked for
         let advice = s.hooks.iter().find(|h| h.name == groom::MODELS);
@@ -1690,6 +1701,27 @@ impl State {
         plays.chain(sent).copied().collect()
     }
 
+    /// The name of the model the Claude Code session `claude` runs, as its last answer says; empty when it
+    /// is not known.
+    fn model_of(&self, claude: &str) -> String {
+        let home = self.home.as_deref();
+        let name = home.and_then(|h| transcript::model(h, claude));
+        name.map_or(String::new(), |n| models::called(&n))
+    }
+
+    /// Why the terminal `claude` does not take a play for `model`: only its owner can change the one it runs.
+    fn other_model(&self, claude: &str, model: &Model) -> Option<String> {
+        let runs = self.model_of(claude);
+        let what = match runs.as_str() {
+            name if name == model.name => return None,
+            "" => "its model is not known".to_string(),
+            name => format!("it runs {name}, not {}", model.name),
+        };
+        Some(format!(
+            "that terminal keeps its model: {what}. Type /model there and send it a message, or start a new session"
+        ))
+    }
+
     /// The terminals that listen for a play, the last used first.
     fn terminals(&self) -> Vec<Terminal> {
         let mut seen = HashSet::new();
@@ -1704,6 +1736,7 @@ impl State {
                     at: self.home.as_deref().and_then(used).unwrap_or(0),
                     goal: last.map(|s| s.id),
                     busy: self.session_of(claude).is_some(),
+                    model: self.model_of(claude),
                 }
             })
             .collect();
@@ -1785,6 +1818,14 @@ impl State {
         let real = real.filter(|s| !plan::transient(s.id) && !s.is_planned());
         let takes = real.map(|s| (s.id, self.takes(s))).collect();
         let grooms = self.grooms_json();
+        // an agent of the server has the model it was started with
+        let own = self.sessions.iter().filter(|s| s.ended.is_none());
+        let own = own.filter(|s| {
+            let mut runs = self.runs.iter();
+            !runs.any(|r| Some(r.n) == s.run && r.state.runs())
+        });
+        let model = |s: &Session| Some((s.id, self.model_of(s.claude.as_deref()?)));
+        let models: HashMap<u64, String> = own.filter_map(model).collect();
         let looks = self.calls.iter();
         let looks = looks.filter(|c| c.hook.name == groom::MODELS && c.point == Point::Planned);
         let looks: Vec<u64> = looks.map(|c| c.session).collect();
@@ -1804,6 +1845,7 @@ impl State {
             update: Some(&self.update),
             grooms: Some(&grooms),
             looks: &looks,
+            models: Some(&models),
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -4403,6 +4445,14 @@ fn play(
                 Ok(model) => model,
                 Err(e) => return respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
             };
+            // a terminal cannot be given a model: one that was named and is not its own is refused
+            let named = query
+                .split('&')
+                .any(|p| p.strip_prefix("model=").is_some_and(|m| !m.is_empty()));
+            let terminal = to.filter(|t| named && *t != "new" && !t.starts_with("goal:"));
+            if let Some(why) = terminal.and_then(|t| st.other_model(t, model)) {
+                return respond(s, "409 Conflict", "text/plain", why.as_bytes());
+            }
             let said = st.dispatch(shared, &ids, to, model);
             st.render_and_tell(shared);
             shared.changed.notify_all();
@@ -6685,7 +6735,7 @@ mod tests {
         };
         let list = json.split("\"terminals\":").nth(1).unwrap();
         assert!(list.starts_with(&format!(
-            "[{{\"claude\":\"{new}\",\"root\":\"dev/a\",\"at\":12000,\"busy\":false}},{{\"claude\":\"{old}\""
+            "[{{\"claude\":\"{new}\",\"root\":\"dev/a\",\"at\":12000,\"busy\":false,\"model\":\"\"}},{{\"claude\":\"{old}\""
         )), "{list}");
         // the owner chooses the other one: only that wait ends, and the session is there
         let r = call(port, "POST", &format!("/play?to={old}"), "7");
@@ -6702,7 +6752,7 @@ mod tests {
         call_as(port, "POST", "/session", "7", &who(old));
         assert!(!get(port, "/graph").contains("\"sent\":true"));
         let again = wait(old);
-        until(port, "\"busy\":true,\"goal\":7");
+        until(port, "\"busy\":true,\"model\":\"\",\"goal\":7");
         let to_old = || call(port, "POST", &format!("/play?to={old}"), "3");
         let r = to_old();
         assert!(
@@ -7623,6 +7673,46 @@ mod tests {
         std::fs::write(home.join("dev/answer"), SAID).unwrap();
         call(port, "POST", "/groom", "3");
         until(port, "\"failed\":\"its answer names no size");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_play_to_a_terminal_names_the_model_it_runs_or_none() {
+        let (home, port) = disk("terminal-model", "exit 0");
+        let dir = home.join(".claude/projects/-p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-opus-5-6\"}}\n";
+        std::fs::write(dir.join(format!("{CLAUDE}.jsonl")), line).unwrap();
+        let root = home.join("dev/a").display().to_string();
+        let who = format!("Tf-Root: {root}\r\nTf-Claude: {CLAUDE}\r\n");
+        let listen = || {
+            let who = who.clone();
+            let wait = thread::spawn(move || call_as(port, "GET", "/play?wait=20", "", &who));
+            until(port, "\"busy\":false,\"model\":\"Opus 5.6\"");
+            wait
+        };
+        let wait = listen();
+        let to = |model: &str| {
+            call(
+                port,
+                "POST",
+                &format!("/play?to={CLAUDE}&model={model}"),
+                "7",
+            )
+        };
+        let no = to("claude-fable-5-2");
+        assert!(no.starts_with("HTTP/1.1 409"), "{no}");
+        assert!(no.contains("it runs Opus 5.6, not Fable 5.2"), "{no}");
+        // the task is free still, and goes with the model of the terminal, or with none
+        assert!(to("claude-opus-5-6").starts_with("HTTP/1.1 200"));
+        assert!(wait.join().unwrap().contains("\r\n\r\n7"));
+        until(port, "\"id\":7,\"root\":\"dev/a\"");
+        // its card names the model
+        until(port, "\"model\":\"Opus 5.6\"");
+        call_as(port, "DELETE", "/session/7", "", &who);
+        let wait = listen();
+        assert!(to("").starts_with("HTTP/1.1 200"));
+        wait.join().unwrap();
         std::fs::remove_dir_all(home).unwrap();
     }
 

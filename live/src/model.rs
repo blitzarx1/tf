@@ -210,6 +210,9 @@ pub struct Terminal {
     /// A session of it runs: it takes no play.
     #[serde(default)]
     pub busy: bool,
+    /// The name of the model it runs; empty when it is not known.
+    #[serde(default)]
+    pub model: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -261,6 +264,9 @@ pub struct Session {
     /// Why the start with another model did not go on after its plan was saved; mostly empty.
     #[serde(default)]
     pub refused: String,
+    /// The name of the model of the terminal that works it; empty for an agent of the live, which has its own.
+    #[serde(default)]
+    pub model: String,
     /// The model recommended for the implementation of its plan.
     #[serde(default)]
     pub advice: Option<Advice>,
@@ -2642,6 +2648,7 @@ mod tests {
             at: 0,
             goal: None,
             busy: false,
+            model: String::new(),
         };
         i.terminals = vec![terminal("u-2", "dev/b"), terminal("u-1", "dev/a")];
         let offered = |ids: &[u64]| play_does(&i, ids).terminals;

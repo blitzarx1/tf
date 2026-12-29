@@ -178,8 +178,10 @@ lands in another file in silence. The agent uses them so that every agent does t
 * You choose the model of an agent the live starts, for the planning in the list of `plan` and for the
   implementation above `start implementation`: Opus 5.6 (the default of both), Fable 5.2, Sonnet 5.6 or Haiku
   5.5. The hint of each says what it is good for and what a million tokens cost, and the session card names the
-  one that works. A terminal keeps the model it runs with: a plan made there has `this terminal` as its first
-  choice. When the plan starts with the model that made it, the same agent goes on; with another one, or for
+  one that works. The live cannot change the model of a terminal, which keeps its own: the list says
+  which one it runs, and while you pick another one the terminal is grey there, and the server refuses such a
+  play. A second click on the model takes the pick back. After `/model` in a terminal the page knows the new
+  model from the next message there on. A plan made in a terminal has `this terminal` as its first choice. When the plan starts with the model that made it, the same agent goes on; with another one, or for
   another model than the terminal has, the plan is saved and a new agent reads and implements it, on the same
   card and in the same log. When that start is refused, the plan stays saved and the card says why.
 * A small model (Haiku) recommends one, and says how big it finds the work and why: for the planning when
@@ -316,8 +318,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   line (exit 3 on a timeout, none by default), and the agent runs it in the background; when the live
   stops it connects again by itself, in silence. You choose who gets a play: a click
   on `plan` lists the terminal sessions that wait in the project of the task, the last used first (`recommended`;
-  `works` marks one that has a session now), then `new session in the background`, which starts with the model
-  selected on top. A terminal waits once tf was used in it (type `tf` there).
+  `works` marks one that has a session now), then, under `in the background`, the models and `new session in the background`, which
+  starts with the selected one. A terminal waits once tf was used in it (type `tf` there).
   The session is on the page at once, and focused: until the agent of the terminal says its first word its block says `waits
   for the terminal` and has an `end` button.
   New tasks may go to a session that is there already, also one that has ended: the list of `▶ plan` has the

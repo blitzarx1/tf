@@ -775,6 +775,28 @@ pub fn used(home: &Path, claude: &str) -> Option<u64> {
     at.ok().map(|d| d.as_secs())
 }
 
+/// The most of the end of a transcript that is read for its last answer.
+const LAST: u64 = 512 * 1024;
+
+/// The short name (`price::name`) of the model that gave the last answer of the session `claude`; None
+/// when it gave none yet, or none near the end of its transcript. The words of a subagent are not its own.
+pub fn model(home: &Path, claude: &str) -> Option<String> {
+    let mut file = File::open(find(&home.join(PROJECTS), claude)?).ok()?;
+    let long = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(long.saturating_sub(LAST))).ok()?;
+    let mut end = Vec::new();
+    file.read_to_end(&mut end).ok()?;
+    let mut lines = end.rsplit(|b| *b == b'\n');
+    lines.find_map(|l| {
+        let v: Value = serde_json::from_slice(l).ok()?;
+        let own = v["type"] == "assistant" && v["isSidechain"] != true;
+        let name = v["message"]["model"]
+            .as_str()
+            .filter(|m| own && !m.starts_with('<'))?;
+        Some(price::name(name).to_string())
+    })
+}
+
 /// Where Claude Code keeps the transcripts, below the home.
 const PROJECTS: &str = ".claude/projects";
 
@@ -864,6 +886,39 @@ mod tests {
         let of = entries.iter();
         of.map(|e| format!("{}|{}|{}", e.kind.name(), e.head, e.text))
             .collect()
+    }
+
+    #[test]
+    fn the_model_of_a_session_is_the_one_of_its_own_last_answer() {
+        let home = std::env::temp_dir().join(format!("tf-model-{}", std::process::id()));
+        let dir = home.join(PROJECTS).join("-p");
+        fs::create_dir_all(&dir).unwrap();
+        let said = |model: &str, side: bool| {
+            json!({"type": "assistant", "isSidechain": side, "message": {"model": model}})
+                .to_string()
+        };
+        let runs = |lines: &[String]| {
+            fs::write(dir.join("s.jsonl"), lines.join("\n") + "\n").unwrap();
+            model(&home, "s")
+        };
+        let (opus, fable) = (
+            said("claude-opus-5-6", false),
+            said("claude-fable-5-2", false),
+        );
+        assert_eq!(model(&home, "s"), None);
+        assert_eq!(runs(&[json!({"type": "user"}).to_string()]), None);
+        let last = [
+            opus.clone(),
+            fable,
+            said("claude-haiku-5-5", true),
+            said("<synthetic>", false),
+        ];
+        assert_eq!(runs(&last).as_deref(), Some("fable-5-2"));
+        // only the end of a long one is read
+        let long = json!({"type": "user", "text": "x".repeat(LAST as usize)}).to_string();
+        assert_eq!(runs(&[opus.clone(), long.clone()]), None);
+        assert_eq!(runs(&[long, opus]).as_deref(), Some("opus-5-6"));
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
