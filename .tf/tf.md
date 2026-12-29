@@ -34,6 +34,11 @@ can be done after instruct tf about its extendability and architecture.
 ## [draft] wizard for creation a task
 `1798551078`
 
+## [draft] one search field for filters for task and 1 serch field for sessions
+`1798561911`
+
+use :p or :t for switching to search tags or project. display modes like chips
+
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -165,6 +170,43 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the model picked in the list of plan is dropped without a word when a terminal takes the play
+`1798561577` `!bug` `live` `cli`\
+`<1798546364` `^1798555856`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@85ed8c2`
+
+The owner picked Fable 5.2 in the list of `plan` and clicked the terminal, which stands first and is
+`recommended`. The terminal ran Opus 5.6 and planned with it, and nothing on the page said so.
+
+* The model row belongs to the entries of the background only, and stands with them, under the
+  terminals.
+* A terminal says which model it runs. One that runs another model than the one picked takes no
+  click and says why.
+* The live refuses a play that names another model than the one of the terminal it is for.
+* The session card names the model that works, for a terminal too.
+
+<details><summary>A</summary>
+
+A: The cause: the live can only set the model of an agent it starts, but the row of models stood
+   above the terminals too, and a play to a terminal ignored the pick (`1798555856`).
+
+   The row stands under `in the background` now. A terminal says what it runs, and is grey with the
+   reason while another model is picked; a second click takes the pick back. The server answers such
+   a play with 409. The session card names the model of a terminal.
+
+   The model is read from the end of the transcript of Claude Code (`transcript::model`), not from
+   the database as planned: a terminal that had no session may not be there.
+
+   Checked with the tests and in Chrome, with a stand-in for `claude`; a real agent with a picked
+   model was not tried yet.
+
+   Committed in 85ed8c2 on `terminal-model`. The owner chose: close, commit, push, merge into main
+   and push, deploy. Merge request: https://github.com/blitzarx1/tf/compare/terminal-model?expand=1
+
+   Note: after `/model` in a terminal the page knows the new model from its next answer on.
+
+</details>
 
 ## [done] tf recommends the model for the planning and for the implementation of a task
 `1798548819` `live` `cli` `session`\
