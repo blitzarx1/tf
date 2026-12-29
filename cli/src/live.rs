@@ -579,6 +579,10 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             _ if plan::transient(s.id) || unheard.contains(&s.id) => ",\"ends\":true",
             _ => "",
         };
+        let finalizing = match s.ended.is_none() && s.finalizing {
+            true => ",\"finalizing\":true",
+            false => "",
+        };
         let sent = match s.ended.is_none() && unheard.contains(&s.id) {
             true => ",\"sent\":true",
             false => "",
@@ -660,7 +664,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             ),
         };
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{title}{takes}{size}{hooks}{ended}{ends}{sent}{claude}{agent}{mode}{why}{commits}{log}{stats},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{title}{takes}{size}{hooks}{ended}{ends}{finalizing}{sent}{claude}{agent}{mode}{why}{commits}{log}{stats},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -901,6 +905,9 @@ pub(crate) struct Session {
     pub(crate) summary: String,
     /// What its session hooks said last, by name.
     pub(crate) hooks: Vec<HookText>,
+    /// The owner chose an option of the question how it ends, and the agent does it now. New work
+    /// takes it back (`State::plan_event`).
+    pub(crate) finalizing: bool,
 }
 
 /// A run of a session that is over: it ran again after it.
@@ -2067,6 +2074,7 @@ impl State {
             title: told.title,
             summary: told.summary,
             hooks: told.hooks,
+            finalizing: false,
         };
         // a goal that starts again replaces its running session and its place in the history
         self.sessions
@@ -2124,7 +2132,7 @@ impl State {
                 s.tasks.push(t);
             }
         }
-        (s.at, s.run) = (now(), run.or(s.run));
+        (s.at, s.run, s.finalizing) = (now(), run.or(s.run), false);
         let root = s.root.clone();
         self.unheard.retain(|g| *g != id);
         self.count_logs();
@@ -2208,6 +2216,7 @@ impl State {
             }
         }
         (s.ended, s.saved, s.run, s.at) = (None, None, run, now());
+        s.finalizing = false;
         let root = s.root.clone();
         self.sessions.push(s);
         self.plans.retain(|(g, _)| *g != goal);
@@ -2312,6 +2321,7 @@ impl State {
                 }
                 if !s.tasks.iter().any(|(t, _)| *t == id) {
                     s.tasks.push((id, Status::Pending));
+                    s.finalizing = false;
                 }
             }
             [id, status] => {
@@ -2323,6 +2333,7 @@ impl State {
                     .find(|(t, _)| *t == id)
                     .ok_or("the task is not in the session")?;
                 t.1 = status;
+                s.finalizing &= status != Status::Working;
             }
             _ => return Err("body is `<task> <status>` or `add <task>`"),
         }
@@ -2386,7 +2397,9 @@ impl State {
             .ok_or("no such session")
     }
 
-    /// One event of the plan of a running session; the only way a plan changes (`Plan::step`).
+    /// One event of the plan of a running session; the only way a plan changes (`Plan::step`). Both
+    /// ways to answer how the session ends pass here, the page and the terminal: with one of the
+    /// options the session finalizes; words of the owner's own may ask for more work.
     fn plan_event(&mut self, goal: u64, e: plan::Event) -> Result<String, &'static str> {
         self.running(goal)?;
         let at = match self.plans.iter().position(|(g, _)| *g == goal) {
@@ -2397,7 +2410,20 @@ impl State {
                 self.plans.len() - 1
             }
         };
+        let ends = match &e {
+            plan::Event::Ask(q) => q.ends().then_some(false),
+            plan::Event::Answer(key, text) => {
+                let mut all = self.plans[at].1.questions.iter();
+                let q = all.find(|q| q.key == *key && q.ends());
+                q.map(|q| q.options.iter().any(|o| o.label.trim() == text.trim()))
+            }
+            _ => None,
+        };
         let r = self.plans[at].1.step(e);
+        let s = self.sessions.iter_mut().find(|s| s.id == goal);
+        if let (Some(s), Some(ends), true) = (s, ends, r.is_ok()) {
+            s.finalizing = ends;
+        }
         if self.plans[at].1.is_empty() {
             self.plans.remove(at);
         }
@@ -2437,6 +2463,8 @@ impl State {
             }),
         }
         if let Some(id) = self.session_of(claude) {
+            let s = self.sessions.iter_mut().find(|s| s.id == id);
+            s.into_iter().for_each(|s| s.finalizing = false);
             return id;
         }
         let id = plan::session_id(self.number());
@@ -2953,6 +2981,7 @@ impl State {
             title: told.title,
             summary: told.summary,
             hooks: told.hooks,
+            finalizing: false,
         });
         self.count_logs();
         Ok(())
@@ -5298,7 +5327,7 @@ mod tests {
         let asks = hooked(port, END);
         let g = until(port, "\"awaits\":\"page\"");
         assert!(g.contains("\"ends\":true,\"options\""), "{g}");
-        // words of the owner's own are an answer as an option is
+        // words of the owner's own are an answer as an option is, and may ask for more work
         call(
             port,
             "POST",
@@ -5308,6 +5337,30 @@ mod tests {
         let said = asks.join().unwrap();
         assert!(said.contains("commit, then run the job"), "{said}");
         assert!(!get(port, "/graph").contains("\"awaits\":\"page\""));
+        let finalizes = || get(port, "/graph").contains("\"finalizing\":true");
+        assert!(!finalizes());
+        // an option, chosen on the page: the session does its end now
+        let asks = hooked(port, END);
+        until(port, "\"awaits\":\"page\"");
+        call(port, "POST", "/plan/2/answer", "q2 commit");
+        asks.join().unwrap();
+        assert!(finalizes());
+        // a task that is closed changes nothing, one that starts does
+        call_as(port, "POST", "/session/2/update", "2 done", &me());
+        assert!(finalizes());
+        call_as(port, "POST", "/session/2/update", "2 working", &me());
+        assert!(!finalizes());
+        // an option chosen in the terminal counts too, until the agent plans again
+        let asks = hooked(port, END);
+        until(port, "\"awaits\":\"page\"");
+        const DONE: &str = r#"{"hook_event_name":"PostToolUse","tool_name":"AskUserQuestion","tool_response":{"answers":{"Done. How does it end?":"close"}}}"#;
+        call_as(port, "POST", "/hook", DONE, &me());
+        assert!(finalizes());
+        const PLAN: &str =
+            r#"{"hook_event_name":"UserPromptSubmit","permission_mode":"plan","prompt":"x"}"#;
+        call_as(port, "POST", "/hook", PLAN, &me());
+        assert!(!finalizes());
+        drop(asks);
     }
 
     #[test]

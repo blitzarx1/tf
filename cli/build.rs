@@ -1,6 +1,6 @@
 //! Bakes the tf version into the binary: the release tag of the commit it is built from (no
-//! leading `v`), or the nearest earlier tag plus `-dev`, or empty without tags; and the commit
-//! hash. Outside a git checkout both are empty.
+//! leading `v`), or the nearest earlier tag plus `-dev`, or empty without tags; the commit hash; and
+//! the unix time of the commit. Outside a git checkout all are empty.
 //!
 //! It also builds the live ui, the `live/` crate, for `wasm32-unknown-unknown`, runs
 //! `wasm-bindgen` on it and puts the page, the js and the wasm in `$OUT_DIR/live`, where
@@ -119,6 +119,8 @@ fn main() {
     let commit = git(&["rev-parse", "HEAD"]).unwrap_or_default();
     println!("cargo:rustc-env=TF_VERSION_TAG={tag}");
     println!("cargo:rustc-env=TF_VERSION_COMMIT={commit}");
+    let time = git(&["show", "--no-patch", "--format=%ct", "HEAD"]).unwrap_or_default();
+    println!("cargo:rustc-env=TF_VERSION_TIME={time}");
     if let Some(git_dir) = git(&["rev-parse", "--git-dir"]) {
         println!("cargo:rerun-if-changed={git_dir}/HEAD");
         println!("cargo:rerun-if-changed={git_dir}/refs");

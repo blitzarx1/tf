@@ -236,6 +236,9 @@ pub struct Session {
     /// waits, or whose process ended and that nobody resumed.
     #[serde(default)]
     pub ends: bool,
+    /// The owner chose how it ends, and the agent does that now.
+    #[serde(default)]
+    pub finalizing: bool,
     /// The owner sent it to a terminal whose agent has not said a word of it yet.
     #[serde(default)]
     pub sent: bool,
@@ -447,6 +450,9 @@ impl Mode {
     }
 }
 
+/// What a session does between the answer how it ends and its end.
+pub const FINALIZING: &str = "finalizing";
+
 /// What a session is at now, whoever says it: its Claude Code, the agent of the live, or its tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -480,6 +486,14 @@ impl Phase {
         all.filter(|s| Phase::of(s) == Some(self)).count()
     }
 
+    /// The name of the phase of `s`, `finalizing` while the agent does what the owner chose as its end.
+    pub fn name_of(s: &Session) -> Option<&'static str> {
+        Phase::of(s).map(|p| match p == Phase::Implementing && s.finalizing {
+            true => FINALIZING,
+            false => p.name(),
+        })
+    }
+
     /// The phase of `s`: a plan that waits for the owner is still planning. None for a session that
     /// ended, and for one that has said nothing yet.
     pub fn of(s: &Session) -> Option<Phase> {
@@ -498,7 +512,7 @@ impl Phase {
             (_, Some(Mode::Implementing)) => Some(Phase::Implementing),
             // the live started again and the agent has not spoken since
             _ => {
-                let begun = s.tasks.iter().any(|t| t.status != Status::Pending);
+                let begun = s.finalizing || s.tasks.iter().any(|t| t.status != Status::Pending);
                 begun.then_some(Phase::Implementing)
             }
         }
@@ -737,6 +751,8 @@ pub struct Input {
 pub struct Version {
     /// As `tf version` prints it: `0.3.0 (b63fe36)`.
     pub now: String,
+    /// The unix time of its commit; None when it is not known.
+    pub at: Option<u64>,
     /// Whether it has a semver tag; else it is a dev version.
     pub stable: bool,
     pub state: Update,

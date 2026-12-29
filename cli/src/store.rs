@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS session_title (
     title   TEXT NOT NULL,
     summary TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS session_final (
+    session INTEGER PRIMARY KEY -- a session that does what the owner chose as its end
+);
 CREATE TABLE IF NOT EXISTS run (
     n      INTEGER PRIMARY KEY, -- the number of the run: the unix time of its start
     agent  TEXT NOT NULL,
@@ -242,6 +245,9 @@ impl Store {
         let mut titles = self
             .db
             .prepare("SELECT title, summary FROM session_title WHERE session = ?1")?;
+        let mut finals = self
+            .db
+            .prepare("SELECT 1 FROM session_final WHERE session = ?1")?;
         let mut rows = self
             .db
             .prepare("SELECT id, root, at, ended, run, claude FROM session ORDER BY pos")?;
@@ -292,6 +298,7 @@ impl Store {
             for t in of {
                 (s.title, s.summary) = t?;
             }
+            s.finalizing = finals.exists([s.id as i64])?;
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
             if let Some(text) = of.last() {
                 let of = marks.query_map([s.id as i64], |r| {
@@ -333,7 +340,7 @@ impl Store {
         tx.execute_batch(
             "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
              DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;
-             DELETE FROM session_part;",
+             DELETE FROM session_part; DELETE FROM session_final;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -358,6 +365,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_title (session, title, summary) VALUES (?1, ?2, ?3)",
                     params![s.id as i64, s.title, s.summary],
+                )?;
+            }
+            if s.finalizing {
+                tx.execute(
+                    "INSERT INTO session_final (session) VALUES (?1)",
+                    params![s.id as i64],
                 )?;
             }
             for (at, p) in s.parts.iter().enumerate() {
@@ -679,6 +692,7 @@ mod tests {
                 ended: None,
                 run: Some(1798000000),
                 claude: Some("d746a8bc-01a1-4548-94b5-e74de1e25e00".into()),
+                finalizing: true,
                 ..Session::default()
             },
         ];

@@ -37,6 +37,11 @@ pub fn commit() -> &'static str {
     env!("TF_VERSION_COMMIT")
 }
 
+/// The unix time of that commit; None outside a git checkout.
+pub fn time() -> Option<u64> {
+    env!("TF_VERSION_TIME").parse().ok()
+}
+
 pub fn run() -> ExitCode {
     println!("{}", text());
     ExitCode::SUCCESS

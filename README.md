@@ -151,7 +151,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   when the version is another one (not while you type). Beside the logo three numbers
   count the sessions of every project that plan, the saved plans, and the sessions that implement. Under
   the logo the page shows the version of tf
-  that runs: green for a stable one (a commit with a semver tag, `v0.3.0`), grey for a dev one. `check
+  that runs: green for a stable one (a commit with a semver tag, `v0.3.0`), grey for a dev one, with the time of its commit. `check
   for updates` beside it asks the repository which version `main` has, with one `git ls-remote` that
   sends nothing of yours; the live asks it on this click only, never by itself. When `main` has another
   one, `update to ...` runs `tf update` (its output is in `~/.tf/.update.log`) and restarts the live. The
@@ -189,8 +189,8 @@ lands in another file in silence. The agent uses them so that every agent does t
 * How the agent of the live goes on.
   The page shows it on a session block: the agent and how far it is. It is `planning`; its questions
   wait on the page, with their options and a field for your own answer; it is `plan ready` when the
-  plan waits, with `start implementation` and `keep planning`; then `implementing`, and `done` when
-  it ended. It waits for you as long as you need, also with no page open, and spends no tokens
+  plan waits, with `start implementation` and `keep planning`; then `implementing`, `finalizing`
+  while it does the option you chose for the end of the session, and `done` when it ended. It waits for you as long as you need, also with no page open, and spends no tokens
   meanwhile. After `start implementation` it works in the auto mode of Claude Code, which reviews
   each action by itself; what auto mode would still ask you is denied, because there is no terminal
   to ask in. An agent that ended with no approved plan is `stopped`, and one that went wrong is

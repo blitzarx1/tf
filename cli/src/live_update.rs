@@ -54,6 +54,7 @@ impl Update {
         };
         json!({
             "now": version::text(),
+            "at": version::time(),
             "stable": version::is_stable(),
             "state": state,
             "note": note,
@@ -215,6 +216,9 @@ mod tests {
     fn the_page_reads_the_version_and_the_state() {
         let v = Update::Newer("0.4.0".into()).json();
         assert_eq!(v["now"], version::text());
+        // the time of the commit, as git gives it
+        assert_eq!(v["at"].as_u64(), version::time());
+        assert!(version::commit().is_empty() || version::time() > Some(1_700_000_000));
         assert_eq!(
             (&v["state"], &v["note"]),
             (&"newer".into(), &"0.4.0".into())

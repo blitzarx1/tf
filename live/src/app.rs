@@ -170,12 +170,13 @@ fn clock(secs: u64, now: u64) -> String {
     at[from..].to_string()
 }
 
-/// `5s`, `3m`, `2h`: how long ago, in the biggest whole unit.
+/// `5s`, `3m`, `2h`, `4d`: how long ago, in the biggest whole unit; days from two on.
 pub fn ago(secs: u64) -> String {
     match secs {
         0..=59 => format!("{secs}s"),
         60..=3599 => format!("{}m", secs / 60),
-        _ => format!("{}h", secs / 3600),
+        3600..=172_799 => format!("{}h", secs / 3600),
+        _ => format!("{}d", secs / 86400),
     }
 }
 
@@ -2866,15 +2867,8 @@ impl App {
     }
 
     fn session_card(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>) {
-        let live = colors().green;
         let muted = colors().muted;
-        let planned = model::State::Planned.color();
         let running = s.ended.is_none();
-        let pulse = 0.55 + 0.45 * ((ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5);
-        let mut title = RichText::new(self.session_title(s)).color(muted);
-        if !s.title.is_empty() {
-            title = title.small();
-        }
         ui.add_space(4.0);
         // a plan that waits for the owner is seen at a glance: its block has the frame of its state
         let ready = running
@@ -2895,36 +2889,12 @@ impl App {
             frame.inner_margin -= 1;
         }
         frame.show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                if running {
-                    ui.painter()
-                        .circle_filled(r.center(), 4.0, live.gamma_multiply(pulse));
-                } else {
-                    let color = s.saved.as_ref().map_or(muted, |_| planned);
-                    ui.painter().circle_filled(r.center(), 3.0, color);
-                }
-                let name = if s.saved.is_some() {
-                    "plan saved"
-                } else if running {
-                    "session running"
-                } else {
-                    "session ended"
-                };
-                ui.label(RichText::new(name).strong());
-                let since = s.ended.unwrap_or(s.at);
-                ui.label(
-                    RichText::new(format!("{} ago", ago(now_secs().saturating_sub(since))))
-                        .small()
-                        .color(muted),
-                );
-            });
-            Self::title_ui(ui, s);
+            self.title_ui(ui, s);
             if !s.root.is_empty() {
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
             }
             if let Some(started) = &s.agent {
-                self.started_ui(ui, started);
+                self.started_ui(ui, started, s.finalizing);
             }
             if s.sent {
                 let text = RichText::new("waits for the terminal").color(colors().blue);
@@ -2960,7 +2930,7 @@ impl App {
             {
                 END.with(|e| e.set(Some(s.id)));
             }
-            ui.add(egui::Label::new(title).wrap());
+            self.goal_ui(ui, s);
             for st in &s.tasks {
                 let task = self.input.nodes.iter().find(|t| t.id == st.id);
                 let (mark, color, dropped) = task_mark(task.map(|t| t.state), st.status);
@@ -2977,14 +2947,49 @@ impl App {
         });
     }
 
-    /// What the session is about, as its hook `title` said: nothing before that.
-    fn title_ui(ui: &mut egui::Ui, s: &model::Session) {
-        if s.title.is_empty() {
-            return;
+    /// The first row of a session: the indicator of its state, which the hover names, its title and its
+    /// age; then what it is about. Before the hook `title` spoke, the title of its goal stands there.
+    fn title_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+        let muted = colors().muted;
+        let running = s.ended.is_none();
+        let goal = self.input.nodes.iter().find(|t| t.id == s.id);
+        let title = match goal {
+            _ if !s.title.is_empty() => s.title.clone(),
+            _ if model::transient(s.id) => "no task yet".into(),
+            Some(t) => t.title.clone(),
+            None => s.id.to_string(),
+        };
+        ui.horizontal_wrapped(|ui| {
+            let size = egui::vec2(10.0, 10.0);
+            let (r, dot) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let (name, color, radius) = if s.saved.is_some() {
+                ("plan saved", model::State::Planned.color(), 3.0)
+            } else if running {
+                let wave = (ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5;
+                let color = colors().green.gamma_multiply(0.55 + 0.45 * wave);
+                ("session running", color, 4.0)
+            } else {
+                ("session ended", muted, 3.0)
+            };
+            ui.painter().circle_filled(r.center(), radius, color);
+            dot.on_hover_text(name);
+            ui.label(RichText::new(title).strong());
+            let since = ago(now_secs().saturating_sub(s.ended.unwrap_or(s.at)));
+            let since = RichText::new(format!("{since} ago")).small();
+            ui.label(since.color(muted));
+        });
+        if !s.summary.is_empty() {
+            let summary = RichText::new(&s.summary).small().color(muted);
+            ui.add(egui::Label::new(summary).wrap());
         }
-        ui.add(egui::Label::new(RichText::new(&s.title).strong()).wrap());
-        let summary = RichText::new(&s.summary).small().color(colors().muted);
-        ui.add(egui::Label::new(summary).wrap());
+    }
+
+    /// The goal of a session with its id, when its first row does not say it already.
+    fn goal_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+        if !s.title.is_empty() || model::transient(s.id) {
+            let text = RichText::new(self.session_title(s)).small();
+            ui.add(egui::Label::new(text.color(colors().muted)).wrap());
+        }
     }
 
     /// The goal of a session, with its id; a session that plans may have none yet.
@@ -3003,7 +3008,10 @@ impl App {
         if started.is_some_and(|a| a.state != model::AgentState::Resumed) {
             return;
         }
-        if let Some(mode) = s.mode {
+        if s.finalizing {
+            let color = model::Phase::Implementing.color();
+            ui.label(RichText::new(model::FINALIZING).color(color).strong());
+        } else if let Some(mode) = s.mode {
             ui.label(RichText::new(mode.name()).color(mode.color()).strong());
         }
     }
@@ -3480,21 +3488,9 @@ impl App {
             .id_salt(("session view", s.id))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let what = if s.saved.is_some() {
-                    "plan saved"
-                } else if s.ended.is_some() {
-                    "session ended"
-                } else {
-                    "session"
-                };
-                ui.label(RichText::new(what).strong());
+                self.title_ui(ui, s);
                 Self::mode_ui(ui, s);
-                Self::title_ui(ui, s);
-                let mut title = RichText::new(self.session_title(s));
-                if !s.title.is_empty() {
-                    title = title.small().color(muted);
-                }
-                ui.add(egui::Label::new(title).wrap());
+                self.goal_ui(ui, s);
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
                 self.session_id_ui(ui, &s.claude, &s.resume);
                 self.commits_ui(ui, &s.commits);
@@ -3745,9 +3741,13 @@ impl App {
     }
 
     /// An agent the live started in the background: its name and how far it is.
-    fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started) {
+    fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started, finalizing: bool) {
         let muted = colors().muted;
-        let state = RichText::new(format!("{} · {}", a.name, a.state.name()))
+        let name = match a.state {
+            model::AgentState::Implementing if finalizing => model::FINALIZING,
+            state => state.name(),
+        };
+        let state = RichText::new(format!("{} · {name}", a.name))
             .color(a.state.color())
             .strong();
         ui.label(state);
@@ -3998,14 +3998,22 @@ impl App {
 
     fn panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
+        // in a narrow bar the switch of the theme would cover the counters
+        let wide = ui.available_width() >= 230.0;
         ui.horizontal(|ui| {
             logo(ui);
-            counters_ui(ui, &self.input);
+            if wide {
+                ui.add_space(6.0);
+                counters_ui(ui, &self.input);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.theme_ui(ui)
             });
         });
         ui.add_space(4.0);
+        if !wide {
+            ui.horizontal(|ui| counters_ui(ui, &self.input));
+        }
         version_ui(ui, &self.input.version);
         ui.add_space(4.0);
         self.tabs_ui(ui);
@@ -4068,7 +4076,7 @@ impl App {
                     .find(|s| s.tasks.iter().any(|t| t.id == id));
                 if let Some(s) = session {
                     if let Some(started) = &s.agent {
-                        self.started_ui(ui, started);
+                        self.started_ui(ui, started, s.finalizing);
                     }
                     // a task that names a session itself has its row already
                     if task_session.0.is_empty() {
@@ -4300,8 +4308,8 @@ impl App {
                     let mut on = self.input.sessions.iter();
                     let on = on.find(|s| s.claude == t.claude);
                     text.push_str(" · busy");
-                    if let Some(phase) = on.and_then(model::Phase::of) {
-                        text.push_str(&format!(" · {}", phase.name()));
+                    if let Some(phase) = on.and_then(model::Phase::name_of) {
+                        text.push_str(&format!(" · {phase}"));
                     }
                 }
                 let mut text = RichText::new(text);
@@ -4813,6 +4821,12 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
             false => (muted, "dev: no semver tag of its own"),
         };
         ui.add(small(&v.now, color)).on_hover_text(hint);
+        if let Some(at) = v.at {
+            let since = ago(now_secs().saturating_sub(at));
+            let text = format!("{} · {since} ago", model::utc(at));
+            let hint = "when this version was committed";
+            ui.add(small(&text, muted)).on_hover_text(hint);
+        }
         match v.state {
             Update::Checking => drop(ui.add(small("checking...", muted))),
             Update::Updating => drop(ui.add(small("updating...", colors().blue))),
@@ -4861,14 +4875,15 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
 /// How many sessions plan, are planned and implement now, in every project, whatever the filters say: a
 /// dot in the colour of the phase and the number, faded when it is none.
 fn counters_ui(ui: &mut egui::Ui, input: &Input) {
-    ui.add_space(6.0);
     for phase in model::Phase::ALL {
         let n = phase.count(input);
         let fade = if n == 0 { 0.4 } else { 1.0 };
         let hint = match phase {
             model::Phase::Planning => "sessions that plan, or whose plan waits for you",
             model::Phase::Planned => "saved plans that wait for their start",
-            model::Phase::Implementing => "sessions that implement",
+            model::Phase::Implementing => {
+                "sessions that implement, or do what you chose as their end"
+            }
         };
         let row = ui.scope(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -5927,6 +5942,30 @@ mod tests {
         let at = |s: &str| card.find(s).unwrap_or_else(|| panic!("no {s} in {card}"));
         assert!(at("the login goes back") < at("It keeps the return url."));
         assert!(at("It keeps the return url.") < at("1  a"));
+        // the title is the first row, with the age; the state is the indicator alone
+        assert!(card.starts_with("the login goes back\n") && at("ago") < at("It keeps"));
+        assert!(!card.contains("session running"));
+        // before it has a title its goal names it, once above its tasks
+        let first = |json: &str| {
+            let s: model::Session = serde_json::from_str(json).unwrap();
+            drawn_text(|ui| app.session_card(ui, &s, &mut None))
+        };
+        let untitled = first(r#"{"id":1,"ended":5,"tasks":[]}"#);
+        assert!(untitled.starts_with("a\n") && !untitled.contains("session ended"));
+        assert!(!untitled.contains("1  a"));
+        let none = format!(r#"{{"id":{},"tasks":[]}}"#, model::TRANSIENT);
+        assert!(first(&none).starts_with("no task yet\n"));
+        // the end the owner chose is no implementation any more, of a terminal and of an agent
+        let ends = |more: &str| first(&format!(r#"{{"id":1,"finalizing":true,"tasks":[]{more}}}"#));
+        for more in [
+            "",
+            r#","mode":"implementing""#,
+            r#","agent":{"name":"claude","state":"implementing"}"#,
+        ] {
+            let card = ends(more);
+            assert!(card.contains("finalizing"), "{card}");
+            assert!(!card.contains("implementing"), "{card}");
+        }
         let finds = |q: &str| {
             let texts = Values::texts([q].into_iter(), false);
             model::session_matches(&app.input, &s, &texts)
@@ -6094,13 +6133,7 @@ mod tests {
             drawn_text(|ui| app.sessions_ui(ui))
         };
         let fresh = planned("");
-        for part in [
-            "planned",
-            "plan saved",
-            "start implementation",
-            "plan again",
-            "discard",
-        ] {
+        for part in ["planned", "start implementation", "plan again", "discard"] {
             assert!(fresh.contains(part), "no `{part}` in {fresh}");
         }
         assert!(!fresh.contains("outdated"));
@@ -8119,7 +8152,7 @@ mod tests {
         assert_eq!(count(&app), [3, 1, 3]);
         app.session_text.query = "nothing".into();
         assert_eq!(drawn_text(|ui| counters_ui(ui, &app.input)), "3\n1\n3\n");
-        // the row with the logo and the theme fits the narrowest bar
+        // they stand beside the logo
         assert!(drawn_text(|ui| app.panel(ui)).starts_with("3\n1\n3\n"));
     }
 
@@ -8144,6 +8177,12 @@ mod tests {
         assert!(installed.contains("restart now") && installed.contains("dev/tf"));
         let failed = row("failed", "no answer");
         assert!(failed.contains("no answer") && failed.contains("check for updates"));
+        // the time of its commit, in UTC and as an age
+        let v = r#"{"now":"0.3.0 (b22cc37)","at":60,"stable":true,"state":"rest"}"#;
+        let v: model::Version = serde_json::from_str(v).unwrap();
+        let text = drawn_text(|ui| version_ui(ui, &v));
+        assert!(text.contains("1970-01-01 00:01 UTC · "), "{text}");
+        assert!(text.contains("d ago"), "{text}");
         // a server that does not say its version has no row
         let none = drawn_text(|ui| version_ui(ui, &model::Version::default()));
         assert_eq!(none, "");
