@@ -144,6 +144,48 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] the counters of the header stand in a row right under the logo
+`1798550783` `live`\
+`<1798550445` `<1798546861` `<1798550784`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@a622be2`
+
+The owner: "move counters next to tf logo verticall and right under - horizontally".
+
+The counters of the sessions leave the right edge of the bar and stand in one horizontal row right
+under the `tf` logo, above the row of the theme and the version.
+
+<details><summary>A</summary>
+
+A: Done in a622be2. The counters stand in one row right under the logo, above the theme and the
+   version; one hover over the row says what all three count.
+
+   The README also names the sun or moon symbol now, where it still spoke of a button.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/counters-under-logo?expand=1
+
+</details>
+
+## [done] what stands horizontally right under the logo?
+`1798550784` `!question` `live`\
+`^1798550445`
+
+For p1: you wrote "counters next to tf logo vertical and right under - horizontally". What stands
+horizontally right under the logo? (from ^1798550445)
+
+* The theme and version row (Recommended): The counters stand one above the other just right of the
+  logo. Under both, the row of theme symbol, version, time and update link stays horizontal, as now.
+* The counters themselves: The counters leave the side of the logo and stand in one horizontal row
+  right under it, above the row of the theme and the version.
+* Depends on the state of the bar: The counters stand vertically beside the logo in a wide bar, and
+  in one horizontal row right under it in a narrow bar.
+
+<details><summary>C</summary>
+
+C: The counters themselves
+
+</details>
+
 ## [done] the header of the page is quieter: a neutral symbol switches the theme, links in place of buttons, the counters stand at the right
 `1798550445` `live`\
 `<1798546861` `<1798542625` `<1798202457`\
