@@ -187,7 +187,7 @@ a draft and a task of the backlog get a button `groom` near `plan`. The small se
 
 Grooming is a new state of a session, with session hooks of its own.
 
-<details><summary>A · A</summary>
+<details><summary>A · A · A</summary>
 
 A: Original wording: task grooming
 
@@ -213,6 +213,18 @@ A: Done, committed in 236b462. The owner chose to close, commit, push, merge int
    Deploy: `tf update`, then `tf live restart`.
 
    Note: a result that is not accepted is lost when the live restarts.
+
+A: Follow-up: the open questions of a grooming can be answered on its card.
+
+   * The model offers options with a question when there are clear choices; a click picks one, and the
+     owner may always type another answer.
+   * `groom again with the answers` has the model work them into the text; `accept` writes them under
+     the description.
+   * A title or a text that was just typed is no longer lost by `groom again`.
+
+   Committed in 8944e50, pushed, merged into `main` and deployed, as the owner chose.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/groom-button?expand=1
 
 </details>
 
