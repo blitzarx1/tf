@@ -1,6 +1,3 @@
-## [draft] task priority concept: txt format, card format, tree ordering, cli options
-`1798534201`
-
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
 
@@ -141,6 +138,222 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the title of a cancelled task is struck through on its card in the explorer
+`1798540564` `live`\
+`<1798539523`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@127a416`
+
+A cancelled task (`[rip]`) has a strikethrough in the card of a session. Its card in the explorer
+has only the grey colour. The title is struck through there too, so that a cancelled task looks the
+same in both places.
+
+<details><summary>A · A</summary>
+
+A: Original wording: rip task should have strikethrogh in its card view in explorer
+
+A: The title of a cancelled task is struck through on its card in the explorer, as in the card of a
+   session.
+
+   Committed in 127a416 on the branch `one-look-for-a-task`. The owner chose: close, commit, push,
+   merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/one-look-for-a-task?expand=1
+
+   Deploy: `tf update` and `tf live restart` run at the end of the session; reload the open page.
+
+</details>
+
+## [done] a session can end with a deploy, and the options that are dangerous say so
+`1798540236` `skill` `live`\
+`<1798195587` `<1797370162` `<1794560898` `<1798541815`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@93ea142`
+
+Two changes of the options at the end of a session.
+
+* Deploy: every end of a session offers one more option, the deploy. What it is depends on the
+  project: the agent finds it in the custom skills or in the `AGENTS.md` of the project, or works it
+  out from the project by itself. For tf it is `tf update` and `tf live restart` after the merge to
+  `main` (or equivalent), so that the task works on the current setup.
+* Danger: an option that deserves it is highlighted. In the terminal its text says `[warning]` or
+  `[danger]`; on the live page it has a colour, a text or a badge. The options that deserve it:
+  merge into `main` and push, and deploy.
+
+<details><summary>A · A</summary>
+
+A: Original wording: new session end option: deploy; option danger rating
+
+   On every session end as an additional option we should add a deploy variant. This is project
+   specific option. Agent should try to deduct it from the project by himself or find in the custom
+   skills or project agents md. For tf project the deploy is calling tf update and tf live restart
+   after merging to main or equivalent to get the task working on the current setup;
+
+   Also the agent should higlight in text, when in terminal option danger and with color or text or
+   badge when the option is in ui. text could be [warning], [danger]. options which deserve
+   warning/danger highlighting: merge to main and push, deploy
+
+A: The end of a session offers the deploy of the project, and the options that deserve care say so.
+
+   * The agent looks for the deploy in the custom skills, then under `## deploy` in the `AGENTS.md`
+     or `CLAUDE.md` of the project, then in the project itself (`tf-followup`, rule 8). The one of
+     tf is in `AGENTS.md`. It runs last, after `tf session end`.
+   * `[warning]` is a merge into the default branch and its push, `[danger]` a deploy. In the
+     terminal it is the text in front of the option, on the page a coloured badge.
+
+   Committed in 93ea142 on the branch `one-look-for-a-task`. The owner chose: close, commit, push,
+   merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/one-look-for-a-task?expand=1
+
+   Deploy: `tf update` and `tf live restart` run at the end of the session; reload the open page.
+
+   Note: agent sessions that already run keep the old text of the skills.
+
+</details>
+
+## [done] a task has a priority: low, medium or high
+`1798534201` `format` `live` `cli` `graph`\
+`<1796901675` `<1798444596` `<1798541814` `<1798541816` `<1798541817` `<1798541818`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@44c700f`
+
+The concept of the priority of a task, and its implementation.
+
+* In `tf.md` it is a chip on the first header line, after the type and before the tags: `+high`,
+  `+medium` or `+low`, one at most. No chip means not set, and counts as medium.
+* The order of the file stays the only order: `tf 1` takes what stands first. The cli moves an open
+  task to its level when its priority is set, and places a new one there.
+* The commands are `tf priority high|medium|low|none <id>...`, `tf new --priority <level>` and `tf
+  list --priority <level>`.
+* The card and the details show it as a coloured chip, and the filters have a row for it.
+* The order of the trees in the tree view does not change.
+
+<details><summary>A · A</summary>
+
+A: Original wording: task priority concept: txt format, card format, tree ordering, cli options
+
+A: A task has a priority, `+high`, `+medium` or `+low`, and the order of the file stays the only
+   order.
+
+   * `tf priority high|medium|low|none <id>...` writes the chip and moves an open task after the
+     last one of that priority; `tf new --priority` places a new one there. None set counts as
+     medium.
+   * `tf new --first` puts a task first of its priority, so it passes no high one.
+   * `tf list --priority` filters. The page has a chip on the card and in the details, and a row of
+     the filters. The order of the trees is as it was.
+
+   Committed in 44c700f on the branch `one-look-for-a-task`. The owner chose: close, commit, push,
+   merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/one-look-for-a-task?expand=1
+
+   Deploy: `tf update` and `tf live restart` run at the end of the session; reload the open page.
+
+   Note: the Emacs mode is not in this repository and does not know the chip.
+
+</details>
+
+## [done] what is the priority of a task?
+`1798541818` `!question` `format` `live` `cli` `graph`\
+`^1796901675`
+
+Task 1798534201: what is the priority of a task? Today it is the order of the file: what stands
+first is done first, and the format says "there is no priority" (it was removed on purpose). A
+written priority must not become a second order that disagrees with the file. (from ^1796901675)
+
+* Two levels as a chip, file order inside a level (Recommended): `+high` or `+low` on the first
+  header line, no chip is normal. The cli keeps the open tasks sorted by level, so the file stays
+  the one order that `tf 1` follows. The card shows a mark for high and low. Commands: `tf priority
+  high|normal|low <id>`, `tf new --priority`, `tf list --priority`.
+* No chip, the file order only: Nothing new in the format. The cli gets commands to move a task
+  (first, before another one), and the card shows its place in the queue (#1, #2). The simplest,
+  with no second truth.
+* A number from 0 to 100: `+80` as a chip, default 50. Finer, but every number has to be chosen, and
+  it existed once and was removed.
+
+<details><summary>C</summary>
+
+C: instead of number lets do enum: low, medium, high. and do the corresponding highlighting of this
+   options
+
+</details>
+
+## [done] how should the priority order the trees of a project in the tree view?
+`1798541817` `!question` `format` `live` `cli` `graph`\
+`^1798444596`
+
+Task 1798534201: how should the priority order the trees of a project in the tree view? Today the
+tree with the newest root stands first. (from ^1798444596)
+
+* By the highest open task, then the newest root (Recommended): A tree goes up when any open task in
+  it has a high priority; closed tasks do not count. Trees that are equal keep the order of today.
+* By the first open task in the file: The trees follow the queue: the tree of the task that `tf 1`
+  picks stands first. Trees with nothing open come after, newest first.
+* Leave the order as it is: The priority shows on the cards only, and the newest tree stays on top.
+
+<details><summary>C</summary>
+
+C: Leave the order as it is
+
+</details>
+
+## [done] what should this session deliver for it?
+`1798541816` `!question` `format` `live` `cli` `graph`\
+`^1798534201`
+
+Task 1798534201: it says "concept". What should this session deliver for it? (from ^1798534201)
+
+* The concept and its implementation (Recommended): Your answers settle the design; the plan has the
+  format, the cli, the card and the trees, all built and tested in this session.
+* The concept only: The design is written as tasks linked to each other (format and cli, card,
+  trees), left open for later. No code for the priority now.
+
+<details><summary>C</summary>
+
+C: The concept and its implementation (Recommended)
+
+</details>
+
+## [done] which mark does each option at the end of a session get?
+`1798541815` `!question` `skill` `live`\
+`^1798195587`
+
+Task 1798540236: which mark does each option at the end of a session get? One that has several
+actions takes the strongest. (from ^1798195587)
+
+* Merge is a warning, deploy is a danger (Recommended): `[warning]` (orange) for a merge into the
+  default branch and push; `[danger]` (red) for a deploy, because it changes the running setup: a
+  restart of the live loses the plans that background agents are making.
+* Both are a danger: `[danger]` for the merge and for the deploy; `[warning]` is left for milder
+  cases that the agent judges.
+* Merge is a danger, deploy is a warning: The pushed `main` is shared and hard to take back; the
+  deploy is local and can be repeated.
+
+<details><summary>C</summary>
+
+C: Merge is a warning, deploy is a danger (Recommended)
+
+</details>
+
+## [done] with `low`, `medium`, `high`, does the priority change which task `tf 1` takes first?
+`1798541814` `!question` `format` `live` `cli` `graph`\
+`^1796901675`
+
+Task 1798534201: with `low`, `medium`, `high`, does the priority change which task `tf 1` takes
+first? A task with no priority counts as medium. (from ^1796901675)
+
+* Yes, and the cli moves the task in the file (Recommended): `tf priority high <id>` writes the chip
+  and moves the open task after the last high one; `tf new --priority` places it the same way. The
+  file stays the only order: what stands first is done first, and you can still move a task by hand.
+* Yes, sorted when it is read: `tf <n>` and `tf list` sort by priority, then by the file. The file
+  does not move, so the first task in it may not be the first one worked.
+* No, it is only a mark: The priority is shown and can be filtered; the order of the file decides
+  alone, as today.
+
+<details><summary>C</summary>
+
+C: Yes, and the cli moves the task in the file (Recommended)
+
+</details>
 
 ## [done] a task in the session card looks as its card in the explorer: one mark for a closed task, the same badge of the type
 `1798539523` `live`\
