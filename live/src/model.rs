@@ -207,7 +207,7 @@ pub struct Terminal {
     /// The goal of the last session it worked.
     #[serde(default)]
     pub goal: Option<u64>,
-    /// That session runs.
+    /// A session of it runs: it takes no play.
     #[serde(default)]
     pub busy: bool,
 }
@@ -443,6 +443,50 @@ impl Mode {
             Mode::Planning => theme::colors().blue,
             Mode::Ready => theme::colors().green,
             Mode::Implementing => theme::colors().magenta,
+        }
+    }
+}
+
+/// What a session is at now, whoever says it: its Claude Code, the agent of the live, or its tasks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Planning,
+    Planned,
+    Implementing,
+}
+
+impl Phase {
+    pub const ALL: [Phase; 3] = [Phase::Planning, Phase::Planned, Phase::Implementing];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Planning => "planning",
+            Phase::Planned => "planned",
+            Phase::Implementing => "implementing",
+        }
+    }
+
+    /// The phase of `s`: a plan that waits for the owner is still planning. None for a session that
+    /// ended, and for one that has said nothing yet.
+    pub fn of(s: &Session) -> Option<Phase> {
+        if s.saved.is_some() {
+            return Some(Phase::Planned);
+        }
+        if s.ended.is_some() {
+            return None;
+        }
+        let agent = s.agent.as_ref().map(|a| a.state);
+        match (agent.filter(|a| *a != AgentState::Resumed), s.mode) {
+            (Some(AgentState::Planning | AgentState::Ready), _) => Some(Phase::Planning),
+            (Some(AgentState::Implementing), _) => Some(Phase::Implementing),
+            (Some(_), _) => None,
+            (_, Some(Mode::Planning | Mode::Ready)) => Some(Phase::Planning),
+            (_, Some(Mode::Implementing)) => Some(Phase::Implementing),
+            // the live started again and the agent has not spoken since
+            _ => {
+                let begun = s.tasks.iter().any(|t| t.status != Status::Pending);
+                begun.then_some(Phase::Implementing)
+            }
         }
     }
 }

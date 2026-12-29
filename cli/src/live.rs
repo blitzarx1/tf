@@ -347,7 +347,7 @@ struct Terminal {
     at: u64,
     /// The goal of the last session it worked; None when it worked none.
     goal: Option<u64>,
-    /// That session runs.
+    /// A session of it runs, also one with no task yet: it takes no play.
     busy: bool,
 }
 
@@ -1572,7 +1572,7 @@ impl State {
                     root: root.clone(),
                     at: self.home.as_deref().and_then(used).unwrap_or(0),
                     goal: last.map(|s| s.id),
-                    busy: last.is_some_and(|s| s.ended.is_none()),
+                    busy: self.session_of(claude).is_some(),
                 }
             })
             .collect();
@@ -1607,21 +1607,17 @@ impl State {
     }
 
     /// Sends the play `ids`, tasks of `root`, to the terminal of the session `claude`, which the
-    /// owner chose. Its session holds them at once: the one that runs, or a new one, which waits
-    /// for the first word of the agent. An error when the terminal does not listen there.
+    /// owner chose. A new session holds them at once, and waits for the first word of the agent. An
+    /// error when the terminal does not listen there, or when a session of it runs.
     fn send_play(&mut self, claude: &str, root: &Path, ids: Vec<u64>) -> Result<(), String> {
         if !self.listening.iter().any(|(c, r)| c == claude && r == root) {
             return Err("that terminal does not listen any more: choose another one".into());
         }
-        let runs = self.session_of(claude).filter(|id| !plan::transient(*id));
-        if let Some(goal) = runs {
-            for id in &ids {
-                self.update(goal, &format!("add {id}"))?;
-            }
-        } else {
-            let goal = self.begin(&ids, Some(root), None, Some(claude))?;
-            self.unheard.push(goal);
+        if self.session_of(claude).is_some() {
+            return Err("that terminal works now: choose another one".into());
         }
+        let goal = self.begin(&ids, Some(root), None, Some(claude))?;
+        self.unheard.push(goal);
         self.sent.entry(claude.into()).or_default().push_back(ids);
         Ok(())
     }
@@ -2163,9 +2159,10 @@ impl State {
         }
         let mut there = self.listening.iter().filter(|(c, _)| c == claude);
         if let Some((_, root)) = there.next() {
-            return match *root == s.root {
-                true => Ok(Taker::Terminal),
-                false => Err("its terminal listens in another project".into()),
+            return match (*root == s.root, s.ended.is_some()) {
+                (false, _) => Err("its terminal listens in another project".into()),
+                (_, false) => Err("its terminal works now".into()),
+                _ => Ok(Taker::Terminal),
             };
         }
         let run = self.runs.iter().find(|r| Some(r.n) == s.run);
@@ -3950,7 +3947,7 @@ fn hung_up(s: &TcpStream) -> bool {
 /// `POST /play[?to=<terminal>|goal:<id>|new]` (body: the ids of one click on the play button) and `GET /play[?wait=<secs>]`
 /// with a `Tf-Root` header. A play is for the agents of the project its tasks live in: the ids
 /// are split by home folder. With `to` the owner chose who gets them: the terminal of that Claude
-/// Code session, which listens and may work already, the session of that goal, which runs again
+/// Code session, which listens and has no running session, the session of that goal, which runs again
 /// (`State::takes`), or an agent of the server. Without it, for each folder: an agent waits there (`tf session wait`) with no
 /// session running, and takes them; else the server starts its agent on them. The answer says
 /// what was done, a line for each project. An agent takes the oldest play of its own home folder,
@@ -6240,13 +6237,32 @@ mod tests {
         assert!(!second.is_finished());
         let json = get(port, "/graph");
         assert!(json.contains("\"ends\":true,\"sent\":true"), "{json}");
-        // its first word makes the session its own; it works, and may get another play
+        // its first word makes the session its own; it works, and gets no other play until it ends
         call_as(port, "POST", "/session", "7", &who(old));
         assert!(!get(port, "/graph").contains("\"sent\":true"));
         let again = wait(old);
         until(port, "\"busy\":true,\"goal\":7");
-        let r = call(port, "POST", &format!("/play?to={old}"), "3");
-        assert!(r.contains("\r\n\r\nsession 7\n"), "{r}");
+        let to_old = || call(port, "POST", &format!("/play?to={old}"), "3");
+        let r = to_old();
+        assert!(
+            r.starts_with("HTTP/1.1 409") && r.contains("works now"),
+            "{r}"
+        );
+        assert!(!again.is_finished());
+        call_as(port, "DELETE", "/session/7", "", &who(old));
+        // a session that plans and has no task yet is work too
+        let prompt = |mode: &str| {
+            let body = format!(
+                r#"{{"hook_event_name":"UserPromptSubmit","permission_mode":"{mode}","prompt":"x"}}"#
+            );
+            call_as(port, "POST", "/hook", &body, &who(old))
+        };
+        prompt("plan");
+        until(port, "\"busy\":true");
+        assert!(to_old().starts_with("HTTP/1.1 409"));
+        prompt("default");
+        let r = to_old();
+        assert!(r.contains("\r\n\r\nsession 3\n"), "{r}");
         assert!(again.join().unwrap().ends_with("\r\n\r\n3\n"));
         // one that does not listen, or not in that project, gets nothing, and nothing is started
         for (to, id) in [(old, "10"), (new, "20")] {
@@ -7043,10 +7059,10 @@ mod tests {
             st.takes(of).map(Taker::name)
         };
         let no = |why: &str| Err(why.to_string());
-        // it runs in a terminal: one that listens takes them, any other does not
+        // it runs in a terminal: no terminal takes them, one that listens says why
         assert_eq!(takes(&st), no("type `tf` in its terminal"));
         st.listening = vec![(CLAUDE.into(), PathBuf::from(P))];
-        assert_eq!(takes(&st), Ok("terminal"));
+        assert_eq!(takes(&st), no("its terminal works now"));
         st.listening = vec![(CLAUDE.into(), PathBuf::from("/h/dev/q"))];
         assert_eq!(takes(&st), no("its terminal listens in another project"));
         st.listening.clear();

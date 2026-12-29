@@ -168,7 +168,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   may still work), with the line that resumes it.
 * The agent the live starts by itself is Claude Code. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
-  the page goes to the terminal you choose in the list of `plan`; else
+  the page goes to the terminal you choose in the list of `plan` (one whose session still works is
+  faded there, says `busy` and takes no tasks until that session ends); else
   the server starts `claude` in the background, in plan mode (it changes nothing before you approve
   the plan). So you can plan many tasks at once, each with an agent of its own; a task that is being
   planned is locked, so no two agents plan the same one.

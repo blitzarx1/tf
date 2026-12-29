@@ -4274,8 +4274,9 @@ impl App {
         to
     }
 
-    /// Who may get a play: the terminals that listen, the last used first and recommended, then the last
-    /// sessions that ended, then a new agent in the background. Returns the one that was clicked.
+    /// Who may get a play: the terminals that listen, the last used first and recommended, then the ones
+    /// that work, faded, for they take none now, then the last sessions that ended, then a new agent
+    /// in the background. Returns the one that was clicked.
     fn play_list_ui(
         &self,
         ui: &mut egui::Ui,
@@ -4284,7 +4285,10 @@ impl App {
     ) -> Option<String> {
         let mut to = None;
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            for (i, t) in terminals.iter().enumerate() {
+            let (busy, free): (Vec<_>, Vec<_>) = terminals.iter().partition(|t| t.busy);
+            let none_free = free.is_empty();
+            for (i, t) in free.into_iter().chain(busy).enumerate() {
+                let first = i == 0 && !t.busy;
                 let short: String = t.claude.chars().take(8).collect();
                 let mut text = format!("terminal {short}");
                 if t.at > 0 {
@@ -4292,18 +4296,26 @@ impl App {
                     text.push_str(&format!(" · used {since} ago"));
                 }
                 if t.busy {
-                    text.push_str(" · works");
+                    let mut on = self.input.sessions.iter();
+                    let on = on.find(|s| s.claude == t.claude);
+                    text.push_str(" · busy");
+                    if let Some(phase) = on.and_then(model::Phase::of) {
+                        text.push_str(&format!(" · {}", phase.name()));
+                    }
                 }
                 let mut text = RichText::new(text);
-                if i == 0 {
+                if first {
                     text = text.strong();
                 }
                 let hint = "the agent in that terminal gets the tasks and plans them there";
+                let works = "its session is busy: it takes tasks again when that one has ended";
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button(text).on_hover_text(hint).clicked() {
+                    let b = ui.add_enabled(!t.busy, egui::Button::new(text));
+                    let b = b.on_hover_text(hint).on_disabled_hover_text(works);
+                    if b.clicked() {
                         to = Some(t.claude.clone());
                     }
-                    if i == 0 {
+                    if first {
                         ui.label(RichText::new("recommended").small().color(colors().green));
                     }
                 });
@@ -4318,8 +4330,8 @@ impl App {
                 to = Some(format!("goal:{id}"));
             }
             let hint = "the live starts claude in the background: it asks and waits on this page";
-            let new = ui.button("new session in the background");
-            if new.on_hover_text(hint).clicked() {
+            let first = none_free && !terminals.is_empty();
+            if Self::offer(ui, "new session in the background", hint, first) {
                 to = Some("new".into());
             }
         });
@@ -5925,16 +5937,37 @@ mod tests {
                 {"claude":"bbbbbbbb-2","root":"dev/a"}]"#,
         )
         .unwrap();
-        // the last used stands first and is the recommended one, a new session is the last choice
+        let on = r#"[{"id":2,"claude":"aaaaaaaa-1","mode":"planning","tasks":[]}]"#;
+        app.input.sessions = serde_json::from_str(on).unwrap();
+        // a free one stands first and is the recommended one, a busy one says so and takes no click,
+        // a new session is the last choice
         let list = app.input.terminals.clone();
-        let text = drawn_text(|ui| {
-            app.play_list_ui(ui, &list, &[]);
-        });
+        let offers = |of: &[model::Terminal]| {
+            drawn_text(|ui| {
+                app.play_list_ui(ui, of, &[]);
+            })
+        };
+        let sent = |name: &str| {
+            let mut to = None;
+            let all = offers(&list);
+            let name = all.lines().find(|l| l.starts_with(name)).unwrap();
+            click_text(name, |ui| {
+                to = app.play_list_ui(ui, &list, &[]).or(to.take());
+            });
+            to
+        };
+        assert_eq!(sent("terminal aaaaaaaa"), None);
+        assert_eq!(sent("terminal bbbbbbbb").as_deref(), Some("bbbbbbbb-2"));
+        let alone = offers(&list[..1]);
+        assert!(alone.find("new session") < alone.find("recommended"));
+        let text = offers(&list);
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
-        assert!(at("terminal aaaaaaaa") < at("recommended"));
-        assert!(at("recommended") < at("terminal bbbbbbbb"));
-        assert!(at("terminal bbbbbbbb") < at("new session in the background"));
-        assert!(text.contains("· works") && text.contains("no task of tf yet"));
+        assert!(at("terminal bbbbbbbb") < at("recommended"));
+        assert!(at("recommended") < at("terminal aaaaaaaa"));
+        assert!(at("terminal aaaaaaaa") < at("new session in the background"));
+        assert_eq!(text.matches("recommended").count(), 1);
+        assert!(text.contains("· busy · planning") && text.contains("no task of tf yet"));
+        app.input.sessions.clear();
         // the list is closed until the button is clicked
         let text = drawn_text(|ui| app.panel(ui));
         assert!(text.contains("▶ plan") && !text.contains("recommended"));
