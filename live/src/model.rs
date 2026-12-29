@@ -273,6 +273,17 @@ pub struct Session {
     /// changes.
     #[serde(default)]
     pub log: usize,
+    /// Who works new tasks for it, when the owner sends some: `terminal`, its terminal that listens, or
+    /// `background`, an agent of the live that goes on with its conversation. Empty when nobody does.
+    #[serde(default)]
+    pub takes: String,
+    /// Why nobody does.
+    #[serde(default)]
+    pub busy: String,
+    /// How long its conversation is, in tokens: what goes on with it reads all of them. 0 when it is not
+    /// known.
+    #[serde(default)]
+    pub size: u64,
     /// What its session hooks said last.
     #[serde(default)]
     pub hooks: Vec<HookText>,
@@ -1298,6 +1309,19 @@ pub struct Play {
     /// The terminals the owner may send it to, the last used first; none when the taken tasks are
     /// of several projects.
     pub terminals: Vec<Terminal>,
+    /// The sessions it may be sent to, by id (`sessions_of`); none for several projects too.
+    pub sessions: Vec<u64>,
+}
+
+/// The most sessions a list offers: the last ones.
+const OFFERED: usize = 5;
+
+/// The sessions of the project `root` whose conversation an agent in the background may go on with, the
+/// last one first.
+pub fn sessions_of(input: &Input, root: &str) -> Vec<u64> {
+    let all = input.sessions.iter().chain(&input.history);
+    let of = all.filter(|s| s.takes == "background" && s.root == root);
+    of.map(|s| s.id).take(OFFERED).collect()
 }
 
 /// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`);
@@ -1323,7 +1347,9 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
         .collect();
     let skipped = picked.iter().filter(|t| !t.noplay.is_empty());
     let there = |t: &&Terminal| roots.len() == 1 && roots.contains(t.root.as_str());
+    let one = roots.first().filter(|_| roots.len() == 1);
     Play {
+        sessions: one.map_or(Vec::new(), |root| sessions_of(input, root)),
         terminals: input.terminals.iter().filter(there).cloned().collect(),
         ids: taken.iter().map(|t| t.id).collect(),
         can,

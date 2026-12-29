@@ -73,7 +73,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    you need (a whole diff may be long). `tf work <id> --plan` prints the plan the owner approved: read it
    only when the reasons matter and the description, the notes and the `!question` tasks around it do not
    say them. A diff and a plan are of their day: read a file as it is now before you change it. Never load
-   the transcript of an old session, and never resume or fork one for its context.
+   the transcript of an old session, and never resume or fork one for its context: to go on with an old
+   session is the choice of the owner, who sends it new tasks on the page (rule 12).
 
    * For `tf <n>` use `tf list --limit <n>` (`tf 1`: `--limit 1`). These are goals
      in file order. `tf list --next` gives the first work item, which may be a prerequisite.
@@ -287,6 +288,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     the turn: they resume this session with the line of the page. `tf resume` sets `TF_AGENT_RUN`
     (never unset or change it), by which the live knows the resumed session as the agent it started;
     from then on you work as any session does, `tf session wait` included.
+
+    The live may resume your conversation for new tasks: the owner sent them, or a saved plan, to a
+    session that had ended, and it runs again on its old card, with its old tasks and the new ones. The
+    message is the same `/tf -t <ids>` or `/tf -p <goal>`: work these tasks from the start, as rule 12
+    says, and leave the ones that are done. `tf session start` prints the goal of the session
+    (`started <goal>`), which is the old one: use it in every later `tf session` command. What you
+    remember is of the day you stopped: read `tf.md` and the code again before you plan or change
+    anything. The branch is the one `base.md` says (`## projects`, Branches).
 
 13. Plan-time channel: while you are in plan mode nothing is written to a `tf.md` (rules 2 and 3);
     what you derive goes to the live page, in memory, through `tf plan <cmd> <goal> ...` (`<goal>`

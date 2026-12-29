@@ -35,7 +35,8 @@ pub enum Work<'a> {
 
 /// The shell line that starts Claude Code for `work`, as the session `session`; it is run
 /// in the home folder of the project. `tf` is the program that answers for the owner (`tf host`).
-pub fn start_line(work: Work, session: &str, tf: &Path) -> String {
+/// With `again` the session is there already, and the agent goes on in it with all it knows.
+pub fn start_line(work: Work, session: &str, again: bool, tf: &Path) -> String {
     let host = json!({"mcpServers": {"tf": {
         "command": tf.to_string_lossy(),
         "args": ["host", session],
@@ -48,8 +49,9 @@ pub fn start_line(work: Work, session: &str, tf: &Path) -> String {
         }
         Work::Implement(goal) => (format!("-p {goal}"), "auto"),
     };
+    let how = if again { "--resume" } else { "--session-id" };
     format!(
-        "claude -p \"/tf {command}\" --permission-mode {mode} --session-id {session} --mcp-config {} --permission-prompt-tool {}",
+        "claude -p \"/tf {command}\" --permission-mode {mode} {how} {session} --mcp-config {} --permission-prompt-tool {}",
         quote(&host.to_string()),
         host::TOOL,
     )

@@ -23,6 +23,13 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   task, the goal. It starts with `tf session start` and ends with `tf session end`.
 * An **agent session** is one conversation of Claude Code, named by a UUID. Several sessions may have
   the same agent session, when one conversation works them one after another.
+* A session has a **title** and a **summary**, which tf keeps true by itself: the agent does not
+  write them.
+* A session that ended **runs again** when the owner sends it new tasks on the page: the same card
+  and the same goal, with the old and the new tasks, and the same agent session.
+* A **session hook** is a small agent call the live makes at a point of a session: `planning`,
+  `planned` or `implemented`. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
+  and `tf session hooks` lists them. The title and the summary come from the hook `title`.
 
 ## task status
 
@@ -425,7 +432,9 @@ does not exist stays in `$HOME/.tf`.
   the session is committed on the same branch, and the owner is not asked about it again: neither
   which branch, nor what to do with uncommitted changes. With several repositories there is one
   branch per repository, with the same name; a task that first touches a repository creates the
-  branch there. A new session makes a new branch. The agent pushes only that branch
+  branch there. A new session makes a new branch. A session that runs again goes on with its branch
+  while that is not merged into the default branch, else it makes a new one, named from the first new
+  task. The agent pushes only that branch
   (`git push -u origin <branch>`); a push or a merge to the default branch is the owner's choice
   (rule 10 of `tf`).
 * Not covered: edits of `tf.md` and the other files of `.tf` (bookkeeping), and work that

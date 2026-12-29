@@ -269,7 +269,9 @@ lands in another file in silence. The agent uses them so that every agent does t
     them. `start implementation` starts an agent
     in the background, in the auto mode of Claude Code, with nothing but the plan (`tf -p <goal>`,
     which reads it with `tf plan show <goal>`), so the conversation of the planning is not paid for
-    again; it is off, and refused by the server, for an outdated plan. When the agent fails the plan
+    again; it is off, and refused by the server, for an outdated plan. When there are sessions that can go
+    on, the click lists them under `new session in the background`, which stays the recommended choice; the
+    plan and its tasks then join the chosen session. When the agent fails the plan
     waits again. `plan again` plans the tasks anew, `discard` forgets the plan and leaves the tasks. A
     session that works one of the tasks in another way ends the plan too.
 
@@ -299,9 +301,17 @@ lands in another file in silence. The agent uses them so that every agent does t
   stops it connects again by itself, in silence. You choose who gets a play: a click
   on `plan` lists the terminal sessions that wait in the project of the task, the last used first (`recommended`;
   `works` marks one that has a session now), then `new session in the background`. With no terminal
-  that waits the click starts the background session at once. A terminal waits once tf was used in it (type `tf` there).
+  and no session to go on with the click starts the background session at once. A terminal waits once tf was used in it (type `tf` there).
   The session is on the page at once, and focused: until the agent of the terminal says its first word its block says `waits
-  for the terminal` and has an `end` button. A multiselect over several projects has no list: it is split,
+  for the terminal` and has an `end` button.
+  New tasks may go to a session that is there already, also one that has ended: the list of `▶ plan` has the
+  last five of the project under the terminals, each with its title, when it ended and how long its
+  conversation is (`142.0k tokens`, all of which its agent reads again), and while tasks are selected in the
+  graph the card of each session of their project has `▶ plan <n> selected here`. The session runs again on
+  the same card, with its old tasks, the new ones and one log, and its agent goes on with the same
+  conversation, in its terminal when that listens, else in the background. The button is grey, with the
+  reason, while the agent of the session works, when its conversation works another session, when it is
+  open in a terminal that does not listen, and when the conversation is not on this machine. A multiselect over several projects has no list: it is split,
   the agent that waits in a project while no session runs there gets its tasks, else a new one. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
   that waits to be taken, is locked (`· locked` on its card). There is no
@@ -312,7 +322,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   hint of the button says who gets the tasks when there is no list. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
   ones (the last 50, kept in `~/.tf/.tf.db`); the search box on top of the bar hides the sessions
-  that do not match its text: a part of the goal id, of the Claude session id or of the project, the
+  that do not match its text: a part of the goal id, of the Claude session id or of the project, its title or its summary, the
   id, title or description of a task of the plan (not the notes), and the project box under it
   keeps only the sessions of the chosen projects; a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by`, `blocks`, `caused by` and `caused`,

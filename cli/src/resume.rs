@@ -83,8 +83,18 @@ fn open_in(list: &str, session: &str) -> Option<Open> {
     }
 }
 
-fn who_has(session: &str) -> Option<Open> {
+/// Whether Claude Code has the session open somewhere, asked with the `PATH` `path` of the live.
+pub fn is_open(session: &str, path: Option<&str>) -> bool {
     let mut cmd = Command::new("claude");
+    crate::live::clean_env(&mut cmd, path);
+    asked(cmd, session).is_some()
+}
+
+fn who_has(session: &str) -> Option<Open> {
+    asked(Command::new("claude"), session)
+}
+
+fn asked(mut cmd: Command, session: &str) -> Option<Open> {
     cmd.args(["agents", "--json"])
         .stdin(Stdio::null())
         .stderr(Stdio::null());

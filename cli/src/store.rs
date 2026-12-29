@@ -13,9 +13,10 @@
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
 
-use crate::live::{HookText, Run, RunState, Saved, Session, Status};
+use crate::live::{HookText, Part, Run, RunState, Saved, Session, Status};
 use crate::transcript::{Entry, Kind, Usage};
 use rusqlite::{params, Connection};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -54,6 +55,16 @@ CREATE TABLE IF NOT EXISTS session_hook (
     text    TEXT NOT NULL,      -- its last answer
     failed  TEXT NOT NULL,      -- why the last call gave none; empty when it did
     PRIMARY KEY (session, name)
+);
+CREATE TABLE IF NOT EXISTS session_part (
+    session INTEGER NOT NULL,   -- a session that ran again after its end
+    pos     INTEGER NOT NULL,   -- which run of it, the first is 0
+    first   INTEGER NOT NULL,   -- the places of that run in the log of its Claude Code session
+    last    INTEGER NOT NULL,
+    ended   INTEGER NOT NULL,   -- the unix time that run ended
+    again   INTEGER NOT NULL,   -- the unix time the next one started
+    tasks   INTEGER NOT NULL,   -- how many tasks the session had then
+    PRIMARY KEY (session, pos)
 );
 CREATE TABLE IF NOT EXISTS session_title (
     session INTEGER PRIMARY KEY, -- a session the hook `title` named
@@ -171,6 +182,24 @@ pub struct Spent {
     pub unpriced: u64,
 }
 
+/// The sums of several runs of a session as one: a row for each model, by its name.
+pub fn sum<'a>(rows: impl Iterator<Item = &'a Spent>) -> Vec<Spent> {
+    let mut all: BTreeMap<&str, Spent> = BTreeMap::new();
+    for r in rows {
+        let of = all.entry(&r.model).or_default();
+        *of = Spent {
+            model: r.model.clone(),
+            secs: of.secs + r.secs,
+            fresh: of.fresh + r.fresh,
+            cached: of.cached + r.cached,
+            out: of.out + r.out,
+            cost: of.cost + r.cost,
+            unpriced: of.unpriced + r.unpriced,
+        };
+    }
+    all.into_values().collect()
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -206,6 +235,9 @@ impl Store {
             .prepare("SELECT task, mark FROM saved_task WHERE session = ?1 ORDER BY pos")?;
         let mut hooks = self.db.prepare(
             "SELECT name, at, text, failed FROM session_hook WHERE session = ?1 ORDER BY rowid",
+        )?;
+        let mut parts = self.db.prepare(
+            "SELECT first, last, ended, again, tasks FROM session_part WHERE session = ?1 ORDER BY pos",
         )?;
         let mut titles = self
             .db
@@ -245,6 +277,17 @@ impl Store {
                 })
             })?;
             s.hooks = of.collect::<rusqlite::Result<_>>()?;
+            let of = parts.query_map([s.id as i64], |r| {
+                let n = |i| r.get::<_, i64>(i).map(|n| n as u64);
+                Ok(Part {
+                    first: n(0)?,
+                    last: n(1)?,
+                    ended: n(2)?,
+                    again: n(3)?,
+                    tasks: n(4)? as usize,
+                })
+            })?;
+            s.parts = of.collect::<rusqlite::Result<_>>()?;
             let of = titles.query_map([s.id as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
             for t in of {
                 (s.title, s.summary) = t?;
@@ -289,7 +332,8 @@ impl Store {
         let tx = self.db.transaction()?;
         tx.execute_batch(
             "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
-             DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;",
+             DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;
+             DELETE FROM session_part;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -314,6 +358,13 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_title (session, title, summary) VALUES (?1, ?2, ?3)",
                     params![s.id as i64, s.title, s.summary],
+                )?;
+            }
+            for (at, p) in s.parts.iter().enumerate() {
+                let n = [p.first, p.last, p.ended, p.again, p.tasks as u64].map(|n| n as i64);
+                tx.execute(
+                    "INSERT INTO session_part (session, pos, first, last, ended, again, tasks) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![s.id as i64, at as i64, n[0], n[1], n[2], n[3], n[4]],
                 )?;
             }
             for h in &s.hooks {
@@ -402,6 +453,15 @@ impl Store {
         [true, false].map(|planning| sums(planning).unwrap_or_default())
     }
 
+    /// How long the conversation `claude` is, in tokens: what its last answer read and wrote. An answer
+    /// of a subagent has no time of its own, and stands behind the one of the conversation there; the
+    /// call of a session hook is another conversation.
+    pub fn size(&self, claude: &str) -> Option<u64> {
+        let sql = "SELECT fresh + cached + out AS size FROM usage WHERE claude = ?1 AND id NOT LIKE 'hook:%' ORDER BY pos DESC, secs DESC, size DESC LIMIT 1";
+        let size = self.db.query_row(sql, [claude], |r| r.get::<_, i64>(0));
+        size.ok().map(|n| n as u64).filter(|n| *n > 0)
+    }
+
     /// The place of the first entry that is kept of the log of `claude`.
     pub fn first_log(&self, claude: &str) -> Option<u64> {
         let sql = "SELECT min(pos) FROM log WHERE claude = ?1";
@@ -462,11 +522,12 @@ impl Store {
         read().map_err(|e| format!("the store: {e}"))
     }
 
-    /// Forgets the log of `claude`, and what it used, before the place `end`.
-    pub fn drop_log(&mut self, claude: &str, end: u64) -> Result<(), String> {
+    /// Forgets the log of `claude`, and what it used, in the places `span`.
+    pub fn drop_log(&mut self, claude: &str, span: &Range<u64>) -> Result<(), String> {
         for table in ["log", "usage"] {
-            let sql = format!("DELETE FROM {table} WHERE claude = ?1 AND pos < ?2");
-            let done = self.db.execute(&sql, params![claude, end as i64]);
+            let sql = format!("DELETE FROM {table} WHERE claude = ?1 AND pos >= ?2 AND pos < ?3");
+            let span = params![claude, span.start as i64, span.end as i64];
+            let done = self.db.execute(&sql, span);
             done.map_err(|e| format!("the store: {e}"))?;
         }
         Ok(())
@@ -481,7 +542,7 @@ impl Store {
         };
         let all = read().map_err(|e| format!("the store: {e}"))?;
         for c in all.iter().filter(|c| !keep.contains(c)) {
-            self.drop_log(c, END)?;
+            self.drop_log(c, &(0..END))?;
         }
         Ok(())
     }
@@ -593,6 +654,13 @@ mod tests {
                     text: "# do\n\nit's".into(),
                     marks: vec![(7, "0a".into()), (20, "ff".into())],
                 }),
+                parts: vec![Part {
+                    first: 0,
+                    last: END,
+                    ended: 5,
+                    again: 6,
+                    tasks: 1,
+                }],
                 title: "a title".into(),
                 summary: "what it is".into(),
                 hooks: vec![HookText {

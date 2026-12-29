@@ -58,6 +58,8 @@ pub enum Msg {
     /// What the server answered to a play: a line `session <goal>` for each session that has the
     /// tasks now, then what was done in words.
     Played(String),
+    /// Why the server did not start the saved plan of that session.
+    Refused(u64, String),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -68,7 +70,8 @@ thread_local! {
     static ALL: Cell<bool> = const { Cell::new(true) };
     /// The picked tasks (the selection) when they changed; the page sends them to the server.
     static PICK: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
-    /// The tasks of a click on the play button and who gets them (a terminal, `new`, or empty: the
+    /// The tasks of a click on the play button and who gets them (a terminal, `goal:<id>` for a session
+    /// that is there, `new`, or empty: the
     /// rule of the server); the page sends them to the server.
     static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
@@ -434,6 +437,8 @@ pub struct App {
     play_goal: Option<u64>,
     /// Why the last play did nothing, and the tasks that were picked then; empty when it did.
     play_refused: (BTreeSet<u64>, String),
+    /// Why the last start of a saved plan did nothing, with its session.
+    start_refused: Option<(u64, String)>,
     /// The resume line copied last and the time of the page it was copied at: its row says so.
     copied: std::cell::RefCell<Option<(String, f64)>>,
     /// The ids of the tasks the graph was built for.
@@ -599,6 +604,7 @@ impl App {
             published: BTreeSet::new(),
             play_goal: None,
             play_refused: (BTreeSet::new(), String::new()),
+            start_refused: None,
             copied: std::cell::RefCell::new(None),
             built_for: Vec::new(),
             layout: Layout::default(),
@@ -627,6 +633,7 @@ impl App {
                 Msg::Highlight(h) => self.cli_highlight = h,
                 Msg::Log(goal, entries) => self.log = Some((goal, entries)),
                 Msg::Played(said) => self.played(&said),
+                Msg::Refused(goal, why) => self.start_refused = Some((goal, why)),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -666,6 +673,9 @@ impl App {
     /// cards are put where they were (`rebuild`).
     fn apply(&mut self, input: Input) {
         let input = model::with_plans(input);
+        // a plan that started was not refused in the end
+        let waits = |r: &(u64, String)| input.planned.iter().any(|s| s.id == r.0);
+        self.start_refused = self.start_refused.take().filter(waits);
         let first = self.input.nodes.is_empty();
         let (old_nodes, old_edges) = shape(&self.input);
         let (new_nodes, new_edges) = shape(&input);
@@ -2937,6 +2947,7 @@ impl App {
                 self.plan_ui(ui, s.id, select);
             }
             self.saved_ui(ui, s);
+            self.here_ui(ui, s);
             // the live says which session the page may end: a plan that waits and nobody resumed
             if s.ends
                 && ui
@@ -3093,14 +3104,23 @@ impl App {
             ui.add(egui::Label::new(RichText::new(text).color(colors().orange)).wrap());
         }
         Self::held_ui(ui, s);
+        let sessions = model::sessions_of(&self.input, &s.root);
+        // whether the list of who may implement it is open
+        let list = egui::Id::unique(("start list", s.id));
+        let mut open = ui.data(|d| d.get_temp::<bool>(list)).unwrap_or(false);
         ui.horizontal_wrapped(|ui| {
             let start = RichText::new("▶ start implementation").color(colors().ink);
             let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
             let hint = "the live starts an agent on this plan: it implements it with no planning";
-            let start = ui.add_enabled(saved.changed.is_empty() && s.held.is_empty(), start);
+            let may = saved.changed.is_empty() && s.held.is_empty();
+            let start = ui.add_enabled(may, start);
             if start.on_hover_text(hint).clicked() {
-                Self::say(s.id, "implement", String::new());
+                if sessions.is_empty() {
+                    Self::say(s.id, "implement", String::new());
+                }
+                open = !open;
             }
+            open &= may && !sessions.is_empty();
             let hint = "forget this plan and plan its tasks again, as `▶ plan` does";
             if ui.small_button("plan again").on_hover_text(hint).clicked() {
                 Self::say(s.id, "again", String::new());
@@ -3110,7 +3130,61 @@ impl App {
                 Self::say(s.id, "discard", String::new());
             }
         });
+        if open {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                let hint =
+                    "a new agent reads the plan and nothing else: the fresh start costs least";
+                let mut to =
+                    Self::offer(ui, "new session in the background", hint, true).then(String::new);
+                if let Some(id) = self.sessions_list_ui(ui, &sessions, false) {
+                    to = Some(id.to_string());
+                }
+                if let Some(to) = to {
+                    Self::say(s.id, "implement", to);
+                    open = false;
+                }
+            });
+        }
+        ui.data_mut(|d| d.insert_temp(list, open));
+        if let Some((_, why)) = self.start_refused.as_ref().filter(|r| r.0 == s.id) {
+            let text = RichText::new(why).small().color(colors().orange);
+            ui.add(egui::Label::new(text).wrap());
+        }
         ui.add_space(4.0);
+    }
+
+    /// `▶ plan <n> selected here`: sends the selected tasks of the project of the session to it, which
+    /// goes on with what it knows. Grey, with the reason, when the session takes none now.
+    fn here_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+        if s.takes.is_empty() && s.busy.is_empty() {
+            return;
+        }
+        let picks: Vec<u64> = self.picks().into_iter().collect();
+        let mut ids = model::play_does(&self.input, &picks).ids;
+        let root = |id: &u64| self.input.nodes.iter().find(|t| t.id == *id);
+        ids.retain(|id| root(id).is_some_and(|t| t.root == s.root));
+        if ids.is_empty() {
+            return;
+        }
+        let text = format!("▶ plan {} selected here", ids.len());
+        let hint = match s.takes.as_str() {
+            "terminal" => "the agent in its terminal gets the selected tasks and plans them there",
+            _ => "the session runs again with the selected tasks: an agent in the background goes on with its conversation",
+        };
+        let size = Self::size_of(s).map_or(String::new(), |s| format!("\n{s} it has read already"));
+        let b = ui.add_enabled(s.busy.is_empty(), egui::Button::new(text).small());
+        if b.on_hover_text(format!("{hint}{size}")).clicked() {
+            PLAY.with(|p| *p.borrow_mut() = Some((ids, format!("goal:{}", s.id))));
+        }
+        if !s.busy.is_empty() {
+            let text = RichText::new(&s.busy).small().color(colors().muted);
+            ui.add(egui::Label::new(text).wrap());
+        }
+    }
+
+    /// `142.0k tokens`: how long the conversation of the session is, when it is known.
+    fn size_of(s: &model::Session) -> Option<String> {
+        (s.size > 0).then(|| format!("{} tokens", model::short_count(s.size)))
     }
 
     /// How the session ends, while the agent asks: its options and a field for words of the owner's
@@ -4137,14 +4211,14 @@ impl App {
         // whether the list of who may get the play is open, for these tasks
         let open = egui::Id::unique(("play list", ids));
         let clicked = ui.button(text).on_hover_text(&hint).clicked();
-        if play.terminals.is_empty() {
+        if play.terminals.is_empty() && play.sessions.is_empty() {
             if clicked {
                 send("");
             }
         } else {
             let mut shown = ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) != clicked;
             if shown {
-                if let Some(to) = self.play_list_ui(ui, &play.terminals) {
+                if let Some(to) = self.play_list_ui(ui, &play.terminals, &play.sessions) {
                     send(&to);
                     shown = false;
                 }
@@ -4159,9 +4233,55 @@ impl App {
         play.skipped
     }
 
-    /// Who may get a play: the terminals that listen, the last used first and recommended, then a new
-    /// agent in the background. Returns the one that was clicked.
-    fn play_list_ui(&self, ui: &mut egui::Ui, terminals: &[model::Terminal]) -> Option<String> {
+    /// A choice of a list; the recommended one says so. True when it was clicked.
+    fn offer(ui: &mut egui::Ui, name: &str, hint: &str, first: bool) -> bool {
+        let text = match first {
+            true => RichText::new(name).strong(),
+            false => RichText::new(name),
+        };
+        let row = ui.horizontal_wrapped(|ui| {
+            let clicked = ui.button(text).on_hover_text(hint).clicked();
+            if first {
+                ui.label(RichText::new("recommended").small().color(colors().green));
+            }
+            clicked
+        });
+        row.inner
+    }
+
+    /// The sessions whose conversation an agent may go on with: what each is about, when it ended and
+    /// how long it is. Returns the one that was clicked.
+    fn sessions_list_ui(&self, ui: &mut egui::Ui, ids: &[u64], first: bool) -> Option<u64> {
+        let mut to = None;
+        let all = ids.iter().filter_map(|id| self.session(*id));
+        for (i, s) in all.enumerate() {
+            let name = match s.title.is_empty() {
+                true => self.session_title(s),
+                false => s.title.clone(),
+            };
+            let hint =
+                "the session runs again with these tasks too: an agent in the background goes on \
+                        with its conversation, and reads all of it again";
+            if Self::offer(ui, &name, hint, first && i == 0) {
+                to = Some(s.id);
+            }
+            let since = ago(now_secs().saturating_sub(s.ended.unwrap_or(s.at)));
+            let mut about = vec![format!("ended {since} ago")];
+            about.extend(Self::size_of(s));
+            let about = RichText::new(about.join(" · ")).small();
+            ui.label(about.color(colors().muted));
+        }
+        to
+    }
+
+    /// Who may get a play: the terminals that listen, the last used first and recommended, then the last
+    /// sessions that ended, then a new agent in the background. Returns the one that was clicked.
+    fn play_list_ui(
+        &self,
+        ui: &mut egui::Ui,
+        terminals: &[model::Terminal],
+        sessions: &[u64],
+    ) -> Option<String> {
         let mut to = None;
         egui::Frame::group(ui.style()).show(ui, |ui| {
             for (i, t) in terminals.iter().enumerate() {
@@ -4193,6 +4313,9 @@ impl App {
                 let last = goal.map_or("no task of tf yet", |n| n.title.as_str());
                 let last = RichText::new(last).small().color(colors().muted);
                 ui.add(egui::Label::new(last).truncate());
+            }
+            if let Some(id) = self.sessions_list_ui(ui, sessions, false) {
+                to = Some(format!("goal:{id}"));
             }
             let hint = "the live starts claude in the background: it asks and waits on this page";
             let new = ui.button("new session in the background");
@@ -5658,6 +5781,104 @@ mod tests {
     }
 
     #[test]
+    fn new_tasks_are_offered_to_the_sessions_that_are_there() {
+        let mut app = app(TWO);
+        app.input.nodes[0].root = "dev/a".into();
+        app.selected = Some(1);
+        let one = |id: u64, root: &str, more: &str| {
+            format!(r#"{{"id":{id},"root":"{root}","ended":5,{more},"tasks":[]}}"#)
+        };
+        let title = r#""title":"the login","size":142000,"takes":"background""#;
+        let busy = r#""busy":"its agent works now""#;
+        let all = [
+            one(5, "dev/a", title),
+            one(6, "dev/b", title),
+            one(7, "dev/a", busy),
+        ];
+        app.input.history = serde_json::from_str(&format!("[{}]", all.join(","))).unwrap();
+        assert_eq!(model::sessions_of(&app.input, "dev/a"), [5]);
+        let text = drawn_text(|ui| {
+            app.play_list_ui(ui, &[], &[5]);
+        });
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
+        assert!(at("the login") < at("142.0k tokens"));
+        assert!(at("142.0k tokens") < at("new session in the background"));
+        assert!(text.contains("ended ") && !text.contains("recommended"));
+        // the card of a session has the button while a task of its project is selected
+        let card = |app: &App, i: usize| {
+            let s = app.input.history[i].clone();
+            drawn_text(|ui| app.session_block(ui, &s, &mut None, &mut None))
+        };
+        assert!(card(&app, 0).contains("▶ plan 1 selected here"));
+        assert!(!card(&app, 1).contains("selected here"));
+        let grey = card(&app, 2);
+        assert!(grey.contains("selected here") && grey.contains("its agent works now"));
+        app.selected = None;
+        assert!(!card(&app, 0).contains("selected here"));
+    }
+
+    #[test]
+    fn a_saved_plan_starts_in_a_new_session_or_in_the_one_that_is_chosen() {
+        let mut app = app(TWO);
+        let plan = r#"{"id":1,"root":"dev/a","ended":5,"saved":{"changed":[]},"tasks":[{"id":1}]}"#;
+        let s: model::Session = serde_json::from_str(plan).unwrap();
+        app.input.planned = vec![s.clone()];
+        let done = r#"{"id":2,"root":"dev/a","ended":5,"title":"the login","takes":"background","tasks":[]}"#;
+        app.input.history = vec![serde_json::from_str(done).unwrap()];
+        let ctx = egui::Context::default();
+        let click = |app: &App, on: &str| {
+            let _ = take_plan();
+            let mut spots = Vec::new();
+            for events in 0..4 {
+                let mut input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(500.0, 900.0),
+                    )),
+                    ..Default::default()
+                };
+                if events >= 2 {
+                    let of = |(t, _): &&(String, egui::Rect)| t.contains(on);
+                    let pos = spots.iter().find(of).unwrap().1.center();
+                    input.events = vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: events == 2,
+                            modifiers: Default::default(),
+                        },
+                    ];
+                }
+                let mut out = ctx.run_ui(input, |ui| app.saved_ui(ui, &s));
+                out.textures_delta.clear();
+                let text = |c: &egui::epaint::ClippedShape| match &c.shape {
+                    egui::Shape::Text(t) => {
+                        let at = t.visual_bounding_rect();
+                        Some((t.galley.text().to_string(), at))
+                    }
+                    _ => None,
+                };
+                spots = out.shapes.iter().filter_map(text).collect();
+            }
+            take_plan()
+        };
+        // the click opens the list; a new session stands first
+        assert!(click(&app, "start implementation").is_empty());
+        let said = click(&app, "the login");
+        assert_eq!(said, [(1, "implement", "2".to_string())]);
+        assert!(click(&app, "start implementation").is_empty());
+        let said = click(&app, "new session in the background");
+        assert_eq!(said, [(1, "implement", String::new())]);
+        // with no session to choose it starts at once, and a refusal is said under the button
+        app.input.history.clear();
+        let said = click(&app, "start implementation");
+        assert_eq!(said, [(1, "implement", String::new())]);
+        app.start_refused = Some((1, "its conversation is open".into()));
+        assert!(drawn_text(|ui| app.saved_ui(ui, &s)).contains("is open"));
+    }
+
+    #[test]
     fn a_session_has_its_title_over_its_goal_and_is_found_by_it() {
         let mut app = app(TWO);
         let json = r#"{"id":1,"title":"the login goes back","summary":"It keeps the return url.",
@@ -5707,7 +5928,7 @@ mod tests {
         // the last used stands first and is the recommended one, a new session is the last choice
         let list = app.input.terminals.clone();
         let text = drawn_text(|ui| {
-            app.play_list_ui(ui, &list);
+            app.play_list_ui(ui, &list, &[]);
         });
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
         assert!(at("terminal aaaaaaaa") < at("recommended"));

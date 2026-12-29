@@ -15,7 +15,7 @@
     <canvas id="tf_live"></canvas>
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end, take_plan, wants_log, set_log, played, take_update, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -119,7 +119,9 @@
       // what the owner does to the plan of a session (answers, declines, edits) goes to the server
       setInterval(() => {
         for (const [goal, what, body] of JSON.parse(take_plan())) {
-          fetch(`plan/${goal}/${what}`, { method: "POST", body });
+          const sent = fetch(`plan/${goal}/${what}`, { method: "POST", body });
+          // the conversation of the chosen session may be open in a terminal, as only the server learns
+          if (what === "implement") sent.then(async (r) => r.ok || refused(goal, await r.text()));
         }
       }, 200);
       // the changes of the layout go to the server once the layout rests, one request at a time;

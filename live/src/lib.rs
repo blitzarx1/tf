@@ -68,8 +68,14 @@ mod web {
         send(Msg::Played(answer.to_string()));
     }
 
+    /// Why the server did not start the saved plan of the session `goal`.
+    #[wasm_bindgen]
+    pub fn refused(goal: f64, why: &str) {
+        send(Msg::Refused(goal as u64, why.to_string()));
+    }
+
     /// A click on the play button as JSON `[tasks, to]`, else `null`; `to` is who the owner chose: a
-    /// terminal, `new`, or empty for the rule of the server.
+    /// terminal, `goal:<id>` for the session of that goal, `new`, or empty for the rule of the server.
     #[wasm_bindgen]
     pub fn take_play() -> String {
         serde_json::to_string(&crate::app::take_play()).unwrap_or_else(|_| "null".into())

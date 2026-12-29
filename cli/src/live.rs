@@ -25,7 +25,7 @@ use crate::index;
 use crate::live_assets;
 use crate::live_update::{self, Update};
 use crate::plan::{self, Plan};
-use crate::resume::Handed;
+use crate::resume::{self, Handed};
 use crate::session_hook::{self, Hook, Input, Point, Said as HookSaid};
 use crate::store::{self, Spent, Store};
 use crate::tags;
@@ -238,7 +238,7 @@ fn implements(s: &Session, runs: &[Run], planners: &[Planner]) -> bool {
     }
     let run = runs.iter().find(|r| Some(r.n) == s.run);
     run.is_some_and(|r| r.state == RunState::Implementing || r.note == UNSEEN)
-        || s.tasks.iter().any(|(_, st)| *st != Status::Pending)
+        || s.new_tasks().iter().any(|(_, st)| *st != Status::Pending)
 }
 
 /// What an implementation touches: the repositories of its tasks, and its open tasks with the open
@@ -330,6 +330,10 @@ struct Desk<'a> {
     terminals: &'a [Terminal],
     /// The sessions a play made for a terminal whose agent has not said a word of it yet, by goal.
     unheard: &'a [u64],
+    /// Who takes new tasks for each session, or why nobody does, by goal.
+    takes: Option<&'a HashMap<u64, Result<Taker, String>>>,
+    /// How long the conversation of each session is, in tokens.
+    sizes: Option<&'a HashMap<u64, u64>>,
     /// How far the update of tf is; None is the same as nobody asked.
     update: Option<&'a Update>,
 }
@@ -345,6 +349,24 @@ struct Terminal {
     goal: Option<u64>,
     /// That session runs.
     busy: bool,
+}
+
+/// Who works the tasks the owner sends to a session that is there already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taker {
+    /// Its terminal, which listens for a play.
+    Terminal,
+    /// An agent of the server, which goes on with its conversation.
+    Background,
+}
+
+impl Taker {
+    fn name(self) -> &'static str {
+        match self {
+            Taker::Terminal => "terminal",
+            Taker::Background => "background",
+        }
+    }
 }
 
 /// The terminals as the page reads them, with a comma after them; nothing when there is none. The
@@ -384,6 +406,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         stats,
         terminals,
         unheard,
+        takes,
+        sizes,
         update,
     } = *desk;
     // (id, pic, task, source)
@@ -620,6 +644,13 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 format!(",\"hooks\":{all}")
             }
         };
+        let takes = match takes.and_then(|t| t.get(&s.id)) {
+            Some(Ok(who)) => format!(",\"takes\":\"{}\"", who.name()),
+            Some(Err(why)) => format!(",\"busy\":\"{}\"", escape(why)),
+            None => String::new(),
+        };
+        let size = sizes.and_then(|z| z.get(&s.id));
+        let size = size.map_or(String::new(), |n| format!(",\"size\":{n}"));
         let title = match s.title.is_empty() {
             true => String::new(),
             false => format!(
@@ -629,7 +660,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             ),
         };
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{title}{hooks}{ended}{ends}{sent}{claude}{agent}{mode}{why}{commits}{log}{stats},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{title}{takes}{size}{hooks}{ended}{ends}{sent}{claude}{agent}{mode}{why}{commits}{log}{stats},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -863,11 +894,27 @@ pub(crate) struct Session {
     /// The plan the owner saved. With `ended` set it waits for its start; while a session that
     /// implements it runs, it is kept for the case that its agent fails.
     pub(crate) saved: Option<Saved>,
+    /// The runs before this one, oldest first: it ended, and ran again with new tasks (`State::reopen`).
+    pub(crate) parts: Vec<Part>,
     /// Its name and what it is about, as the session hook `title` said; empty before that.
     pub(crate) title: String,
     pub(crate) summary: String,
     /// What its session hooks said last, by name.
     pub(crate) hooks: Vec<HookText>,
+}
+
+/// A run of a session that is over: it ran again after it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Part {
+    /// The places of the run in the log of its conversation, the first and the one after its last;
+    /// `store::END` when nothing had been said after it yet.
+    pub(crate) first: u64,
+    pub(crate) last: u64,
+    /// The unix times it ended and the next one started: what is said after that is the next run.
+    pub(crate) ended: u64,
+    pub(crate) again: u64,
+    /// How many tasks the session had: the ones after them are new.
+    pub(crate) tasks: usize,
 }
 
 /// The last word of a session hook about a session.
@@ -942,6 +989,12 @@ struct Call {
 }
 
 impl Session {
+    /// The tasks of this run: all of them, unless the session ran before.
+    fn new_tasks(&self) -> &[(u64, Status)] {
+        let old = self.parts.last().map_or(0, |p| p.tasks);
+        &self.tasks[old.min(self.tasks.len())..]
+    }
+
     /// Its plan is saved and waits for its start.
     fn is_planned(&self) -> bool {
         self.ended.is_some() && self.saved.is_some()
@@ -1221,6 +1274,13 @@ pub(crate) struct State {
     logs: HashMap<u64, usize>,
     /// What each session used, counted with them.
     stats: HashMap<u64, [Vec<Spent>; 2]>,
+    /// How long the conversation of each session is, in tokens, counted with them.
+    sizes: HashMap<u64, u64>,
+    /// The conversations that have a transcript on this machine (`follow_logs`).
+    transcripts: BTreeSet<String>,
+    /// The saved plans that are implemented by a session that was there before, by the goal of that
+    /// session: a plan is itself again when the agent fails.
+    lent: HashMap<u64, Session>,
     /// The sessions and the started agents as the store has them.
     saved: (Vec<Session>, Vec<Run>),
     /// The plans of the running sessions, by goal, in memory only (`plan`).
@@ -1266,6 +1326,9 @@ impl State {
             store: None,
             logs: HashMap::new(),
             stats: HashMap::new(),
+            sizes: HashMap::new(),
+            transcripts: BTreeSet::new(),
+            lent: HashMap::new(),
             saved: (Vec::new(), Vec::new()),
             plans: Vec::new(),
             planners: Vec::new(),
@@ -1375,15 +1438,32 @@ impl State {
         self.count_logs();
     }
 
-    /// The places of the log of its Claude Code session that are the ones of the session `s`. One
-    /// conversation may work several sessions, one after another: each starts at the first message
-    /// of the owner after the end of the one before it.
+    /// The places of the log of its Claude Code session that are the ones of the session `s`: of each
+    /// run it had, and of the one it is in or ended with (`span`), the last one.
+    fn spans(&self, s: &Session) -> Option<(String, Vec<std::ops::Range<u64>>)> {
+        let (claude, last) = self.span(s)?;
+        let store = self.store.as_ref()?;
+        let place = |p: &Part| {
+            // nothing had been said after it: it goes up to the first word of the next run
+            let open = p.last == store::END;
+            let next = store.owner_after(&claude, p.again).filter(|_| open);
+            p.first..next.unwrap_or(p.last)
+        };
+        let mut all: Vec<_> = s.parts.iter().map(place).collect();
+        all.push(last);
+        Some((claude, all))
+    }
+
+    /// The places of the last run of the session `s`. One conversation may work several sessions, one
+    /// after another, and one of them again: each run starts at the first message of the owner after
+    /// the end of the one before it.
     fn span(&self, s: &Session) -> Option<(String, std::ops::Range<u64>)> {
         let (store, claude) = (self.store.as_ref()?, s.claude.clone()?);
         let same = self.sessions.iter().filter(|x| x.claude == s.claude);
-        let ends = same.filter_map(|x| x.ended);
+        let ends = same.flat_map(|x| x.ended.into_iter().chain(x.parts.iter().map(|p| p.ended)));
         let before = |e: &u64| s.ended.is_none_or(|mine| *e < mine);
-        let start = ends.filter(before).max();
+        let again = s.parts.last().map(|p| p.again);
+        let start = ends.filter(before).chain(again).max();
         // a session that ended and has said nothing since has no next one
         let start = start.map_or(Some(0), |e| store.owner_after(&claude, e));
         let end = s.ended.and_then(|e| store.owner_after(&claude, e));
@@ -1395,51 +1475,72 @@ impl State {
     /// each used.
     fn count_logs(&mut self) {
         let count = |s: &Session| {
-            let (claude, span) = self.span(s)?;
-            let n = self.store.as_ref()?.count_log(&claude, &span);
+            let (claude, spans) = self.spans(s)?;
+            let store = self.store.as_ref()?;
+            let n: usize = spans.iter().map(|x| store.count_log(&claude, x)).sum();
             (n > 0).then_some((s.id, n))
         };
         self.logs = self.sessions.iter().filter_map(count).collect();
         let used = |s: &Session| {
-            let (claude, span) = self.span(s)?;
-            let of = self.store.as_ref()?.usage(&claude, &span);
+            let (claude, spans) = self.spans(s)?;
+            let store = self.store.as_ref()?;
+            let runs: Vec<_> = spans.iter().map(|x| store.usage(&claude, x)).collect();
+            let of = [0, 1].map(|i| store::sum(runs.iter().flat_map(|r| &r[i])));
             let mut all = of.iter().flatten();
             let some = all.any(|u| u.secs + u.fresh + u.cached + u.out > 0);
             some.then_some((s.id, of))
         };
         self.stats = self.sessions.iter().filter_map(used).collect();
+        let size = |s: &Session| Some((s.id, self.store.as_ref()?.size(s.claude.as_deref()?)?));
+        self.sizes = self.sessions.iter().filter_map(size).collect();
+    }
+
+    /// The log of the session `s`, the runs of it one after another.
+    fn said(&self, s: &Session) -> Result<Vec<Entry>, String> {
+        let Some(((claude, spans), store)) = self.spans(s).zip(self.store.as_ref()) else {
+            return Ok(Vec::new());
+        };
+        let runs = spans.iter().map(|x| store.log(&claude, x));
+        Ok(runs.collect::<Result<Vec<_>, _>>()?.concat())
     }
 
     /// The log of the session `goal` as the page reads it.
     fn log_json(&self, goal: u64) -> Result<String, &'static str> {
         let s = self.sessions.iter().find(|s| s.id == goal);
         let s = s.ok_or("no such session")?;
-        let entries = match (self.span(s), &self.store) {
-            (Some((claude, span)), Some(store)) => store.log(&claude, &span),
-            _ => Ok(Vec::new()),
-        };
-        let entries = entries.map_err(|_| "the log cannot be read")?;
+        let entries = self.said(s).map_err(|_| "the log cannot be read")?;
         let entries: Vec<serde_json::Value> = entries.iter().map(Entry::json).collect();
         Ok(serde_json::Value::from(entries).to_string())
     }
 
-    /// Forgets the log of the session `s`, which goes: up to the next session of its conversation,
-    /// or all of it when there is none.
+    /// Forgets the log of the session `s`, which goes: each run of it with what stands before it and is
+    /// of no other session of its conversation, or all of it when there is none.
     fn drop_log(&mut self, s: &Session) {
-        let Some((claude, span)) = self.span(s) else {
+        let Some((claude, mine)) = self.spans(s) else {
             return;
         };
-        let other = |x: &Session| x.id != s.id && x.claude == s.claude;
-        let end = match self.sessions.iter().any(other) {
-            true => span.end,
-            false => store::END,
+        let other = |x: &&Session| x.id != s.id && x.claude == s.claude;
+        let others: Vec<Session> = self.sessions.iter().filter(other).cloned().collect();
+        let spans: Vec<_> = match others.is_empty() {
+            true => vec![0..store::END],
+            false => {
+                let theirs = others.iter().filter_map(|x| self.spans(x));
+                let ends: Vec<u64> = theirs.flat_map(|(_, x)| x).map(|x| x.end).collect();
+                // a run with no end is the last one: what was said after it is of the ones that stay
+                let mine = mine.into_iter().filter(|x| x.end != store::END);
+                mine.map(|x| {
+                    ends.iter()
+                        .filter(|e| **e <= x.start)
+                        .max()
+                        .map_or(0, |e| *e)..x.end
+                })
+                .collect()
+            }
         };
-        // the span of the last one has no end: what was said after it is of the ones that stay
-        if end == store::END && self.sessions.iter().any(other) {
-            return;
-        }
-        if let Some(Err(e)) = self.store.as_mut().map(|s| s.drop_log(&claude, end)) {
-            eprintln!("tf live: a log is not dropped: {e}");
+        for span in spans {
+            if let Some(Err(e)) = self.store.as_mut().map(|s| s.drop_log(&claude, &span)) {
+                eprintln!("tf live: a log is not dropped: {e}");
+            }
         }
     }
 
@@ -1553,6 +1654,9 @@ impl State {
         let waiting: Vec<PathBuf> = self.waiters().into_iter().collect();
         let queued = self.queued();
         let terminals = self.terminals();
+        let real = self.sessions.iter();
+        let real = real.filter(|s| !plan::transient(s.id) && !s.is_planned());
+        let takes = real.map(|s| (s.id, self.takes(s))).collect();
         let desk = Desk {
             sessions: &self.sessions,
             runs: &self.runs,
@@ -1564,6 +1668,8 @@ impl State {
             stats: Some(&self.stats),
             terminals: &terminals,
             unheard: &self.unheard,
+            takes: Some(&takes),
+            sizes: Some(&self.sizes),
             update: Some(&self.update),
         };
         let all = graph_json(&self.sources, home, &desk, true);
@@ -1699,16 +1805,13 @@ impl State {
             .iter()
             .find(|p| s.claude.as_ref() == Some(&p.claude) && !p.text.is_empty());
         let saved = s.saved.as_ref().map(|p| p.text.clone());
-        let log = self.span(s).zip(self.store.as_ref());
         let input = Input {
             tasks: tasks.chain(proposed).collect(),
             plan: planner
                 .map(|p| p.text.clone())
                 .or(saved)
                 .unwrap_or_default(),
-            log: log.map_or(Vec::new(), |((claude, span), store)| {
-                store.log(&claude, &span).unwrap_or_default()
-            }),
+            log: self.said(s).unwrap_or_default(),
             title: s.title.clone(),
             summary: s.summary.clone(),
         };
@@ -1886,6 +1989,9 @@ impl State {
             }
         }
         let goal = tasks.first().ok_or("no known task in the list")?.0;
+        if let Some(id) = self.goes_on(run, claude) {
+            return self.joins(id, tasks, run);
+        }
         let root = match root {
             Some(r) => r.to_path_buf(),
             None => self.owner(goal).unwrap_or(Path::new("")).to_path_buf(),
@@ -1961,6 +2067,7 @@ impl State {
             run,
             claude,
             saved,
+            parts: Vec::new(),
             title: told.title,
             summary: told.summary,
             hooks: told.hooks,
@@ -1990,6 +2097,176 @@ impl State {
         self.count_logs();
         self.unpick(&root);
         Ok(goal)
+    }
+
+    /// The session that runs again (`reopen`) and that the agent `run`, or the conversation `claude`,
+    /// works: what it starts goes on in it.
+    fn goes_on(&self, run: Option<u64>, claude: Option<&str>) -> Option<u64> {
+        let mut all = self.sessions.iter();
+        let of = |s: &&Session| {
+            let own = claude.is_some() && s.claude.as_deref() == claude;
+            s.ended.is_none() && !s.parts.is_empty() && (own || (run.is_some() && s.run == run))
+        };
+        all.find(of).map(|s| s.id)
+    }
+
+    /// The agent of the session `id`, which runs again, starts with these tasks: the session keeps its
+    /// goal and the tasks it has, and gets the ones that are new.
+    fn joins(
+        &mut self,
+        id: u64,
+        tasks: Vec<(u64, Status)>,
+        run: Option<u64>,
+    ) -> Result<u64, &'static str> {
+        let run = run.filter(|n| self.runs.iter().any(|r| r.n == *n));
+        let taken = |x: &Session| tasks.iter().any(|t| x.tasks.iter().any(|o| o.0 == t.0));
+        self.sessions.retain(|x| !(x.is_planned() && taken(x)));
+        let s = self.sessions.iter_mut().find(|s| s.id == id);
+        let s = s.ok_or("no such session")?;
+        for t in tasks {
+            if !s.tasks.iter().any(|o| o.0 == t.0) {
+                s.tasks.push(t);
+            }
+        }
+        (s.at, s.run) = (now(), run.or(s.run));
+        let root = s.root.clone();
+        self.unheard.retain(|g| *g != id);
+        self.count_logs();
+        self.unpick(&root);
+        Ok(id)
+    }
+
+    /// The session a request of the conversation `claude` means by `goal`: the one of that goal, or the
+    /// one that runs again and has it among its tasks.
+    fn meant(&self, goal: u64, claude: Option<&str>) -> u64 {
+        if self.running(goal).is_ok() {
+            return goal;
+        }
+        let of = claude.and_then(|c| self.goes_on(None, Some(c)));
+        let of = of.and_then(|id| self.running(id).ok());
+        let of = of.filter(|s| s.tasks.iter().any(|t| t.0 == goal));
+        of.map_or(goal, |s| s.id)
+    }
+
+    /// Who works the tasks the owner sends to the session `s`, or why nobody does.
+    fn takes(&self, s: &Session) -> Result<Taker, String> {
+        let claude = s.claude.as_ref();
+        let claude = claude.ok_or("its Claude Code session is not known")?;
+        let other = |x: &&Session| x.id != s.id && x.ended.is_none() && x.claude == s.claude;
+        if let Some(x) = self.sessions.iter().find(other) {
+            let name = match (plan::transient(x.id), x.title.is_empty()) {
+                (true, _) => "that has no task yet".to_string(),
+                (_, true) => x.id.to_string(),
+                _ => x.title.clone(),
+            };
+            return Err(format!("its conversation works the session {name}"));
+        }
+        let mut there = self.listening.iter().filter(|(c, _)| c == claude);
+        if let Some((_, root)) = there.next() {
+            return match *root == s.root {
+                true => Ok(Taker::Terminal),
+                false => Err("its terminal listens in another project".into()),
+            };
+        }
+        let run = self.runs.iter().find(|r| Some(r.n) == s.run);
+        if run.is_some_and(|r| r.state.runs()) {
+            return Err("its agent works now".into());
+        }
+        let left = |r: &Run| r.state != RunState::Resumed && r.note != IN_TERMINAL;
+        if s.ended.is_none() && !run.is_some_and(left) {
+            return Err("type `tf` in its terminal".into());
+        }
+        if !self.transcripts.contains(claude) {
+            return Err("its conversation is not on this machine".into());
+        }
+        Ok(Taker::Background)
+    }
+
+    /// The session `goal` runs again with the tasks `ids` after the ones it has: one that ended, or
+    /// one whose agent has. `run` is the agent the server started for it.
+    fn reopen(&mut self, goal: u64, ids: &[u64], run: Option<u64>) -> Result<(), &'static str> {
+        let at = self.sessions.iter().position(|s| s.id == goal);
+        let at = at.ok_or("no such session")?;
+        let ids: Vec<u64> = ids.iter().copied().filter(|id| self.known(*id)).collect();
+        if ids.is_empty() {
+            return Err(NO_TASK);
+        }
+        let place = self.span(&self.sessions[at]);
+        let place = place.map_or(0..store::END, |(_, span)| span);
+        let mut s = self.sessions.remove(at);
+        s.tasks.retain(|t| !ids.contains(&t.0));
+        // a second back: the first message of this run may come in the same one
+        let before = now() - 1;
+        let ended = s.ended.unwrap_or(before);
+        s.parts.push(Part {
+            first: place.start,
+            last: place.end,
+            ended,
+            again: before.max(ended),
+            tasks: s.tasks.len(),
+        });
+        for id in ids {
+            if !s.tasks.iter().any(|t| t.0 == id) {
+                s.tasks.push((id, Status::Pending));
+            }
+        }
+        (s.ended, s.saved, s.run, s.at) = (None, None, run, now());
+        let root = s.root.clone();
+        self.sessions.push(s);
+        self.plans.retain(|(g, _)| *g != goal);
+        self.progress.remove(&goal);
+        self.count_logs();
+        self.unpick(&root);
+        Ok(())
+    }
+
+    /// The session as it was before it ran again: the last run of it is none of its own.
+    fn undo(&mut self, goal: u64) {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) else {
+            return;
+        };
+        if let Some(p) = s.parts.pop() {
+            s.tasks.truncate(p.tasks);
+            (s.ended, s.at, s.run, s.saved) = (Some(p.ended), p.ended, None, None);
+            // its goal was among the new tasks: it is its name still
+            if !s.tasks.iter().any(|t| t.0 == goal) {
+                s.tasks.insert(0, (goal, Status::Pending));
+            }
+        }
+        self.progress.remove(&goal);
+    }
+
+    /// Hands the tasks `ids` of the project `root` to the session `goal`, which the owner chose. Says
+    /// what was done.
+    fn hand_to(
+        &mut self,
+        shared: &Arc<Shared>,
+        goal: u64,
+        root: &Path,
+        ids: &[u64],
+    ) -> Result<String, String> {
+        let real = |s: &&Session| s.id == goal && !s.is_planned() && !plan::transient(goal);
+        let s = self.sessions.iter().find(real).ok_or("no such session")?;
+        if s.root != root {
+            return Err("a session gets the tasks of its own project only".into());
+        }
+        let (claude, ended) = (s.claude.clone().unwrap_or_default(), s.ended.is_some());
+        match self.takes(s)? {
+            Taker::Background => {
+                self.start_agent(shared, root, ids, Work::Plan(ids), Some(goal));
+                Ok("goes on with its conversation in the background".into())
+            }
+            Taker::Terminal if ended => {
+                self.reopen(goal, ids, None)?;
+                self.unheard.push(goal);
+                self.sent.entry(claude).or_default().push_back(ids.to_vec());
+                Ok("goes to its terminal".into())
+            }
+            Taker::Terminal => {
+                self.send_play(&claude, root, ids.to_vec())?;
+                Ok("goes to its terminal".into())
+            }
+        }
     }
 
     /// A request of the agent `run` of the server (the header `Tf-Run`). One that comes after its
@@ -2630,12 +2907,20 @@ impl State {
                 keys.join("\n")
             ));
         }
-        let mut tasks: Vec<u64> = self.running(goal)?.tasks.iter().map(|t| t.0).collect();
+        let told = self.running(goal)?.clone();
+        // of a session that runs again the plan is about the new tasks, and has a card of its own;
+        // the first of them names it. The session is again what it was
+        let mut tasks: Vec<u64> = told.new_tasks().iter().map(|t| t.0).collect();
         tasks.extend(
             ids.iter()
                 .filter(|id| !tasks.contains(id))
                 .collect::<Vec<_>>(),
         );
+        let apart = tasks.iter().position(|t| *t != goal);
+        let apart = apart.filter(|_| !told.parts.is_empty());
+        if let Some(at) = apart {
+            tasks[..=at].rotate_right(1);
+        }
         let marks: Vec<(u64, String)> = tasks
             .iter()
             .filter_map(|id| Some((*id, self.task(*id)?.mark())))
@@ -2645,15 +2930,18 @@ impl State {
             .ok_or("the plan has no task to keep it for")?
             .0;
         self.plan_committed(goal, root, ids);
-        let told = self.running(goal)?.clone();
         self.end(goal)?;
         // a session with no goal is gone with its end: the plan has one now
-        let id = if plan::transient(goal) { first } else { goal };
+        let own = apart.is_some() || plan::transient(goal);
+        let id = if own { first } else { goal };
         self.moves(goal, id);
+        if apart.is_some() {
+            self.undo(goal);
+        }
         let old = self.sessions.iter().position(|s| s.id == id);
         let old = old.map(|i| self.sessions.remove(i));
         let home = root.map(Path::to_path_buf);
-        let home = home.or(old.map(|s| s.root)).unwrap_or_default();
+        let home = home.or(old.map(|s| s.root)).unwrap_or(told.root);
         self.sessions.push(Session {
             id,
             root: home,
@@ -2664,6 +2952,7 @@ impl State {
             run: None,
             claude,
             saved: Some(Saved { text, marks }),
+            parts: Vec::new(),
             title: told.title,
             summary: told.summary,
             hooks: told.hooks,
@@ -2679,9 +2968,15 @@ impl State {
         Ok(self.sessions.remove(at.ok_or("no such session")?))
     }
 
-    /// Starts the agent that implements the saved plan of `goal`; an error, for the page, when a task
-    /// of it was changed since. The plan stays with the session, for the case that the agent fails.
-    fn implement(&mut self, shared: &Arc<Shared>, goal: u64) -> Result<String, String> {
+    /// Starts the agent that implements the saved plan of `goal`, in the session `into` when the owner
+    /// chose one that is there already; an error, for the page, when a task of it was changed since. The
+    /// plan stays with the session, for the case that the agent fails.
+    fn implement(
+        &mut self,
+        shared: &Arc<Shared>,
+        goal: u64,
+        into: Option<u64>,
+    ) -> Result<String, String> {
         self.refresh();
         let of = |s: &&Session| s.id == goal && s.is_planned();
         let s = self.sessions.iter().find(of).ok_or("no such session")?;
@@ -2696,9 +2991,33 @@ impl State {
         if let Some(why) = self.held(s) {
             return Err(why);
         }
+        if let Some(into) = into {
+            let real = |x: &&Session| x.id == into && x.root == s.root && !x.is_planned();
+            let target = self.sessions.iter().find(real);
+            let target = target.filter(|_| !plan::transient(into));
+            if self.takes(target.ok_or("no such session")?)? == Taker::Terminal {
+                return Err("its conversation is open in a terminal: send the tasks there".into());
+            }
+        }
         let old = self.take_saved(goal)?;
         let ids: Vec<u64> = old.tasks.iter().map(|t| t.0).collect();
-        let said = self.start_agent(shared, &old.root, &ids, Work::Implement(goal));
+        let said = self.start_agent(shared, &old.root, &ids, Work::Implement(goal), into);
+        if let Some(into) = into {
+            let saved = old.saved.clone();
+            // when it was planned in the same conversation, that is a part of this run
+            let mut all = self.sessions.iter_mut();
+            let same = |s: &&mut Session| s.id == into && s.claude == old.claude;
+            if let Some(p) = all.find(same).and_then(|s| s.parts.last_mut()) {
+                p.again = p.ended;
+            }
+            self.lent.insert(into, old);
+            match self.sessions.iter_mut().find(|s| s.id == into) {
+                Some(s) if s.ended.is_none() => s.saved = saved,
+                _ => self.give_back(into, saved),
+            }
+            self.count_logs();
+            return Ok(said);
+        }
         // the session of the agent has the plan; one whose agent did not start has ended already
         match self.sessions.iter_mut().find(|s| s.id == goal) {
             Some(s) => {
@@ -2735,8 +3054,16 @@ impl State {
     /// The session of the goal ends without its work: the saved plan it implements waits for its
     /// start again, with the agent that did not do it; any other session just ends.
     fn give_up(&mut self, goal: u64) -> Result<(), &'static str> {
-        let saved = self.running(goal)?.saved.clone();
+        let s = self.running(goal)?;
+        let (saved, again) = (s.saved.clone(), !s.parts.is_empty());
         self.end(goal)?;
+        if again {
+            if saved.is_some() {
+                self.give_back(goal, saved);
+                self.count_logs();
+            }
+            return Ok(());
+        }
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
             s.saved = saved;
             if s.saved.is_some() {
@@ -2744,6 +3071,31 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    /// The session `goal` does not implement the plan it was given: the plan waits for its start again
+    /// on a card of its own, with the agent that did not do it, and the session is what it was.
+    fn give_back(&mut self, goal: u64, saved: Option<Saved>) {
+        let Some(s) = self.sessions.iter().find(|s| s.id == goal).cloned() else {
+            return;
+        };
+        self.undo(goal);
+        let marks = saved.as_ref().map_or(&[][..], |p| &p.marks);
+        // after a restart of the server only the plan itself is known
+        let bare = Session {
+            id: marks.first().map_or(goal, |m| m.0),
+            root: s.root,
+            tasks: marks.iter().map(|m| (m.0, Status::Pending)).collect(),
+            ..Session::default()
+        };
+        let back = self.lent.remove(&goal).unwrap_or(bare);
+        self.sessions.push(Session {
+            at: now(),
+            ended: Some(now()),
+            run: s.run,
+            saved,
+            ..back
+        });
     }
 
     /// `end` from the page. A saved plan is over with it only when its agent ended well and touched
@@ -2762,7 +3114,12 @@ impl State {
     /// `<task> <mark>` for each task, an empty line and the text.
     fn saved_text(&self, goal: u64) -> Result<String, &'static str> {
         let mut all = self.sessions.iter();
-        let saved = all.find_map(|s| s.saved.as_ref().filter(|_| s.id == goal));
+        // a session that was there before implements it under a goal of its own
+        let saved = all.find_map(|s| {
+            let first = s.saved.as_ref()?.marks.first().map(|m| m.0);
+            let of = s.id == goal || first == Some(goal);
+            s.saved.as_ref().filter(|_| of)
+        });
         let saved = saved.ok_or("no such session")?;
         let marks = saved.marks.iter().map(|(id, m)| format!("{id} {m}\n"));
         Ok(format!("{}\n{}", marks.collect::<String>(), saved.text))
@@ -2783,7 +3140,8 @@ impl State {
     /// Hands the tasks `ids` of one play to who takes them in each project (`play`), and says what was
     /// done: a line `session <goal>` for each session that has them now, then a line for each project
     /// and for each task that is skipped; an error when none is left. `to` is what the owner chose:
-    /// `new` for an agent of the server, or the Claude Code session of a terminal that listens.
+    /// `new` for an agent of the server, the Claude Code session of a terminal that listens, or
+    /// `goal:<id>` for a session that is there already.
     fn dispatch(
         &mut self,
         shared: &Arc<Shared>,
@@ -2816,7 +3174,11 @@ impl State {
                 false => format!("no task to play\n{}", skipped.concat()),
             });
         }
-        let terminal = to.filter(|t| *t != "new");
+        let chosen = to.and_then(|t| t.strip_prefix("goal:"));
+        if chosen.is_some() && groups.len() > 1 {
+            return Err("a session gets the tasks of its own project only".into());
+        }
+        let terminal = to.filter(|t| *t != "new" && chosen.is_none());
         if terminal.is_some() && groups.len() > 1 {
             return Err("a terminal gets the tasks of its own project only".into());
         }
@@ -2825,14 +3187,16 @@ impl State {
         let first: Vec<u64> = groups.iter().map(|(_, ids)| ids[0]).collect();
         for (r, ids) in groups {
             let label = index::label(&r, self.home.as_deref());
-            let did = if let Some(claude) = terminal {
+            let did = if let Some(goal) = chosen {
+                self.hand_to(shared, goal.parse().unwrap_or(0), &r, &ids)?
+            } else if let Some(claude) = terminal {
                 self.send_play(claude, &r, ids)?;
                 "goes to the terminal".to_string()
             } else if to.is_none() && waiters.contains(&r) {
                 self.plays.entry(r).or_default().push_back(ids);
                 "goes to the waiting agent".to_string()
             } else {
-                self.start_agent(shared, &r, &ids, Work::Plan(&ids))
+                self.start_agent(shared, &r, &ids, Work::Plan(&ids), None)
             };
             said.push_str(&format!("{label}: {did}\n"));
         }
@@ -2846,13 +3210,15 @@ impl State {
 
     /// Starts the agent of the server on the tasks `ids` of the home folder `root`, in the
     /// background, and registers its session. A start that fails is a failed run: it is on the
-    /// page, in the history. Returns what was done, in a few words.
+    /// page, in the history. With `into` it goes on with the conversation of that session, which runs
+    /// again with these tasks (`reopen`). Returns what was done, in a few words.
     fn start_agent(
         &mut self,
         shared: &Arc<Shared>,
         root: &Path,
         ids: &[u64],
         work: Work,
+        into: Option<u64>,
     ) -> String {
         let Start {
             logs,
@@ -2863,15 +3229,22 @@ impl State {
         // the number of a run is the time, pushed on when two start in one second
         let n = now().max(self.runs.last().map_or(0, |r| r.n + 1));
         let log = logs.join(format!("{n}.log"));
-        let session = claude::new_session();
+        let of = into.and_then(|id| self.sessions.iter().find(|s| s.id == id));
+        let old = of.and_then(|s| s.claude.clone());
+        // Claude Code finds a conversation from the folder it was started in only
+        let folder = old.as_deref().zip(self.home.as_deref());
+        let folder = folder.and_then(|(c, home)| transcript::folder(home, c));
+        let folder = folder.unwrap_or(root.to_path_buf());
+        let again = old.is_some();
+        let session = old.unwrap_or_else(claude::new_session);
         let tf = std::env::current_exe().unwrap_or_else(|_| "tf".into());
-        let line = claude::start_line(work, &session, &tf);
+        let line = claude::start_line(work, &session, again, &tf);
         let spawned = std::fs::create_dir_all(&logs)
             .and_then(|_| std::fs::File::create(&log))
             .and_then(|out| {
                 let mut cmd = Command::new("sh");
                 cmd.args(["-c", &line])
-                    .current_dir(root)
+                    .current_dir(&folder)
                     .stdin(Stdio::null())
                     .stdout(out.try_clone()?)
                     .stderr(out);
@@ -2896,12 +3269,23 @@ impl State {
             Ok(child) => Some(child),
             Err(e) => {
                 run.state = RunState::Failed;
-                run.note = format!("cannot start `{line}` in {}: {e}", root.display());
+                run.note = format!("cannot start `{line}` in {}: {e}", folder.display());
                 None
             }
         };
         self.runs.push(run);
-        let Ok(goal) = self.begin(ids, Some(root), Some(n), Some(&session)) else {
+        let goal = match into {
+            Some(goal) => self.reopen(goal, ids, Some(n)).map(|()| goal),
+            None => self.begin(ids, Some(root), Some(n), Some(&session)),
+        };
+        // it plans from its first moment, or it has nothing to plan
+        if into.is_some() {
+            self.planners.retain(|p| p.claude != session);
+            if let (Work::Plan(_), Ok(_)) = (work, &goal) {
+                self.plans_now(&session, root);
+            }
+        }
+        let Ok(goal) = goal else {
             self.runs.retain(|r| r.n != n);
             return "no known task".into();
         };
@@ -3172,11 +3556,13 @@ fn session(
             ("POST", ["session", goal, "update"]) => goal
                 .parse()
                 .map_err(|_| "bad session id")
+                .map(|g| st.meant(g, claude))
                 .and_then(|g| st.update(g, body))
                 .map(|_| "ok".to_string()),
             ("DELETE", ["session", goal]) => goal
                 .parse()
                 .map_err(|_| "bad session id")
+                .map(|g| st.meant(g, claude))
                 .and_then(|g| match page && !st.ends_from_the_page(g) {
                     true => Err(PAGE_ENDS),
                     false if page => st.end_from_the_page(g),
@@ -3217,8 +3603,11 @@ fn plan_request(
     let mut parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     // the start of a saved plan says why it is refused in words of its own
     if let ("POST", ["plan", goal, "implement"]) = (method, parts.as_slice()) {
+        let into = body.trim().parse().ok();
+        let free = into.map_or(Ok(()), |id| closed(shared, id));
         let mut st = shared.state.lock().unwrap();
-        let said = st.implement(shared, goal.parse().unwrap_or(0));
+        let goal = goal.parse().unwrap_or(0);
+        let said = free.and_then(|()| st.implement(shared, goal, into));
         st.render_and_tell(shared);
         return match said {
             Ok(said) => respond(s, "200 OK", "text/plain", said.as_bytes()),
@@ -3237,6 +3626,11 @@ fn plan_request(
         let own = own.map(|g| g.to_string());
         if let (Some(goal @ &mut "-"), Some(own)) = (parts.get_mut(1), &own) {
             *goal = own;
+        }
+        let meant = parts.get(1).and_then(|g| g.parse().ok());
+        let meant = meant.map(|g| st.meant(g, claude).to_string());
+        if let (Some(goal), Some(meant)) = (parts.get_mut(1), &meant) {
+            *goal = meant;
         }
         let key_text = |b: &str| -> Result<(String, String), &'static str> {
             let (k, t) = b
@@ -3513,6 +3907,27 @@ fn pick(
     }
 }
 
+/// Whether the conversation of the session `goal` may go on in the background: Claude Code says who has
+/// it open, for the server knows only the terminals that speak to it. An error says that one has. The
+/// state is not locked while Claude Code answers.
+fn closed(shared: &Shared, goal: u64) -> Result<(), String> {
+    let st = shared.state.lock().unwrap();
+    let s = st.sessions.iter().find(|s| s.id == goal);
+    let Some((s, claude)) = s.and_then(|s| Some((s, s.claude.clone()?))) else {
+        return Ok(());
+    };
+    // any other answer needs no question, or is an error of its own
+    if st.takes(s) != Ok(Taker::Background) {
+        return Ok(());
+    }
+    let path = st.starter.path.clone();
+    drop(st);
+    match resume::is_open(&claude, path.as_deref()) {
+        true => Err("its conversation is open in a terminal: type `tf` there, or close it".into()),
+        false => Ok(()),
+    }
+}
+
 /// The longest `wait` a request may ask for, in seconds.
 const MAX_WAIT: u64 = 600;
 
@@ -3532,10 +3947,11 @@ fn hung_up(s: &TcpStream) -> bool {
     s.set_nonblocking(false).is_err() || gone
 }
 
-/// `POST /play[?to=<terminal>|new]` (body: the ids of one click on the play button) and `GET /play[?wait=<secs>]`
+/// `POST /play[?to=<terminal>|goal:<id>|new]` (body: the ids of one click on the play button) and `GET /play[?wait=<secs>]`
 /// with a `Tf-Root` header. A play is for the agents of the project its tasks live in: the ids
 /// are split by home folder. With `to` the owner chose who gets them: the terminal of that Claude
-/// Code session, which listens and may work already, or an agent of the server. Without it, for each folder: an agent waits there (`tf session wait`) with no
+/// Code session, which listens and may work already, the session of that goal, which runs again
+/// (`State::takes`), or an agent of the server. Without it, for each folder: an agent waits there (`tf session wait`) with no
 /// session running, and takes them; else the server starts its agent on them. The answer says
 /// what was done, a line for each project. An agent takes the oldest play of its own home folder,
 /// the ids on one line, or `204` when there is none (after the wait). A click is refused as a
@@ -3551,10 +3967,14 @@ fn play(
     body: &str,
     (root, claude): (Option<&Path>, Option<&str>),
 ) -> std::io::Result<()> {
+    let to = query.split('&').find_map(|p| p.strip_prefix("to="));
+    let goal = to.and_then(|t| t.strip_prefix("goal:")?.parse().ok());
+    if let Some(Err(e)) = goal.map(|g| closed(shared, g)) {
+        return respond(s, "409 Conflict", "text/plain", e.as_bytes());
+    }
     let mut st = shared.state.lock().unwrap();
     match method {
         "POST" => {
-            let to = query.split('&').find_map(|p| p.strip_prefix("to="));
             let Some(ids) = ids_of(body) else {
                 return respond(
                     s,
@@ -3845,8 +4265,12 @@ fn follow_logs(shared: &Shared, home: &Path, poll: Duration) {
     let mut reader = transcript::Reader::new(home);
     loop {
         let logged = shared.state.lock().unwrap().logged();
+        let mut there = BTreeSet::new();
         for (claude, last) in logged {
             let (entries, used) = reader.read(&claude, last);
+            if reader.has(&claude) {
+                there.insert(claude.clone());
+            }
             if !entries.is_empty() || !used.is_empty() {
                 let mut st = shared.state.lock().unwrap();
                 st.log(&claude, &entries, &used);
@@ -3854,6 +4278,10 @@ fn follow_logs(shared: &Shared, home: &Path, poll: Duration) {
             }
         }
         let mut st = shared.state.lock().unwrap();
+        if st.transcripts != there {
+            st.transcripts = there;
+            st.render_and_tell(shared);
+        }
         st.passes += 1;
         if !st.calls.is_empty() {
             shared.changed.notify_all();
@@ -6555,6 +6983,296 @@ mod tests {
         );
         std::fs::write(&go, "0").unwrap();
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Another conversation than `CLAUDE`.
+    const OTHER: &str = "11111111-2222-4333-8444-555555555555";
+
+    #[test]
+    fn a_session_says_who_takes_new_tasks_for_it_or_why_nobody_does() {
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
+        let takes = |st: &State| {
+            let of = st.sessions.iter().find(|s| s.id == 2).unwrap();
+            st.takes(of).map(Taker::name)
+        };
+        let no = |why: &str| Err(why.to_string());
+        // it runs in a terminal: one that listens takes them, any other does not
+        assert_eq!(takes(&st), no("type `tf` in its terminal"));
+        st.listening = vec![(CLAUDE.into(), PathBuf::from(P))];
+        assert_eq!(takes(&st), Ok("terminal"));
+        st.listening = vec![(CLAUDE.into(), PathBuf::from("/h/dev/q"))];
+        assert_eq!(takes(&st), no("its terminal listens in another project"));
+        st.listening.clear();
+        // it ended: its conversation must be there to go on with
+        st.end(2).unwrap();
+        assert_eq!(takes(&st), no("its conversation is not on this machine"));
+        st.transcripts.insert(CLAUDE.into());
+        assert_eq!(takes(&st), Ok("background"));
+        st.listening = vec![(CLAUDE.into(), PathBuf::from(P))];
+        assert_eq!(takes(&st), Ok("terminal"));
+        st.listening.clear();
+        // its conversation went on to another session
+        st.begin(&[4], None, None, Some(CLAUDE)).unwrap();
+        assert_eq!(takes(&st), no("its conversation works the session 4"));
+        st.sessions.last_mut().unwrap().title = "the small one".into();
+        assert_eq!(
+            takes(&st),
+            no("its conversation works the session the small one")
+        );
+        st.end(4).unwrap();
+        // an agent of the server: it works, it has ended, the owner took it over
+        st.runs.push(Run {
+            n: 7,
+            agent: "claude".into(),
+            state: RunState::Planning,
+            log: PathBuf::new(),
+            note: String::new(),
+        });
+        st.reopen(2, &[5], Some(7)).unwrap();
+        for state in [RunState::Planning, RunState::Ready, RunState::Implementing] {
+            st.runs[0].state = state;
+            assert_eq!(takes(&st), no("its agent works now"));
+        }
+        for state in [RunState::Done, RunState::Stopped, RunState::Failed] {
+            st.runs[0].state = state;
+            assert_eq!(takes(&st), Ok("background"));
+        }
+        st.runs[0].note = IN_TERMINAL.into();
+        assert_eq!(takes(&st), no("type `tf` in its terminal"));
+        (st.runs[0].state, st.runs[0].note) = (RunState::Resumed, String::new());
+        assert_eq!(takes(&st), no("type `tf` in its terminal"));
+        // the page has the answer, and none for a session with no task and for a saved plan
+        st.render();
+        assert!(st.all.contains("\"busy\":\"type `tf` in its terminal\""));
+        assert!(st
+            .all
+            .contains("\"busy\":\"its conversation works the session 2\""));
+        let s = st.sessions.iter_mut().find(|s| s.id == 2).unwrap();
+        s.claude = None;
+        assert_eq!(takes(&st), no("its Claude Code session is not known"));
+    }
+
+    #[test]
+    fn a_session_that_runs_again_keeps_its_goal_its_tasks_and_its_words() {
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.begin(&[2, 4], None, None, Some(CLAUDE)).unwrap();
+        st.update(2, "2 done").unwrap();
+        st.sessions[0].title = "two".into();
+        st.end(2).unwrap();
+        st.reopen(2, &[4, 5], None).unwrap();
+        let ids = |st: &State| st.sessions[0].tasks.iter().map(|t| t.0).collect::<Vec<_>>();
+        assert_eq!((st.sessions.len(), ids(&st)), (1, vec![2, 4, 5]));
+        // what was done before is no work of this run
+        assert!(!implements(&st.sessions[0], &[], &[]));
+        // the agent starts with the new tasks: it is the same session, and a goal of its tasks means it
+        assert_eq!(st.begin(&[5, 7], None, None, Some(CLAUDE)), Ok(2));
+        assert_eq!((st.sessions.len(), ids(&st)), (1, vec![2, 4, 5, 7]));
+        let s = &st.sessions[0];
+        assert_eq!((s.title.as_str(), s.tasks[0].1), ("two", Status::Done));
+        assert_eq!((st.meant(5, Some(CLAUDE)), st.meant(5, None)), (2, 5));
+        assert_eq!(st.meant(8, Some(CLAUDE)), 8);
+        st.update(2, "5 working").unwrap();
+        assert!(implements(&st.sessions[0], &[], &[]));
+        // a session that never ended before starts as always
+        st.end(2).unwrap();
+        assert_eq!(st.begin(&[8], None, None, Some(OTHER)), Ok(8));
+        assert_eq!(st.reopen(2, &[99], None), Err(NO_TASK));
+        assert_eq!(st.reopen(99, &[5], None), Err("no such session"));
+    }
+
+    #[test]
+    fn the_log_of_a_session_that_ran_again_has_both_runs_and_the_one_between_its_own() {
+        let file = store::TempDb::new("parts");
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.keep_in(Store::open(&file.0).unwrap()).unwrap();
+        let say = |st: &mut State, pos: u64, kind: Said, text: &str| {
+            let head = String::new();
+            let text = text.to_string();
+            let at = pos * 10;
+            let said = Entry {
+                pos,
+                at,
+                kind,
+                head,
+                text,
+            };
+            let used = Usage {
+                id: pos.to_string(),
+                pos,
+                secs: 1,
+                fresh: 1000,
+                out: pos,
+                model: "opus-5-6".into(),
+                ..Usage::default()
+            };
+            st.log(CLAUDE, &[said], &[used]);
+        };
+        let texts = |st: &State, goal: u64| {
+            let s = st.sessions.iter().find(|s| s.id == goal).unwrap();
+            let log = st.said(s).unwrap();
+            log.into_iter().map(|e| e.text).collect::<Vec<_>>()
+        };
+        let ended = |st: &mut State, goal: u64, at: u64| {
+            st.end(goal).unwrap();
+            let s = st.sessions.iter_mut().find(|s| s.id == goal).unwrap();
+            s.ended = Some(at);
+        };
+        st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
+        say(&mut st, 1, Said::Owner, "a");
+        say(&mut st, 2, Said::Agent, "a is done");
+        ended(&mut st, 2, 25);
+        say(&mut st, 3, Said::Owner, "b");
+        st.begin(&[5], None, None, Some(CLAUDE)).unwrap();
+        ended(&mut st, 5, 35);
+        say(&mut st, 4, Said::Agent, "b is done");
+        st.reopen(2, &[4], None).unwrap();
+        // the clock of the test
+        st.sessions.last_mut().unwrap().parts[0].again = 45;
+        say(&mut st, 5, Said::Owner, "a again");
+        say(&mut st, 6, Said::Agent, "more");
+        let both = ["a", "a is done", "a again", "more"];
+        assert_eq!(texts(&st, 2), both);
+        assert_eq!(texts(&st, 5), ["b", "b is done"]);
+        assert_eq!((st.logs[&2], st.logs[&5]), (4, 2));
+        let out = |st: &State, goal: u64| st.stats[&goal][1][0].out;
+        assert_eq!((out(&st, 2), out(&st, 5)), (1 + 2 + 5 + 6, 3 + 4));
+        assert_eq!((st.sizes[&2], st.sizes[&5]), (1006, 1006));
+        // it ends, and runs again at once: nothing was said between
+        ended(&mut st, 2, 65);
+        assert_eq!(texts(&st, 2), both);
+        st.reopen(2, &[7], None).unwrap();
+        st.sessions.last_mut().unwrap().parts[1].again = 66;
+        assert_eq!(texts(&st, 2), both);
+        say(&mut st, 7, Said::Owner, "third");
+        assert_eq!(texts(&st, 2).len(), 5);
+        assert_eq!(texts(&st, 5).len(), 2);
+        // the next server has the same
+        st.persist();
+        let mut again = State::new(vec![src(P, DOC)], None, no_start());
+        again.keep_in(Store::open(&file.0).unwrap()).unwrap();
+        assert_eq!(texts(&again, 2), texts(&st, 2));
+        // the one between goes: only its own log goes with it
+        let five = again.sessions.iter().position(|s| s.id == 5).unwrap();
+        let five = again.sessions[five].clone();
+        again.drop_log(&five);
+        assert!(texts(&again, 5).is_empty());
+        assert_eq!(texts(&again, 2), texts(&st, 2));
+    }
+
+    #[test]
+    fn new_tasks_go_to_an_ended_session_and_its_agent_goes_on_with_its_conversation() {
+        let script = "[ \"$1\" = agents ] && { cat \"$(dirname \"$0\")/../dev/open\"; exit; }; echo \"$2 $4 $5 $6 in $(basename \"$PWD\")\" >> ../said; while [ ! -f ../go ]; do sleep 0.02; done; exit $(cat ../go)";
+        let (home, port) = disk("goes-on", script);
+        let root = home.join("dev/a").display().to_string();
+        let who = format!("Tf-Root: {root}\r\nTf-Claude: {CLAUDE}\r\n");
+        call_as(port, "POST", "/session", "7", &who);
+        call_as(port, "POST", "/session/7/update", "7 done", &who);
+        call_as(port, "DELETE", "/session/7", "", &who);
+        until(port, "\"busy\":\"its conversation is not on this machine\"");
+        let play = |to: &str, ids: &str| call(port, "POST", &format!("/play?to={to}"), ids);
+        assert!(play("goal:7", "3").ends_with("not on this machine"));
+        let logs = home.join(".claude/projects/x");
+        std::fs::create_dir_all(&logs).unwrap();
+        let said = format!("{{\"cwd\":\"{root}\"}}\n");
+        std::fs::write(logs.join(format!("{CLAUDE}.jsonl")), said).unwrap();
+        until(port, "\"takes\":\"background\"");
+        // Claude Code says that a terminal has it open: the server alone cannot know
+        let open = format!(r#"[{{"sessionId":"{CLAUDE}","pid":2,"kind":"interactive"}}]"#);
+        std::fs::write(home.join("dev/open"), open).unwrap();
+        let no = play("goal:7", "3");
+        assert!(
+            no.starts_with("HTTP/1.1 409") && no.contains("open in a terminal"),
+            "{no}"
+        );
+        std::fs::write(home.join("dev/open"), "[]").unwrap();
+        assert!(play("goal:7", "20").contains("tasks of its own project only"));
+        assert!(play("goal:9", "3").contains("no such session"));
+        let yes = play("goal:7", "3");
+        assert!(yes.contains("\r\n\r\nsession 7\n"), "{yes}");
+        // it is one card with the old and the new task, and a second click is refused
+        let json = until(port, "\"busy\":\"its agent works now\"");
+        assert!(json.contains("\"history\":[]"), "{json}");
+        let tasks = r#""tasks":[{"id":7,"status":"done"},{"id":3,"status":"pending"}]"#;
+        assert!(json.contains(tasks), "{json}");
+        assert!(play("goal:7", "10").ends_with("its agent works now"));
+        // its agent starts with a goal of its own: the card stays, and has what is new
+        let said = call_as(port, "POST", "/session", "3 10", &who);
+        assert!(said.ends_with("\r\n\r\n7"), "{said}");
+        call_as(port, "POST", "/session/3/update", "3 working", &who);
+        let json = until(port, "{\"id\":3,\"status\":\"working\"}");
+        assert_eq!(json.matches("\"claude\":\"d746").count(), 1);
+        std::fs::write(home.join("dev/go"), "0").unwrap();
+        until(port, "\"takes\":\"background\"");
+        let said = std::fs::read_to_string(home.join("dev/said")).unwrap();
+        assert_eq!(said, format!("/tf -t 3 plan --resume {CLAUDE} in a\n"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_saved_plan_is_implemented_in_an_ended_session_and_is_itself_again_when_it_fails() {
+        let script = "[ \"$1\" = agents ] && { echo []; exit; }; echo \"$2 $4 $5 $6\" > ../said; while [ ! -f ../go ]; do sleep 0.02; done; exit $(cat ../go)";
+        let (home, port) = disk("into", script);
+        save_a_plan(&home, port);
+        let root = home.join("dev/a").display().to_string();
+        let logs = home.join(".claude/projects/x");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join(format!("{OTHER}.jsonl")), "{}\n").unwrap();
+        let who = format!("Tf-Root: {root}\r\nTf-Claude: {OTHER}\r\n");
+        call_as(port, "POST", "/session", "3", &who);
+        call_as(port, "DELETE", "/session/3", "", &who);
+        until(port, "\"takes\":\"background\"");
+        assert!(call(port, "POST", "/plan/10/implement", "99").contains("no such session"));
+        let go = home.join("dev/go");
+        let start = || {
+            let _ = std::fs::remove_file(&go);
+            let said = call(port, "POST", "/plan/10/implement", "3");
+            assert!(said.ends_with("started claude"), "{said}");
+            until(port, "\"state\":\"implementing\"")
+        };
+        let json = start();
+        assert!(json.contains("\"planned\":[]") && json.contains("\"sessions\":[{\"id\":3,"));
+        // the plan is found by the goal it was saved for, and the agent joins by it
+        let show = call_as(port, "GET", "/plan/10/saved", "", &who);
+        assert!(show.contains("\n\ndo it\n"), "{show}");
+        let said = call_as(port, "POST", "/session", "10 7", &who);
+        assert!(said.ends_with("\r\n\r\n3"), "{said}");
+        std::fs::write(&go, "3").unwrap();
+        let json = until(port, "\"state\":\"failed\"");
+        let planned = json.split("\"planned\":").nth(1).unwrap();
+        assert!(planned.starts_with("[{\"id\":10,"), "{planned}");
+        assert!(planned.contains("\"state\":\"failed\""), "{planned}");
+        let ended = json.split("\"history\":").nth(1).unwrap();
+        assert!(ended.starts_with("[{\"id\":3,"), "{ended}");
+        assert!(ended.contains("\"tasks\":[{\"id\":3,\"status\":\"pending\"}]"));
+        let said = std::fs::read_to_string(home.join("dev/said")).unwrap();
+        assert_eq!(said, format!("/tf -p 10 auto --resume {OTHER}\n"));
+        // it is started again, and ends as any session: the plan is over
+        start();
+        call_as(port, "DELETE", "/session/3", "", &who);
+        let json = until(port, "\"sessions\":[]");
+        assert!(json.contains("\"planned\":[]"), "{json}");
+        std::fs::write(&go, "0").unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_plan_saved_in_a_session_that_ran_again_has_a_card_of_its_own() {
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
+        st.update(2, "2 done").unwrap();
+        st.end(2).unwrap();
+        st.reopen(2, &[5, 4], None).unwrap();
+        st.plans_now(CLAUDE, Path::new(P));
+        st.save_plan(2, Some(Path::new(P)), "7\np1 7").unwrap();
+        let [old, plan] = &st.sessions[..] else {
+            panic!("{:?}", st.sessions);
+        };
+        assert_eq!((old.id, old.ended.is_some(), old.parts.len()), (2, true, 0));
+        assert_eq!(old.tasks, [(2, Status::Done)]);
+        assert_eq!((plan.id, plan.is_planned()), (5, true));
+        let ids: Vec<u64> = plan.tasks.iter().map(|t| t.0).collect();
+        assert_eq!(ids, [5, 4, 7]);
     }
 
     /// Why `mine` must not be implemented beside a running implementation of `theirs`, in the files

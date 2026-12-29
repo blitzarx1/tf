@@ -783,6 +783,11 @@ impl Reader {
         }
     }
 
+    /// Whether there is a transcript of the session, as of the last reading.
+    pub fn has(&self, claude: &str) -> bool {
+        self.tails.contains_key(claude)
+    }
+
     /// What the session `claude` said and used since the last reading; `last` is the place of the last
     /// entry that is kept of it. The first reading of this reader is of the whole transcript, and so
     /// is the one after its log was dropped: the places are the same at every reading, so what is
