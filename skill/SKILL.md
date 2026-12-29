@@ -265,8 +265,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     grows by. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no session has; a play you
     get holds no other. While you work send `tf session update
     <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session
-    update <goal> --add <id>` for a task the plan grows by. The close of the last task ends it: `tf
-    session end <goal>`. With no live view running the commands print nothing and succeed: carry on. A
+    update <goal> --add <id>` for a task the plan grows by. An agent has one running
+    session: a later `tf session start` that shares a task with it takes its place, whatever its first
+    task, and one that shares none ends it. When the last task is closed and everything the owner chose
+    at the end is done, a deploy included, the last action is `tf session end <goal>`. With no live view running the commands print nothing and succeed: carry on. A
     session is the agent's word to the owner's screen; it changes nothing in `tf.md`. It is also what
     keeps implementations apart: the page starts none in a repository where a session implements, nor
     one that works or waits for a task of it. So always end yours; a session left behind holds the

@@ -28,8 +28,9 @@ session (`tf skills`); if not, do it before the report.
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
    `#1`). Each task of the deps is closed on its own, with its own `A:`; when the deps were cut
    short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update
-   <goal> <id> done` for each task closed, and `tf session end <goal>` when the last is. A deploy the owner
-   chose runs after all of it, the end of the live session included (rule 8, Deploy). Later follow-ups (rule 6) keep the last choice unless the owner
+   <goal> <id> done` for each task closed. `tf session end <goal>` is the very last action, when
+   everything the owner chose is done: the commits, the pushes, the merge and the deploy (rule 8,
+   Deploy). Until then the page shows the session as running, for it is. Later follow-ups (rule 6) keep the last choice unless the owner
    says otherwise.
 
 ## Rules
@@ -94,9 +95,10 @@ session (`tf skills`); if not, do it before the report.
    With none, say in one line of the report that no deploy was found. The option is a whole combination, as
    any other: it holds what the deploy needs before it (`close, commit, push, merge into main and push,
    deploy`), and its description names the commands and what they interrupt. When the four options of the
-   tool are not enough, leave out a smaller one and name it in the text of the question. The deploy is the
-   last thing done: after the close, the pushes and `tf session end`, because it may restart what the
-   session talks to. Report its output; a deploy that fails is said so, and the task stays closed.
+   tool are not enough, leave out a smaller one and name it in the text of the question. The deploy comes
+   after the close and the pushes, and before `tf session end`, also when it restarts the live: a running
+   session is stored and is there again after the restart. Report its output. A deploy that fails is said
+   so, and the task stays closed; end the session when nothing more is tried.
 
    **Danger.** The label of an option that deserves care starts with a mark, in the terminal and on the
    page, where it is a coloured badge:
