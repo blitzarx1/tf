@@ -781,8 +781,8 @@ instructions. Name the three biggest risks of the plan, one short line each.
 * the call is `claude -p` with this prompt. It reads the tasks, the plan and the log of the session, at
   most 30,000 characters: the first message of yours, then the newest that fit. It has no tools, changes
   no file, and never holds up the agent of the session;
-* its last answer is in the session view on the page, folded under the name of the hook; its tokens count
-  in the statistics of the session. A call that fails, or takes more than two minutes, is a small line there;
+* its last answer is in the session view on the page, folded under the name of the hook; what it used is
+  the block `service` in the statistics of the session, beside the agent. A call that fails, or takes more than two minutes, is a small line there;
 * a session has one call of a hook at a time: a point that comes meanwhile waits, the newest one only;
 * they are found as the custom skills are, `~/.tf/hook` included, and the nearest file of a name wins. An
   empty `on:` switches a hook off. `model` is `haiku` when it is left out;

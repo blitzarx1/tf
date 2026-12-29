@@ -2903,8 +2903,8 @@ impl App {
             Self::mode_ui(ui, s);
             self.session_id_ui(ui, &s.claude, &s.resume);
             self.commits_ui(ui, &s.commits);
-            if let Some(stats) = &s.stats {
-                let all = model::sum(stats.iter().flatten());
+            if s.stats.is_some() || !s.service.is_empty() {
+                let all = model::sum(s.stats.iter().flatten().flatten().chain(&s.service));
                 let tokens = model::short_count(all.tokens());
                 let (time, cost) = (model::short_time(all.secs), model::short_cost(all));
                 let text = format!("{time} · {tokens} tokens · {cost}");
@@ -3564,11 +3564,13 @@ impl App {
     }
 
     /// What the session used so far: the time its agent worked, the tokens and their cost, in all,
-    /// while it planned and while it implemented, each with its models under it.
+    /// while it planned, while it implemented, and of the service model beside it, each with its models
+    /// under it.
     fn stats_ui(ui: &mut egui::Ui, s: &model::Session) {
-        let Some([plan, work]) = &s.stats else {
+        if s.stats.is_none() && s.service.is_empty() {
             return;
-        };
+        }
+        let [plan, work] = s.stats.clone().unwrap_or_default();
         ui.add_space(6.0);
         let grid = egui::Grid::new(("session stats", s.id)).num_columns(6);
         grid.spacing([14.0, 2.0]).show(ui, |ui| {
@@ -3594,12 +3596,14 @@ impl App {
                 }
             }
             ui.end_row();
-            let all = model::by_model(&[plan, work]);
-            for (name, models) in [
+            let all = model::by_model(&[&plan, &work, &s.service]);
+            let mut blocks = vec![
                 ("total", &all),
-                ("planning", plan),
-                ("implementation", work),
-            ] {
+                ("planning", &plan),
+                ("implementation", &work),
+            ];
+            blocks.extend((!s.service.is_empty()).then_some(("service", &s.service)));
+            for (name, models) in blocks {
                 Self::used_ui(ui, name, model::sum(models), None);
                 // an answer Claude Code wrote by itself has no tokens: its time is in the sum only
                 for m in models.iter().filter(|m| m.used.tokens() > 0) {
@@ -5828,11 +5832,11 @@ mod tests {
         let mut app = app(TWO);
         let json = r#"{"id":1,"stats":[[["opus-5-6",60,1000,2000,30,4000000,0]],
             [["haiku-5-5",0,200,0,20,120000,0],["opus-5-6",3600,300,0,50,0,1]]],"log":1,
-            "tasks":[{"id":1,"status":"working"}]}"#;
+            "service":[["haiku-5-5",9,100,0,10,10000,0]],"tasks":[{"id":1,"status":"working"}]}"#;
         let s: model::Session = serde_json::from_str(json).unwrap();
         app.input.sessions = vec![s.clone()];
         let card = drawn_text(|ui| app.session_card(ui, &s, &mut None));
-        assert!(card.contains("1h 01m · 3.6k tokens · +$4.12?"), "{card}");
+        assert!(card.contains("1h 01m · 3.7k tokens · +$4.13?"), "{card}");
         let entry = r#"[{"pos":1,"at":5,"kind":"tf","head":"","text":"a skill\n","tf":{"goal":"See the skills",
             "mixed":false,"size":8,"calls":[{"line":"tf skills","what":"find the custom skills"}]}},
             {"pos":2,"at":6,"kind":"tf","head":"","text":"","tf":{"goal":"","mixed":true,"size":90,
@@ -5847,9 +5851,10 @@ mod tests {
         let text: String = seen.iter().map(|(s, _)| format!("{s}\n")).collect();
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
         assert!(at("total") < at("planning") && at("planning") < at("implementation"));
-        assert!(text.contains("1.5k") && text.contains("2.0k"));
+        assert!(text.contains("1.6k") && text.contains("2.0k"));
         // the models stand under each row, the sum over both modes under the total
-        let names = ["total", "planning", "implementation", "opus", "haiku"];
+        let names = "total planning implementation service opus haiku";
+        let names: Vec<&str> = names.split(' ').collect();
         let rows: Vec<&str> = text
             .lines()
             .map(str::trim)
@@ -5864,6 +5869,8 @@ mod tests {
             "implementation",
             "haiku-5-5",
             "opus-5-6",
+            "service",
+            "haiku-5-5",
         ];
         assert_eq!(rows, want, "{text}");
         assert!(

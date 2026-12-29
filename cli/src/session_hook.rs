@@ -4,22 +4,18 @@
 //! home folder of the session upwards, `$HOME/.tf` included, then the ones tf ships (`SHIPPED`); the
 //! nearest file of a name wins, and one with an empty `on:` switches the hook off.
 //!
-//! The call is `claude -p` with no tools, no hooks and no transcript: it reads the session on its stdin
-//! and answers with a text. When a hook runs, what it reads and how its answer is cut are rules; only
-//! the words of the answer are the ones of a model.
+//! The call is one of the service model (`service`), which reads the session. When a hook runs, what it
+//! reads and how its answer is cut are rules; only the words of the answer are the ones of a model.
 //!
 //! The hooks of Claude Code are something else: `hook`.
 
-use crate::price;
+use crate::index;
+use crate::service::{self, cut};
 use crate::skills::frontmatter;
 use crate::transcript::{Entry, Kind};
-use crate::{index, live};
-use serde_json::{json, Value};
-use std::io::{Read, Write};
+use serde_json::Value;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
-use std::{fs, thread};
 
 /// The hooks that are part of tf.
 const SHIPPED: [&str; 1] = [include_str!("../../hook/title.md")];
@@ -31,12 +27,6 @@ const MOST: usize = 30_000;
 const MOST_TASKS: usize = 9_000;
 const MOST_PLAN: usize = 9_000;
 const MOST_FIRST: usize = 3_000;
-/// The most characters of an answer that are kept.
-const MOST_ANSWER: usize = 4_000;
-
-/// How long a call may take before it is killed.
-pub const LIMIT: Duration = Duration::from_secs(120);
-
 /// A point of a session at which hooks run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
@@ -91,7 +81,7 @@ impl Hook {
         };
         let on = points.filter(|p| !p.is_empty()).map(point);
         let on = on.collect::<Result<Vec<Point>, String>>()?;
-        let model = some("model").unwrap_or("haiku");
+        let model = some("model").unwrap_or(service::MODEL);
         let word = |c: char| c.is_ascii_alphanumeric() || "-._:/[]".contains(c);
         if model.starts_with('-') || !model.chars().all(word) {
             return Err(format!("`{model}` is no model"));
@@ -163,17 +153,6 @@ pub struct Input {
     pub log: Vec<Entry>,
 }
 
-/// The first `most` characters of `s`; a mark says that it was cut.
-pub fn cut(s: &str, most: usize) -> String {
-    match s.char_indices().nth(most) {
-        None => s.to_string(),
-        Some(_) => {
-            let kept: String = s.chars().take(most.saturating_sub(1)).collect();
-            format!("{}…", kept.trim_end())
-        }
-    }
-}
-
 /// The hook whose answer is the title and the summary of the session.
 pub const TITLE: &str = "title";
 
@@ -237,110 +216,6 @@ impl Input {
         kept.sort();
         out.extend(kept.into_iter().map(|k| k.1));
         cut(&out, MOST)
-    }
-}
-
-/// The arguments of `claude` for a call: no tools, no customizations (so no hook of tf either) and no
-/// transcript.
-fn arguments(hook: &Hook) -> Vec<String> {
-    let fixed = [
-        "-p",
-        "--safe-mode",
-        "--tools",
-        "",
-        "--no-session-persistence",
-    ];
-    let mut args: Vec<String> = fixed.map(String::from).into();
-    args.extend(["--output-format", "json", "--model", &hook.model].map(String::from));
-    args.extend(["--system-prompt".to_string(), hook.prompt.clone()]);
-    args
-}
-
-/// What a call gave: the answer, and what it used.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Said {
-    pub text: String,
-    /// The tokens as in `transcript::Usage`: the new input, the input from the cache, the output.
-    pub tokens: [u64; 3],
-    pub model: String,
-    pub cost: Option<u64>,
-}
-
-/// The answer in what `claude --output-format json` printed.
-fn answer(out: &str) -> Result<Said, String> {
-    let v: Value = serde_json::from_str(out.trim()).map_err(|_| "claude gave no answer")?;
-    let text = v["result"].as_str().unwrap_or("").trim();
-    if v["is_error"] == true || text.is_empty() {
-        let why = if text.is_empty() {
-            "an empty answer"
-        } else {
-            text
-        };
-        return Err(cut(why, 200));
-    }
-    let u = &v["usage"];
-    let n = |key: &str| u[key].as_u64().unwrap_or(0);
-    let model = v["modelUsage"].as_object().and_then(|m| m.keys().next());
-    let model = model.map_or("", String::as_str);
-    Ok(Said {
-        text: cut(text, MOST_ANSWER),
-        tokens: [
-            n("input_tokens") + n("cache_creation_input_tokens"),
-            n("cache_read_input_tokens"),
-            n("output_tokens"),
-        ],
-        model: price::name(model).to_string(),
-        cost: price::cost(&json!({"model": model, "usage": u})),
-    })
-}
-
-/// Runs the hook over `input` in the folder `dir`, with the `PATH` `path` (None: the one of this
-/// process); an error says why there is no answer. After `limit` the call is killed.
-pub fn call(
-    hook: &Hook,
-    input: String,
-    dir: &Path,
-    path: Option<&str>,
-    limit: Duration,
-) -> Result<Said, String> {
-    let mut cmd = Command::new("claude");
-    cmd.args(arguments(hook))
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    live::clean_env(&mut cmd, path);
-    // it and what it starts are one group, which is killed as one
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("cannot start `claude`: {e}"))?;
-    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
-    // neither side waits for the other: the input may be longer than a pipe holds
-    thread::spawn(move || stdin.map(|mut s| s.write_all(input.as_bytes())));
-    let read = thread::spawn(move || {
-        let mut out = String::new();
-        let _ = stdout.map(|mut s| s.read_to_string(&mut out));
-        out
-    });
-    let until = Instant::now() + limit;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(50)),
-            _ => {
-                live::signal_group("-KILL", child.id());
-                let _ = child.wait();
-                return Err(format!("no answer in {} s", limit.as_secs_f32()));
-            }
-        }
-    };
-    let out = read.join().unwrap_or_default();
-    match answer(&out) {
-        Err(_) if !status.success() && out.trim().is_empty() => {
-            Err(format!("`claude` ended with {status}"))
-        }
-        said => said,
     }
 }
 
@@ -497,24 +372,5 @@ mod tests {
         let text = input.text(Point::Planned);
         assert!(text.chars().count() <= MOST);
         assert!(text.contains("owner: ooo"));
-    }
-
-    #[test]
-    fn the_answer_is_read_with_what_it_used() {
-        let out = r#"{"is_error":false,"result":" hi \n","usage":{"input_tokens":2,"cache_creation_input_tokens":600,"cache_read_input_tokens":5,"output_tokens":10},"modelUsage":{"claude-haiku-5-5":{}}}"#;
-        let said = answer(out).unwrap();
-        assert_eq!((said.text.as_str(), said.tokens), ("hi", [602, 5, 10]));
-        assert_eq!(said.model, "haiku-5-5");
-        assert_eq!(said.cost, Some(2 * 100 + 600 * 125 + 5 * 10 + 10 * 500));
-        let bad = r#"{"is_error":true,"result":"no credit"}"#;
-        assert_eq!(answer(bad).unwrap_err(), "no credit");
-        assert!(answer("").is_err() && answer("{}").is_err());
-    }
-
-    #[test]
-    fn a_text_is_cut_at_a_character() {
-        assert_eq!(cut("ééé", 3), "ééé");
-        assert_eq!(cut("éééé", 3), "éé…");
-        assert_eq!(cut("a bcd", 3), "a…");
     }
 }

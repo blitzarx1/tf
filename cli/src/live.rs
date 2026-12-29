@@ -26,7 +26,8 @@ use crate::live_assets;
 use crate::live_update::{self, Update};
 use crate::plan::{self, Plan};
 use crate::resume::{self, Handed};
-use crate::session_hook::{self, Hook, Input, Point, Said as HookSaid};
+use crate::service::{self, Said as HookSaid};
+use crate::session_hook::{self, Hook, Input, Point};
 use crate::store::{self, Spent, Store};
 use crate::tags;
 use crate::task::bare_title;
@@ -563,15 +564,18 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let log = logs.and_then(|l| l.get(&s.id));
         let log = log.map_or(String::new(), |n| format!(",\"log\":{n}"));
         let stats = stats.and_then(|all| all.get(&s.id));
-        let stats = stats.map_or(String::new(), |[plan, work]| {
-            // a row for each model; the cost in micro-dollars, exact enough and shorter
-            let row = |u: &Spent| {
-                let cost = u.cost / 1000;
-                serde_json::json!([u.model, u.secs, u.fresh, u.cached, u.out, cost, u.unpriced])
-            };
-            let rows = |of: &[Spent]| serde_json::Value::from_iter(of.iter().map(row));
+        // a row for each model; the cost in micro-dollars, exact enough and shorter
+        let row = |u: &Spent| {
+            let cost = u.cost / 1000;
+            serde_json::json!([u.model, u.secs, u.fresh, u.cached, u.out, cost, u.unpriced])
+        };
+        let rows = |of: &[Spent]| serde_json::Value::from_iter(of.iter().map(row));
+        let mut stats = stats.map_or(String::new(), |[plan, work]| {
             format!(",\"stats\":[{},{}]", rows(plan), rows(work))
         });
+        if !s.service.is_empty() {
+            stats.push_str(&format!(",\"service\":{}", rows(&s.service)));
+        }
         let run = s.run.and_then(|n| runs.iter().find(|r| r.n == n));
         // the page may end it: see `State::ends_from_the_page`
         let ends = match run {
@@ -905,6 +909,8 @@ pub(crate) struct Session {
     pub(crate) summary: String,
     /// What its session hooks said last, by name.
     pub(crate) hooks: Vec<HookText>,
+    /// What the calls of the service model for it used (`service`), a sum for each model.
+    pub(crate) service: Vec<Spent>,
     /// The owner chose an option of the question how it ends, and the agent does it now. New work
     /// takes it back (`State::plan_event`).
     pub(crate) finalizing: bool,
@@ -1831,7 +1837,6 @@ impl State {
         let Call {
             session,
             hook,
-            point,
             next,
             ..
         } = self.calls[at].clone();
@@ -1839,7 +1844,6 @@ impl State {
             self.calls.remove(at);
             return false;
         };
-        let last = self.span(&self.sessions[i]);
         let s = &mut self.sessions[i];
         if !s.hooks.iter().any(|h| h.name == hook.name) {
             s.hooks.push(HookText {
@@ -1857,17 +1861,16 @@ impl State {
         }
         match said {
             Ok(said) => {
-                let used = Usage {
-                    id: format!("hook:{}:{}", hook.name, of.at),
-                    pos: 0,
-                    planning: point != Point::Implemented,
-                    secs: 0,
+                let used = Spent {
+                    model: said.model,
+                    secs: said.secs,
                     fresh: said.tokens[0],
                     cached: said.tokens[1],
                     out: said.tokens[2],
-                    model: said.model,
-                    cost: said.cost,
+                    cost: said.cost.unwrap_or(0),
+                    unpriced: said.cost.is_none() as u64,
                 };
+                s.service = store::sum(s.service.iter().chain([&used]));
                 (of.text, of.failed) = match named {
                     Some(Some((title, summary))) => {
                         let text = format!("**{title}**\n\n{summary}");
@@ -1881,15 +1884,6 @@ impl State {
                     }
                     None => (said.text, String::new()),
                 };
-                // it stands beside the last word of the session, so that it counts for this one
-                if let (Some((claude, span)), Some(store)) = (last, self.store.as_mut()) {
-                    if let Some(pos) = store.last_in(&claude, &span) {
-                        if let Err(e) = store.add_usage(&claude, &[Usage { pos, ..used }]) {
-                            eprintln!("tf live: the use of a session hook is not saved: {e}");
-                        }
-                    }
-                }
-                self.count_logs();
             }
             Err(why) => of.failed = why,
         }
@@ -2053,6 +2047,7 @@ impl State {
             .iter()
             .max_by_key(|x| x.hooks.iter().map(|t| t.at).max());
         let told = told.cloned().unwrap_or_default();
+        let service = store::sum(olds.iter().flat_map(|x| &x.service));
         if !olds.iter().any(|x| x.id == goal) {
             self.progress.remove(&goal);
             self.calls.retain(|c| c.session != goal);
@@ -2074,6 +2069,7 @@ impl State {
             title: told.title,
             summary: told.summary,
             hooks: told.hooks,
+            service,
             finalizing: false,
         };
         // a goal that starts again replaces its running session and its place in the history
@@ -2981,6 +2977,7 @@ impl State {
             title: told.title,
             summary: told.summary,
             hooks: told.hooks,
+            service: told.service,
             finalizing: false,
         });
         self.count_logs();
@@ -3048,6 +3045,7 @@ impl State {
         match self.sessions.iter_mut().find(|s| s.id == goal) {
             Some(s) => {
                 (s.saved, s.hooks) = (old.saved, old.hooks);
+                s.service = store::sum(s.service.iter().chain(&old.service));
                 (s.title, s.summary) = (old.title, old.summary);
             }
             None => self.sessions.push(old),
@@ -3379,8 +3377,14 @@ fn run_call(shared: &Shared, n: u64) {
         };
         let path = st.starter.path.clone();
         drop(st);
-        let limit = session_hook::LIMIT;
-        let said = session_hook::call(&hook, input, &dir, path.as_deref(), limit);
+        let limit = service::LIMIT;
+        let said = service::call(
+            (&hook.prompt, &hook.model),
+            input,
+            &dir,
+            path.as_deref(),
+            limit,
+        );
         let mut st = shared.state.lock().unwrap();
         let again = st.called(n, said);
         st.render_and_tell(shared);
@@ -6914,14 +6918,16 @@ mod tests {
             tokens: [10, 20, 30],
             model: "haiku-5-5".into(),
             cost: Some(5_000),
+            secs: 3,
         };
         assert!(!st.called(n, Ok(answer.clone())));
         // the hook `title` has a fixed answer: another one is a failure, and changes no word
         let failed = "its answer is not the JSON of a title and a summary";
         assert_eq!(st.sessions[0].hooks[0].failed, failed);
-        let [plan, work] = &st.stats[&2];
-        assert_eq!((plan[0].fresh, plan[0].out, plan[0].cost), (10, 30, 5_000));
-        assert!(work.is_empty() && st.calls.is_empty());
+        // it is counted beside the agent, and not in its planning
+        let used = |s: &Session| (s.service[0].secs, s.service[0].fresh, s.service[0].cost);
+        assert_eq!(used(&st.sessions[0]), (3, 10, 5_000));
+        assert!(!st.stats.contains_key(&2) && st.calls.is_empty());
         let mut says = |text: &str| {
             st.reached(2, Point::Planned);
             let n = st.calls[0].n;
@@ -6945,13 +6951,19 @@ mod tests {
         st.persist();
         let (stored, _) = Store::open(&file.0).unwrap().sessions().unwrap();
         assert_eq!(stored[0].summary, "it is new");
+        assert_eq!(stored[0].service, st.sessions[0].service);
         // they go over when the session gets another goal
         st.begin(&[4, 2], None, None, Some(CLAUDE)).unwrap();
         assert_eq!(
             (st.sessions[0].id, st.sessions[0].title.as_str()),
             (4, "the new thing")
         );
+        let of = st.sessions[0].service.iter();
+        assert_eq!(of.map(|u| u.cost).sum::<u64>(), 5_000);
         st.render();
+        assert!(st
+            .all
+            .contains(r#","service":[["",0,0,0,0,0,2],["haiku-5-5",3,10,20,30,5,0]]"#));
         assert!(st
             .all
             .contains("\"title\":\"the new thing\",\"summary\":\"it is new\""));

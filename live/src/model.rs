@@ -272,6 +272,9 @@ pub struct Session {
     /// live does not know.
     #[serde(default)]
     pub stats: Option<[Vec<Row>; 2]>,
+    /// What the calls of the service model for it used, a row for each model; it is in no other sum.
+    #[serde(default)]
+    pub service: Vec<Row>,
     /// How many entries its log has: the page asks for the log of the session it shows when this
     /// changes.
     #[serde(default)]

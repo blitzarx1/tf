@@ -56,6 +56,17 @@ CREATE TABLE IF NOT EXISTS session_hook (
     failed  TEXT NOT NULL,      -- why the last call gave none; empty when it did
     PRIMARY KEY (session, name)
 );
+CREATE TABLE IF NOT EXISTS session_service (
+    session  INTEGER NOT NULL,
+    model    TEXT NOT NULL,     -- a model the service calls of the session asked
+    secs     INTEGER NOT NULL,  -- the sums of its calls: the time, the tokens and the cost, as in `usage`
+    fresh    INTEGER NOT NULL,
+    cached   INTEGER NOT NULL,
+    out      INTEGER NOT NULL,
+    cost     INTEGER NOT NULL,
+    unpriced INTEGER NOT NULL,  -- how many of them have no known price
+    PRIMARY KEY (session, model)
+);
 CREATE TABLE IF NOT EXISTS session_part (
     session INTEGER NOT NULL,   -- a session that ran again after its end
     pos     INTEGER NOT NULL,   -- which run of it, the first is 0
@@ -242,6 +253,9 @@ impl Store {
         let mut parts = self.db.prepare(
             "SELECT first, last, ended, again, tasks FROM session_part WHERE session = ?1 ORDER BY pos",
         )?;
+        let mut service = self.db.prepare(
+            "SELECT model, secs, fresh, cached, out, cost, unpriced FROM session_service WHERE session = ?1 ORDER BY model",
+        )?;
         let mut titles = self
             .db
             .prepare("SELECT title, summary FROM session_title WHERE session = ?1")?;
@@ -294,6 +308,19 @@ impl Store {
                 })
             })?;
             s.parts = of.collect::<rusqlite::Result<_>>()?;
+            let of = service.query_map([s.id as i64], |r| {
+                let n = |i| r.get::<_, i64>(i).map(|n| n as u64);
+                Ok(Spent {
+                    model: r.get(0)?,
+                    secs: n(1)?,
+                    fresh: n(2)?,
+                    cached: n(3)?,
+                    out: n(4)?,
+                    cost: n(5)?,
+                    unpriced: n(6)?,
+                })
+            })?;
+            s.service = of.collect::<rusqlite::Result<_>>()?;
             let of = titles.query_map([s.id as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
             for t in of {
                 (s.title, s.summary) = t?;
@@ -340,7 +367,7 @@ impl Store {
         tx.execute_batch(
             "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
              DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;
-             DELETE FROM session_part; DELETE FROM session_final;",
+             DELETE FROM session_part; DELETE FROM session_final; DELETE FROM session_service;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -378,6 +405,13 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_part (session, pos, first, last, ended, again, tasks) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![s.id as i64, at as i64, n[0], n[1], n[2], n[3], n[4]],
+                )?;
+            }
+            for u in &s.service {
+                let n = [u.secs, u.fresh, u.cached, u.out, u.cost, u.unpriced].map(|n| n as i64);
+                tx.execute(
+                    "INSERT INTO session_service (session, model, secs, fresh, cached, out, cost, unpriced) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![s.id as i64, u.model, n[0], n[1], n[2], n[3], n[4], n[5]],
                 )?;
             }
             for h in &s.hooks {
@@ -467,10 +501,9 @@ impl Store {
     }
 
     /// How long the conversation `claude` is, in tokens: what its last answer read and wrote. An answer
-    /// of a subagent has no time of its own, and stands behind the one of the conversation there; the
-    /// call of a session hook is another conversation.
+    /// of a subagent has no time of its own, and stands behind the one of the conversation there.
     pub fn size(&self, claude: &str) -> Option<u64> {
-        let sql = "SELECT fresh + cached + out AS size FROM usage WHERE claude = ?1 AND id NOT LIKE 'hook:%' ORDER BY pos DESC, secs DESC, size DESC LIMIT 1";
+        let sql = "SELECT fresh + cached + out AS size FROM usage WHERE claude = ?1 ORDER BY pos DESC, secs DESC, size DESC LIMIT 1";
         let size = self.db.query_row(sql, [claude], |r| r.get::<_, i64>(0));
         size.ok().map(|n| n as u64).filter(|n| *n > 0)
     }
@@ -486,14 +519,6 @@ impl Store {
     pub fn last_log(&self, claude: &str) -> Option<u64> {
         let sql = "SELECT max(pos) FROM log WHERE claude = ?1";
         let last = self.db.query_row(sql, [claude], |r| r.get(0));
-        last.ok().flatten().map(|p: i64| p as u64)
-    }
-
-    /// The place of the last entry of the log of `claude` in the places `span`.
-    pub fn last_in(&self, claude: &str, span: &Range<u64>) -> Option<u64> {
-        let sql = "SELECT max(pos) FROM log WHERE claude = ?1 AND pos >= ?2 AND pos < ?3";
-        let span = params![claude, span.start as i64, span.end as i64];
-        let last = self.db.query_row(sql, span, |r| r.get(0));
         last.ok().flatten().map(|p: i64| p as u64)
     }
 
@@ -676,6 +701,15 @@ mod tests {
                 }],
                 title: "a title".into(),
                 summary: "what it is".into(),
+                service: vec![Spent {
+                    model: "haiku-5-5".into(),
+                    secs: 4,
+                    fresh: 1_000,
+                    cached: 2,
+                    out: 30,
+                    cost: 5_000,
+                    unpriced: 1,
+                }],
                 hooks: vec![HookText {
                     name: "title".into(),
                     at: 130,

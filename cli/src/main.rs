@@ -13,6 +13,7 @@ mod live_update;
 mod plan;
 mod price;
 mod resume;
+mod service;
 mod session;
 mod session_hook;
 mod skills;
