@@ -148,9 +148,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server;
   `tf live restart` (with the same options as `tf live`) stops it and starts a new one on the same
   port, for example after `tf update`: an open page connects to it by itself, and loads itself again
-  when the version is another one (not while you type). Beside the logo three numbers
-  count the sessions of every project that plan, the saved plans, and the sessions that implement. Under
-  the logo the page shows the version of tf
+  when the version is another one (not while you type). Under the logo three numbers
+  count the sessions of every project that plan, the saved plans, and the sessions that implement. Below
+  them the page shows the version of tf
   that runs: green for a stable one (a commit with a semver tag, `v0.3.0`), grey for a dev one, with the time of its commit. `check
   for updates` beside it asks the repository which version `main` has, with one `git ls-remote` that
   sends nothing of yours; the live asks it on this click only, never by itself. When `main` has another
@@ -423,7 +423,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   and the tags it is joined to lit. The places follow from the tasks: a card is not dragged, and only
   the zoom and the pan are kept.
   The page applies the updates in place (the filters and the layout stay).
-  The button beside the logo switches between a dark (the default) and a light theme; the choice is
+  The sun or the moon beside the version switches between a dark (the default) and a light theme; the choice is
   kept with the layout.
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that

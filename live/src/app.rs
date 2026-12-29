@@ -3997,13 +3997,9 @@ impl App {
 
     fn panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            logo(ui);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                counters_ui(ui, &self.input);
-            });
-        });
-        ui.add_space(4.0);
+        logo(ui);
+        ui.add_space(2.0);
+        counters_ui(ui, &self.input);
         let version = self.input.version.clone();
         ui.horizontal_wrapped(|ui| {
             self.theme_ui(ui);
@@ -4873,10 +4869,12 @@ fn version_note_ui(ui: &mut egui::Ui, v: &model::Version) {
 }
 
 /// How many sessions plan, are planned and implement now, in every project, whatever the filters say:
-/// one above the other, a dot in the colour of the phase and the number, faded when it is none. The
+/// in one row, a dot in the colour of the phase and the number, faded when it is none. The
 /// hover says what each counts.
 fn counters_ui(ui: &mut egui::Ui, input: &Input) -> egui::Response {
-    const ROW: f32 = 11.0;
+    // from a dot to its number, and from a number to the next dot
+    const DOT: f32 = 11.0;
+    const GAP: f32 = 10.0;
     let counts = model::Phase::ALL.map(|p| (p, p.count(input)));
     let font = egui::FontId::proportional(10.0);
     let number = |ui: &egui::Ui, n: usize, color| {
@@ -4884,18 +4882,18 @@ fn counters_ui(ui: &mut egui::Ui, input: &Input) -> egui::Response {
             .layout_no_wrap(n.to_string(), font.clone(), color)
     };
     let widths = counts.map(|(_, n)| number(ui, n, colors().text).size().x);
-    let width = 12.0 + widths.into_iter().fold(0.0, f32::max);
-    let size = egui::vec2(width, ROW * counts.len() as f32);
-    let (rect, block) = ui.allocate_exact_size(size, egui::Sense::hover());
-    for (i, (phase, n)) in counts.into_iter().enumerate() {
+    let width = widths.iter().map(|w| DOT + w + GAP).sum::<f32>() - GAP;
+    let (rect, block) = ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::hover());
+    let (mut x, y) = (rect.left(), rect.center().y);
+    for (phase, n) in counts {
         let fade = if n == 0 { 0.4 } else { 1.0 };
-        let y = rect.top() + ROW * (i as f32 + 0.5);
-        let dot = egui::pos2(rect.left() + 3.5, y);
+        let dot = egui::pos2(x + 3.5, y);
         let color = phase.color().gamma_multiply(fade);
         ui.painter().circle_filled(dot, 3.5, color);
         let color = colors().text.gamma_multiply(fade);
         let text = number(ui, n, color);
-        let at = egui::pos2(rect.right() - text.size().x, y - text.size().y / 2.0);
+        let at = egui::pos2(x + DOT, y - text.size().y / 2.0);
+        x = at.x + text.size().x + GAP;
         ui.painter().galley(at, text, color);
     }
     block.on_hover_ui(|ui| {
@@ -8200,9 +8198,9 @@ mod tests {
         let mut rect = egui::Rect::NOTHING;
         let text = drawn_text(|ui| rect = counters_ui(ui, &app.input).rect);
         assert_eq!(text, "3\n1\n3\n");
-        // one above the other
-        assert!(rect.height() > 1.5 * rect.width(), "{rect}");
-        // they stand beside the logo
+        // in one row
+        assert!(rect.width() > 1.5 * rect.height(), "{rect}");
+        // they stand under the logo, above the rest
         assert!(drawn_text(|ui| app.panel(ui)).starts_with("3\n1\n3\n"));
     }
 
