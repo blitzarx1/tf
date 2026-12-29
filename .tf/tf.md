@@ -1,3 +1,12 @@
+## [draft] one search field for filters for task and 1 serch field for sessions
+`1798561911`
+
+use :p or :t for switching to search tags or project. display modes like chips
+
+remove search fields from ui from session ui and from filters ui.
+/       - opens overlay input with search input which support :p pr :t or bare (full text)
+ctrl+/  - opens overlay search input over sessions
+
 ## [draft] full screen plan preview with better markdown formatting
 `1798555363`\
 `<1798446252`
@@ -6,14 +15,6 @@ Also in this task lets not hide plan into log section, let it always have a fixe
 
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
-
-## [draft] task grooming
-`1798551116`
-
-* draft task - do the pre-plan step: title, description, tags, links, model; move to todo;
-               draft task also gets `groom` button, near `plan`, result of groom for draft task, should be explicitly accepted by user, like accepting plan. lets rename pre-plan step to groom. and it is a new session state, which has it own hooks. accepting result of grooming for draft makes task a todo status.
-* backlog task - actualize checking the status of blocked and ublocks tasks and how they correspond to the made decisions and project evolution while the task was in backlog.
-               backlog task gets `groom` button, near `plan`.
 
 ## [draft] concept for mobile device product
 `1798534042`
@@ -33,11 +34,6 @@ can be done after instruct tf about its extendability and architecture.
 
 ## [draft] wizard for creation a task
 `1798551078`
-
-## [draft] one search field for filters for task and 1 serch field for sessions
-`1798561911`
-
-use :p or :t for switching to search tags or project. display modes like chips
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -170,6 +166,117 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a groom button prepares a draft or refreshes a backlog task, as a session state of its own
+`1798551116` `live` `session` `cli` `skill`\
+`<1798555857` `<1798546877` `<1798548819` `<1798203871` `<1798562920` `<1798562921` `<1798562922`\
+`4ab0c6c0-95b8-4874-bd7f-ac47ea560913` `@236b462`
+
+The step before the planning is called grooming everywhere, and the owner can ask for it by itself:
+a draft and a task of the backlog get a button `groom` near `plan`. The small service model does it.
+
+* A draft: grooming works out its title, description, tags, links and the recommended model. The
+  owner accepts the result explicitly, as they approve a plan, and accepting it turns the draft to
+  `[todo]`. A draft may still be planned without it.
+* A task of the backlog: grooming brings it up to date. It checks the status of the tasks it is
+  blocked by and the ones it unblocks, and whether it still fits the decisions made and the way the
+  project went while the task waited. At the acceptance the owner chooses: it stays in the backlog,
+  becomes `[todo]`, or is cancelled.
+* While the grooming runs, the tags and the links show in the graph in a dashed style as they are
+  created. The result lives in memory only until it is accepted, as a plan does.
+
+Grooming is a new state of a session, with session hooks of its own.
+
+<details><summary>A · A</summary>
+
+A: Original wording: task grooming
+
+   * draft task - do the pre-plan step: title, description, tags, links, model; move to todo; draft
+     task also gets `groom` button, near `plan`, result of groom for draft task, should be
+     explicitly accepted by user, like accepting plan. lets rename pre-plan step to groom. and it is
+     a new session state, which has it own hooks. accepting result of grooming for draft makes task
+     a todo status.
+   * backlog task - actualize checking the status of blocked and ublocks tasks and how they
+     correspond to the made decisions and project evolution while the task was in backlog. backlog
+     task gets `groom` button, near `plan`.
+
+A: Done, committed in 236b462. The owner chose to close, commit, push, merge into `main` and deploy.
+
+   * The button `groom` starts a session for each task; the shipped hook `groom` (`hook/groom.md`, Haiku)
+     does the work at the new point `grooming`, and `models` recommends a model at `groomed`.
+   * The page shows tags and links dashed while they are written. The owner corrects the result on the
+     card and accepts it, sends it back with words, or discards it.
+   * `tf prepare` writes it, now for a task of the backlog too: `--to todo|backlog|rip` and `--why`.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/groom-button?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: a result that is not accepted is lost when the live restarts.
+
+</details>
+
+## [done] who does the grooming when you press `groom`?
+`1798562922` `!question` `live` `session` `cli` `skill`\
+`^1798555860`
+
+Task 1798551116: who does the grooming when you press `groom`? Today a small model (Haiku) only
+looks at a task when you open the list of `plan`: it has no tools, and guesses tags, links and a
+model from what tf hands it. (from ^1798555860)
+
+* An agent, as for a plan (Recommended): The live starts Claude Code in the background, in plan
+  mode, with the model you pick. It searches tf.md and the finished work, may ask you questions, and
+  ends with a result you accept, or send back with words. Best quality; it costs less than a
+  planning, because it does not design the implementation.
+* The small service model: One Haiku call with what tf hands it: the task, its links, the tags, the
+  closest tasks. Ready in seconds and very cheap. It cannot search or ask, so titles, links and the
+  check of a backlog task will be wrong more often, and you correct them yourself.
+
+<details><summary>C</summary>
+
+C: The small service model
+
+</details>
+
+## [done] what may happen to a backlog task when you accept its grooming?
+`1798562921` `!question` `live` `session` `cli` `skill`\
+`^1798551116`
+
+Task 1798551116: what may happen to a backlog task when you accept its grooming? The result is an
+updated title, description, tags and links, and a word on whether the task still fits the project.
+(from ^1798551116)
+
+* I choose at the acceptance (Recommended): The card offers `keep in backlog`, `move to todo` and
+  `rip`, and marks the one the agent recommends with its reason. All of them write the updated text.
+* It stays in the backlog: Accepting writes the updated text and nothing else. You move the task or
+  cancel it yourself, as today.
+* It becomes todo: Accepting works the same as for a draft: the updated task is open work. To leave
+  it in the backlog you do not accept, and the update is lost.
+
+<details><summary>C</summary>
+
+C: I choose at the acceptance (Recommended)
+
+</details>
+
+## [done] may a draft still be planned without grooming it first?
+`1798562920` `!question` `live` `session` `cli` `skill`\
+`^1798555857`
+
+Task 1798551116: may a draft still be planned without grooming it first? Today `plan` on a draft
+reworks its title, text, tags and links as the first step of the planning. (from ^1798555857)
+
+* Yes, both buttons (Recommended): A draft has `groom` and `plan`. `plan` goes on doing both in one
+  go, with one approval. `groom` is for when you want only the task written well now, and the plan
+  later.
+* No, groom comes first: A draft has only `groom`; `plan` appears once it is a todo. Every plan
+  starts from a task you accepted, for the price of one more step and one more agent for each draft.
+
+<details><summary>C</summary>
+
+C: Yes, both buttons (Recommended)
+
+</details>
 
 ## [done] the model picked in the list of plan is dropped without a word when a terminal takes the play
 `1798561577` `!bug` `live` `cli`\
