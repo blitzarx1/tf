@@ -3448,8 +3448,31 @@ impl App {
                             CommonMarkViewer::new().show(ui, &mut self.markdown, &s.plan);
                         });
                 }
+                self.hooks_ui(ui, s);
                 self.log_ui(ui, s.id);
             });
+    }
+
+    /// What the session hooks said last, each folded under its name; a call that failed is a small
+    /// line that is always there.
+    fn hooks_ui(&mut self, ui: &mut egui::Ui, s: &model::Session) {
+        for h in &s.hooks {
+            ui.separator();
+            if !h.text.is_empty() {
+                egui::CollapsingHeader::new(RichText::new(format!("hook {}", h.name)).strong())
+                    .id_salt(("session hook", s.id, &h.name))
+                    .show(ui, |ui| {
+                        let at = RichText::new(clock(h.at, now_secs())).small();
+                        ui.label(at.color(colors().muted));
+                        CommonMarkViewer::new().show(ui, &mut self.markdown, &h.text);
+                    });
+            }
+            if !h.failed.is_empty() {
+                let text = format!("the hook {} failed: {}", h.name, h.failed);
+                let text = RichText::new(text).small().color(colors().orange);
+                ui.add(egui::Label::new(text).wrap());
+            }
+        }
     }
 
     /// What the session used so far: the time its agent worked, the tokens and their cost, in all,
@@ -5614,6 +5637,25 @@ mod tests {
         assert!(at("output (8 chars)") > at("See the skills"));
         assert!(at("list the projects") > at("output (8 chars)"));
         assert!(!text.contains("a skill"), "{text}");
+    }
+
+    #[test]
+    fn the_words_of_a_hook_are_folded_and_a_failure_is_in_the_open() {
+        let mut app = app(TWO);
+        let json = r#"{"id":1,"hooks":[{"name":"mine","at":5,"text":"the words","failed":"no answer in 120 s"}],
+            "tasks":[{"id":1,"status":"working"}]}"#;
+        app.input.sessions = vec![serde_json::from_str(json).unwrap()];
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            session_view(&mut app, &ctx, 0.0);
+        }
+        let seen = session_view(&mut app, &ctx, 0.0);
+        let text: String = seen.iter().map(|(s, _)| format!("{s}\n")).collect();
+        assert!(
+            text.contains("hook mine") && !text.contains("the words"),
+            "{text}"
+        );
+        assert!(text.contains("the hook mine failed: no answer in 120 s"));
     }
 
     #[test]

@@ -8,6 +8,7 @@
 
 use crate::index;
 use crate::live;
+use crate::session_hook;
 use crate::tfmd::{self, parser::is_session_id};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -22,6 +23,7 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
        tf session end <goal_id>
        tf session picked
        tf session wait [--timeout <secs>]
+       tf session hooks [<name>]
   The one tf live of the machine serves every project; a session is of the project the command is
   run in (the nearest .tf), and several sessions run side by side.
   start     hand the tasks to the running tf live; the first is the goal that names the session; the
@@ -41,6 +43,13 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
             it the command returns at once
   update    a status of a task of the session, or a task added to it
   end       the session is over
+  hooks     list the session hooks for this folder: the small agent calls the live makes by itself when
+            the planning of a session starts, when its plan is ready and when its implementation is over.
+            A hook is a file `.tf/hook/<name>.md` of the nearest .tf, of one above it or of ~/.tf, or part
+            of tf; the nearest file of a name wins, and an empty `on:` switches the hook off. One line
+            for each, the nearest first:
+            <name><TAB><points><TAB><model><TAB><path, or `built in`><TAB><description>[<TAB>shadowed by <path>]
+            With <name> it prints the file of that hook, to copy and change
   With no live view running the other commands print nothing and succeed.";
 
 /// One request to the server: the method, the path and the body.
@@ -58,6 +67,8 @@ pub(crate) struct Request {
 enum Cmd {
     Send(Request),
     Wait(Option<Duration>),
+    /// The session hooks, or the file of one: no server is asked.
+    Hooks(Option<String>),
 }
 
 /// The longest wait of one request (the server gives no longer one); the wait asks again.
@@ -109,6 +120,8 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             };
             Ok(Cmd::Wait(limit.map(Duration::from_secs)))
         }
+        ["hooks"] => Ok(Cmd::Hooks(None)),
+        ["hooks", name] => Ok(Cmd::Hooks(Some(name.to_string()))),
         ["picked"] => Ok(Cmd::Send(Request {
             method: "GET",
             path: "/pick".into(),
@@ -253,6 +266,15 @@ pub fn run(args: &[String]) -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
+    if let Cmd::Hooks(name) = &cmd {
+        return match session_hook::print(name.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("tf session hooks: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let root = match root() {
         Ok(r) => r,
         Err(e) => {
@@ -262,6 +284,7 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let req = match cmd {
         Cmd::Send(r) => r,
+        Cmd::Hooks(_) => return ExitCode::SUCCESS,
         Cmd::Wait(limit) => {
             end_with_the_parent();
             return match wait_for_play(&port, &root, limit, PAUSE) {
@@ -325,7 +348,7 @@ mod tests {
     fn p(v: &[&str]) -> Result<Request, String> {
         match cmd(v)? {
             Cmd::Send(r) => Ok(r),
-            Cmd::Wait(_) => panic!("a wait"),
+            other => panic!("{other:?}"),
         }
     }
 
@@ -345,6 +368,10 @@ mod tests {
         assert_eq!(p(&["end", "5"]).unwrap().method, "DELETE");
         assert_eq!(p(&["picked"]).unwrap().path, "/pick");
         assert_eq!(cmd(&["wait"]), Ok(Cmd::Wait(None)));
+        assert_eq!(
+            cmd(&["hooks", "title"]),
+            Ok(Cmd::Hooks(Some("title".into())))
+        );
         let limit = Some(Duration::from_secs(30));
         assert_eq!(cmd(&["wait", "--timeout", "30"]), Ok(Cmd::Wait(limit)));
         for bad in [

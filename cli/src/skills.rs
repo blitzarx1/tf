@@ -28,29 +28,34 @@ struct Skill {
     path: PathBuf,
 }
 
-/// The `name` and the `description` of a `SKILL.md`: the `key: value` lines of its frontmatter (the
-/// block between the first two `---` lines). Quotes around a value are removed.
-fn frontmatter(text: &str) -> Option<(String, String)> {
-    let mut lines = text.lines();
-    if lines.next()?.trim_end() != "---" {
+/// The frontmatter of a markdown file: the `key: value` lines of the block between its first two `---`
+/// lines, and the text below it. Quotes around a value are removed. None when there is no such block.
+pub fn frontmatter(text: &str) -> Option<(HashMap<String, String>, &str)> {
+    let mut lines = text.split_inclusive('\n');
+    let first = lines.next()?;
+    if first.trim_end() != "---" {
         return None;
     }
-    let (mut name, mut description) = (None, None);
+    let mut at = first.len();
+    let mut keys = HashMap::new();
     for line in lines {
+        at += line.len();
         if line.trim_end() == "---" {
-            return Some((name?, description?));
+            return Some((keys, &text[at..]));
         }
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let value = value.trim().trim_matches(|c| c == '"' || c == '\'').trim();
-        match key.trim() {
-            "name" if !value.is_empty() => name = Some(value.to_string()),
-            "description" if !value.is_empty() => description = Some(value.to_string()),
-            _ => {}
+        if let Some((key, value)) = line.split_once(':') {
+            let value = value.trim().trim_matches(['"', '\'']).trim();
+            keys.insert(key.trim().to_string(), value.to_string());
         }
     }
     None
+}
+
+/// The `name` and the `description` of a `SKILL.md`.
+fn named(text: &str) -> Option<(String, String)> {
+    let (keys, _) = frontmatter(text)?;
+    let some = |key: &str| keys.get(key).filter(|v| !v.is_empty()).cloned();
+    Some((some("name")?, some("description")?))
 }
 
 /// The skills of one `.tf` folder, by name, and the warnings for the broken ones.
@@ -64,7 +69,7 @@ fn read_tf(tf: &Path, warnings: &mut Vec<String>) -> Vec<Skill> {
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
-        match frontmatter(&text) {
+        match named(&text) {
             Some((name, description)) => skills.push(Skill {
                 name,
                 description: description.replace(['\t', '\n'], " "),
@@ -148,12 +153,9 @@ mod tests {
     #[test]
     fn frontmatter_reads_name_and_description() {
         let text = "---\nname: a-b\ndescription: \"Use when x: y\"\n---\n\nbody\nname: no\n";
-        assert_eq!(
-            frontmatter(text),
-            Some(("a-b".into(), "Use when x: y".into()))
-        );
-        assert_eq!(frontmatter("no frontmatter"), None);
-        assert_eq!(frontmatter("---\nname: a\n---\n"), None);
-        assert_eq!(frontmatter("---\nname: a\ndescription: b\n"), None);
+        assert_eq!(named(text), Some(("a-b".into(), "Use when x: y".into())));
+        assert_eq!(named("no frontmatter"), None);
+        assert_eq!(named("---\nname: a\n---\n"), None);
+        assert_eq!(named("---\nname: a\ndescription: b\n"), None);
     }
 }

@@ -13,7 +13,7 @@
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
 
-use crate::live::{Run, RunState, Saved, Session, Status};
+use crate::live::{HookText, Run, RunState, Saved, Session, Status};
 use crate::transcript::{Entry, Kind, Usage};
 use rusqlite::{params, Connection};
 use std::ops::Range;
@@ -46,6 +46,14 @@ CREATE TABLE IF NOT EXISTS saved_task (
     task    INTEGER NOT NULL,
     mark    TEXT NOT NULL,      -- the mark of its entry when the plan was saved (`Task::mark`)
     PRIMARY KEY (session, pos)
+);
+CREATE TABLE IF NOT EXISTS session_hook (
+    session INTEGER NOT NULL,
+    name    TEXT NOT NULL,      -- the session hook
+    at      INTEGER NOT NULL,   -- the unix time of its last call
+    text    TEXT NOT NULL,      -- its last answer
+    failed  TEXT NOT NULL,      -- why the last call gave none; empty when it did
+    PRIMARY KEY (session, name)
 );
 CREATE TABLE IF NOT EXISTS run (
     n      INTEGER PRIMARY KEY, -- the number of the run: the unix time of its start
@@ -191,6 +199,9 @@ impl Store {
         let mut marks = self
             .db
             .prepare("SELECT task, mark FROM saved_task WHERE session = ?1 ORDER BY pos")?;
+        let mut hooks = self.db.prepare(
+            "SELECT name, at, text, failed FROM session_hook WHERE session = ?1 ORDER BY rowid",
+        )?;
         let mut rows = self
             .db
             .prepare("SELECT id, root, at, ended, run, claude FROM session ORDER BY pos")?;
@@ -198,12 +209,11 @@ impl Store {
             Ok(Session {
                 id: r.get::<_, i64>(0)? as u64,
                 root: PathBuf::from(r.get::<_, String>(1)?),
-                tasks: Vec::new(),
                 at: r.get::<_, i64>(2)? as u64,
                 ended: r.get::<_, Option<i64>>(3)?.map(|t| t as u64),
                 run: r.get::<_, Option<i64>>(4)?.map(|n| n as u64),
                 claude: r.get(5)?,
-                saved: None,
+                ..Session::default()
             })
         })?;
         let mut sessions = Vec::new();
@@ -218,6 +228,15 @@ impl Store {
                 s.tasks
                     .push((task, Status::named(&status).unwrap_or(Status::Pending)));
             }
+            let of = hooks.query_map([s.id as i64], |r| {
+                Ok(HookText {
+                    name: r.get(0)?,
+                    at: r.get::<_, i64>(1)? as u64,
+                    text: r.get(2)?,
+                    failed: r.get(3)?,
+                })
+            })?;
+            s.hooks = of.collect::<rusqlite::Result<_>>()?;
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
             if let Some(text) = of.last() {
                 let of = marks.query_map([s.id as i64], |r| {
@@ -258,7 +277,7 @@ impl Store {
         let tx = self.db.transaction()?;
         tx.execute_batch(
             "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
-             DELETE FROM saved; DELETE FROM saved_task;",
+             DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -277,6 +296,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_task (session, pos, task, status) VALUES (?1, ?2, ?3, ?4)",
                     params![s.id as i64, at as i64, *task as i64, status.name()],
+                )?;
+            }
+            for h in &s.hooks {
+                tx.execute(
+                    "INSERT INTO session_hook (session, name, at, text, failed) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![s.id as i64, h.name, h.at as i64, h.text, h.failed],
                 )?;
             }
         }
@@ -370,6 +395,14 @@ impl Store {
     pub fn last_log(&self, claude: &str) -> Option<u64> {
         let sql = "SELECT max(pos) FROM log WHERE claude = ?1";
         let last = self.db.query_row(sql, [claude], |r| r.get(0));
+        last.ok().flatten().map(|p: i64| p as u64)
+    }
+
+    /// The place of the last entry of the log of `claude` in the places `span`.
+    pub fn last_in(&self, claude: &str, span: &Range<u64>) -> Option<u64> {
+        let sql = "SELECT max(pos) FROM log WHERE claude = ?1 AND pos >= ?2 AND pos < ?3";
+        let span = params![claude, span.start as i64, span.end as i64];
+        let last = self.db.query_row(sql, span, |r| r.get(0));
         last.ok().flatten().map(|p: i64| p as u64)
     }
 
@@ -542,6 +575,13 @@ mod tests {
                     text: "# do\n\nit's".into(),
                     marks: vec![(7, "0a".into()), (20, "ff".into())],
                 }),
+                hooks: vec![HookText {
+                    name: "title".into(),
+                    at: 130,
+                    text: "it's".into(),
+                    failed: "no answer".into(),
+                }],
+                ..Session::default()
             },
             Session {
                 id: 5,
@@ -551,7 +591,7 @@ mod tests {
                 ended: None,
                 run: Some(1798000000),
                 claude: Some("d746a8bc-01a1-4548-94b5-e74de1e25e00".into()),
-                saved: None,
+                ..Session::default()
             },
         ];
         let runs = vec![Run {

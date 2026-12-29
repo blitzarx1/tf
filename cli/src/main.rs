@@ -14,6 +14,7 @@ mod plan;
 mod price;
 mod resume;
 mod session;
+mod session_hook;
 mod skills;
 mod store;
 mod sync;

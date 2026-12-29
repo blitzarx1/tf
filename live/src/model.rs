@@ -267,7 +267,24 @@ pub struct Session {
     /// changes.
     #[serde(default)]
     pub log: usize,
+    /// What its session hooks said last.
+    #[serde(default)]
+    pub hooks: Vec<HookText>,
     pub tasks: Vec<SessionTask>,
+}
+
+/// The last word of a session hook: a small agent call the live makes at the points of a session.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HookText {
+    pub name: String,
+    /// The unix time of its last call.
+    #[serde(default)]
+    pub at: u64,
+    #[serde(default)]
+    pub text: String,
+    /// Why the last call gave no answer; empty when it did.
+    #[serde(default)]
+    pub failed: String,
 }
 
 /// What a session used, or one model in it.
