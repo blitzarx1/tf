@@ -4000,6 +4000,7 @@ impl App {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             logo(ui);
+            counters_ui(ui, &self.input);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.theme_ui(ui)
             });
@@ -4854,6 +4855,31 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
     };
     if !v.note.is_empty() {
         ui.add(note);
+    }
+}
+
+/// How many sessions plan, are planned and implement now, in every project, whatever the filters say: a
+/// dot in the colour of the phase and the number, faded when it is none.
+fn counters_ui(ui: &mut egui::Ui, input: &Input) {
+    ui.add_space(6.0);
+    for phase in model::Phase::ALL {
+        let n = phase.count(input);
+        let fade = if n == 0 { 0.4 } else { 1.0 };
+        let hint = match phase {
+            model::Phase::Planning => "sessions that plan, or whose plan waits for you",
+            model::Phase::Planned => "saved plans that wait for their start",
+            model::Phase::Implementing => "sessions that implement",
+        };
+        let row = ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            let color = phase.color().gamma_multiply(fade);
+            ui.painter().circle_filled(r.center(), 4.0, color);
+            let color = colors().text.gamma_multiply(fade);
+            ui.label(RichText::new(n.to_string()).color(color));
+        });
+        let name = format!("{} {n}: {hint}", phase.name());
+        row.response.on_hover_text(name);
     }
 }
 
@@ -8060,6 +8086,41 @@ mod tests {
             assert!(app.grab.is_none());
             assert_eq!(places(&app), before, "{id} at {across}");
         }
+    }
+
+    #[test]
+    fn the_header_counts_the_sessions_of_each_phase_whatever_the_filters_say() {
+        let on = |more: &str| format!(r#"{{"id":1,"tasks":[{{"id":1}}]{more}}}"#);
+        let agent = |state: &str| {
+            on(&format!(
+                r#","agent":{{"name":"claude","state":"{state}"}}"#
+            ))
+        };
+        let running = [
+            on(r#","mode":"planning""#),
+            on(r#","mode":"plan ready""#),
+            agent("plan ready"),
+            on(r#","mode":"implementing""#),
+            agent("implementing"),
+            // said nothing yet, and an agent that is gone
+            on(""),
+            agent("failed"),
+            // the live started again: the tasks say it
+            r#"{"id":1,"tasks":[{"id":1,"status":"working"}]}"#.to_string(),
+        ];
+        let json = format!(
+            r#"{{"nodes":[],"sessions":[{}],"planned":[{}],"history":[{}]}}"#,
+            running.join(","),
+            on(r#","ended":5,"saved":{}"#),
+            on(r#","ended":5,"mode":"implementing""#),
+        );
+        let mut app = app(&json);
+        let count = |app: &App| model::Phase::ALL.map(|p| p.count(&app.input));
+        assert_eq!(count(&app), [3, 1, 3]);
+        app.session_text.query = "nothing".into();
+        assert_eq!(drawn_text(|ui| counters_ui(ui, &app.input)), "3\n1\n3\n");
+        // the row with the logo and the theme fits the narrowest bar
+        assert!(drawn_text(|ui| app.panel(ui)).starts_with("3\n1\n3\n"));
     }
 
     #[test]

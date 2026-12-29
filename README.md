@@ -148,7 +148,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server;
   `tf live restart` (with the same options as `tf live`) stops it and starts a new one on the same
   port, for example after `tf update`: an open page connects to it by itself, and loads itself again
-  when the version is another one (not while you type). Under the logo the page shows the version of tf
+  when the version is another one (not while you type). Beside the logo three numbers
+  count the sessions of every project that plan, the saved plans, and the sessions that implement. Under
+  the logo the page shows the version of tf
   that runs: green for a stable one (a commit with a semver tag, `v0.3.0`), grey for a dev one. `check
   for updates` beside it asks the repository which version `main` has, with one `git ls-remote` that
   sends nothing of yours; the live asks it on this click only, never by itself. When `main` has another

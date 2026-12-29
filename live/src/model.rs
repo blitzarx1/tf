@@ -466,6 +466,20 @@ impl Phase {
         }
     }
 
+    pub fn color(self) -> Color32 {
+        match self {
+            Phase::Planning => Mode::Planning.color(),
+            Phase::Planned => State::Planned.color(),
+            Phase::Implementing => Mode::Implementing.color(),
+        }
+    }
+
+    /// How many sessions are in this phase, of every project.
+    pub fn count(self, input: &Input) -> usize {
+        let all = input.sessions.iter().chain(&input.planned);
+        all.filter(|s| Phase::of(s) == Some(self)).count()
+    }
+
     /// The phase of `s`: a plan that waits for the owner is still planning. None for a session that
     /// ended, and for one that has said nothing yet.
     pub fn of(s: &Session) -> Option<Phase> {
