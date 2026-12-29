@@ -193,7 +193,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 10. Pushes: the work goes on the session branch (`## projects`, Branches) and is pushed there. A
     push or a merge to the default branch of a repository (`main`, `master`, or what `origin/HEAD`
     points to) happens only when the owner chose that option in the options of rule 8; the option
-    names the branch (`merge into main and push`). An approved plan or an earlier choice of "push"
+    names the branch and is marked (`[warning] ... merge into main and push`). An approved plan or an earlier choice of "push"
     is not that choice. Never force-push the default branch.
 
 11. Custom skills: the owner flavors tf with skills of their own in `<.tf>/skill/<name>/SKILL.md`
@@ -228,7 +228,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     a play goes to an agent that waits in the project while no session runs there, else it starts
     Claude Code in the background, in plan mode; so many plans go on at once. Never stop or restart it (`tf live stop`,
     `tf live restart`) unless the owner asks: the agents of other sessions talk to it and wait on it
-    (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). A
+    (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). An option
+    with a deploy that restarts it, chosen by the owner at the end of a session, is such an ask. A
     bare `tf` stops there (`### tf`). The next
     action of `tf <n>`, `-t`, `-j` and `<description>` is the discovery of the custom skills, `tf
     skills` (rule 11); then, for `tf <n>`, `-t` and `-j`, to hand the tasks it picked to the running

@@ -3312,10 +3312,7 @@ impl App {
         for (i, o) in q.options.iter().enumerate() {
             if q.multi {
                 let mut on = marked.contains(&i);
-                if ui
-                    .checkbox(&mut on, RichText::new(&o.label).strong())
-                    .changed()
-                {
+                if ui.checkbox(&mut on, option_text(ui, &o.label)).changed() {
                     if on {
                         marked.insert(i);
                     } else {
@@ -3323,7 +3320,11 @@ impl App {
                     }
                 }
             } else {
-                let b = egui::Button::new(RichText::new(&o.label).strong()).wrap();
+                let (danger, _) = model::Danger::of(&o.label);
+                let mut b = egui::Button::new(option_text(ui, &o.label)).wrap();
+                if let Some(danger) = danger {
+                    b = b.stroke(egui::Stroke::new(1.0, danger.color()));
+                }
                 let b = b.min_size(egui::vec2(ui.available_width(), 28.0));
                 if ui.add(b.selected(given.contains(&i))).clicked() {
                     answer(o.label.clone());
@@ -4939,6 +4940,28 @@ fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hin
     }
 }
 
+/// The label of an option of a question. A mark of danger in front of it (`[warning]`, `[danger]`) is a
+/// badge in its colour; the answer that is sent has the label as the agent wrote it.
+fn option_text(ui: &egui::Ui, label: &str) -> egui::text::LayoutJob {
+    let (danger, rest) = model::Danger::of(label);
+    let format = |color: Color32| egui::TextFormat {
+        font_id: egui::TextStyle::Button.resolve(ui.style()),
+        color,
+        ..Default::default()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    if let Some(danger) = danger {
+        let badge = egui::TextFormat {
+            background: danger.color(),
+            ..format(colors().ink)
+        };
+        job.append(&format!(" {} ", danger.name()), 0.0, badge);
+    }
+    let gap = if danger.is_some() { 8.0 } else { 0.0 };
+    job.append(rest, gap, format(ui.visuals().strong_text_color()));
+    job
+}
+
 /// How a task of a session looks in its card: the mark, its colour, and whether it is struck through.
 /// What `tf.md` says of a closed task is over what the agent reports. Only a dropped task is struck.
 fn task_mark(state: Option<model::State>, status: model::Status) -> (&'static str, Color32, bool) {
@@ -5891,6 +5914,45 @@ mod tests {
                 log.height()
             );
         }
+    }
+
+    #[test]
+    fn a_dangerous_option_has_a_badge_and_its_whole_label_is_the_answer() {
+        let mut app = long_session("implementing");
+        let label = "[danger] close, commit and deploy";
+        app.input.plans[0].questions[0].options[0].label = label.into();
+        let ctx = egui::Context::default();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen = session_view(&mut app, &ctx, 0.0);
+        }
+        let button = seen.iter().find(|(s, _)| s.contains("deploy")).unwrap();
+        assert_eq!(button.0, " danger close, commit and deploy");
+        let at = button.1.center();
+        PLAN.with(|p| p.borrow_mut().clear());
+        for pressed in [true, false] {
+            let size = egui::vec2(400.0, 600.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events: vec![
+                    egui::Event::PointerMoved(at),
+                    egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let s = app.input.sessions[0].clone();
+                app.session_summary_ui(ui, &s);
+            });
+            out.textures_delta.clear();
+        }
+        let sent = PLAN.with(|p| std::mem::take(&mut *p.borrow_mut()));
+        assert_eq!(sent, [(1, "answer", format!("q1 {label}"))]);
     }
 
     #[test]

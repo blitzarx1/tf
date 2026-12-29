@@ -102,6 +102,42 @@ impl Kind {
     }
 }
 
+/// How dangerous an option of a question is, as the agent marks it in front of its label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Danger {
+    /// It changes what others share: a merge into the default branch.
+    Warning,
+    /// It changes what runs: a deploy.
+    Danger,
+}
+
+impl Danger {
+    pub fn name(self) -> &'static str {
+        match self {
+            Danger::Warning => "warning",
+            Danger::Danger => "danger",
+        }
+    }
+
+    pub fn color(self) -> Color32 {
+        match self {
+            Danger::Warning => theme::colors().orange,
+            Danger::Danger => theme::colors().red,
+        }
+    }
+
+    /// The mark in front of `label`, if it has one, and the rest of the label.
+    pub fn of(label: &str) -> (Option<Danger>, &str) {
+        for danger in [Danger::Warning, Danger::Danger] {
+            let mark = format!("[{}]", danger.name());
+            if let Some(rest) = label.trim_start().strip_prefix(&mark) {
+                return (Some(danger), rest.trim_start());
+            }
+        }
+        (None, label)
+    }
+}
+
 /// The status of a task of a session, as the agent reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]

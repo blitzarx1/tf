@@ -28,7 +28,8 @@ session (`tf skills`); if not, do it before the report.
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
    `#1`). Each task of the deps is closed on its own, with its own `A:`; when the deps were cut
    short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update
-   <goal> <id> done` for each task closed, and `tf session end <goal>` when the last is. Later follow-ups (rule 6) keep the last choice unless the owner
+   <goal> <id> done` for each task closed, and `tf session end <goal>` when the last is. A deploy the owner
+   chose runs after all of it, the end of the live session included (rule 8, Deploy). Later follow-ups (rule 6) keep the last choice unless the owner
    says otherwise.
 
 ## Rules
@@ -80,6 +81,32 @@ session (`tf skills`); if not, do it before the report.
    Every push option names its branch and is followed by the merge request link. When a branch is
    ready to land, offer `close, commit, push, merge into <default> and push` too, naming the default
    branch (rule 10): it is the owner's choice and never the agent's default.
+
+   **Deploy.** When the project has a deploy, one of the options always has it. A deploy is what makes the
+   finished work run on the setup of the owner or of the users. What it is depends on the project; look for
+   it in this order and take the first that says it:
+
+   1. a custom skill (rule 11 of `tf`);
+   2. `## deploy` in the `AGENTS.md` or the `CLAUDE.md` of the project;
+   3. the project itself: its README, its scripts, its CI. What you worked out so is your own finding: say
+      so in the description of the option, and offer to write it down as `## deploy`.
+
+   With none, say in one line of the report that no deploy was found. The option is a whole combination, as
+   any other: it holds what the deploy needs before it (`close, commit, push, merge into main and push,
+   deploy`), and its description names the commands and what they interrupt. When the four options of the
+   tool are not enough, leave out a smaller one and name it in the text of the question. The deploy is the
+   last thing done: after the close, the pushes and `tf session end`, because it may restart what the
+   session talks to. Report its output; a deploy that fails is said so, and the task stays closed.
+
+   **Danger.** The label of an option that deserves care starts with a mark, in the terminal and on the
+   page, where it is a coloured badge:
+
+   * `[warning]`: a merge into the default branch and its push;
+   * `[danger]`: a deploy.
+
+   An option with several actions has the strongest mark, once: `[danger] close, commit, push, merge into
+   main and push, deploy`. Mark another action the same way when it is as hard to take back. An option that
+   needs no care has no mark.
 
    After the answer do all the chosen actions and nothing else; never leave an action of an option
    for a later question. Words of the owner's own are an instruction: do what they say; when they ask

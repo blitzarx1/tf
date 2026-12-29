@@ -237,7 +237,10 @@ lands in another file in silence. The agent uses them so that every agent does t
     answer is approved on the page;
   * when the work is finished the agent asks how the session ends (a question with the header `End
     session`): the session card and the session view have a button for each option, a field to say
-    in your own words what to do, and `answer in terminal`. In the session view they stay on top
+    in your own words what to do, and `answer in terminal`. One option has the deploy, when the project has
+    one: the agent finds it in a custom skill, under `## deploy` in the `AGENTS.md` of the project, or in
+    the project itself. An option that deserves care says so in front, `[warning]` for a merge into the
+    default branch and `[danger]` for a deploy: a coloured badge on the page. In the session view they stay on top
     while the rest scrolls. It is no card of the graph;
   * the session view shows the plan open while it waits for your approval and folded after it, with
     the log of the session under it;

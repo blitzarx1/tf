@@ -37,3 +37,15 @@ an agent once, and is not written into the cli, the installer or the skills.
 
 Every time shown in any interface (the live page, the cli, the skills) is in UTC and ends with `UTC`,
 each one by itself: `2026-10-18 11:00 UTC`. An age (`5m ago`) has no zone.
+
+## deploy
+
+The deploy of tf puts the finished work on this machine. It needs the work merged into `main` and pushed,
+because `tf update` builds what is there:
+
+1. `tf update`: the skills, `base.md` and the cli in `$HOME/.tf`;
+2. `tf live restart`: the server and the page of the new version;
+3. the owner reloads the open page, and an agent session that already runs keeps the old text of the skills.
+
+The restart loses the plans that background agents are making at that moment: say so in the option. The
+agents that implement go on, but the page does not see their end.
