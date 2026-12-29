@@ -3980,41 +3980,36 @@ impl App {
         }
     }
 
-    /// The switch of the theme; the server keeps the choice with the layout.
-    fn theme_ui(&mut self, ui: &mut egui::Ui) {
+    /// The switch of the theme, the symbol of the one a click switches to; the server keeps the choice
+    /// with the layout.
+    fn theme_ui(&mut self, ui: &mut egui::Ui) -> egui::Response {
         let other = theme::other(ui.ctx().theme());
-        let text = match other {
-            egui::Theme::Light => "☀ light",
-            egui::Theme::Dark => "🌙 dark",
-        };
         let hint = format!("switch to the {} theme", theme::name(other));
-        if ui.button(text).on_hover_text(hint).clicked() {
+        let symbol = sun_or_moon(ui, other).on_hover_text(hint);
+        if symbol.clicked() {
             LAYOUT.with(|out| {
                 self.layout
                     .set_theme(other, &mut out.borrow_mut(), now_ms())
             });
         }
+        symbol
     }
 
     fn panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        // in a narrow bar the switch of the theme would cover the counters
-        let wide = ui.available_width() >= 230.0;
         ui.horizontal(|ui| {
             logo(ui);
-            if wide {
-                ui.add_space(6.0);
-                counters_ui(ui, &self.input);
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.theme_ui(ui)
+                counters_ui(ui, &self.input);
             });
         });
         ui.add_space(4.0);
-        if !wide {
-            ui.horizontal(|ui| counters_ui(ui, &self.input));
-        }
-        version_ui(ui, &self.input.version);
+        let version = self.input.version.clone();
+        ui.horizontal_wrapped(|ui| {
+            self.theme_ui(ui);
+            version_ui(ui, &version);
+        });
+        version_note_ui(ui, &version);
         ui.add_space(4.0);
         self.tabs_ui(ui);
         ui.add_space(4.0);
@@ -4804,8 +4799,8 @@ const COST_HINT: &str =
 /// How much of the ground the shade over it hides.
 const GROUND_SHADE: f32 = 0.72;
 
-/// The `tf` mark: two letters of a 5x7 pixel font, drawn as squares (no font, the same everywhere).
-/// The version of tf under the logo, and its update. Only a click asks the repository for its version.
+/// The version of tf under the logo, and its update, in the row it is given. Only a click asks the
+/// repository for its version.
 fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
     use model::Update;
     if v.now.is_empty() {
@@ -4814,53 +4809,58 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
     let click = |what| UPDATE.with(|u| u.set(Some(what)));
     let small =
         |text: &str, color| egui::Label::new(RichText::new(text).small().color(color)).wrap();
+    let link = |ui: &mut egui::Ui, text: &str, hint: &str, what| {
+        let link = ui.link(RichText::new(text).small());
+        if link.on_hover_text(hint).clicked() {
+            click(what);
+        }
+    };
     let muted = colors().muted;
-    ui.horizontal_wrapped(|ui| {
-        let (color, hint) = match v.stable {
-            true => (colors().green, "stable: a semver tag"),
-            false => (muted, "dev: no semver tag of its own"),
-        };
-        ui.add(small(&v.now, color)).on_hover_text(hint);
-        if let Some(at) = v.at {
-            let since = ago(now_secs().saturating_sub(at));
-            let text = format!("{} · {since} ago", model::utc(at));
-            let hint = "when this version was committed";
-            ui.add(small(&text, muted)).on_hover_text(hint);
+    let (color, hint) = match v.stable {
+        true => (colors().green, "stable: a semver tag"),
+        false => (muted, "dev: no semver tag of its own"),
+    };
+    ui.add(small(&v.now, color)).on_hover_text(hint);
+    if let Some(at) = v.at {
+        let since = ago(now_secs().saturating_sub(at));
+        let text = format!("{} · {since} ago", model::utc(at));
+        let hint = "when this version was committed";
+        ui.add(small(&text, muted)).on_hover_text(hint);
+    }
+    match v.state {
+        Update::Checking => drop(ui.add(small("checking...", muted))),
+        Update::Updating => drop(ui.add(small("updating...", colors().blue))),
+        Update::Restarting => drop(ui.add(small("restarting...", colors().blue))),
+        Update::Installed => {
+            ui.add(small(
+                "installed, restarts when the plans are done",
+                colors().blue,
+            ));
+            let hint = "the plans that agents are making now are lost";
+            let danger = RichText::new(" danger ").small().color(colors().ink);
+            ui.label(danger.background_color(model::Danger::Danger.color()));
+            link(ui, "restart now", hint, "restart");
         }
-        match v.state {
-            Update::Checking => drop(ui.add(small("checking...", muted))),
-            Update::Updating => drop(ui.add(small("updating...", colors().blue))),
-            Update::Restarting => drop(ui.add(small("restarting...", colors().blue))),
-            Update::Installed => {
-                ui.add(small(
-                    "installed, restarts when the plans are done",
-                    colors().blue,
-                ));
-                let hint = "the plans that agents are making now are lost";
-                let now = ui.button(option_text(ui, "[danger] restart now"));
-                if now.on_hover_text(hint).clicked() {
-                    click("restart");
-                }
-            }
-            Update::Newer => {
-                let hint = "runs `tf update` and restarts the live; `main` has this version";
-                let to = ui.button(format!("update to {}", v.note));
-                if to.on_hover_text(hint).clicked() {
-                    click("update");
-                }
-            }
-            Update::Rest | Update::Latest | Update::Failed => {
-                if v.state == Update::Latest {
-                    ui.add(small("the latest", colors().green));
-                }
-                let hint = "asks the repository of tf which version `main` has";
-                let check = ui.small_button("check for updates");
-                if check.on_hover_text(hint).clicked() {
-                    click("check");
-                }
-            }
+        Update::Newer => {
+            let hint = "runs `tf update` and restarts the live; `main` has this version";
+            link(ui, &format!("update to {}", v.note), hint, "update");
         }
-    });
+        Update::Rest | Update::Latest | Update::Failed => {
+            if v.state == Update::Latest {
+                ui.add(small("the latest", colors().green));
+            }
+            let hint = "asks the repository of tf which version `main` has";
+            link(ui, "check for updates", hint, "check");
+        }
+    }
+}
+
+/// What the state of the update says beside its name, under the row of the version.
+fn version_note_ui(ui: &mut egui::Ui, v: &model::Version) {
+    use model::Update;
+    let small =
+        |text: &str, color| egui::Label::new(RichText::new(text).small().color(color)).wrap();
+    let muted = colors().muted;
     let note = match v.state {
         Update::Updating => small(&v.note, muted).truncate(),
         Update::Installed => small(&format!("an agent works in {}", v.note), muted),
@@ -4872,32 +4872,78 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
     }
 }
 
-/// How many sessions plan, are planned and implement now, in every project, whatever the filters say: a
-/// dot in the colour of the phase and the number, faded when it is none.
-fn counters_ui(ui: &mut egui::Ui, input: &Input) {
-    for phase in model::Phase::ALL {
-        let n = phase.count(input);
+/// How many sessions plan, are planned and implement now, in every project, whatever the filters say:
+/// one above the other, a dot in the colour of the phase and the number, faded when it is none. The
+/// hover says what each counts.
+fn counters_ui(ui: &mut egui::Ui, input: &Input) -> egui::Response {
+    const ROW: f32 = 11.0;
+    let counts = model::Phase::ALL.map(|p| (p, p.count(input)));
+    let font = egui::FontId::proportional(10.0);
+    let number = |ui: &egui::Ui, n: usize, color| {
+        ui.painter()
+            .layout_no_wrap(n.to_string(), font.clone(), color)
+    };
+    let widths = counts.map(|(_, n)| number(ui, n, colors().text).size().x);
+    let width = 12.0 + widths.into_iter().fold(0.0, f32::max);
+    let size = egui::vec2(width, ROW * counts.len() as f32);
+    let (rect, block) = ui.allocate_exact_size(size, egui::Sense::hover());
+    for (i, (phase, n)) in counts.into_iter().enumerate() {
         let fade = if n == 0 { 0.4 } else { 1.0 };
-        let hint = match phase {
-            model::Phase::Planning => "sessions that plan, or whose plan waits for you",
-            model::Phase::Planned => "saved plans that wait for their start",
-            model::Phase::Implementing => {
-                "sessions that implement, or do what you chose as their end"
-            }
-        };
-        let row = ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-            let color = phase.color().gamma_multiply(fade);
-            ui.painter().circle_filled(r.center(), 4.0, color);
-            let color = colors().text.gamma_multiply(fade);
-            ui.label(RichText::new(n.to_string()).color(color));
-        });
-        let name = format!("{} {n}: {hint}", phase.name());
-        row.response.on_hover_text(name);
+        let y = rect.top() + ROW * (i as f32 + 0.5);
+        let dot = egui::pos2(rect.left() + 3.5, y);
+        let color = phase.color().gamma_multiply(fade);
+        ui.painter().circle_filled(dot, 3.5, color);
+        let color = colors().text.gamma_multiply(fade);
+        let text = number(ui, n, color);
+        let at = egui::pos2(rect.right() - text.size().x, y - text.size().y / 2.0);
+        ui.painter().galley(at, text, color);
     }
+    block.on_hover_ui(|ui| {
+        for (phase, n) in counts {
+            let what = match phase {
+                model::Phase::Planning => "sessions that plan, or whose plan waits for you",
+                model::Phase::Planned => "saved plans that wait for their start",
+                model::Phase::Implementing => {
+                    "sessions that implement, or do what you chose as their end"
+                }
+            };
+            ui.horizontal(|ui| {
+                let name = format!("{} {n}", phase.name());
+                ui.label(RichText::new(name).color(phase.color()).strong());
+                ui.label(RichText::new(what).small().color(colors().muted));
+            });
+        }
+    })
 }
 
+/// The symbol of a theme, a sun or a moon, in the colour of the quiet texts: painted, for the ones of
+/// the font have colours of their own.
+fn sun_or_moon(ui: &mut egui::Ui, of: egui::Theme) -> egui::Response {
+    let size = egui::Vec2::splat(14.0);
+    let (rect, symbol) = ui.allocate_exact_size(size, egui::Sense::click());
+    let color = match symbol.hovered() {
+        true => colors().text,
+        false => colors().muted,
+    };
+    let (at, paint) = (rect.center(), ui.painter());
+    match of {
+        egui::Theme::Light => {
+            paint.circle_filled(at, 3.0, color);
+            for i in 0..8 {
+                let ray = egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 8.0);
+                let ends = [at + ray * 4.6, at + ray * 6.6];
+                paint.line_segment(ends, egui::Stroke::new(1.2, color));
+            }
+        }
+        egui::Theme::Dark => {
+            paint.circle_filled(at, 5.5, color);
+            paint.circle_filled(at + egui::vec2(2.6, -1.8), 4.8, colors().panel);
+        }
+    }
+    symbol.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The `tf` mark: two letters of a 5x7 pixel font, drawn as squares (no font, the same everywhere).
 fn logo(ui: &mut egui::Ui) {
     // square, even strokes, no curls: 4 columns a letter and one empty between them
     const GLYPHS: [[&str; 7]; 2] = [
@@ -8151,7 +8197,11 @@ mod tests {
         let count = |app: &App| model::Phase::ALL.map(|p| p.count(&app.input));
         assert_eq!(count(&app), [3, 1, 3]);
         app.session_text.query = "nothing".into();
-        assert_eq!(drawn_text(|ui| counters_ui(ui, &app.input)), "3\n1\n3\n");
+        let mut rect = egui::Rect::NOTHING;
+        let text = drawn_text(|ui| rect = counters_ui(ui, &app.input).rect);
+        assert_eq!(text, "3\n1\n3\n");
+        // one above the other
+        assert!(rect.height() > 1.5 * rect.width(), "{rect}");
         // they stand beside the logo
         assert!(drawn_text(|ui| app.panel(ui)).starts_with("3\n1\n3\n"));
     }
@@ -8163,7 +8213,10 @@ mod tests {
                 r#"{{"now":"0.3.0-dev (b22cc37)","stable":false,"state":"{state}","note":"{note}"}}"#
             );
             let v: model::Version = serde_json::from_str(&json).unwrap();
-            let text = drawn_text(|ui| version_ui(ui, &v));
+            let text = drawn_text(|ui| {
+                version_ui(ui, &v);
+                version_note_ui(ui, &v);
+            });
             assert!(text.contains("0.3.0-dev (b22cc37)"), "{text}");
             text
         };
@@ -8177,6 +8230,18 @@ mod tests {
         assert!(installed.contains("restart now") && installed.contains("dev/tf"));
         let failed = row("failed", "no answer");
         assert!(failed.contains("no answer") && failed.contains("check for updates"));
+        // each link sends its click
+        for (state, text, what) in [
+            ("rest", "check for updates", "check"),
+            ("newer", "update to 0.4.0", "update"),
+            ("installed", "restart now", "restart"),
+        ] {
+            let v = format!(r#"{{"now":"0.3.0","state":"{state}","note":"0.4.0"}}"#);
+            let v: model::Version = serde_json::from_str(&v).unwrap();
+            take_update();
+            click_text(text, |ui| version_ui(ui, &v));
+            assert_eq!(take_update(), Some(what));
+        }
         // the time of its commit, in UTC and as an age
         let v = r#"{"now":"0.3.0 (b22cc37)","at":60,"stable":true,"state":"rest"}"#;
         let v: model::Version = serde_json::from_str(v).unwrap();
@@ -8201,14 +8266,36 @@ mod tests {
             assert_eq!(ui.ctx().theme(), egui::Theme::Light);
             assert!(!ui.visuals().dark_mode);
             assert_eq!(ui.visuals().panel_fill, colors().panel);
-            app.theme_ui(ui)
+            app.theme_ui(ui);
         });
-        assert!(text.contains("dark"), "{text}");
+        // a symbol and no word
+        assert_eq!(text, "");
         take_layout(true);
-        LAYOUT.with(|out| {
-            app.layout
-                .set_theme(egui::Theme::Dark, &mut out.borrow_mut(), 0.0)
-        });
+        let ctx = egui::Context::default();
+        let mut show = |events: Vec<egui::Event>| {
+            let mut at = egui::Pos2::ZERO;
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                theme::register(ui.ctx());
+                theme::follow(ui, app.layout.theme.unwrap());
+                at = app.theme_ui(ui).rect.center();
+            });
+            out.textures_delta.clear();
+            at
+        };
+        let pos = show(Vec::new());
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        show(vec![egui::Event::PointerMoved(pos), button(true)]);
+        show(vec![button(false)]);
+        assert_eq!(app.layout.theme, Some(egui::Theme::Dark));
         assert_eq!(take_layout(true).as_deref(), Some("theme dark\n"));
     }
 
