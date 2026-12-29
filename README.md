@@ -326,10 +326,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   The `groom` button beside it, for a draft and for a task of the backlog (or `groom 2 of 5 tasks` of a multiselect), has a small model put
   the task in order with no planning: a clear title and description, its tags and its links. It starts at once, with a session for
   each task. What it finds shows in the graph while it is written, dashed, for nothing of it is in `tf.md`: it is in the memory of the
-  live only, and a restart loses it. On the card of the session you correct the texts and drop a tag or a link with a click, read
-  what is unclear and which model is recommended for the planning, and then `accept` it: the draft is a `[todo]`. For the backlog you choose
+  live only, and a restart loses it. On the card of the session you correct the texts and drop a tag or a link with a click, answer
+  what is unclear, with one of the options it offers or in your words, and see which model is recommended for the planning, and then `accept` it: the draft is a `[todo]`. For the backlog you choose
   `keep in backlog`, `move to todo` or `rip`, and one of them is recommended with its reason. `groom again` sends it back
-  with your words, and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
+  with your words and your answers (an answer you accept without that is written under the text), and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
   New tasks may go to a session that is there already, also one that has ended: the list of `▶ plan` has the
   last five of the project under the terminals, each with its title, when it ended and how long its
   conversation is (`142.0k tokens`, all of which its agent reads again), and while tasks are selected in the
@@ -823,7 +823,7 @@ instructions. Name the three biggest risks of the plan, one short line each.
   what waits for it, the tags, the closest tasks and, for the backlog, what was done since. A `groom.md` of yours takes its place, for
   your own rules of a good task; with an empty `on:` nothing is groomed, and the card says so. Its answer is `{"tags": [], "after": [],
   "before": [], "cause": [], "title": "...", "description": "...", "type": "task|bug|question", "verdict": "keep|todo|rip",
-  "why": "...", "open": []}`, in this order, for the page shows each part when it is written; a tag or a task that does not exist is dropped;
+  "why": "...", "open": [{"question": "...", "options": []}]}`, in this order, for the page shows each part when it is written; a tag or a task that does not exist is dropped;
 * tf ships the hook `models` too (`on: groom, groomed, planned`), which makes the recommendation. A `models.md` of yours takes
   its place, for rules of your own on which model does what; with an empty `on:` nothing is recommended and no
   call is made. Its answer is `{"size": "small|medium|large", "model": "<id>", "why": "...", "tasks": [{"id": 1, "tags":

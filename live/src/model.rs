@@ -227,6 +227,14 @@ pub enum GroomState {
     Failed,
 }
 
+/// A question of a grooming, with the answers the model offers, if any.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Open {
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
 /// The grooming of a task by the service model (`Session::grooming`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Grooming {
@@ -243,7 +251,7 @@ pub struct Grooming {
     pub why: String,
     /// What the owner has to decide before the work can be planned.
     #[serde(default)]
-    pub open: Vec<String>,
+    pub open: Vec<Open>,
     /// What went wrong, with the model or with the writing.
     #[serde(default)]
     pub failed: String,

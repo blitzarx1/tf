@@ -247,7 +247,7 @@ impl Task {
         let parts = [
             ("The task", own, 7_000),
             ("Your last answer", self.last.clone(), 3_500),
-            ("What the owner says to it", self.words.clone(), 1_000),
+            ("What the owner says to it", self.words.clone(), 3_000),
             ("What blocks it", short(&self.blockers), 2_500),
             ("What it blocks", short(&self.blocks), 2_000),
             ("Where it came from", short(&self.causes), 1_000),
@@ -271,6 +271,13 @@ impl Task {
     }
 }
 
+/// What the owner has to say before the work can be planned, with the answers the model offers, if any.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Open {
+    pub question: String,
+    pub options: Vec<String>,
+}
+
 /// What a grooming says of a task. While the answer is written the texts that are not there yet are empty.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Groomed {
@@ -281,7 +288,7 @@ pub struct Groomed {
     /// Where a task of the backlog should go: `keep`, `todo` or `rip`; empty when it does not say.
     pub verdict: String,
     pub why: String,
-    pub open: Vec<String>,
+    pub open: Vec<Open>,
 }
 
 /// Why the answer of a grooming is not used.
@@ -332,8 +339,19 @@ impl Groomed {
             },
             why: line(&v["why"], 400),
             open: open
-                .map(|q| line(q, 200))
-                .filter(|q| !q.is_empty())
+                .map(|q| {
+                    // a question with no options may be a plain text
+                    let plain = q.is_string();
+                    let options = q["options"].as_array().into_iter().flatten();
+                    let options = options.map(|o| line(o, 100)).filter(|o| !o.is_empty());
+                    let options: Vec<String> = options.take(4).collect();
+                    Open {
+                        question: line(if plain { q } else { &q["question"] }, 200),
+                        // one option is no choice
+                        options: Some(options).filter(|o| o.len() > 1).unwrap_or_default(),
+                    }
+                })
+                .filter(|q| !q.question.is_empty())
                 .take(3)
                 .collect(),
         }
@@ -652,7 +670,7 @@ mod tests {
 
     const GROOMED: &str = r##"```json
 {"tags": ["live", "magic"], "after": [3, 99, 7], "before": ["5"], "cause": [], "title": "the \"login\" page",
- "description": "Why.\n\n## [todo] not a task\n\n* a {b}\n</details>", "type": "bug", "verdict": "rip", "why": "5  did it", "open": ["which page?", ""]}
+ "description": "Why.\n\n## [todo] not a task\n\n* a {b}\n</details>", "type": "bug", "verdict": "rip", "why": "5  did it", "open": [{"question": "which page?", "options": ["the  first", "", "both"]}, "", "why?", {"question": "x", "options": ["one"]}]}
 ```"##;
 
     fn known(id: u64) -> bool {
@@ -670,7 +688,14 @@ mod tests {
         assert_eq!(all.title, "the \"login\" page");
         assert_eq!(all.desc, "Why.\n\n\n**[todo] not a task**\n\n\n* a {b}");
         assert_eq!((all.kind, all.verdict.as_str()), (Kind::Bug, "rip"));
-        assert_eq!((all.why.as_str(), all.open.len()), ("5 did it", 1));
+        let open: Vec<(&str, usize)> = all
+            .open
+            .iter()
+            .map(|o| (o.question.as_str(), o.options.len()))
+            .collect();
+        assert_eq!(all.why, "5 did it");
+        assert_eq!(open, [("which page?", 2), ("why?", 0), ("x", 0)]);
+        assert_eq!(all.open[0].options, ["the first", "both"]);
         for bad in [
             "",
             "no",

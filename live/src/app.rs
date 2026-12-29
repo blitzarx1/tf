@@ -4369,6 +4369,7 @@ impl App {
             small(ui, why, colors().orange);
         }
         let ready = g.state == Ready;
+        let (mut answers, mut unsent) = (Vec::new(), None);
         let plan = self.input.plans.iter().find(|p| p.goal == s.id);
         if let Some(d) = plan.and_then(|p| p.drafts.first()) {
             // the texts belong to this result: another one starts with its own, also after a restart of the
@@ -4392,11 +4393,18 @@ impl App {
                 say("edit", now.body());
             }
             if ready {
-                self.groomed_words(ui, s, g);
-                // what is typed and not sent yet goes first
+                answers = self.groomed_words(ui, s, g, id);
+                unsent = edited.then(|| now.body());
+                // what is typed and not sent yet goes first; an answer the model did not work in is written
+                // under the text, so that none is lost
                 let accept = |to: &str| {
-                    if edited {
-                        say("edit", now.body());
+                    let mut last = now.clone();
+                    for (i, (q, a)) in answers.iter().enumerate() {
+                        let gap = if i == 0 { "\n\n" } else { "\n" };
+                        last.desc = format!("{}{gap}* {q} {a}", last.desc.trim_end());
+                    }
+                    if edited || !answers.is_empty() {
+                        say("edit", last.body());
                     }
                     say("accept", to.into());
                 };
@@ -4446,9 +4454,21 @@ impl App {
             _ => kept_input(ui, id, "what to change", "").0,
         };
         ui.horizontal_wrapped(|ui| {
-            let hint = "the model does it again, with your words and what it said";
-            if g.state != Runs && ui.small_button("groom again").on_hover_text(hint).clicked() {
-                say("again", words.trim().to_string());
+            let hint = "the model does it again, with your words, your answers and what it said";
+            let name = match answers.is_empty() {
+                true => "groom again",
+                false => "groom again with the answers",
+            };
+            if g.state != Runs && ui.small_button(name).on_hover_text(hint).clicked() {
+                if let Some(body) = unsent {
+                    say("edit", body);
+                }
+                let answers = answers.iter();
+                let mut all: Vec<String> = answers
+                    .map(|(q, a)| format!("You asked: {q}\nThe answer: {a}"))
+                    .collect();
+                all.extend(Some(words.trim().to_string()).filter(|w| !w.is_empty()));
+                say("again", all.join("\n\n"));
                 ui.data_mut(|d| d.remove_temp::<String>(id));
             }
             let hint = "drop the result: the task stays as it is";
@@ -4506,16 +4526,45 @@ impl App {
         dropped
     }
 
-    /// What the model says beside the result: why, what is open, and the model for the planning.
-    fn groomed_words(&self, ui: &mut egui::Ui, s: &model::Session, g: &model::Grooming) {
+    /// What the model says beside the result: why, what is open, each question with a field for the answer of
+    /// the owner, and the model for the planning. Returns the questions that have an answer, with it; the
+    /// fields keep it under `id`, the one of the result.
+    fn groomed_words(
+        &self,
+        ui: &mut egui::Ui,
+        s: &model::Session,
+        g: &model::Grooming,
+        id: egui::Id,
+    ) -> Vec<(String, String)> {
+        let mut answers = Vec::new();
         let line = |ui: &mut egui::Ui, text: String, color| {
             ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
         };
         if !g.why.is_empty() {
             line(ui, g.why.clone(), colors().text);
         }
-        for q in &g.open {
-            line(ui, format!("open: {q}"), colors().orange);
+        for (i, q) in g.open.iter().enumerate() {
+            line(ui, format!("open: {}", q.question), colors().orange);
+            let id = id.with(("answer", i));
+            let was = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+            // an option fills the field, and a second click on it takes it back
+            for o in &q.options {
+                let b = egui::Button::new(option_text(ui, o)).wrap();
+                let b = b.min_size(egui::vec2(ui.available_width(), 0.0));
+                let on = was.trim() == o;
+                if ui.add(b.selected(on)).clicked() {
+                    let text = if on { String::new() } else { o.clone() };
+                    ui.data_mut(|d| d.insert_temp(id, text));
+                }
+            }
+            let hint = match q.options.is_empty() {
+                true => "your answer",
+                false => "or another answer",
+            };
+            let answer = kept_input(ui, id, hint, "").0;
+            if !answer.trim().is_empty() {
+                answers.push((q.question.clone(), answer.trim().to_string()));
+            }
         }
         let named = |a: &model::Advice| {
             let m = self.input.models.iter().find(|m| m.id == a.model)?;
@@ -4529,6 +4578,7 @@ impl App {
             line(ui, text, colors().green);
         }
         Self::look_ui(ui, s.looks, "looking for a model for the planning...", "");
+        answers
     }
 
     /// That a small model looks for a recommendation (`what`), or why it has none.
@@ -6308,7 +6358,7 @@ mod tests {
         let session = |id: u64| {
             format!(
                 r#"{{"id":{id},"tasks":[{{"id":{id}}}],"advice":{{"model":"m-small","size":"small","why":"one place"}},
-                "grooming":{{"state":"{state}","n":1,"backlog":{},"why":"3 did a part","open":["which one?"]{more}}}}}"#,
+                "grooming":{{"state":"{state}","n":1,"backlog":{},"why":"3 did a part","open":[{{"question":"which one?"}},{{"question":"how far?","options":["all of it","a part"]}}]{more}}}}}"#,
                 id == 2
             )
         };
@@ -6461,6 +6511,50 @@ mod tests {
             requests(),
             [("grooming/2/accept".to_string(), "backlog".to_string())]
         );
+    }
+
+    #[test]
+    fn an_open_question_is_answered_on_the_card() {
+        let app = groomed("ready", "");
+        let s = app.input.sessions[0].clone();
+        let id = egui::Id::unique(("groomed", 1u64, s.at, 1u64));
+        let draw = |title: &'static str| {
+            let (app, s) = (&app, &s);
+            move |ui: &mut egui::Ui| {
+                ui.data_mut(|d| {
+                    d.insert_temp(id.with(("answer", 0usize)), " the first ".to_string());
+                    d.insert_temp(id.with("title"), title.to_string());
+                });
+                app.session_block(ui, s, &mut None, &mut None)
+            }
+        };
+        let card = drawn_text(|ui| app.session_block(ui, &s, &mut None, &mut None));
+        assert!(card.contains("which one?\nyour answer\n"), "{card}");
+        assert!(card.contains("groom again\n"), "{card}");
+        requests();
+        // back to the model, after a title that was typed
+        click_text("groom again with the answers", draw("mine"));
+        let sent = requests();
+        assert_eq!(sent[0].0, "grooming/1/edit");
+        assert!(sent[0].1.contains("title: mine\n") && !sent[0].1.contains("the first"));
+        let words = "You asked: which one?\nThe answer: the first";
+        assert_eq!(sent[1], ("grooming/1/again".into(), words.into()));
+        // an option is an answer as it stands, and a second click takes it back
+        let show = |ui: &mut egui::Ui| app.session_block(ui, &s, &mut None, &mut None);
+        assert!(card.contains("how far?\nall of it\na part\nor another answer\n"));
+        click_all(&["a part", "groom again with the answers"], show);
+        let words = "You asked: how far?\nThe answer: a part";
+        assert_eq!(requests(), [("grooming/1/again".into(), words.into())]);
+        click_all(&["all of it", "all of it", "groom again"], show);
+        assert_eq!(requests(), [("grooming/1/again".into(), String::new())]);
+        // accepted as it is: the answer is in the text
+        click_text("accept", draw("clear"));
+        let sent = requests();
+        assert!(
+            sent[0].1.ends_with("\n\ntext\n\n* which one? the first"),
+            "{sent:?}"
+        );
+        assert_eq!(sent[1].0, "grooming/1/accept");
     }
 
     #[test]

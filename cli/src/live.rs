@@ -1003,7 +1003,7 @@ pub(crate) struct Grooming {
     words: String,
     verdict: String,
     why: String,
-    open: Vec<String>,
+    open: Vec<groom::Open>,
     /// What went wrong: the call, or the writing of the result.
     failed: String,
     /// The session of this task in the history, which is there again when the grooming is dropped.
@@ -1018,8 +1018,11 @@ impl Grooming {
             GroomState::Writing => "writing",
             GroomState::Failed => "failed",
         };
+        let open = self.open.iter();
+        let open = open.map(|o| serde_json::json!({"question": o.question, "options": o.options}));
+        let open: Vec<serde_json::Value> = open.collect();
         serde_json::json!({"state": state, "n": self.n, "backlog": self.backlog, "verdict": self.verdict,
-            "why": self.why, "open": self.open, "failed": self.failed})
+            "why": self.why, "open": open, "failed": self.failed})
     }
 }
 
@@ -8236,7 +8239,7 @@ mod tests {
     }
 
     /// What the hook says of a task: a tag and links that exist and that do not.
-    const GROOMED: &str = "{\"tags\":[\"ui\",\"nope\"],\"after\":[3,99,30],\"before\":[],\"cause\":[],\"title\":\"a clear title\",\"description\":\"# Why\\nit helps\",\"type\":\"bug\",\"verdict\":\"todo\",\"why\":\"3 is done\",\"open\":[\"which one?\"]}";
+    const GROOMED: &str = "{\"tags\":[\"ui\",\"nope\"],\"after\":[3,99,30],\"before\":[],\"cause\":[],\"title\":\"a clear title\",\"description\":\"# Why\\nit helps\",\"type\":\"bug\",\"verdict\":\"todo\",\"why\":\"3 is done\",\"open\":[{\"question\":\"which one?\",\"options\":[\"a\",\"b\"]}]}";
 
     /// A server with the draft 30 and the task 40 of the backlog in `dev/a`. The hook that grooms writes the
     /// links, waits for the file `dev/go` and says `GROOMED`; its calls read `dev/in.<n>`. The `tf` that writes
@@ -8309,6 +8312,7 @@ mod tests {
         let json = until(port, "\"state\":\"ready\"");
         assert!(json.contains("a clear title") && json.contains("**Why**"));
         assert!(json.contains("\"why\":\"3 is done\"") && json.contains("which one?"));
+        assert!(json.contains("\"options\":[\"a\",\"b\"]"), "{json}");
         // a draft has no verdict
         assert!(json.contains("\"verdict\":\"\""), "{json}");
         until(port, "\"advice\":{\"model\":\"claude-sonnet-5-6\"");

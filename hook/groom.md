@@ -17,7 +17,7 @@ that the input does not show. The line `state:` says what the task is:
 
 Answer with one JSON object and nothing else, with no code fence, with the keys in this order:
 
-{"tags": [], "after": [], "before": [], "cause": [], "title": "...", "description": "...", "type": "task", "verdict": "keep", "why": "...", "open": []}
+{"tags": [], "after": [], "before": [], "cause": [], "title": "...", "description": "...", "type": "task", "verdict": "keep", "why": "...", "open": [{"question": "...", "options": ["...", "..."]}]}
 
 * tags: one to three, only from `# The tags`, by what they mean, and none the task has.
 * after: the ids of the tasks this one builds on or must wait for. before: the ids of the tasks that wait for this
@@ -36,8 +36,11 @@ Answer with one JSON object and nothing else, with no code fence, with the keys 
   link that is stale. For a draft what you changed in the meaning, if anything.
 * open: what the owner has to decide or say before the work can be planned, one short question each, at most
   three. Never guess such a thing in the description. An empty list when nothing is open.
+  options: two to four short answers the owner may pick, each complete by itself, the one you would take first; an
+  empty list when the answer can only be the owner's own words. The owner can always write another one.
 
 `# Your last answer` and `# What the owner says to it` are there when the owner sent the task back: change what
-they ask for and keep the rest.
+they ask for and keep the rest. An answer to one of your questions goes into the description as a decision, and the
+question is not open any more.
 
 Write in the language of the task.
