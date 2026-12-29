@@ -147,8 +147,14 @@ lands in another file in silence. The agent uses them so that every agent does t
   ones at once. It never writes a `tf.md`; the port and the pid are in `~/.tf/.live`, the
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server;
   `tf live restart` (with the same options as `tf live`) stops it and starts a new one on the same
-  port, for example after `tf update`: an open page connects to it by itself, and a reload gives
-  it the new version of the page. The state of the
+  port, for example after `tf update`: an open page connects to it by itself, and loads itself again
+  when the version is another one (not while you type). Under the logo the page shows the version of tf
+  that runs: green for a stable one (a commit with a semver tag, `v0.3.0`), grey for a dev one. `check
+  for updates` beside it asks the repository which version `main` has, with one `git ls-remote` that
+  sends nothing of yours; the live asks it on this click only, never by itself. When `main` has another
+  one, `update to ...` runs `tf update` (its output is in `~/.tf/.update.log`) and restarts the live. The
+  restart waits while an agent plans, or works in the background, because it would lose the plan;
+  `restart now` does not wait. The state of the
   live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
   their history are there again when a server starts, and a session that ran goes on, its agent
   speaks to the new server; the layout of the page is kept there too, and the log of each session:

@@ -73,6 +73,8 @@ thread_local! {
     static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
+    static UPDATE: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static TYPING: Cell<bool> = const { Cell::new(false) };
     /// What the owner did to a plan: the goal, the action (`answer`, `decline`, `restore`,
     /// `edit`; `start`, `keep` and `terminal` to a hook that waits) and its body; the page sends each to the server.
     static PLAN: RefCell<Vec<(u64, &'static str, String)>> = const { RefCell::new(Vec::new()) };
@@ -105,6 +107,17 @@ fn now_ms() -> f64 {
 /// The session the owner ended with its `end` button, if any since the last call.
 pub fn take_end() -> Option<u64> {
     END.with(|e| e.take())
+}
+
+/// What the owner clicked beside the version, if anything since the last call: `check`, `update` or
+/// `restart`.
+pub fn take_update() -> Option<&'static str> {
+    UPDATE.with(Cell::take)
+}
+
+/// Whether a text field has the focus: the page does not load itself again then.
+pub fn typing() -> bool {
+    TYPING.with(Cell::get)
 }
 
 /// The tasks the owner sent to the running session with the play button, if any since the last
@@ -3877,6 +3890,8 @@ impl App {
             });
         });
         ui.add_space(4.0);
+        version_ui(ui, &self.input.version);
+        ui.add_space(4.0);
         self.tabs_ui(ui);
         ui.add_space(4.0);
         self.filters_ui(ui);
@@ -4338,6 +4353,7 @@ impl eframe::App for App {
         self.link_hover.set(None);
         self.link_preview.set(None);
         self.session_hover.set(None);
+        TYPING.with(|t| t.set(ui.ctx().egui_wants_keyboard_input()));
         // `[` and `]` hide the bars, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(egui::Key::OpenBracket)) {
@@ -4604,6 +4620,67 @@ const COST_HINT: &str =
 const GROUND_SHADE: f32 = 0.72;
 
 /// The `tf` mark: two letters of a 5x7 pixel font, drawn as squares (no font, the same everywhere).
+/// The version of tf under the logo, and its update. Only a click asks the repository for its version.
+fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
+    use model::Update;
+    if v.now.is_empty() {
+        return;
+    }
+    let click = |what| UPDATE.with(|u| u.set(Some(what)));
+    let small =
+        |text: &str, color| egui::Label::new(RichText::new(text).small().color(color)).wrap();
+    let muted = colors().muted;
+    ui.horizontal_wrapped(|ui| {
+        let (color, hint) = match v.stable {
+            true => (colors().green, "stable: a semver tag"),
+            false => (muted, "dev: no semver tag of its own"),
+        };
+        ui.add(small(&v.now, color)).on_hover_text(hint);
+        match v.state {
+            Update::Checking => drop(ui.add(small("checking...", muted))),
+            Update::Updating => drop(ui.add(small("updating...", colors().blue))),
+            Update::Restarting => drop(ui.add(small("restarting...", colors().blue))),
+            Update::Installed => {
+                ui.add(small(
+                    "installed, restarts when the plans are done",
+                    colors().blue,
+                ));
+                let hint = "the plans that agents are making now are lost";
+                let now = ui.button(option_text(ui, "[danger] restart now"));
+                if now.on_hover_text(hint).clicked() {
+                    click("restart");
+                }
+            }
+            Update::Newer => {
+                let hint = "runs `tf update` and restarts the live; `main` has this version";
+                let to = ui.button(format!("update to {}", v.note));
+                if to.on_hover_text(hint).clicked() {
+                    click("update");
+                }
+            }
+            Update::Rest | Update::Latest | Update::Failed => {
+                if v.state == Update::Latest {
+                    ui.add(small("the latest", colors().green));
+                }
+                let hint = "asks the repository of tf which version `main` has";
+                let check = ui.small_button("check for updates");
+                if check.on_hover_text(hint).clicked() {
+                    click("check");
+                }
+            }
+        }
+    });
+    let note = match v.state {
+        Update::Updating => small(&v.note, muted).truncate(),
+        Update::Installed => small(&format!("an agent works in {}", v.note), muted),
+        Update::Failed => small(&v.note, colors().red),
+        _ => return,
+    };
+    if !v.note.is_empty() {
+        ui.add(note);
+    }
+}
+
 fn logo(ui: &mut egui::Ui) {
     // square, even strokes, no curls: 4 columns a letter and one empty between them
     const GLYPHS: [[&str; 7]; 2] = [
@@ -7651,6 +7728,32 @@ mod tests {
             assert!(app.grab.is_none());
             assert_eq!(places(&app), before, "{id} at {across}");
         }
+    }
+
+    #[test]
+    fn the_version_says_how_far_its_update_is() {
+        let row = |state: &str, note: &str| {
+            let json = format!(
+                r#"{{"now":"0.3.0-dev (b22cc37)","stable":false,"state":"{state}","note":"{note}"}}"#
+            );
+            let v: model::Version = serde_json::from_str(&json).unwrap();
+            let text = drawn_text(|ui| version_ui(ui, &v));
+            assert!(text.contains("0.3.0-dev (b22cc37)"), "{text}");
+            text
+        };
+        assert!(row("rest", "").contains("check for updates"));
+        assert!(!row("checking", "").contains("check for updates"));
+        let latest = row("latest", "");
+        assert!(latest.contains("the latest") && latest.contains("check for updates"));
+        assert!(row("newer", "dev (abc1234)").contains("update to dev (abc1234)"));
+        assert!(row("updating", "Compiling egui").contains("Compiling egui"));
+        let installed = row("installed", "dev/tf");
+        assert!(installed.contains("restart now") && installed.contains("dev/tf"));
+        let failed = row("failed", "no answer");
+        assert!(failed.contains("no answer") && failed.contains("check for updates"));
+        // a server that does not say its version has no row
+        let none = drawn_text(|ui| version_ui(ui, &model::Version::default()));
+        assert_eq!(none, "");
     }
 
     #[test]

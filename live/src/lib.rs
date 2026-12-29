@@ -81,6 +81,18 @@ mod web {
         serde_json::to_string(&crate::app::take_end()).unwrap_or_else(|_| "null".into())
     }
 
+    /// What the owner clicked beside the version (`check`, `update`, `restart`), or an empty string.
+    #[wasm_bindgen]
+    pub fn take_update() -> String {
+        crate::app::take_update().unwrap_or_default().into()
+    }
+
+    /// Whether the owner types: a page that loads itself again would lose the text.
+    #[wasm_bindgen]
+    pub fn typing() -> bool {
+        crate::app::typing()
+    }
+
     /// What the owner did to the plans of the sessions since the last call, as a JSON array of
     /// `[goal, action, body]`, in order; `[]` when nothing.
     #[wasm_bindgen]

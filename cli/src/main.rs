@@ -9,6 +9,7 @@ mod init;
 mod list;
 mod live;
 mod live_assets;
+mod live_update;
 mod plan;
 mod price;
 mod resume;

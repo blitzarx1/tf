@@ -110,8 +110,10 @@ fn build_live() {
 
 fn main() {
     build_live();
-    let tag = git(&["describe", "--tags", "--exact-match"])
-        .or_else(|| git(&["describe", "--tags", "--abbrev=0"]).map(|t| format!("{t}-dev")))
+    // only a semver tag is a version
+    let semver = "--match=v[0-9]*.[0-9]*.[0-9]*";
+    let tag = git(&["describe", "--tags", "--exact-match", semver])
+        .or_else(|| git(&["describe", "--tags", "--abbrev=0", semver]).map(|t| format!("{t}-dev")))
         .unwrap_or_default();
     let tag = tag.strip_prefix('v').unwrap_or(&tag);
     let commit = git(&["rev-parse", "HEAD"]).unwrap_or_default();

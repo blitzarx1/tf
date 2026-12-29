@@ -15,7 +15,7 @@
     <canvas id="tf_live"></canvas>
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end, take_plan, wants_log, set_log, played } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end, take_plan, wants_log, set_log, played, take_update, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -25,6 +25,8 @@
       const pause = (ms) => new Promise((done) => setTimeout(done, ms));
       // one load at a time, so that an old graph never comes after a new one: a change during a load
       // makes one more, and a load that fails or hangs is tried again
+      let version;
+      let outdated = false;
       let stale = false;
       let loading = false;
       const load = async () => {
@@ -37,7 +39,12 @@
           try {
             const got = await fetch(all ? "graph?all=1" : "graph", { signal: AbortSignal.timeout(10000) });
             if (!got.ok) throw new Error(`graph: ${got.status}`);
-            set_graph(await got.text());
+            const text = await got.text();
+            set_graph(text);
+            // a server of another version has another page: load it, once the owner does not type
+            const now = text.slice(0, 500).match(/"version":\{"now":"([^"]*)"/)?.[1];
+            version ??= now;
+            outdated = now !== version;
           } catch (e) {
             console.warn("tf live: the graph is loaded again:", e);
             stale = true;
@@ -137,6 +144,12 @@
         const lines = unsent + take_layout(true);
         if (lines) navigator.sendBeacon("layout", lines);
       });
+      setInterval(() => outdated && !typing() && location.reload(), 500);
+      // the clicks beside the version: `check for updates`, the update and `restart now`
+      setInterval(() => {
+        const what = take_update();
+        if (what) fetch(what === "update" ? "update" : `update/${what}`, { method: "POST" });
+      }, 200);
       // the `end` button of a session whose plan waits ends it: its tasks are free again
       setInterval(() => {
         const goal = JSON.parse(take_end());

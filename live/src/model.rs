@@ -602,6 +602,9 @@ pub struct Note {
 /// goes from the blocking task to the blocked one.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Input {
+    /// The version of tf that serves the page.
+    #[serde(default)]
+    pub version: Version,
     /// Whether it holds every task; else the closed ones may be missing, and a tree may be in parts.
     #[serde(default)]
     pub all: bool,
@@ -634,6 +637,34 @@ pub struct Input {
     /// What the tags mean.
     #[serde(default)]
     pub tags: Vec<Tag>,
+}
+
+/// The version of tf the server runs, and how far its update from the page is.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Version {
+    /// As `tf version` prints it: `0.3.0 (b63fe36)`.
+    pub now: String,
+    /// Whether it has a semver tag; else it is a dev version.
+    pub stable: bool,
+    pub state: Update,
+    /// The name of the other version, the last line of the update, who the restart waits for, or what
+    /// went wrong: as the state says.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Update {
+    #[default]
+    Rest,
+    Checking,
+    Latest,
+    Newer,
+    Updating,
+    Installed,
+    Restarting,
+    Failed,
 }
 
 /// The description of a tag in one project: two projects may describe the same tag, each its own way.
@@ -1685,6 +1716,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         kept.copied().collect()
     };
     Input {
+        version: input.version.clone(),
         all: input.all,
         nodes: input
             .nodes

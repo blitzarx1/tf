@@ -23,6 +23,7 @@ use crate::claude::{self, Work};
 use crate::hook::{self, Event, Reply};
 use crate::index;
 use crate::live_assets;
+use crate::live_update::{self, Update};
 use crate::plan::{self, Plan};
 use crate::resume::Handed;
 use crate::store::{self, Spent, Store};
@@ -51,6 +52,8 @@ pub const USAGE: &str = "usage: tf live [--port <n>] [--no-open]
   ~/.tf/.live.log), prints the url and returns. The browser is opened only when no page is
   connected to the server. The sessions, their history and the layout of the page are kept in
   ~/.tf/.tf.db: a server that starts finds them as the last one left them.
+  The page shows the version of tf and updates it: the repository is asked for its version only on
+  a click on `check for updates`.
   The server also places the plays of the page: to the agent that waits in the project of the
   task while no session runs there, else it starts Claude Code in the background, so plans go on
   side by side. An implementation starts from the page only when no other one runs in the same
@@ -326,6 +329,8 @@ struct Desk<'a> {
     terminals: &'a [Terminal],
     /// The sessions a play made for a terminal whose agent has not said a word of it yet, by goal.
     unheard: &'a [u64],
+    /// How far the update of tf is; None is the same as nobody asked.
+    update: Option<&'a Update>,
 }
 
 /// A Claude Code session in a terminal that listens for a play (`tf session wait`).
@@ -378,6 +383,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         stats,
         terminals,
         unheard,
+        update,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -648,7 +654,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         })
         .collect();
     format!(
-        "{{\"all\":{all},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"causes\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
+        "{{\"all\":{all},\"version\":{},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"causes\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
+        update.unwrap_or(&Update::Rest).json(),
         plans.join(","),
         tags.join(","),
         nodes.join(","),
@@ -1017,9 +1024,9 @@ pub(crate) struct Run {
 /// and the `PATH` it is started with (None: the one of the server), with the words that say whose
 /// `PATH` that is.
 #[derive(Debug, Clone)]
-struct Start {
+pub(crate) struct Start {
     logs: PathBuf,
-    path: Option<String>,
+    pub(crate) path: Option<String>,
     path_of: String,
 }
 
@@ -1079,11 +1086,11 @@ fn now() -> u64 {
 
 /// What the server holds: the last read of every source, the sessions, the graphs made of both
 /// (the open trees, and all) and their version, which grows with every change.
-struct State {
+pub(crate) struct State {
     version: u64,
     sources: Vec<Source>,
     /// `$HOME`: the names of the projects on the page are relative to it.
-    home: Option<PathBuf>,
+    pub(crate) home: Option<PathBuf>,
     sessions: Vec<Session>,
     /// The tasks the owner picked on the page (multiselect); an agent reads the ones of its
     /// project with `tf session picked`. Not part of the graph: a change of them is no `graph`
@@ -1104,7 +1111,7 @@ struct State {
     /// The sessions such a play made whose agent has not said a word yet, by goal.
     unheard: Vec<u64>,
     /// How the server starts Claude Code for a play nobody takes.
-    starter: Starter,
+    pub(crate) starter: Starter,
     /// The agents it started, oldest first.
     runs: Vec<Run>,
     /// The processes of the ones that run, by the number of the run: each leads a group of its own.
@@ -1131,6 +1138,8 @@ struct State {
     changes: Vec<(u64, PathBuf, Vec<u64>)>,
     open: String,
     all: String,
+    /// How far the update of tf from the page is (`live_update`).
+    pub(crate) update: Update,
 }
 
 impl State {
@@ -1160,6 +1169,7 @@ impl State {
             changes: Vec::new(),
             open: String::new(),
             all: String::new(),
+            update: Update::Rest,
         };
         st.render();
         st
@@ -1442,6 +1452,7 @@ impl State {
             stats: Some(&self.stats),
             terminals: &terminals,
             unheard: &self.unheard,
+            update: Some(&self.update),
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -1454,12 +1465,31 @@ impl State {
 
     /// Renders again and, when the picture changed, tells the pages. Every change of the sessions
     /// comes through here, so this is where they are saved.
-    fn render_and_tell(&mut self, shared: &Shared) {
+    pub(crate) fn render_and_tell(&mut self, shared: &Shared) {
         self.persist();
         if self.render() {
             self.version += 1;
             shared.changed.notify_all();
         }
+    }
+
+    /// The projects where an agent works that a restart of the server would hurt: it plans, and its
+    /// plan is in memory only, or the server started it and would not see its end.
+    pub(crate) fn busy(&self) -> Vec<String> {
+        let plans = |s: &Session| {
+            let mut of = self.planners.iter();
+            of.any(|p| Some(&p.claude) == s.claude.as_ref() && p.mode != Mode::Implementing)
+        };
+        let runs = |s: &Session| {
+            let mut of = self.runs.iter();
+            of.any(|r| Some(r.n) == s.run && r.state.runs())
+        };
+        let on = self.sessions.iter().filter(|s| s.ended.is_none());
+        let on = on.filter(|s| plans(s) || runs(s));
+        let names: BTreeSet<String> = on
+            .map(|s| index::label(&s.root, self.home.as_deref()))
+            .collect();
+        names.into_iter().collect()
     }
 
     /// The home folder of the `.tf` that holds the task: the first source that has the id.
@@ -2590,10 +2620,10 @@ fn watch(shared: &Shared, mut child: std::process::Child, n: u64, path_of: &str)
     st.render_and_tell(shared);
 }
 
-struct Shared {
+pub(crate) struct Shared {
     /// The port the server listens on: the only host and origin it answers to.
     port: u16,
-    state: Mutex<State>,
+    pub(crate) state: Mutex<State>,
     changed: Condvar,
     /// The pages that are connected: the open `/events` streams.
     pages: AtomicUsize,
@@ -3301,11 +3331,12 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         };
     }
     let posts = [
-        "/play", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
+        "/play", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume", "/update",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
         || path.starts_with("/plan/")
+        || path.starts_with("/update/")
         || path == "/changes"
     {
         // a hook carries the text of a plan
@@ -3327,6 +3358,19 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             }
             "/resume" => resume(&mut s, shared, method, body.trim()),
             "/pick" => pick(&mut s, shared, method, &body, root),
+            p if p == "/update" || p.starts_with("/update/") => {
+                let what = p.strip_prefix("/update/").unwrap_or("update");
+                let done = match method {
+                    "POST" => live_update::clicked(shared, what),
+                    _ => Err("not found"),
+                };
+                let (status, text) = match done {
+                    Ok(()) => ("200 OK", "ok"),
+                    Err("not found") => ("404 Not Found", "not found"),
+                    Err(e) => ("409 Conflict", e),
+                };
+                respond(&mut s, status, "text/plain", text.as_bytes())
+            }
             "/layout" => layout(&mut s, shared, method, &body),
             p if p.starts_with("/plan/") || p == "/changes" => {
                 let who = (root, claude.as_deref());
@@ -3831,7 +3875,7 @@ fn restart(opts: Opts) -> Result<(), String> {
     let opts = replacing(opts, port, &old);
     connect(&opts)?;
     if opts.port == Some(port) && old.pages > 0 && old.version != version::text() {
-        println!("tf live: reload the open page to get the new version of it");
+        println!("tf live: the open page loads the new version by itself");
     }
     Ok(())
 }
@@ -4547,6 +4591,93 @@ mod tests {
             tasks(port),
             [(1, wait.into()), (2, wait.into()), (7, wait.into())]
         );
+    }
+
+    #[test]
+    fn the_page_updates_tf_and_the_restart_waits_for_the_plans() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = std::env::temp_dir().join(format!("tf-live-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let bin = home.join(".tf/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // it updates once the file `go` is there, fails with `bad`, and notes what else it is told
+        let script = "#!/bin/sh\nif [ \"$1\" = update ]; then echo building; while [ ! -e go ]; do sleep 0.05; done; [ ! -e bad ]; exit; fi\necho \"$@\" > told\n";
+        std::fs::write(bin.join("tf"), script).unwrap();
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(bin.join("tf"), mode).unwrap();
+        let repo = home.join("repo");
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let mut cmd = Command::new("git");
+            cmd.arg("-C").arg(&repo).args(who).args(args);
+            assert!(cmd.stdout(Stdio::null()).status().unwrap().success());
+        };
+        std::fs::create_dir_all(&repo).unwrap();
+        std::env::set_var("TF_REPO", home.join("gone"));
+
+        let port = server_of(vec![src(P, DOC)], &home, no_start());
+        let click = |what: &str| call(port, "POST", what, "");
+        assert!(get(port, "/graph").contains("\"state\":\"rest\""));
+        assert!(get(port, "/graph").contains(&format!("\"now\":\"{}\"", version::text())));
+        // nothing is updated before a check found another version, and a GET does nothing
+        assert!(click("/update").starts_with("HTTP/1.1 409"));
+        assert!(get(port, "/update/check").starts_with("HTTP/1.1 404"));
+        assert!(click("/update/check").starts_with("HTTP/1.1 200"));
+        until(port, "\"state\":\"failed\"");
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["tag", "-a", "v9.8.7", "-m", "a release"]);
+        std::env::set_var("TF_REPO", &repo);
+        click("/update/check");
+        until(port, "\"state\":\"newer\",\"note\":\"9.8.7\"");
+        // a failed update leaves the server as it is, and is tried again from the check
+        std::fs::write(home.join("bad"), "").unwrap();
+        std::fs::write(home.join("go"), "").unwrap();
+        click("/update");
+        until(port, "the update failed, building");
+        std::fs::remove_file(home.join("bad")).unwrap();
+        std::fs::remove_file(home.join("go")).unwrap();
+        click("/update/check");
+        until(port, "\"state\":\"newer\"");
+        // an agent plans: the update runs, and the restart waits for it
+        call_as(port, "POST", "/hook", PROMPT, &me());
+        assert!(click("/update").starts_with("HTTP/1.1 200"));
+        until(port, "\"state\":\"updating\",\"note\":\"building\"");
+        assert!(click("/update").starts_with("HTTP/1.1 409"));
+        std::fs::write(home.join("go"), "").unwrap();
+        until(port, "\"state\":\"installed\",\"note\":\"");
+        thread::sleep(Duration::from_millis(800));
+        assert!(!home.join("told").exists());
+        // the plan is over
+        call_as(port, "POST", "/hook", LEFT, &me());
+        until(port, "\"state\":\"restarting\"");
+        for _ in 0..100 {
+            if home.join("told").exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let told = std::fs::read_to_string(home.join("told")).unwrap();
+        assert_eq!(told, "live restart --no-open\n");
+        // `restart now` does not wait for the plan
+        std::fs::remove_file(home.join("told")).unwrap();
+        let port = server_of(vec![src(P, DOC)], &home, no_start());
+        call(port, "POST", "/update/check", "");
+        until(port, "\"state\":\"newer\"");
+        call_as(port, "POST", "/hook", PROMPT, &me());
+        assert!(call(port, "POST", "/update/restart", "").starts_with("HTTP/1.1 409"));
+        call(port, "POST", "/update", "");
+        until(port, "\"state\":\"installed\",\"note\":\"");
+        assert!(call(port, "POST", "/update/restart", "").starts_with("HTTP/1.1 200"));
+        for _ in 0..100 {
+            if home.join("told").exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(home.join("told").exists());
+        std::env::remove_var("TF_REPO");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

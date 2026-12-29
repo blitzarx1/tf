@@ -1,9 +1,12 @@
 //! `tf update`: replaces the tf in `$HOME/.tf` with the latest one of the repository, and lists
 //! every file it touched. It works from any folder: it uses `$HOME` and a temporary clone only.
 
+use crate::version;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::{env, fs};
+use std::time::{Duration, Instant};
+use std::{env, fs, thread};
 
 use std::os::unix::fs::{symlink, PermissionsExt};
 
@@ -186,27 +189,87 @@ fn is_latest(installed: &str, remote: &str) -> bool {
     !installed.is_empty() && remote.starts_with(installed)
 }
 
-/// The commit `git clone` of `repo` (at `TF_REF` if set) would build: one `git ls-remote`, no clone.
-fn remote_commit(repo: &str, git_ref: Option<&str>) -> Result<String, String> {
-    let mut cmd = Command::new("git");
-    cmd.arg("ls-remote").arg(repo);
-    match git_ref {
+/// The commit `git clone` builds and its semver tag (no leading `v`), from the output of `git
+/// ls-remote`: of `HEAD`, or of the branch or the tag `git_ref`.
+fn pick(text: &str, git_ref: Option<&str>) -> Option<(String, Option<String>)> {
+    let refs = || text.lines().filter_map(|l| l.split_once('\t'));
+    let of = |name: &str| refs().find(|(_, n)| *n == name).map(|(c, _)| c);
+    let commit = match git_ref {
+        None => of("HEAD"),
         // an annotated tag lists the tag object, and its commit on the `^{}` line
-        Some(r) => cmd.args([r.to_string(), format!("refs/tags/{r}^{{}}")]),
-        None => cmd.arg("HEAD"),
-    };
-    let out = cmd
-        .output()
-        .map_err(|e| format!("git ls-remote failed: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("git ls-remote failed ({})", out.status));
+        Some(r) => of(&format!("refs/heads/{r}"))
+            .or_else(|| of(&format!("refs/tags/{r}^{{}}")))
+            .or_else(|| of(&format!("refs/tags/{r}"))),
+    }?;
+    let tags = refs().filter(|(c, _)| *c == commit);
+    let mut tags = tags.filter_map(|(_, n)| {
+        let tag = n.strip_prefix("refs/tags/v")?;
+        Some(tag.strip_suffix("^{}").unwrap_or(tag))
+    });
+    let tag = tags.find(|t| version::stable(t)).map(str::to_string);
+    Some((commit.to_string(), tag))
+}
+
+/// The version of `repo` (at `TF_REF` if set) `tf update` would install: one `git ls-remote`, no
+/// clone. With a `limit` git asks nobody for a password and is stopped when the time is over.
+fn remote_version(
+    repo: &str,
+    git_ref: Option<&str>,
+    path: Option<&str>,
+    limit: Option<Duration>,
+) -> Result<(String, Option<String>), String> {
+    let failed = |e: String| format!("git ls-remote failed: {e}");
+    let mut cmd = Command::new("git");
+    cmd.args(["ls-remote", repo, git_ref.unwrap_or("HEAD"), "refs/tags/*"]);
+    cmd.stdout(Stdio::piped());
+    if let Some(path) = path {
+        cmd.env("PATH", path);
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    let lines: Vec<&str> = text.lines().collect();
-    let line = lines.iter().find(|l| l.ends_with("^{}")).or(lines.first());
-    line.and_then(|l| l.split_whitespace().next())
-        .map(str::to_string)
-        .ok_or_else(|| format!("{repo} has no {}", git_ref.unwrap_or("HEAD")))
+    if limit.is_some() {
+        cmd.env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
+    }
+    let mut child = cmd.spawn().map_err(|e| failed(e.to_string()))?;
+    // read beside the wait: a long list of tags would fill the pipe
+    let out = child.stdout.take();
+    let mut out = out.ok_or_else(|| failed("no output".into()))?;
+    let text = thread::spawn(move || {
+        let mut text = String::new();
+        out.read_to_string(&mut text).map(|_| text)
+    });
+    let from = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| failed(e.to_string()))? {
+            break status;
+        }
+        if limit.is_some_and(|l| from.elapsed() > l) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(failed("no answer".into()));
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    if !status.success() {
+        return Err(failed(status.to_string()));
+    }
+    let text = text.join().map_err(|_| failed("no output".into()))?;
+    let text = text.map_err(|e| failed(e.to_string()))?;
+    pick(&text, git_ref).ok_or_else(|| format!("{repo} has no {}", git_ref.unwrap_or("HEAD")))
+}
+
+fn repo() -> String {
+    env::var("TF_REPO").unwrap_or_else(|_| DEFAULT_REPO.to_string())
+}
+
+/// The name of the version `tf update` would install when it is not the one of this binary: `0.4.0`,
+/// or `dev (abc1234)` for a commit with no semver tag. `path` is the `PATH` git is looked for in.
+pub fn other_version(path: Option<&str>) -> Result<Option<String>, String> {
+    let git_ref = env::var("TF_REF").ok();
+    let limit = Some(Duration::from_secs(15));
+    let (commit, tag) = remote_version(&repo(), git_ref.as_deref(), path, limit)?;
+    let name = || tag.unwrap_or_else(|| format!("dev ({})", &commit[..commit.len().min(7)]));
+    Ok((commit != version::commit()).then(name))
 }
 
 fn update(force: bool) -> Result<(), String> {
@@ -225,16 +288,16 @@ fn update(force: bool) -> Result<(), String> {
         "cc",
         "a C compiler (macOS: xcode-select --install; Linux: the gcc or build-essential package)",
     )?;
-    let repo = env::var("TF_REPO").unwrap_or_else(|_| DEFAULT_REPO.to_string());
+    let repo = repo();
 
     if !force {
         let installed = version_of(&tf.join("bin/tf"));
         let git_ref = env::var("TF_REF").ok();
         match (
             installed.as_deref().and_then(commit_of),
-            remote_commit(&repo, git_ref.as_deref()),
+            remote_version(&repo, git_ref.as_deref(), None, None),
         ) {
-            (Some(have), Ok(remote)) if is_latest(have, &remote) => {
+            (Some(have), Ok((remote, _))) if is_latest(have, &remote) => {
                 println!(
                     "tf {} is already the latest (use --force to update anyway)",
                     installed.as_deref().unwrap_or_default()
@@ -383,6 +446,17 @@ mod tests {
             "c155e1c4f4c2e5b0a1d2e3f4a5b6c7d8e9f0a1b2"
         ));
         assert!(!is_latest("", "536d243"));
+    }
+
+    #[test]
+    fn picks_the_commit_and_its_semver_tag() {
+        let text = "aaa\tHEAD\naaa\trefs/heads/main\nbbb\trefs/heads/next\n111\trefs/tags/v0.4.0\naaa\trefs/tags/v0.4.0^{}\nbbb\trefs/tags/v0.5.0-rc1\nccc\trefs/tags/v0.3.0\nccc\trefs/tags/old\n";
+        let got = |r| pick(text, r).map(|(c, t)| format!("{c} {}", t.unwrap_or_default()));
+        assert_eq!(got(None).as_deref(), Some("aaa 0.4.0"), "an annotated tag");
+        assert_eq!(got(Some("next")).as_deref(), Some("bbb "), "no stable one");
+        assert_eq!(got(Some("v0.4.0")).as_deref(), Some("aaa 0.4.0"));
+        assert_eq!(got(Some("old")).as_deref(), Some("ccc 0.3.0"));
+        assert_eq!(got(Some("gone")), None);
     }
 
     #[test]
