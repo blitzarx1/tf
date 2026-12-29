@@ -1,5 +1,14 @@
+## [draft] task priority concept: txt format, card format, tree ordering, cli options
+`1798534201`
+
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
+
+## [draft] concept for mobile device product
+`1798534042`
+
+## [draft] keybindings for mac users (no mouse)
+`1798534073`
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -132,6 +141,77 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a task in the session card looks as its card in the explorer: one mark for a closed task, the same badge of the type
+`1798539523` `live`\
+`<1798462066` `<1798467778` `<1798539524` `<1798539525`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@3edb09d`
+
+lets in session card normalize the resolved task display: now it has 2 different representations -
+strikethrough and V, lets decide common approach. lets display task type the same way it is
+displayed in the card on the explorer. so it is unified
+
+<details><summary>A</summary>
+
+A: A task looks the same in the session card and in the explorer.
+
+   * A done task is `✔ done` in green, never struck, also when only the agent reported it done.
+   * A cancelled task is `rip`, struck through; the page shows no raw `~~` anywhere.
+   * Every link to a task in the bars has the round one-letter badge of the explorer, drawn by one
+     function (`badge` in `live/src/card.rs`). The filters and the status line of the details keep
+     the whole word.
+
+   Committed in 3edb09d on the branch `one-look-for-a-task`. The owner chose: close, commit, push,
+   merge into main and push.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/one-look-for-a-task?expand=1
+
+   Deploy: run `tf update`, then `tf live restart` when no background agent works, and reload
+   the page.
+
+</details>
+
+## [done] how should a resolved task look in the session card?
+`1798539525` `!question` `live`\
+`^1798539523`
+
+p1: how should a resolved task look in the session card? Today a task closed in tf.md is green with
+"✔ done", a task the agent reported done is struck through, and one that is both gets both. A
+cancelled (rip) task has its raw ~~ around the title. (from ^p1)
+
+* ✔ for done, strike for rip (Recommended): Done: green "✔ done", never struck, easy to read.
+  Cancelled: "rip" in the rip colour with a real strikethrough and no ~~. A strike then only means
+  dropped, as for a declined proposal of a plan.
+* ✔ for both: Green "✔ done" and "✔ rip" in the rip colour; nothing is struck, the raw ~~ goes.
+* Strike for both: No tick; done and rip titles are struck, told apart by the word and the colour.
+  Finished sessions are harder to read.
+
+<details><summary>C</summary>
+
+C: ✔ for done, strike for rip (Recommended)
+
+</details>
+
+## [done] where should that badge replace the pill with the whole word?
+`1798539524` `!question` `live`\
+`^1798467778`
+
+p1: the explorer card shows the type as a small filled square with one letter (b, q, j) and the full
+word on hover. Where should that badge replace the pill with the whole word? (from ^1798467778)
+
+* Every link to a task (Recommended): The session card, the plan rows, the blockers in the details
+  and the picked tasks share one function, so all get the letter. The status line of the details and
+  the filter chips keep the whole word, which explains the letters.
+* Session card only: Only the rows of the session card change; the links in the details keep the
+  pill, so two looks remain.
+* Everywhere but the filters: As the first option, and the status line of the details gets the
+  letter too.
+
+<details><summary>C</summary>
+
+C: Every link to a task (Recommended)
+
+</details>
 
 ## [done] after `start implementation` on the page a terminal session works in the auto mode, never in the manual one
 `1798469573` `!bug` `live` `cli` `dynamic-plan-mode`\
