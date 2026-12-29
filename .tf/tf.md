@@ -144,6 +144,19 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] the header of the page is quieter: a neutral symbol switches the theme, links in place of buttons, the counters stand at the right
+`1798550445` `live`\
+`<1798546861` `<1798542625` `<1798202457`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@a0b5f8e`
+
+The owner does not like how the header of the right bar looks, and wants it reworked:
+
+* the switch of the theme has no word, only a symbol, neutral and with no colour. It stands right
+  under the `tf` logo;
+* `check for updates` and the update are links, as `matched` is, and no drawn buttons;
+* the counters of the sessions move to the right, where the switch of the theme was, one above the
+  other, on one line with the logo. The hover says what they count.
+
 ## [done] the time of the version, the title first on a session card, and `finalizing` while a session ends
 `1798549208` `session` `live` `cli`\
 `<1798542625` `<1798545992` `<1798195587` `<1798549655`\
