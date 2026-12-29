@@ -174,6 +174,21 @@ pub fn cut(s: &str, most: usize) -> String {
     }
 }
 
+/// The hook whose answer is the title and the summary of the session.
+pub const TITLE: &str = "title";
+
+/// The title and the summary in the answer of the hook `title`: a JSON object, whatever stands around
+/// it (a small model likes to put it in a code fence). None when it is not that.
+pub fn titled(answer: &str) -> Option<(String, String)> {
+    let object = answer.get(answer.find('{')?..=answer.rfind('}')?)?;
+    let v: Value = serde_json::from_str(object).ok()?;
+    let line = |key: &str, most: usize| {
+        let words: Vec<&str> = v[key].as_str()?.split_whitespace().collect();
+        (!words.is_empty()).then(|| cut(&words.join(" "), most))
+    };
+    Some((line("title", 80)?, line("summary", 400)?))
+}
+
 impl Input {
     /// What the call at `point` reads: at most `MOST` characters. The first message of the owner is
     /// always there, then the newest entries of the log that fit, in the order they were said.
@@ -375,6 +390,21 @@ mod tests {
         let dir = root.join(".tf/hook");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(name), text).unwrap();
+    }
+
+    #[test]
+    fn the_title_and_the_summary_are_read_from_the_json_and_cut_at_a_character() {
+        let two = Some(("a b".to_string(), "it is".to_string()));
+        assert_eq!(titled(r#"{"title":" a\nb ","summary":"it is"}"#), two);
+        let fence = "Here:\n```json\n{\"title\":\"a b\",\"summary\":\"it is\"}\n```";
+        assert_eq!(titled(fence), two);
+        let empty = r#"{"title":" ","summary":"b"}"#;
+        for bad in ["a title", "}{", r#"{"title":"a"}"#, empty] {
+            assert_eq!(titled(bad), None, "{bad}");
+        }
+        let long = serde_json::json!({"title": "é".repeat(90), "summary": "ж".repeat(500)});
+        let (title, summary) = titled(&long.to_string()).unwrap();
+        assert_eq!((title.chars().count(), summary.chars().count()), (80, 400));
     }
 
     #[test]

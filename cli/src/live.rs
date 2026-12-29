@@ -620,8 +620,16 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 format!(",\"hooks\":{all}")
             }
         };
+        let title = match s.title.is_empty() {
+            true => String::new(),
+            false => format!(
+                ",\"title\":\"{}\",\"summary\":\"{}\"",
+                escape(&s.title),
+                escape(&s.summary)
+            ),
+        };
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{hooks}{ended}{ends}{sent}{claude}{agent}{mode}{why}{commits}{log}{stats},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{title}{hooks}{ended}{ends}{sent}{claude}{agent}{mode}{why}{commits}{log}{stats},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -855,6 +863,9 @@ pub(crate) struct Session {
     /// The plan the owner saved. With `ended` set it waits for its start; while a session that
     /// implements it runs, it is kept for the case that its agent fails.
     pub(crate) saved: Option<Saved>,
+    /// Its name and what it is about, as the session hook `title` said; empty before that.
+    pub(crate) title: String,
+    pub(crate) summary: String,
     /// What its session hooks said last, by name.
     pub(crate) hooks: Vec<HookText>,
 }
@@ -1698,7 +1709,8 @@ impl State {
             log: log.map_or(Vec::new(), |((claude, span), store)| {
                 store.log(&claude, &span).unwrap_or_default()
             }),
-            ..Input::default()
+            title: s.title.clone(),
+            summary: s.summary.clone(),
         };
         Some((c.hook.clone(), input.text(c.point), s.root.clone()))
     }
@@ -1732,6 +1744,11 @@ impl State {
         let of = s.hooks.iter_mut().find(|h| h.name == hook.name);
         let of = of.expect("it is there now");
         of.at = now();
+        // the one that names the session has a fixed answer; any other one is only shown
+        let mut named = None;
+        if let Ok(said) = said.as_ref().map(|s| &s.text) {
+            named = (hook.name == session_hook::TITLE).then(|| session_hook::titled(said));
+        }
         match said {
             Ok(said) => {
                 let used = Usage {
@@ -1745,7 +1762,19 @@ impl State {
                     model: said.model,
                     cost: said.cost,
                 };
-                (of.text, of.failed) = (said.text, String::new());
+                (of.text, of.failed) = match named {
+                    Some(Some((title, summary))) => {
+                        let text = format!("**{title}**\n\n{summary}");
+                        (s.title, s.summary) = (title, summary);
+                        (text, String::new())
+                    }
+                    // the session keeps the words it has
+                    Some(None) => {
+                        let why = "its answer is not the JSON of a title and a summary";
+                        (std::mem::take(&mut of.text), why.into())
+                    }
+                    None => (said.text, String::new()),
+                };
                 // it stands beside the last word of the session, so that it counts for this one
                 if let (Some((claude, span)), Some(store)) = (last, self.store.as_mut()) {
                     if let Some(pos) = store.last_in(&claude, &span) {
@@ -1911,8 +1940,10 @@ impl State {
         };
         // what the hooks said of the sessions it takes the place of, and their calls, go on with it
         let olds: Vec<Session> = self.sessions.iter().filter(before).cloned().collect();
-        let hooks = olds.iter().map(|x| x.hooks.clone());
-        let hooks = hooks.max_by_key(|h| h.iter().map(|t| t.at).max());
+        let told = olds
+            .iter()
+            .max_by_key(|x| x.hooks.iter().map(|t| t.at).max());
+        let told = told.cloned().unwrap_or_default();
         if !olds.iter().any(|x| x.id == goal) {
             self.progress.remove(&goal);
             self.calls.retain(|c| c.session != goal);
@@ -1930,7 +1961,9 @@ impl State {
             run,
             claude,
             saved,
-            hooks: hooks.unwrap_or_default(),
+            title: told.title,
+            summary: told.summary,
+            hooks: told.hooks,
         };
         // a goal that starts again replaces its running session and its place in the history
         self.sessions
@@ -2612,7 +2645,7 @@ impl State {
             .ok_or("the plan has no task to keep it for")?
             .0;
         self.plan_committed(goal, root, ids);
-        let hooks = self.running(goal)?.hooks.clone();
+        let told = self.running(goal)?.clone();
         self.end(goal)?;
         // a session with no goal is gone with its end: the plan has one now
         let id = if plan::transient(goal) { first } else { goal };
@@ -2631,7 +2664,9 @@ impl State {
             run: None,
             claude,
             saved: Some(Saved { text, marks }),
-            hooks,
+            title: told.title,
+            summary: told.summary,
+            hooks: told.hooks,
         });
         self.count_logs();
         Ok(())
@@ -2666,7 +2701,10 @@ impl State {
         let said = self.start_agent(shared, &old.root, &ids, Work::Implement(goal));
         // the session of the agent has the plan; one whose agent did not start has ended already
         match self.sessions.iter_mut().find(|s| s.id == goal) {
-            Some(s) => (s.saved, s.hooks) = (old.saved, old.hooks),
+            Some(s) => {
+                (s.saved, s.hooks) = (old.saved, old.hooks);
+                (s.title, s.summary) = (old.title, old.summary);
+            }
             None => self.sessions.push(old),
         }
         self.count_logs();
@@ -6335,12 +6373,46 @@ mod tests {
             cost: Some(5_000),
         };
         assert!(!st.called(n, Ok(answer.clone())));
-        assert_eq!(st.sessions[0].hooks[0].text, "words");
+        // the hook `title` has a fixed answer: another one is a failure, and changes no word
+        let failed = "its answer is not the JSON of a title and a summary";
+        assert_eq!(st.sessions[0].hooks[0].failed, failed);
         let [plan, work] = &st.stats[&2];
         assert_eq!((plan[0].fresh, plan[0].out, plan[0].cost), (10, 30, 5_000));
         assert!(work.is_empty() && st.calls.is_empty());
-        // the answer for a session that is gone is dropped
+        let mut says = |text: &str| {
+            st.reached(2, Point::Planned);
+            let n = st.calls[0].n;
+            let text = text.to_string();
+            let said = HookSaid {
+                text,
+                ..HookSaid::default()
+            };
+            st.called(n, Ok(said));
+            let s = &st.sessions[0];
+            (s.title.clone(), s.hooks[0].text.clone())
+        };
+        let named = says(r#"{"title":"the new thing","summary":"it is new"}"#);
+        assert_eq!(named.0, "the new thing");
+        assert_eq!(named.1, "**the new thing**\n\nit is new");
+        assert_eq!(says("no"), named);
+        // the next call reads the words the session has, and so does the next server
         st.reached(2, Point::Planned);
+        let input = st.call_of(st.calls[0].n).unwrap().1;
+        assert!(input.contains("title now: the new thing\nsummary now: it is new"));
+        st.persist();
+        let (stored, _) = Store::open(&file.0).unwrap().sessions().unwrap();
+        assert_eq!(stored[0].summary, "it is new");
+        // they go over when the session gets another goal
+        st.begin(&[4, 2], None, None, Some(CLAUDE)).unwrap();
+        assert_eq!(
+            (st.sessions[0].id, st.sessions[0].title.as_str()),
+            (4, "the new thing")
+        );
+        st.render();
+        assert!(st
+            .all
+            .contains("\"title\":\"the new thing\",\"summary\":\"it is new\""));
+        // the answer for a session that is gone is dropped
         let n = st.calls[0].n;
         st.sessions.clear();
         assert!(st.call_of(n).is_none() && !st.called(n, Ok(answer)));

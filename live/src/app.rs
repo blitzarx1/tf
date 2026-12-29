@@ -2861,7 +2861,10 @@ impl App {
         let planned = model::State::Planned.color();
         let running = s.ended.is_none();
         let pulse = 0.55 + 0.45 * ((ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5);
-        let title = self.session_title(s);
+        let mut title = RichText::new(self.session_title(s)).color(muted);
+        if !s.title.is_empty() {
+            title = title.small();
+        }
         ui.add_space(4.0);
         // a plan that waits for the owner is seen at a glance: its block has the frame of its state
         let ready = running
@@ -2906,6 +2909,7 @@ impl App {
                         .color(muted),
                 );
             });
+            Self::title_ui(ui, s);
             if !s.root.is_empty() {
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
             }
@@ -2945,7 +2949,7 @@ impl App {
             {
                 END.with(|e| e.set(Some(s.id)));
             }
-            ui.add(egui::Label::new(RichText::new(title).color(muted)).wrap());
+            ui.add(egui::Label::new(title).wrap());
             for st in &s.tasks {
                 let task = self.input.nodes.iter().find(|t| t.id == st.id);
                 let (mark, color, dropped) = task_mark(task.map(|t| t.state), st.status);
@@ -2960,6 +2964,16 @@ impl App {
                 }
             }
         });
+    }
+
+    /// What the session is about, as its hook `title` said: nothing before that.
+    fn title_ui(ui: &mut egui::Ui, s: &model::Session) {
+        if s.title.is_empty() {
+            return;
+        }
+        ui.add(egui::Label::new(RichText::new(&s.title).strong()).wrap());
+        let summary = RichText::new(&s.summary).small().color(colors().muted);
+        ui.add(egui::Label::new(summary).wrap());
     }
 
     /// The goal of a session, with its id; a session that plans may have none yet.
@@ -3401,7 +3415,11 @@ impl App {
                 };
                 ui.label(RichText::new(what).strong());
                 Self::mode_ui(ui, s);
-                let title = RichText::new(self.session_title(s));
+                Self::title_ui(ui, s);
+                let mut title = RichText::new(self.session_title(s));
+                if !s.title.is_empty() {
+                    title = title.small().color(muted);
+                }
                 ui.add(egui::Label::new(title).wrap());
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
                 self.session_id_ui(ui, &s.claude, &s.resume);
@@ -5637,6 +5655,24 @@ mod tests {
         assert!(at("output (8 chars)") > at("See the skills"));
         assert!(at("list the projects") > at("output (8 chars)"));
         assert!(!text.contains("a skill"), "{text}");
+    }
+
+    #[test]
+    fn a_session_has_its_title_over_its_goal_and_is_found_by_it() {
+        let mut app = app(TWO);
+        let json = r#"{"id":1,"title":"the login goes back","summary":"It keeps the return url.",
+            "tasks":[{"id":1,"status":"working"}]}"#;
+        let s: model::Session = serde_json::from_str(json).unwrap();
+        app.input.sessions = vec![s.clone()];
+        let card = drawn_text(|ui| app.session_card(ui, &s, &mut None));
+        let at = |s: &str| card.find(s).unwrap_or_else(|| panic!("no {s} in {card}"));
+        assert!(at("the login goes back") < at("It keeps the return url."));
+        assert!(at("It keeps the return url.") < at("1  a"));
+        let finds = |q: &str| {
+            let texts = Values::texts([q].into_iter(), false);
+            model::session_matches(&app.input, &s, &texts)
+        };
+        assert!(finds("login") && finds("return url") && !finds("logout page"));
     }
 
     #[test]

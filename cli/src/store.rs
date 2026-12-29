@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS session_hook (
     failed  TEXT NOT NULL,      -- why the last call gave none; empty when it did
     PRIMARY KEY (session, name)
 );
+CREATE TABLE IF NOT EXISTS session_title (
+    session INTEGER PRIMARY KEY, -- a session the hook `title` named
+    title   TEXT NOT NULL,
+    summary TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS run (
     n      INTEGER PRIMARY KEY, -- the number of the run: the unix time of its start
     agent  TEXT NOT NULL,
@@ -202,6 +207,9 @@ impl Store {
         let mut hooks = self.db.prepare(
             "SELECT name, at, text, failed FROM session_hook WHERE session = ?1 ORDER BY rowid",
         )?;
+        let mut titles = self
+            .db
+            .prepare("SELECT title, summary FROM session_title WHERE session = ?1")?;
         let mut rows = self
             .db
             .prepare("SELECT id, root, at, ended, run, claude FROM session ORDER BY pos")?;
@@ -237,6 +245,10 @@ impl Store {
                 })
             })?;
             s.hooks = of.collect::<rusqlite::Result<_>>()?;
+            let of = titles.query_map([s.id as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            for t in of {
+                (s.title, s.summary) = t?;
+            }
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
             if let Some(text) = of.last() {
                 let of = marks.query_map([s.id as i64], |r| {
@@ -277,7 +289,7 @@ impl Store {
         let tx = self.db.transaction()?;
         tx.execute_batch(
             "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
-             DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook;",
+             DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -296,6 +308,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_task (session, pos, task, status) VALUES (?1, ?2, ?3, ?4)",
                     params![s.id as i64, at as i64, *task as i64, status.name()],
+                )?;
+            }
+            if !s.title.is_empty() {
+                tx.execute(
+                    "INSERT INTO session_title (session, title, summary) VALUES (?1, ?2, ?3)",
+                    params![s.id as i64, s.title, s.summary],
                 )?;
             }
             for h in &s.hooks {
@@ -575,6 +593,8 @@ mod tests {
                     text: "# do\n\nit's".into(),
                     marks: vec![(7, "0a".into()), (20, "ff".into())],
                 }),
+                title: "a title".into(),
+                summary: "what it is".into(),
                 hooks: vec![HookText {
                     name: "title".into(),
                     at: 130,

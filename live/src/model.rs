@@ -218,6 +218,12 @@ pub struct Session {
     /// The project the agent works in: the home folder of its `.tf`, relative to `~`.
     #[serde(default)]
     pub root: String,
+    /// What the session is about, in one line and in a few: the words of its session hook `title`;
+    /// empty before the first ones.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub summary: String,
     #[serde(default)]
     pub at: u64,
     /// The unix time the session ended or was dropped; None while it runs.
@@ -1389,7 +1395,7 @@ pub fn find(input: &Input, texts: &Values, tags: &Values, projects: &Values) -> 
 
 /// Whether a session matches the texts of the search box of the left bar. A text (ignoring case)
 /// matches when it is a piece of the id of its goal or of its Claude session id, when it
-/// fuzzy-matches its project, or when it finds a task of the session as `find` does: one of the
+/// fuzzy-matches its project, when it finds its title and its summary as it finds a task, or when it finds a task of the session as `find` does: one of the
 /// graph, or one its plan proposes. No text matches every
 /// session. The notes (`C:`, `A:`) are not searched, as in `find`.
 pub fn session_matches(input: &Input, s: &Session, texts: &Values) -> bool {
@@ -1400,6 +1406,7 @@ fn session_has(input: &Input, s: &Session, q: &str) -> bool {
     s.id.to_string().contains(q)
         || s.claude.to_lowercase().contains(q)
         || tf_search::fuzzy(q, &s.root).is_some()
+        || tf_search::task(q, "", &s.title, &s.summary).is_some()
         || input.nodes.iter().any(|t| {
             t.plan.as_ref().is_some_and(|p| p.session == s.id)
                 && tf_search::task(q, "", &t.title, &t.body).is_some()

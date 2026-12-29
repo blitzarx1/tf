@@ -774,7 +774,11 @@ instructions. Name the three biggest risks of the plan, one short line each.
 * they are found as the custom skills are, `~/.tf/hook` included, and the nearest file of a name wins. An
   empty `on:` switches a hook off. `model` is `haiku` when it is left out;
 * `tf session hooks` lists the ones for the current folder, and `tf session hooks <name>` prints the file
-  of one, to copy and change. tf ships the hook `title`.
+  of one, to copy and change;
+* tf ships the hook `title`: it gives a session its title and its summary, so that its card says what the
+  work is about and not only which task it started with, and the search box of the sessions finds it by these
+  words. A `title.md` of yours takes its place; its answer is always `{"title": "...", "summary": "..."}`, and
+  another answer leaves the words as they are.
 
 **A plain `AGENTS.md` or `CLAUDE.md`**, for short rules that always hold (code style, conventions,
 commands), in every session and not only under `tf`. tf has no part in it: the agent loads them
