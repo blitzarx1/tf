@@ -5,7 +5,7 @@
 //! see `model::paint`; the focused ones are named by `set_focused`. A card of a plan has a dashed
 //! border: it is no task yet; a question that waits for its answer has a mark that breathes.
 
-use crate::model::{transient, Kind, Payload};
+use crate::model::{transient, Kind, Payload, State};
 use crate::theme::{self, colors};
 use eframe::egui::{
     epaint::{shape_transform::adjust_colors, text::LayoutJob, RectShape, TextShape},
@@ -205,11 +205,16 @@ fn copy_icon(at: Rect, z: f32, done: bool, color: Color32, paper: Color32) -> Ve
     vec![sheet(at.min), sheet(at.max - size)]
 }
 
-/// The id line of a card without the mark of the type, and that type: it is drawn as a badge.
-fn id_line(line: &str) -> (String, Option<Kind>) {
+/// The id line of a card without the marks that are drawn and not written: the type, which is a badge,
+/// and whether the task is cancelled, which strikes its title.
+fn id_line(line: &str) -> (String, Option<Kind>, bool) {
+    let rip = |mark: &&str| *mark == State::Rip.name();
     let kind = line.split(DOT).find_map(Kind::of_mark);
-    let rest = line.split(DOT).filter(|mark| Kind::of_mark(mark).is_none());
-    (rest.collect::<Vec<_>>().join(DOT), kind)
+    let rest = line
+        .split(DOT)
+        .filter(|mark| Kind::of_mark(mark).is_none() && !rip(mark));
+    let struck = line.split(DOT).any(|mark| rip(&mark));
+    (rest.collect::<Vec<_>>().join(DOT), kind, struck)
 }
 
 impl Card {
@@ -373,7 +378,7 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         };
         let tags: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
         let x = rect.left() + 18.0 * z;
-        let (id, kind) = id_line(id);
+        let (id, kind, struck) = id_line(id);
         // the type is a filled badge in the corner, as the chip of the filter that is on: it is a
         // block of colour also where no text can be read
         let mut right = rect.right() - 6.0 * z;
@@ -436,6 +441,10 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
                 fade(colors().text),
                 (w - 30.0) * z,
             );
+            if struck {
+                // as thick as a stroke of the letters, at every zoom
+                job.sections[0].format.strikethrough = Stroke::new(1.2 * z, fade(colors().text));
+            }
             job.wrap.max_rows = rows;
             job.wrap.overflow_character = Some('…');
             f.layout_job(job)
@@ -486,13 +495,22 @@ mod tests {
         let of = |line| id_line(line);
         assert_eq!(
             of("12  · draft  · bug  · blocked"),
-            ("12  · draft  · blocked".to_string(), Some(Kind::Bug))
+            ("12  · draft  · blocked".to_string(), Some(Kind::Bug), false)
         );
-        assert_eq!(of("12"), ("12".to_string(), None));
+        assert_eq!(of("12"), ("12".to_string(), None, false));
+        // a cancelled task: no word of it, the title is struck
+        assert_eq!(
+            of("12  · bug  · rip"),
+            ("12".to_string(), Some(Kind::Bug), true)
+        );
         let q1 = of("q1  · awaiting answer  · question");
         assert_eq!(
             q1,
-            ("q1  · awaiting answer".to_string(), Some(Kind::Question))
+            (
+                "q1  · awaiting answer".to_string(),
+                Some(Kind::Question),
+                false
+            )
         );
     }
 }

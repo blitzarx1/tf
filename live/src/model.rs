@@ -1070,6 +1070,10 @@ pub fn label(t: &Task, title_chars: usize) -> String {
     if t.state == State::Draft {
         marks.push_str("  · draft");
     }
+    // no words on the card: `card.rs` strikes the title
+    if t.state == State::Rip {
+        marks.push_str("  · rip");
+    }
     let mut out = format!("{}{marks}\n{title}", utc(t.id));
     // the tags are the third line of the card: they hold no spaces and no newlines
     if !t.tags.is_empty() {
