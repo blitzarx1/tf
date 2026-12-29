@@ -15,7 +15,7 @@
     <canvas id="tf_live"></canvas>
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_play, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -118,6 +118,31 @@
         const said = await fetch(url, { method: "POST", body: ids.join(" ") });
         // what the server did, or why it did nothing
         played(await said.text());
+      }, 100);
+      // a task is groomed: what the owner types goes before the acceptance, so one request at a time, and
+      // nothing more of a task after one that was refused
+      let grooming = Promise.resolve();
+      setInterval(() => {
+        const all = JSON.parse(take_grooming());
+        if (!all.length) return;
+        grooming = grooming.then(async () => {
+          const refused = new Set();
+          for (const [path, body] of all) {
+            const goal = path.split("/")[1];
+            if (goal && refused.has(goal)) continue;
+            try {
+              const said = await fetch(path, { method: "POST", body });
+              const why = said.ok ? "" : await said.text();
+              if (why) refused.add(goal);
+              if (goal) groom_refused(Number(goal), why);
+            } catch {
+              if (goal) {
+                refused.add(goal);
+                groom_refused(Number(goal), "the live does not answer");
+              }
+            }
+          }
+        });
       }, 100);
       // what the owner does to the plan of a session (answers, declines, edits) goes to the server
       setInterval(() => {

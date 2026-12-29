@@ -7,7 +7,7 @@
 
 use crate::{live, price};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 pub const MODEL: &str = "haiku";
 
 /// The most characters of an answer that are kept.
-const MOST_ANSWER: usize = 4_000;
+const MOST_ANSWER: usize = 12_000;
 
 /// How long a call may take before it is killed.
 pub const LIMIT: Duration = Duration::from_secs(120);
@@ -34,8 +34,8 @@ pub fn cut(s: &str, most: usize) -> String {
 }
 
 /// The arguments of `claude` for a call: no tools, no customizations (so no hook of tf either) and no
-/// transcript.
-fn arguments(prompt: &str, model: &str) -> Vec<String> {
+/// transcript. With `live` the answer comes in pieces, as it is written.
+fn arguments(prompt: &str, model: &str, live: bool) -> Vec<String> {
     let fixed = [
         "-p",
         "--safe-mode",
@@ -44,7 +44,13 @@ fn arguments(prompt: &str, model: &str) -> Vec<String> {
         "--no-session-persistence",
     ];
     let mut args: Vec<String> = fixed.map(String::from).into();
-    args.extend(["--output-format", "json", "--model", model].map(String::from));
+    let format: &[&str] = match live {
+        true => &["stream-json", "--include-partial-messages", "--verbose"],
+        false => &["json"],
+    };
+    args.push("--output-format".into());
+    args.extend(format.iter().map(|a| a.to_string()));
+    args.extend(["--model", model].map(String::from));
     args.extend(["--system-prompt".to_string(), prompt.to_string()]);
     args
 }
@@ -61,9 +67,19 @@ pub struct Said {
     pub secs: u64,
 }
 
-/// The answer in what `claude --output-format json` printed.
+/// The piece of the answer in a line of `claude --output-format stream-json`.
+fn piece(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line).ok()?;
+    let delta = &v["event"]["delta"];
+    (delta["type"] == "text_delta").then(|| delta["text"].as_str().map(String::from))?
+}
+
+/// The answer in what `claude --output-format json` printed: the last line, also of a stream.
 fn answer(out: &str) -> Result<Said, String> {
-    let v: Value = serde_json::from_str(out.trim()).map_err(|_| "claude gave no answer")?;
+    let line = out.trim().lines().last().unwrap_or("");
+    let v: Value = serde_json::from_str(line)
+        .or_else(|_| serde_json::from_str(out.trim()))
+        .map_err(|_| "claude gave no answer")?;
     let text = v["result"].as_str().unwrap_or("").trim();
     if v["is_error"] == true || text.is_empty() {
         let why = if text.is_empty() {
@@ -90,17 +106,32 @@ fn answer(out: &str) -> Result<Said, String> {
     })
 }
 
+/// Who hears the answer while it is written: the whole text so far, after each piece.
+pub type Heard = Box<dyn FnMut(&str) + Send>;
+
 /// Asks the model `model` with the prompt `prompt` about `input` in the folder `dir`, with the `PATH` `path` (None: the one of this
 /// process); an error says why there is no answer. After `limit` the call is killed.
 pub fn call(
-    (prompt, model): (&str, &str),
+    prompt: (&str, &str),
     input: String,
     dir: &Path,
     path: Option<&str>,
     limit: Duration,
 ) -> Result<Said, String> {
+    call_live(prompt, input, dir, path, limit, None)
+}
+
+/// `call`, with `heard` for the answer while it is written.
+pub fn call_live(
+    (prompt, model): (&str, &str),
+    input: String,
+    dir: &Path,
+    path: Option<&str>,
+    limit: Duration,
+    heard: Option<Heard>,
+) -> Result<Said, String> {
     let mut cmd = Command::new("claude");
-    cmd.args(arguments(prompt, model))
+    cmd.args(arguments(prompt, model, heard.is_some()))
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -116,7 +147,23 @@ pub fn call(
     thread::spawn(move || stdin.map(|mut s| s.write_all(input.as_bytes())));
     let read = thread::spawn(move || {
         let mut out = String::new();
-        let _ = stdout.map(|mut s| s.read_to_string(&mut out));
+        let Some(mut stdout) = stdout else { return out };
+        let Some(mut heard) = heard else {
+            let _ = stdout.read_to_string(&mut out);
+            return out;
+        };
+        let mut said = String::new();
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            match piece(&line) {
+                Some(text) => {
+                    said.push_str(&text);
+                    heard(&said);
+                }
+                // the last line has the answer and what it used
+                None if !line.trim().is_empty() => out = line,
+                None => {}
+            }
+        }
         out
     });
     let began = Instant::now();
@@ -158,6 +205,23 @@ mod tests {
         let bad = r#"{"is_error":true,"result":"no credit"}"#;
         assert_eq!(answer(bad).unwrap_err(), "no credit");
         assert!(answer("").is_err() && answer("{}").is_err());
+    }
+
+    #[test]
+    fn an_answer_that_comes_in_pieces_is_read_piece_by_piece() {
+        let line = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"{\"a"}}}"#;
+        assert_eq!(piece(line).as_deref(), Some("{\"a"));
+        for other in [
+            "",
+            "no json",
+            r#"{"type":"assistant"}"#,
+            r#"{"result":"x"}"#,
+        ] {
+            assert_eq!(piece(other), None, "{other}");
+        }
+        assert_eq!(answer("{}\n{\"result\":\"x\"}\n").unwrap().text, "x");
+        let args = arguments("p", "haiku", true).join(" ");
+        assert!(args.contains("stream-json --include-partial-messages --verbose --model haiku"));
     }
 
     #[test]

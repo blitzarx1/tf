@@ -104,11 +104,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   (`!question`) and `--bug` a bug (`!bug`), in whatever status;
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
   same options and no description, the first title first of them;
-* `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q]`
+* `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q] [--to todo|backlog|rip [--why <text>]]`
   turns a draft into an open task: the agent gives a reworked title (required) and description
   (each made from the other when the draft has only one of them), the first tags and the first links both ways (what blocks it, what
   it blocks), and the cli keeps your original words in an `A:` note. The plan may change or extend that mapping later. The id, the projects, the
-  notes and the place in the file stay; a task that is not a draft is refused;
+  notes and the place in the file stay. It brings a task of the backlog up to date in the same way: that one stays in the backlog, or
+  goes where `--to` says, and `--why` is the reason of a rip, for its `A:` note. Any other task is refused;
 * `tf todo|backlog|done|rip <id>...` moves tasks to a status and to its group (a task that is in
   that group already keeps its place); `rip` strikes the title, `done` refuses while a `<` task is
   open, a job (`!job`) never changes. The type of a task stays: a bug that is done is still a bug;
@@ -322,6 +323,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   starts with the selected one. A terminal waits once tf was used in it (type `tf` there).
   The session is on the page at once, and focused: until the agent of the terminal says its first word its block says `waits
   for the terminal` and has an `end` button.
+  The `groom` button beside it, for a draft and for a task of the backlog (or `groom 2 of 5 tasks` of a multiselect), has a small model put
+  the task in order with no planning: a clear title and description, its tags and its links. It starts at once, with a session for
+  each task. What it finds shows in the graph while it is written, dashed, for nothing of it is in `tf.md`: it is in the memory of the
+  live only, and a restart loses it. On the card of the session you correct the texts and drop a tag or a link with a click, read
+  what is unclear and which model is recommended for the planning, and then `accept` it: the draft is a `[todo]`. For the backlog you choose
+  `keep in backlog`, `move to todo` or `rip`, and one of them is recommended with its reason. `groom again` sends it back
+  with your words, and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
   New tasks may go to a session that is there already, also one that has ended: the list of `▶ plan` has the
   last five of the project under the terminals, each with its title, when it ended and how long its
   conversation is (`142.0k tokens`, all of which its agent reads again), and while tasks are selected in the
@@ -778,7 +786,8 @@ skill, or ask the owner for the key. Put the key in the branch name too.
   and the owner's choice before a push to the default branch, nor the format of `tf.md`.
 
 **Session hooks**, for a small agent call the live makes by itself at a fixed point of a session: when
-you open the list of `plan` for tasks, before there is a session (`groom`), when its planning starts (`planning`), when its plan is ready (`planned`) and when its implementation is over
+you open the list of `plan` for tasks, before there is a session (`groom`), when a task is groomed (`grooming`) and when the
+result is ready (`groomed`), when its planning starts (`planning`), when its plan is ready (`planned`) and when its implementation is over
 (`implemented`). A hook is one file in any `.tf`, `.tf/hook/<name>.md`:
 
 ```markdown
@@ -810,7 +819,12 @@ instructions. Name the three biggest risks of the plan, one short line each.
   work is about and not only which task it started with, and the search box of the sessions finds it by these
   words. A `title.md` of yours takes its place; its answer is always `{"title": "...", "summary": "..."}`, and
   another answer leaves the words as they are;
-* tf ships the hook `models` too (`on: groom, planned`), which makes the recommendation. A `models.md` of yours takes
+* tf ships the hook `groom` (`on: grooming`), which does the work of the `groom` button. It reads the task, what blocks it and
+  what waits for it, the tags, the closest tasks and, for the backlog, what was done since. A `groom.md` of yours takes its place, for
+  your own rules of a good task; with an empty `on:` nothing is groomed, and the card says so. Its answer is `{"tags": [], "after": [],
+  "before": [], "cause": [], "title": "...", "description": "...", "type": "task|bug|question", "verdict": "keep|todo|rip",
+  "why": "...", "open": []}`, in this order, for the page shows each part when it is written; a tag or a task that does not exist is dropped;
+* tf ships the hook `models` too (`on: groom, groomed, planned`), which makes the recommendation. A `models.md` of yours takes
   its place, for rules of your own on which model does what; with an empty `on:` nothing is recommended and no
   call is made. Its answer is `{"size": "small|medium|large", "model": "<id>", "why": "...", "tasks": [{"id": 1, "tags":
   [], "after": [], "before": [], "cause": []}]}`; a model, a tag or a task that does not exist is dropped.

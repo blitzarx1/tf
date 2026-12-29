@@ -81,6 +81,19 @@ mod web {
         serde_json::to_string(&crate::app::take_groom()).unwrap_or_else(|_| "null".into())
     }
 
+    /// What the owner did to the groomings since the last call, as a JSON array of `[path, body]`, in order:
+    /// each is a `POST`, and the ones after a refused one of the same task are not sent.
+    #[wasm_bindgen]
+    pub fn take_grooming() -> String {
+        serde_json::to_string(&crate::app::take_grooming()).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Why the server did not do what the owner wanted of the grooming of the task `goal`.
+    #[wasm_bindgen]
+    pub fn groom_refused(goal: f64, why: &str) {
+        send(Msg::GroomRefused(goal as u64, why.to_string()));
+    }
+
     /// A click on the play button as JSON `[tasks, to, model]`, else `null`; `to` is who the owner chose: a
     /// terminal, `goal:<id>` for the session of that goal, `new`, or empty for the rule of the server.
     #[wasm_bindgen]

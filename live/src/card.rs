@@ -31,6 +31,7 @@ thread_local! {
     static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
     static FOCUSED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static REWORKED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
+    static NEW_TAGS: RefCell<BTreeMap<u64, Vec<String>>> = const { RefCell::new(BTreeMap::new()) };
     static AWAITING: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static COPIED: Cell<Option<u64>> = const { Cell::new(None) };
     static SEEN: RefCell<BTreeMap<u64, f32>> = const { RefCell::new(BTreeMap::new()) };
@@ -44,6 +45,11 @@ pub fn set_focused(ids: BTreeSet<u64>) {
 /// Names the drafts drawn as a plan reworks them: a dashed border, as a card of the plan.
 pub fn set_reworked(ids: BTreeSet<u64>) {
     REWORKED.with(|r| *r.borrow_mut() = ids);
+}
+
+/// Names the tags of the reworked tasks that `tf.md` does not have yet: their chips are dashed.
+pub fn set_new_tags(of: BTreeMap<u64, Vec<String>>) {
+    NEW_TAGS.with(|t| *t.borrow_mut() = of);
 }
 
 /// Names the questions that wait for an answer.
@@ -67,7 +73,7 @@ pub fn pulse(t: f64) -> f32 {
 }
 
 /// The outline of `rect` with corners of the radius `round`, as a closed line.
-fn outline(rect: Rect, round: f32) -> Vec<Pos2> {
+pub(crate) fn outline(rect: Rect, round: f32) -> Vec<Pos2> {
     const STEPS: usize = 4;
     let r = round.min(rect.width() / 2.0).min(rect.height() / 2.0);
     let inner = rect.shrink(r);
@@ -245,7 +251,11 @@ impl Card {
         let font = FontId::new(10.0 * z, FontFamily::Proportional);
         let dark = fade(colors().ink);
         let mut at = x;
+        let new = NEW_TAGS.with(|t| t.borrow().get(&self.id).cloned());
+        let new = new.unwrap_or_default();
         for (i, tag) in tags.iter().enumerate() {
+            let dashed = new.iter().any(|t| t == tag);
+            let dark = if dashed { fade(colors().text) } else { dark };
             let rest = tags.len() - i;
             let (tag, color) = match Priority::of_mark(tag) {
                 Some(p) => (p.name(), p.color()),
@@ -282,8 +292,14 @@ impl Card {
                 Vec2::new(galley.size().x + 2.0 * pad, height),
             );
             let color = fade(color);
-            shapes
-                .push(RectShape::filled(r, CornerRadius::same((height / 2.0) as u8), color).into());
+            let round = CornerRadius::same((height / 2.0) as u8);
+            if dashed {
+                let line = outline(r.shrink(0.6 * z), height / 2.0);
+                let stroke = Stroke::new(1.2 * z, color);
+                shapes.extend(Shape::dashed_line(&line, stroke, 4.0 * z, 2.5 * z));
+            } else {
+                shapes.push(RectShape::filled(r, round, color).into());
+            }
             let pos = r.center() - galley.size() / 2.0;
             shapes.push(TextShape::new(pos, galley, dark).into());
             at = r.right() + gap;

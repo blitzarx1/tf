@@ -271,7 +271,7 @@ fn not_here(id: u64, others: &Others) -> String {
     }
 }
 
-/// Prepares the draft `id`: writes the title and the description the agent made of the words of the
+/// Prepares the draft or the task of the backlog `id`: writes the title and the description the agent made of the words of the
 /// owner, and keeps those words in an `A:` note. `n` has the tags and the links to add, the
 /// description (empty: the one of the draft stays), the status and the type the draft gets (a plain
 /// task: the type of the draft stays). What stays as it
@@ -291,9 +291,9 @@ pub fn prepare(
     }
     let at = doc.find(id).ok_or_else(|| not_here(id, others))?;
     let old = &doc.tasks[at];
-    if old.pic != Some(Pic::Draft) {
+    if !matches!(old.pic, Some(Pic::Draft | Pic::Backlog)) {
         return Err(format!(
-            "task {id} is not a draft: only a draft is prepared"
+            "task {id} is no draft and not in the backlog: only such a task is prepared"
         ));
     }
     n.tags.iter().try_for_each(|t| check_tag(t))?;
@@ -338,13 +338,15 @@ pub fn prepare(
         lines.extend_from_slice(body);
     } else {
         lines.push(String::new());
+        // the lines as the owner wrote them, code blocks included
+        if desc.join("\n").trim() != said.trim() {
+            original.push(said.trim());
+        }
         lines.extend(desc);
         if fold < body.len() {
             lines.push(String::new());
             lines.extend_from_slice(&body[fold..]);
         }
-        // the lines as the owner wrote them, code blocks included
-        original.push(said.trim());
     }
     original.retain(|o| !o.is_empty());
     let mut diags = vec![];
@@ -361,6 +363,39 @@ pub fn prepare(
         .1
     {
         return Err(format!("the links make a cycle through {id}"));
+    }
+    *doc = work;
+    Ok(())
+}
+
+/// `tf prepare`: `prepare`, then the move to the status `to`, in one change. A draft becomes `[todo]` and
+/// nothing else; a task of the backlog stays there when `to` names no other status. `why` is the reason
+/// of a cancelled one, which stays in a note.
+pub fn prepare_to(
+    doc: &mut Document,
+    id: u64,
+    title: &str,
+    n: &NewTask,
+    (to, why): (Option<State>, &str),
+    others: &Others,
+) -> Result<(), String> {
+    let at = doc.find(id).ok_or_else(|| not_here(id, others))?;
+    let backlog = doc.tasks[at].pic == Some(Pic::Backlog);
+    if !backlog && to.is_some_and(|t| t != State::Todo) {
+        return Err(format!("task {id}: a draft becomes `todo` only"));
+    }
+    let mut work = doc.clone();
+    let pic = if backlog { Pic::Backlog } else { Pic::Todo };
+    let n = NewTask { pic, ..n.clone() };
+    prepare(&mut work, id, title, &n, others)?;
+    if let Some(to) = to.filter(|_| backlog) {
+        set_state(&mut work, &[id], to, others, Closing::default())?;
+        let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
+        if to == State::Rip && !why.is_empty() {
+            let at = work.find(id).ok_or_else(|| not_here(id, others))?;
+            let note = markdown_to(WIDTH - 3, &format!("Rip at the grooming: {why}"));
+            add_note(&mut work.tasks[at], 'A', &note.join("\n"));
+        }
     }
     *doc = work;
     Ok(())
@@ -838,11 +873,12 @@ pub fn run_new(args: &[String]) -> ExitCode {
     code
 }
 
-pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q]
-  Prepares a draft ([draft]): the agent rewrites the words of the owner, and the cli keeps the
-  original title and description in an `A:` note of the task. The draft becomes an open task
-  ([todo]) and keeps its id, its priority, its projects, its notes and its place in the file. Any other task is
-  refused.
+pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q] [--to todo|backlog|rip] [--why <text>]
+  Prepares a draft ([draft]) or brings a task of the backlog ([backlog]) up to date: its title and
+  description are written anew, and the cli keeps the original ones in an `A:` note of the task. A
+  draft becomes an open task ([todo]) and keeps its place in the file. A task of the backlog stays
+  there, or goes where --to says. The id, the priority, the projects, the tags, the links and the
+  notes stay. Any other task is refused.
   --title   the new title, one line; required
   -d        the new description (markdown); `-d -` reads it from stdin; without it the one of the
             draft stays
@@ -851,13 +887,42 @@ pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d
             came from, as in `tf new`
   --bug     its type is bug (`!bug`)
   -q        its type is question (`!question`)
-            without either the draft keeps the type it has";
+            without either the task keeps the type it has
+  --to      where a task of the backlog goes: todo, backlog (it stays, as without --to) or rip
+            (cancelled); a draft takes todo only
+  --why     why it is cancelled, for a note; with `--to rip` only";
 
-/// The id, the title and the options of `tf prepare`. The options are the ones of `tf new`.
+/// What `tf prepare` is asked for: the id, the title, the options, the status and the reason.
+type Prepared = (u64, String, NewTask, Option<State>, String);
+
+/// Takes the option `name` and the one word after it out of `args`.
+fn take_option(args: &mut Vec<String>, name: &str) -> Result<Option<String>, String> {
+    let Some(at) = args.iter().position(|a| a == name) else {
+        return Ok(None);
+    };
+    if at + 1 >= args.len() || is_flag(&args[at + 1]) {
+        return Err(format!("{name} needs a value"));
+    }
+    Ok(args.drain(at..at + 2).nth(1))
+}
+
+/// The arguments of `tf prepare`. `--to` and `--why` are its own, the other options the ones of `tf new`.
 fn parse_prepare(
     args: &[String],
     stdin: impl FnOnce() -> Result<String, String>,
-) -> Result<(u64, String, NewTask), String> {
+) -> Result<Prepared, String> {
+    let mut args = args.to_vec();
+    let to = match take_option(&mut args, "--to")?.as_deref() {
+        None => None,
+        Some("todo") => Some(State::Todo),
+        Some("backlog") => Some(State::Backlog),
+        Some("rip") => Some(State::Rip),
+        Some(x) => return Err(format!("--to is todo, backlog or rip, not `{x}`")),
+    };
+    let why = take_option(&mut args, "--why")?.unwrap_or_default();
+    if !why.is_empty() && to != Some(State::Rip) {
+        return Err("--why goes with `--to rip`".into());
+    }
     let (first, rest) = args.split_first().ok_or("the task id is missing")?;
     let id = first
         .parse::<u64>()
@@ -887,16 +952,16 @@ fn parse_prepare(
     new.push("--agent".into());
     new.extend(options);
     let (titles, n) = parse_new(&new, stdin)?;
-    Ok((id, titles.join(" "), n))
+    Ok((id, titles.join(" "), n, to, why))
 }
 
 pub fn run_prepare(args: &[String]) -> ExitCode {
-    let (id, title, n) = match parse_prepare(args, read_stdin) {
+    let (id, title, n, to, why) = match parse_prepare(args, read_stdin) {
         Ok(x) => x,
         Err(e) => return fail(&format!("tf prepare: {e}\n{PREPARE_USAGE}")),
     };
     let code = edit_file("prepare", |doc, others| {
-        prepare(doc, id, &title, &n, others)?;
+        prepare_to(doc, id, &title, &n, (to, &why), others)?;
         Ok(format!("prepared {id}"))
     });
     if code == ExitCode::SUCCESS {
@@ -1664,6 +1729,60 @@ mod tests {
     }
 
     #[test]
+    fn a_task_of_the_backlog_is_prepared_and_goes_where_it_is_told() {
+        let src = "## [todo] a\n`1`\n\n## [backlog] old\n`2` `!bug` `cli`\n\nBody.\n\n## [backlog] c\n`3`\n\n## [done] d\n`4`\n";
+        let n = NewTask {
+            tags: vec!["live".into()],
+            desc: "New.".into(),
+            after: vec![4],
+            ..NewTask::default()
+        };
+        let run = |to, why: &str| {
+            let mut d = Document::parse(src);
+            prepare_to(&mut d, 2, "new", &n, (to, why), &Others::default()).unwrap();
+            assert!(Document::parse(&d.render()).diagnostics.is_empty());
+            d
+        };
+        let words = "Original wording: old\n\nBody.".to_string();
+        for (to, order_of, head) in [
+            (None, [1, 2, 3, 4], "## [backlog] new"),
+            (Some(State::Backlog), [1, 2, 3, 4], "## [backlog] new"),
+            (Some(State::Todo), [1, 2, 3, 4], "## [todo] new"),
+            (Some(State::Rip), [1, 3, 2, 4], "## [rip] ~~new~~"),
+        ] {
+            let d = run(to, "");
+            assert_eq!(order(&d), order_of);
+            assert_eq!(
+                lines(&d, 2)[..3],
+                [head, "`2` `!bug` `cli` `live`\\", "`<4`"]
+            );
+            let task = &d.tasks[d.find(2).unwrap()];
+            assert_eq!(task.description(), "New.");
+            assert_eq!(task.notes(), [('A', words.clone())]);
+        }
+        let d = run(Some(State::Rip), "nobody  needs it");
+        let task = &d.tasks[d.find(2).unwrap()];
+        let why = ('A', "Rip at the grooming: nobody needs it".to_string());
+        assert_eq!(task.notes(), [('A', words), why]);
+        // a text that is the same is no original
+        let same = NewTask {
+            desc: "Body.".into(),
+            ..NewTask::default()
+        };
+        let mut d = Document::parse(src);
+        prepare_to(&mut d, 2, "old", &same, (None, ""), &Others::default()).unwrap();
+        assert_eq!(d.render(), Document::parse(src).render());
+        // a draft has one way to go
+        let mut d = Document::parse("## [draft] x\n`1`\n");
+        let to = (Some(State::Rip), "");
+        assert!(prepare_to(&mut d, 1, "y", &n, to, &Others::default()).is_err());
+        let one = NewTask::default();
+        let to = (Some(State::Todo), "");
+        prepare_to(&mut d, 1, "y", &one, to, &Others::default()).unwrap();
+        assert_eq!(d.tasks[0].lines[0], "## [todo] y");
+    }
+
+    #[test]
     fn a_long_original_is_wrapped_inside_the_width() {
         let long = "word ".repeat(60);
         let mut d = Document::parse(&format!("## [draft] {long}\n`1`\n"));
@@ -1675,7 +1794,7 @@ mod tests {
     }
 
     #[test]
-    fn prepare_takes_a_draft_only_and_changes_nothing_on_an_error() {
+    fn prepare_takes_no_open_task_and_changes_nothing_on_an_error() {
         let src = "## [todo] a\n`1`\\\n`>2`\n\n## [draft] b\n`2`\n";
         let mut d = Document::parse(src);
         let none = NewTask::default();
@@ -1684,7 +1803,7 @@ mod tests {
             assert_eq!(d.render(), Document::parse(src).render());
             e
         };
-        assert!(run(1, "x", &none).contains("not a draft"));
+        assert!(run(1, "x", &none).contains("is no draft"));
         assert!(run(9, "x", &none).contains("no task"));
         assert!(run(2, " ", &none).contains("title"));
         let links = |after: &[u64], before: &[u64]| NewTask {
@@ -1735,7 +1854,7 @@ mod tests {
     #[test]
     fn arguments_of_prepare() {
         let none = || Err("no stdin".to_string());
-        let (id, title, n) = parse_prepare(
+        let (id, title, n, ..) = parse_prepare(
             &args("7 -t a b --title new words --after 3 --cause 4 5 --bug"),
             none,
         )
@@ -1759,9 +1878,18 @@ mod tests {
             "7 --title t --first",
             "7 -d text",
             "7 z --title t",
+            "7 --title t --to done",
+            "7 --title t --to",
+            "7 --title t --why no",
         ] {
             assert!(parse_prepare(&args(bad), none).is_err(), "{bad}");
         }
+        let all: Vec<String> = ["7", "--to", "rip", "--why", "it is gone", "--title", "t"]
+            .map(String::from)
+            .into();
+        let (id, title, _, to, why) = parse_prepare(&all, none).unwrap();
+        assert_eq!((id, title.as_str(), to), (7, "t", Some(State::Rip)));
+        assert_eq!(why, "it is gone");
     }
 
     #[test]

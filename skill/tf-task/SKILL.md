@@ -46,7 +46,8 @@ and before reading the code; the plan names the custom skills it applies, or say
 ## Draft (`[draft]`)
 
 A draft is a task the owner typed (`tf new` without `--agent`): it has no tags, its words are
-raw, and its links and projects were not looked at. It is worked as a task above, and
+raw, and its links and projects were not looked at. A draft the owner groomed on the page is a `[todo]` already,
+with an `A:` note that has the original wording: it is worked as any task. A draft is worked as a task above, and
 the first step of its plan, before the code is read, is the preparation:
 
 * the title and the description, reworked: a draft is typed in a hurry, so the plan shows a clear

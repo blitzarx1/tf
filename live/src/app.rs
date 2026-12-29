@@ -60,6 +60,8 @@ pub enum Msg {
     Played(String),
     /// Why the server did not start the saved plan of that session.
     Refused(u64, String),
+    /// Why the server did not do what the owner wanted of that grooming; empty when it did.
+    GroomRefused(u64, String),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -74,6 +76,8 @@ thread_local! {
     /// that is there, `new`, or empty: the
     /// rule of the server); the page sends them to the server.
     static GROOM: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
+    /// The requests about groomings, the path and the body; the page sends each to the server, in order.
+    static GROOMING: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static PLAY: RefCell<Option<(Vec<u64>, String, String)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
@@ -128,6 +132,11 @@ pub fn typing() -> bool {
 /// call: the server lets a small model look at them.
 pub fn take_groom() -> Option<Vec<u64>> {
     GROOM.with(|g| g.borrow_mut().take())
+}
+
+/// What the owner did to the groomings since the last call, in order: the path and the body of a request.
+pub fn take_grooming() -> Vec<(String, String)> {
+    GROOMING.with(|g| std::mem::take(&mut *g.borrow_mut()))
 }
 
 /// The tasks the owner sent with the play button, to whom, and the model of the agent, if any since the
@@ -447,6 +456,8 @@ pub struct App {
     play_refused: (BTreeSet<u64>, String),
     /// Why the last start of a saved plan did nothing, with its session.
     start_refused: Option<(u64, String)>,
+    /// Why the server did not do the last thing the owner wanted of a grooming.
+    groom_refused: Option<(u64, String)>,
     /// The resume line copied last and the time of the page it was copied at: its row says so.
     copied: std::cell::RefCell<Option<(String, f64)>>,
     /// The ids of the tasks the graph was built for.
@@ -613,6 +624,7 @@ impl App {
             play_goal: None,
             play_refused: (BTreeSet::new(), String::new()),
             start_refused: None,
+            groom_refused: None,
             copied: std::cell::RefCell::new(None),
             built_for: Vec::new(),
             layout: Layout::default(),
@@ -642,6 +654,9 @@ impl App {
                 Msg::Log(goal, entries) => self.log = Some((goal, entries)),
                 Msg::Played(said) => self.played(&said),
                 Msg::Refused(goal, why) => self.start_refused = Some((goal, why)),
+                Msg::GroomRefused(goal, why) => {
+                    self.groom_refused = Some((goal, why)).filter(|r| !r.1.is_empty())
+                }
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -684,6 +699,13 @@ impl App {
         // a plan that started was not refused in the end
         let waits = |r: &(u64, String)| input.planned.iter().any(|s| s.id == r.0);
         self.start_refused = self.start_refused.take().filter(waits);
+        // the words are about the result that is there
+        let ready = |s: &model::Session| {
+            let g = s.grooming.as_ref();
+            g.is_some_and(|g| g.state == model::GroomState::Ready)
+        };
+        let there = |r: &(u64, String)| input.sessions.iter().any(|s| s.id == r.0 && ready(s));
+        self.groom_refused = self.groom_refused.take().filter(there);
         let first = self.input.nodes.is_empty();
         let (old_nodes, old_edges) = shape(&self.input);
         let (new_nodes, new_edges) = shape(&input);
@@ -2188,6 +2210,8 @@ impl App {
         card::set_awaiting(waiting.collect());
         let reworked = self.input.nodes.iter().filter(|t| t.reworked);
         card::set_reworked(reworked.map(|t| t.id).collect());
+        let tagged = self.input.nodes.iter().filter(|t| !t.new_tags.is_empty());
+        card::set_new_tags(tagged.map(|t| (t.id, t.new_tags.clone())).collect());
     }
 
     /// Routes the links round the cards again when a card has moved: on the ground, for a layer has
@@ -2420,7 +2444,9 @@ impl App {
             }
             let width = (if lit && faded { 2.0 } else { 1.2 }) * self.settings.stroke * z;
             let stroke = egui::Stroke::new(width, color);
-            if cause.is_some() {
+            // a link of a rework is not in `tf.md` yet
+            let new = !tags && self.input.new_links.contains(&(w.from, w.to));
+            if cause.is_some() || new {
                 // from far away the dashes keep a size the eye can tell apart
                 let (dash, gap) = ((8.0 * z).max(3.0), (5.0 * z).max(2.0));
                 out.extend(egui::Shape::dashed_line(&shaft, stroke, dash, gap));
@@ -2883,6 +2909,9 @@ impl App {
                 .as_ref()
                 .is_some_and(|a| a.state == model::AgentState::Ready)
             || s.approve
+            || s.grooming
+                .as_ref()
+                .is_some_and(|g| g.state == model::GroomState::Ready)
             || model::end_question(&self.input, s.id)
                 .is_some_and(|q| q.awaits == model::Awaits::Page);
         let mut frame = egui::Frame::group(ui.style());
@@ -2921,7 +2950,10 @@ impl App {
             if running {
                 self.end_ui(ui, s.id, "card");
                 self.approve_ui(ui, s);
-                self.plan_ui(ui, s.id, select);
+                match &s.grooming {
+                    Some(g) => self.groom_ui(ui, s, g),
+                    None => self.plan_ui(ui, s.id, select),
+                }
             }
             self.saved_ui(ui, s);
             self.here_ui(ui, s);
@@ -4084,7 +4116,7 @@ impl App {
                 .show(ui, |ui| self.plan_card_ui(ui, &task, &card));
             return;
         }
-        let reworked = task.reworked;
+        let (reworked, new_tags) = (task.reworked, task.new_tags.clone());
         let (id, title, tags) = (task.id, task.title.clone(), task.tags.clone());
         let projects = task.projects.clone();
         let (status, color) = task.status();
@@ -4137,7 +4169,11 @@ impl App {
                     }
                 });
                 if reworked {
-                    let text = "a draft as the plan reworks it: `tf.md` gets it at the approval";
+                    let groomed = session.is_some_and(|s| s.grooming.is_some());
+                    let text = match groomed {
+                        true => "as it was groomed: `tf.md` gets it when you accept it",
+                        false => "a draft as the plan reworks it: `tf.md` gets it at the approval",
+                    };
                     ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
                 }
                 // the tags and the paths are chips, as on the card: a click on one makes it the
@@ -4148,11 +4184,11 @@ impl App {
                             let mean = model::tag_hint(&self.input.tags, tag);
                             let hint = format!("{mean}\n\nsearch by this tag only");
                             let hint = hint.trim_start();
-                            if ui
-                                .add(chip(tag, theme::tag(tag)))
-                                .on_hover_text(hint)
-                                .clicked()
-                            {
+                            let chip = match new_tags.contains(tag) {
+                                true => new_chip(ui, tag, theme::tag(tag)),
+                                false => ui.add(chip(tag, theme::tag(tag))),
+                            };
+                            if chip.on_hover_text(hint).clicked() {
                                 by_tag = Some(tag.clone());
                             }
                         }
@@ -4243,6 +4279,7 @@ impl App {
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) -> Vec<String> {
         let play = model::play_does(&self.input, ids);
         if !play.can {
+            self.groom_button(ui, ids);
             return play.skipped;
         }
         let text = match (ids.len(), play.ids.len()) {
@@ -4256,7 +4293,12 @@ impl App {
             .join("\n");
         // whether the list of who may get the play is open, for these tasks
         let open = egui::Id::unique(("play list", ids));
-        let clicked = ui.button(text).on_hover_text(&hint).clicked();
+        let row = ui.horizontal_wrapped(|ui| {
+            let clicked = ui.button(text).on_hover_text(&hint).clicked();
+            self.groom_button(ui, ids);
+            clicked
+        });
+        let clicked = row.inner;
         let mut shown = ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) != clicked;
         if shown && clicked {
             GROOM.with(|g| *g.borrow_mut() = Some(play.ids.clone()));
@@ -4274,6 +4316,219 @@ impl App {
             ui.add(egui::Label::new(text.color(colors().orange)).wrap());
         }
         play.skipped
+    }
+
+    /// The button `groom` for the tasks that may be groomed, the drafts and the backlog: a click starts at
+    /// once, with a session for each. With none there is no button.
+    fn groom_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
+        let may = model::groomable(&self.input, ids);
+        let text = match (ids.len(), may.len()) {
+            (_, 0) => return,
+            (1, _) => "groom".to_string(),
+            (all, some) if all == some => format!("groom {all} tasks"),
+            (all, some) => format!("groom {some} of {all} tasks"),
+        };
+        let hint = "a small model writes the task clearly and finds its tags and links, with what was done \
+                    since: you see the result, correct it and accept it";
+        if ui.button(text).on_hover_text(hint).clicked() {
+            let ids: Vec<String> = may.iter().map(u64::to_string).collect();
+            Self::groom_say("grooming".into(), ids.join(" "));
+        }
+    }
+
+    fn groom_say(path: String, body: String) {
+        GROOMING.with(|g| g.borrow_mut().push((path, body)));
+    }
+
+    /// The grooming of a task on the card of its session: what the model makes of it while it writes, then
+    /// the result, which the owner corrects and accepts, sends back or drops. Nothing of it is in `tf.md`
+    /// before.
+    fn groom_ui(&self, ui: &mut egui::Ui, s: &model::Session, g: &model::Grooming) {
+        use model::GroomState::*;
+        let muted = colors().muted;
+        let small = |ui: &mut egui::Ui, text: &str, color| {
+            ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap())
+        };
+        let say = |what: &str, body: String| {
+            Self::groom_say(format!("grooming/{}/{what}", s.id), body);
+        };
+        let phase = match g.state {
+            Runs => "grooming",
+            Ready => "groomed · waits for you",
+            Writing => "groomed · is written to tf.md",
+            Failed => "not groomed",
+        };
+        let color = match g.state {
+            Failed => colors().orange,
+            _ => model::Phase::Grooming.color(),
+        };
+        ui.label(RichText::new(phase).color(color).strong());
+        let refused = self.groom_refused.as_ref().filter(|r| r.0 == s.id);
+        let why = refused.map_or(&g.failed, |r| &r.1);
+        if !why.is_empty() {
+            small(ui, why, colors().orange);
+        }
+        let ready = g.state == Ready;
+        let plan = self.input.plans.iter().find(|p| p.goal == s.id);
+        if let Some(d) = plan.and_then(|p| p.drafts.first()) {
+            // the texts belong to this result: another one starts with its own, also after a restart of the
+            // server, which counts from the start again
+            let id = egui::Id::unique(("groomed", s.id, s.at, g.n));
+            let mut now = d.clone();
+            let mut left = false;
+            if ready {
+                let (title, a) = kept_input(ui, id.with("title"), "title", &d.title);
+                let (desc, b) = kept_text(ui, id.with("text"), "description", &d.desc);
+                (now.title, now.desc) = (title, desc);
+                left = a.lost_focus() || b.lost_focus();
+            }
+            if now.kind != model::Kind::Task {
+                let color = now.kind.color().unwrap_or(muted);
+                small(ui, &format!("type: {}", now.kind.name()), color);
+            }
+            let dropped = self.groomed_links(ui, &mut now, ready);
+            let edited = now.body() != d.body();
+            if dropped || left && edited {
+                say("edit", now.body());
+            }
+            if ready {
+                self.groomed_words(ui, s, g);
+                // what is typed and not sent yet goes first
+                let accept = |to: &str| {
+                    if edited {
+                        say("edit", now.body());
+                    }
+                    say("accept", to.into());
+                };
+                let choices = [
+                    (
+                        "keep in backlog",
+                        "backlog",
+                        "keep",
+                        "write the new text, and leave it there",
+                    ),
+                    (
+                        "move to todo",
+                        "todo",
+                        "todo",
+                        "write the new text, and make it a todo",
+                    ),
+                    (
+                        "rip",
+                        "rip",
+                        "rip",
+                        "write the new text, and close it: it is not needed",
+                    ),
+                ];
+                if g.backlog {
+                    // a row for each: the bar may be narrow
+                    for (name, to, verdict, hint) in choices {
+                        if Self::offer(ui, name, hint, g.verdict == verdict) {
+                            accept(to);
+                        }
+                    }
+                } else {
+                    let text = RichText::new("accept").color(colors().ink).strong();
+                    let b = egui::Button::new(text).fill(colors().green);
+                    let hint = "write it to tf.md: the draft becomes a todo";
+                    if ui.add(b).on_hover_text(hint).clicked() {
+                        accept("todo");
+                    }
+                }
+            }
+        }
+        if g.state == Writing {
+            return;
+        }
+        let id = egui::Id::unique(("groom again", s.id));
+        let words = match g.state {
+            Runs => String::new(),
+            _ => kept_input(ui, id, "what to change", "").0,
+        };
+        ui.horizontal_wrapped(|ui| {
+            let hint = "the model does it again, with your words and what it said";
+            if g.state != Runs && ui.small_button("groom again").on_hover_text(hint).clicked() {
+                say("again", words.trim().to_string());
+                ui.data_mut(|d| d.remove_temp::<String>(id));
+            }
+            let hint = "drop the result: the task stays as it is";
+            if ui.small_button("discard").on_hover_text(hint).clicked() {
+                say("discard", String::new());
+            }
+        });
+        ui.add_space(4.0);
+    }
+
+    /// The tags and the links a grooming adds, as dashed chips; a click on one drops it from `d` when
+    /// `drops`. True when one was dropped.
+    fn groomed_links(&self, ui: &mut egui::Ui, d: &mut model::Rework, drops: bool) -> bool {
+        let name = |id: &str| {
+            let task = self.input.nodes.iter().find(|t| t.id.to_string() == *id);
+            let title = task.map_or("", |t| t.title.as_str());
+            let short: String = title.chars().take(28).collect();
+            let more = if title.chars().count() > 28 {
+                "…"
+            } else {
+                ""
+            };
+            format!("{id} {short}{more}")
+        };
+        let mut dropped = false;
+        for (heading, all) in [
+            ("tags", &mut d.tags),
+            ("blocked by", &mut d.after),
+            ("blocks", &mut d.before),
+            ("caused by", &mut d.cause),
+        ] {
+            if all.is_empty() {
+                continue;
+            }
+            let mut gone = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(heading).small().color(colors().muted));
+                for (i, v) in all.iter().enumerate() {
+                    let (text, color) = match heading {
+                        "tags" => (v.clone(), theme::tag(v)),
+                        _ => (name(v), colors().wire),
+                    };
+                    let text = if drops { format!("{text} ×") } else { text };
+                    let chip = new_chip(ui, &text, color);
+                    if drops && chip.on_hover_text("a click drops it").clicked() {
+                        gone = Some(i);
+                    }
+                }
+            });
+            if let Some(i) = gone {
+                all.remove(i);
+                dropped = true;
+            }
+        }
+        dropped
+    }
+
+    /// What the model says beside the result: why, what is open, and the model for the planning.
+    fn groomed_words(&self, ui: &mut egui::Ui, s: &model::Session, g: &model::Grooming) {
+        let line = |ui: &mut egui::Ui, text: String, color| {
+            ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
+        };
+        if !g.why.is_empty() {
+            line(ui, g.why.clone(), colors().text);
+        }
+        for q in &g.open {
+            line(ui, format!("open: {q}"), colors().orange);
+        }
+        let named = |a: &model::Advice| {
+            let m = self.input.models.iter().find(|m| m.id == a.model)?;
+            let name = &m.name;
+            Some(format!(
+                "recommended for the planning: {name} · {} · {}",
+                a.size, a.why
+            ))
+        };
+        if let Some(text) = s.advice.as_ref().and_then(named) {
+            line(ui, text, colors().green);
+        }
+        Self::look_ui(ui, s.looks, "looking for a model for the planning...", "");
     }
 
     /// That a small model looks for a recommendation (`what`), or why it has none.
@@ -5083,6 +5338,7 @@ fn counters_ui(ui: &mut egui::Ui, input: &Input) -> egui::Response {
     block.on_hover_ui(|ui| {
         for (phase, n) in counts {
             let what = match phase {
+                model::Phase::Grooming => "tasks that are groomed, or whose result waits for you",
                 model::Phase::Planning => "sessions that plan, or whose plan waits for you",
                 model::Phase::Planned => "saved plans that wait for their start",
                 model::Phase::Implementing => {
@@ -5208,6 +5464,30 @@ fn kept_input(
     let r = flat_input(ui, &mut text, hint, id.with("box"));
     ui.data_mut(|d| d.insert_temp(id, text.clone()));
     (text, r)
+}
+
+/// `kept_input` with several lines.
+fn kept_text(ui: &mut egui::Ui, id: egui::Id, hint: &str, first: &str) -> (String, egui::Response) {
+    let mut text: String = ui
+        .data(|d| d.get_temp(id))
+        .unwrap_or_else(|| first.to_string());
+    let r = ui.scope(|ui| {
+        let v = ui.visuals_mut();
+        v.extreme_bg_color = colors().input;
+        v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        v.selection.stroke = egui::Stroke::new(1.0, colors().blue);
+        ui.add(
+            egui::TextEdit::multiline(&mut text)
+                .id(id.with("box"))
+                .hint_text(hint)
+                .margin(egui::vec2(8.0, 7.0))
+                .desired_rows(3)
+                .desired_width(f32::INFINITY),
+        )
+    });
+    ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    (text, r.inner)
 }
 
 /// Draws the content of a bar in the room it has, and takes just that room. A panel of egui is as
@@ -5534,6 +5814,22 @@ fn chip(text: &str, color: Color32) -> egui::Button<'static> {
     .fill(color)
     .corner_radius(10)
     .small()
+}
+
+/// A chip of what `tf.md` does not have yet: a dashed outline in its colour, with no fill.
+fn new_chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+    let text = RichText::new(text).color(colors().text).size(12.0);
+    let chip = egui::Button::new(text)
+        .fill(Color32::TRANSPARENT)
+        .stroke(egui::Stroke::NONE)
+        .corner_radius(10)
+        .small();
+    let r = ui.add(chip);
+    let line = card::outline(r.rect.shrink(0.6), 10.0);
+    let stroke = egui::Stroke::new(1.2, color);
+    ui.painter()
+        .extend(egui::Shape::dashed_line(&line, stroke, 4.0, 2.5));
+    r
 }
 
 #[cfg(test)]
@@ -6005,6 +6301,187 @@ mod tests {
         app.multi = BTreeSet::from([1, 3]);
         let text = drawn_text(|ui| app.panel(ui));
         assert!(text.contains("▶ plan 1 of 2 tasks"), "{text}");
+    }
+
+    /// The draft 1 with a tag of its own and the task 2 of the backlog, both groomed, and the ready task 3.
+    fn groomed(state: &str, more: &str) -> App {
+        let session = |id: u64| {
+            format!(
+                r#"{{"id":{id},"tasks":[{{"id":{id}}}],"advice":{{"model":"m-small","size":"small","why":"one place"}},
+                "grooming":{{"state":"{state}","n":1,"backlog":{},"why":"3 did a part","open":["which one?"]{more}}}}}"#,
+                id == 2
+            )
+        };
+        let plan = |id: u64| {
+            format!(
+                r#"{{"goal":{id},"drafts":[{{"id":{id},"title":"clear","type":"bug","tags":["old","live"],"after":["3"],"desc":"text"}}]}}"#
+            )
+        };
+        app(&format!(
+            r#"{{"nodes":[{{"id":1,"title":"raw","state":"draft","tags":["old"]}},
+            {{"id":2,"title":"b","state":"backlog"}},{{"id":3,"title":"c","state":"todo"}}],
+            "models":{MODELS},"sessions":[{},{}],"plans":[{},{}]}}"#,
+            session(1),
+            session(2),
+            plan(1),
+            plan(2)
+        ))
+    }
+
+    fn requests() -> Vec<(String, String)> {
+        take_grooming()
+    }
+
+    #[test]
+    fn the_groom_button_is_there_for_what_the_live_says_and_starts_at_once() {
+        let mut app = app(FOUR);
+        app.input.nodes[1].groom = true;
+        app.input.nodes[3].groom = true;
+        app.input.nodes[1].noplay = "backlog: not open".into();
+        let mut text = |ids: &[u64]| {
+            app.multi = ids.iter().copied().collect();
+            app.selected = Some(ids[0]);
+            drawn_text(|ui| app.panel(ui))
+        };
+        assert!(!text(&[1]).contains("groom"));
+        // beside the plan button, and without it
+        let both = text(&[4]);
+        assert!(
+            both.contains("▶ plan") && both.contains("groom\n"),
+            "{both}"
+        );
+        let one = text(&[2]);
+        assert!(!one.contains("▶ plan") && one.contains("groom\n"), "{one}");
+        assert!(text(&[2, 4]).contains("groom 2 tasks"));
+        assert!(text(&[1, 2, 4]).contains("groom 2 of 3 tasks"));
+        requests();
+        click_text("groom 2 of 3 tasks", |ui| app.panel(ui));
+        assert_eq!(requests(), [("grooming".to_string(), "2 4".to_string())]);
+        assert_eq!(take_groom(), None);
+    }
+
+    #[test]
+    fn the_card_of_a_grooming_says_how_far_it_is() {
+        let card = |state: &str, more: &str, i: usize| {
+            let app = groomed(state, more);
+            let s = app.input.sessions[i].clone();
+            drawn_text(|ui| app.session_block(ui, &s, &mut None, &mut None))
+        };
+        // while it runs: what it said so far, and a way out
+        let runs = card("runs", "", 0);
+        assert!(runs.contains("grooming\n") && runs.contains("live\n") && runs.contains("3 c\n"));
+        assert!(runs.contains("discard") && !runs.contains("accept") && !runs.contains("again"));
+        let draft = card("ready", "", 0);
+        for part in [
+            "clear",
+            "text",
+            "type: bug",
+            "live ×",
+            "3 c ×",
+            "3 did a part",
+            "open: which one?",
+            "recommended for the planning: Small 5 · small · one place",
+            "accept",
+            "groom again",
+            "discard",
+        ] {
+            assert!(draft.contains(part), "no `{part}` in {draft}");
+        }
+        assert!(!draft.contains("rip") && !draft.contains("not written yet"));
+        // the backlog: the owner chooses, and one is recommended when the model says so
+        let backlog = card("ready", r#","verdict":"rip""#, 1);
+        for part in ["keep in backlog", "move to todo", "rip\nrecommended\n"] {
+            assert!(backlog.contains(part), "no `{part}` in {backlog}");
+        }
+        assert_eq!(backlog.matches("recommended\n").count(), 1);
+        let writing = card("writing", "", 0);
+        assert!(!writing.contains("accept") && !writing.contains("discard"));
+        let failed = card("failed", r#","failed":"no answer""#, 0);
+        assert!(failed.contains("no answer") && failed.contains("groom again"));
+        assert!(!failed.contains("accept"));
+    }
+
+    #[test]
+    fn what_the_owner_corrects_goes_before_the_acceptance() {
+        let app = groomed("ready", "");
+        let s = app.input.sessions[0].clone();
+        let mut draw = |ui: &mut egui::Ui| app.session_block(ui, &s, &mut None, &mut None);
+        requests();
+        click_text("accept", &mut draw);
+        let accept = ("grooming/1/accept".to_string(), "todo".to_string());
+        assert_eq!(requests(), std::slice::from_ref(&accept));
+        // a dropped chip is sent at once, with the rest as it is
+        click_text("old ×", &mut draw);
+        let body = "task: 1\ntype: bug\ntitle: clear\ntag: live\nafter: 3\n\ntext";
+        assert_eq!(
+            requests(),
+            [("grooming/1/edit".to_string(), body.to_string())]
+        );
+        // a title that was typed
+        let typed = |ui: &mut egui::Ui| {
+            let id = egui::Id::unique(("groomed", 1u64, s.at, 1u64)).with("title");
+            ui.data_mut(|d| d.insert_temp(id, "mine  now".to_string()));
+            app.session_block(ui, &s, &mut None, &mut None)
+        };
+        click_text("accept", typed);
+        let edit = body
+            .replace("clear", "mine now")
+            .replace("tag: live", "tag: old\ntag: live");
+        assert_eq!(requests(), [("grooming/1/edit".to_string(), edit), accept]);
+        click_text("discard", &mut draw);
+        assert_eq!(requests()[0].0, "grooming/1/discard");
+        // why the server did not take it is on the card, and goes with the result
+        let mut refused = groomed("ready", "");
+        refused.groom_refused = Some((1, "no such tag".into()));
+        let text = drawn_text(|ui| refused.session_block(ui, &s, &mut None, &mut None));
+        assert!(text.contains("no such tag"), "{text}");
+        refused.apply(groomed("runs", "").input);
+        assert_eq!(refused.groom_refused, None);
+        // the server started again and gives its first result once more: nothing of the old one is left
+        let ctx = egui::Context::default();
+        let mut later = groomed("ready", "");
+        later.input.sessions[0].at = 9;
+        later.input.plans[0].drafts[0].title = "fresh".into();
+        for app in [&app, &later] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.session_block(ui, &app.input.sessions[0], &mut None, &mut None)
+            });
+            out.textures_delta.clear();
+        }
+        let kept = |at: u64| {
+            let id = egui::Id::unique(("groomed", 1u64, at, 1u64)).with("title");
+            ctx.data(|d| d.get_temp::<String>(id)).unwrap()
+        };
+        assert_eq!((kept(0), kept(9)), ("clear".into(), "fresh".into()));
+        let b = app.input.sessions[1].clone();
+        click_text("keep in backlog", |ui| {
+            app.session_block(ui, &b, &mut None, &mut None)
+        });
+        assert_eq!(
+            requests(),
+            [("grooming/2/accept".to_string(), "backlog".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_link_of_a_rework_is_dashed_and_one_of_the_file_is_not() {
+        let mut app = groomed("runs", "");
+        app.input.edges.push((1, 2));
+        let shafts = |from: u64, to: u64| {
+            let wire = route::Wire {
+                from,
+                to,
+                points: vec![(0.0, 0.0), (200.0, 0.0)],
+            };
+            let mut out = Vec::new();
+            let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0));
+            app.wire_shapes(&[wire], &MetadataFrame::new(None), area, &mut out);
+            // the last one is the head
+            out.len() - 1
+        };
+        assert!(app.input.new_links.contains(&(3, 1)));
+        assert_eq!(shafts(1, 2), 1);
+        assert!(shafts(3, 1) > 3);
     }
 
     #[test]
@@ -8587,6 +9064,7 @@ mod tests {
             agent("plan ready"),
             on(r#","mode":"implementing""#),
             agent("implementing"),
+            on(r#","grooming":{"state":"ready","n":1}"#),
             // said nothing yet, and an agent that is gone
             on(""),
             agent("failed"),
@@ -8601,15 +9079,15 @@ mod tests {
         );
         let mut app = app(&json);
         let count = |app: &App| model::Phase::ALL.map(|p| p.count(&app.input));
-        assert_eq!(count(&app), [3, 1, 3]);
+        assert_eq!(count(&app), [1, 3, 1, 3]);
         app.session_text.query = "nothing".into();
         let mut rect = egui::Rect::NOTHING;
         let text = drawn_text(|ui| rect = counters_ui(ui, &app.input).rect);
-        assert_eq!(text, "3\n1\n3\n");
+        assert_eq!(text, "1\n3\n1\n3\n");
         // in one row
         assert!(rect.width() > 1.5 * rect.height(), "{rect}");
         // they stand under the logo, above the rest
-        assert!(drawn_text(|ui| app.panel(ui)).starts_with("3\n1\n3\n"));
+        assert!(drawn_text(|ui| app.panel(ui)).starts_with("1\n3\n1\n3\n"));
     }
 
     #[test]

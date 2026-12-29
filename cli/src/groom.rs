@@ -5,9 +5,14 @@
 //! What a call reads is chosen by rule, and what it answers is read by rule: a model, a tag or a task that
 //! does not exist is dropped. The recommendation only marks a model, the guess of tags and links is a hint
 //! for the agent that plans (`tf plan guess`).
+//!
+//! The grooming of one task (`Point::Grooming`) is here too: what its call reads (`Task`) and how its answer is
+//! read (`Groomed`), whole or while it is written.
 
 use crate::models::{self, Model};
+use crate::plan::Rework;
 use crate::service::{cut, Said};
+use crate::tfmd::parser::Kind;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -99,6 +104,46 @@ pub struct Card {
     pub state: String,
     pub tags: Vec<String>,
     pub text: String,
+    /// The last word on it: the answer of a question, else the last note of an agent.
+    pub note: String,
+}
+
+impl Card {
+    /// `5 [done] the login (tags: live)`.
+    fn head(&self) -> String {
+        let tags = match self.tags.is_empty() {
+            true => String::new(),
+            false => format!(" (tags: {})", self.tags.join(", ")),
+        };
+        format!("{} [{}] {}{tags}", self.id, self.state, self.title)
+    }
+
+    /// Its head, and the beginning of its text and of its note.
+    fn short(&self) -> String {
+        let mut out = format!("\n## {}\n", self.head());
+        for text in [&self.text, &self.note] {
+            if !text.trim().is_empty() {
+                out.push_str(&format!("\n{}\n", cut(text.trim(), 450)));
+            }
+        }
+        out
+    }
+}
+
+/// A line for each tag, with what it means.
+fn tag_rows(tags: &BTreeMap<String, String>) -> String {
+    let one = |(name, desc): (&String, &String)| match desc.is_empty() {
+        true => format!("* {name}\n"),
+        false => format!("* {name}: {desc}\n"),
+    };
+    tags.iter().map(one).collect()
+}
+
+/// The parts of what a call reads, each under its name and cut to its length; an empty one is left out.
+fn parts_text(parts: &[(&str, String, usize)]) -> String {
+    let some = parts.iter().filter(|p| !p.1.trim().is_empty());
+    some.map(|(name, text, most)| format!("\n# {name}\n{}\n", cut(text, *most)))
+        .collect()
 }
 
 /// What a call reads about the tasks.
@@ -122,7 +167,7 @@ fn words(card: &Card) -> BTreeSet<String> {
 
 /// The tasks that share the most words with `tasks`, the newest first among equals. A word that is in more
 /// than a fifth of a long list says nothing and does not count.
-fn closest<'a>(tasks: &[Card], others: &'a [Card]) -> Vec<&'a Card> {
+fn closest<'a>(tasks: &[Card], others: &'a [Card], most: usize) -> Vec<&'a Card> {
     let mine: BTreeSet<String> = tasks.iter().flat_map(words).collect();
     let theirs: Vec<(&Card, BTreeSet<String>)> = others.iter().map(|o| (o, words(o))).collect();
     let mut seen: HashMap<&str, usize> = HashMap::new();
@@ -134,26 +179,15 @@ fn closest<'a>(tasks: &[Card], others: &'a [Card]) -> Vec<&'a Card> {
     let mut all: Vec<(usize, &Card)> = theirs.iter().map(|(o, w)| (score(w), *o)).collect();
     all.retain(|(n, _)| *n > 0);
     all.sort_by_key(|(n, o)| std::cmp::Reverse((*n, o.id)));
-    all.into_iter().take(CLOSE).map(|(_, o)| o).collect()
+    all.into_iter().take(most).map(|(_, o)| o).collect()
 }
 
 impl Input {
     /// The text of the call.
     pub fn text(&self) -> String {
-        let head = |c: &Card| {
-            let tags = match c.tags.is_empty() {
-                true => String::new(),
-                false => format!(" (tags: {})", c.tags.join(", ")),
-            };
-            format!("{} [{}] {}{tags}", c.id, c.state, c.title)
-        };
-        let full = |c: &Card| format!("\n## {}\n\n{}\n", head(c), c.text.trim());
-        let row = |c: &Card| format!("* {}\n", head(c));
-        let tag = |(name, desc): (&String, &String)| match desc.is_empty() {
-            true => format!("* {name}\n"),
-            false => format!("* {name}: {desc}\n"),
-        };
-        let close = closest(&self.tasks, &self.others);
+        let full = |c: &Card| format!("\n## {}\n\n{}\n", c.head(), c.text.trim());
+        let row = |c: &Card| format!("* {}\n", c.head());
+        let close = closest(&self.tasks, &self.others, CLOSE);
         let parts = [
             (
                 "The tasks",
@@ -165,21 +199,246 @@ impl Input {
                 self.blockers.iter().map(row).collect(),
                 MOST_BLOCKERS,
             ),
-            ("The tags", self.tags.iter().map(tag).collect(), MOST_TAGS),
+            ("The tags", tag_rows(&self.tags), MOST_TAGS),
             (
                 "The tasks that are close to them",
                 close.into_iter().map(row).collect::<String>(),
                 MOST_CLOSE,
             ),
         ];
-        let mut out = format!("point: groom\n\n{}", models::text());
-        for (name, text, most) in parts {
-            if !text.is_empty() {
-                out.push_str(&format!("\n# {name}\n{}\n", cut(&text, most)));
-            }
-        }
-        out
+        format!("point: groom\n\n{}{}", models::text(), parts_text(&parts))
     }
+}
+
+/// The hook that grooms a task.
+pub const GROOM: &str = "groom";
+
+/// What the call that grooms one task reads.
+#[derive(Debug, Default)]
+pub struct Task {
+    pub task: Card,
+    /// Its last answer, and what the owner said to it.
+    pub last: String,
+    pub words: String,
+    /// The tasks it is linked with, in any state: what blocks it, what it blocks and where it came from.
+    pub blockers: Vec<Card>,
+    pub blocks: Vec<Card>,
+    pub causes: Vec<Card>,
+    pub tags: BTreeMap<String, String>,
+    /// The other tasks of the project.
+    pub others: Vec<Card>,
+}
+
+impl Task {
+    /// The text of the call.
+    pub fn text(&self) -> String {
+        let mine = std::slice::from_ref(&self.task);
+        let row = |c: &Card| format!("* {}\n", c.head());
+        let short = |all: &[Card]| all.iter().map(Card::short).collect::<String>();
+        let close = closest(mine, &self.others, CLOSE);
+        // an id is the time a task was written: the ones closed after it are what the project did meanwhile
+        let since = |c: &&Card| c.id > self.task.id && c.state == "done";
+        let since: Vec<Card> = match self.task.state.as_str() {
+            "backlog" => self.others.iter().filter(since).cloned().collect(),
+            _ => Vec::new(),
+        };
+        let since = closest(mine, &since, 8);
+        let own = format!("\n## {}\n\n{}\n", self.task.head(), self.task.text.trim());
+        let parts = [
+            ("The task", own, 7_000),
+            ("Your last answer", self.last.clone(), 3_500),
+            ("What the owner says to it", self.words.clone(), 1_000),
+            ("What blocks it", short(&self.blockers), 2_500),
+            ("What it blocks", short(&self.blocks), 2_000),
+            ("Where it came from", short(&self.causes), 1_000),
+            ("The tags", tag_rows(&self.tags), 6_000),
+            (
+                "Done since it was written",
+                since.into_iter().map(Card::short).collect(),
+                3_500,
+            ),
+            (
+                "The tasks that are close to it",
+                close.into_iter().map(row).collect(),
+                3_000,
+            ),
+        ];
+        format!(
+            "point: grooming\nstate: {}\n{}",
+            self.task.state,
+            parts_text(&parts)
+        )
+    }
+}
+
+/// What a grooming says of a task. While the answer is written the texts that are not there yet are empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Groomed {
+    pub links: Guess,
+    pub title: String,
+    pub desc: String,
+    pub kind: Kind,
+    /// Where a task of the backlog should go: `keep`, `todo` or `rip`; empty when it does not say.
+    pub verdict: String,
+    pub why: String,
+    pub open: Vec<String>,
+}
+
+/// Why the answer of a grooming is not used.
+pub const NOT_GROOMED: &str = "its answer has no title and description";
+
+impl Groomed {
+    /// The whole answer about the task `id`; None when it is not one.
+    pub fn read(
+        answer: &str,
+        id: u64,
+        tag: impl Fn(&str) -> bool,
+        task: impl Fn(u64) -> bool,
+    ) -> Option<Groomed> {
+        let all = Groomed::of(&object(answer)?, id, tag, task);
+        (!all.title.is_empty() && !all.desc.is_empty()).then_some(all)
+    }
+
+    /// What is complete of an answer that is still written.
+    pub fn unfinished(
+        answer: &str,
+        id: u64,
+        tag: impl Fn(&str) -> bool,
+        task: impl Fn(u64) -> bool,
+    ) -> Groomed {
+        Groomed::of(&complete(answer).unwrap_or_default(), id, tag, task)
+    }
+
+    fn of(v: &Value, id: u64, tag: impl Fn(&str) -> bool, task: impl Fn(u64) -> bool) -> Groomed {
+        let line = |v: &Value, most: usize| {
+            let words: Vec<&str> = v.as_str().unwrap_or("").split_whitespace().collect();
+            cut(&words.join(" "), most)
+        };
+        let title = line(&v["title"], 200);
+        let verdict = v["verdict"].as_str().unwrap_or("");
+        let open = v["open"].as_array().into_iter().flatten();
+        Groomed {
+            links: Guess::of(v, id, &tag, &task),
+            title: title.trim_start_matches(['#', ' ', '-']).replace("```", ""),
+            desc: safe(v["description"].as_str().unwrap_or("")),
+            kind: match v["type"].as_str() {
+                Some("bug") => Kind::Bug,
+                Some("question") => Kind::Question,
+                _ => Kind::Task,
+            },
+            verdict: match verdict {
+                "keep" | "todo" | "rip" => verdict.into(),
+                _ => String::new(),
+            },
+            why: line(&v["why"], 400),
+            open: open
+                .map(|q| line(q, 200))
+                .filter(|q| !q.is_empty())
+                .take(3)
+                .collect(),
+        }
+    }
+
+    /// The rework of the task as a plan has it. The title it has now, `was`, stands until there is a new one.
+    pub fn rework(&self, was: &str) -> Rework {
+        let names = |ids: &[u64]| ids.iter().map(u64::to_string).collect::<Vec<_>>();
+        let title = match self.title.is_empty() {
+            true => was,
+            false => &self.title,
+        };
+        Rework {
+            id: self.links.id,
+            title: title.into(),
+            tags: self.links.tags.clone(),
+            after: names(&self.links.after),
+            before: names(&self.links.before),
+            cause: names(&self.links.cause),
+            desc: self.desc.clone(),
+            kind: self.kind,
+        }
+    }
+}
+
+/// `text` as the description of a task may be: a heading would start another task and a fold is made by the cli
+/// only, so outside of a code block a heading becomes a bold line and the tags of a fold go.
+pub fn safe(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut code = false;
+    for l in text.trim().lines() {
+        let line = l.trim_start();
+        if line.starts_with("```") {
+            code = !code;
+        }
+        let head = line.trim_start_matches('#');
+        let fold = ["<details", "</details", "<summary", "</summary"];
+        if code || !(line.starts_with('#') && head.starts_with(' ')) {
+            if code || !fold.iter().any(|f| line.starts_with(f)) {
+                out.push(l.into());
+            }
+        } else if !head.trim().is_empty() {
+            out.extend([String::new(), format!("**{}**", head.trim()), String::new()]);
+        }
+    }
+    // a block that is not closed would take the next task into it
+    if code {
+        out.push("```".into());
+    }
+    out.join("\n").trim().to_string()
+}
+
+/// The JSON object that an unfinished answer holds so far: up to the last value that is complete. An item of a
+/// list counts once it is closed, or a comma or the end of the list follows it.
+fn complete(answer: &str) -> Option<Value> {
+    let text = &answer[answer.find('{')?..];
+    // the brackets that are open, and where the text may be cut with the ones that are open there
+    let (mut open, mut good): (Vec<char>, (usize, Vec<char>)) = Default::default();
+    let (mut quoted, mut escaped, mut value) = (false, false, false);
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => {
+                    quoted = false;
+                    // the name of a value is none
+                    if value || open.last() == Some(&']') {
+                        good = (end, open.clone());
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            ':' => value = true,
+            ',' => {
+                good = (i, open.clone());
+                value = false;
+            }
+            '{' | '[' => {
+                open.push(if c == '{' { '}' } else { ']' });
+                good = (end, open.clone());
+                value = false;
+            }
+            '}' | ']' => {
+                open.pop();
+                good = (end, open.clone());
+                if open.is_empty() {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close: String = good.1.iter().rev().collect();
+    serde_json::from_str(&format!("{}{close}", &text[..good.0])).ok()
+}
+
+/// A model writes an id as a number or as a text.
+fn number(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| v.as_str()?.trim().parse().ok())
 }
 
 /// The guessed tags and links of one task.
@@ -193,6 +452,13 @@ pub struct Guess {
 }
 
 impl Guess {
+    pub fn is_empty(&self) -> bool {
+        self.tags.is_empty()
+            && self.after.is_empty()
+            && self.before.is_empty()
+            && self.cause.is_empty()
+    }
+
     /// The guesses in the answer of the hook `models`, for the tasks `ids` only: a tag that `tag` does not
     /// know, a task that `task` does not know and a link of a task to itself are dropped.
     pub fn read(
@@ -203,28 +469,8 @@ impl Guess {
     ) -> Vec<Guess> {
         let v = object(answer).unwrap_or_default();
         let one = |v: &Value| {
-            // a model writes an id as a number or as a text
-            let number = |v: &Value| v.as_u64().or_else(|| v.as_str()?.trim().parse().ok());
             let id = number(&v["id"]).filter(|id| ids.contains(id))?;
-            let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
-            let links = |key: &str| {
-                let all: BTreeSet<u64> = list(key).iter().filter_map(number).collect();
-                let all = all.into_iter().filter(|x| *x != id && task(*x));
-                all.take(5).collect::<Vec<u64>>()
-            };
-            let mut tags: Vec<String> = Vec::new();
-            for t in list("tags").iter().filter_map(Value::as_str) {
-                if tag(t) && !tags.iter().any(|x| x == t) && tags.len() < 5 {
-                    tags.push(t.into());
-                }
-            }
-            let guess = Guess {
-                id,
-                tags,
-                after: links("after"),
-                before: links("before"),
-                cause: links("cause"),
-            };
+            let guess = Guess::of(v, id, &tag, &task);
             let empty = Guess {
                 id,
                 ..Guess::default()
@@ -233,6 +479,34 @@ impl Guess {
         };
         let all = v["tasks"].as_array().cloned().unwrap_or_default();
         all.iter().filter_map(one).collect()
+    }
+
+    /// The tags and the links in the object `v`, for the task `id`.
+    fn of(v: &Value, id: u64, tag: &dyn Fn(&str) -> bool, task: &dyn Fn(u64) -> bool) -> Guess {
+        let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
+        // in the order they were said: what is shown while an answer is written never jumps
+        let links = |key: &str| {
+            let mut all: Vec<u64> = Vec::new();
+            for x in list(key).iter().filter_map(number) {
+                if x != id && task(x) && !all.contains(&x) && all.len() < 5 {
+                    all.push(x);
+                }
+            }
+            all
+        };
+        let mut tags: Vec<String> = Vec::new();
+        for t in list("tags").iter().filter_map(Value::as_str) {
+            if tag(t) && !tags.iter().any(|x| x == t) && tags.len() < 5 {
+                tags.push(t.into());
+            }
+        }
+        Guess {
+            id,
+            tags,
+            after: links("after"),
+            before: links("before"),
+            cause: links("cause"),
+        }
     }
 
     /// `tags live, cli · after 5 the login`, on one line; `title` names a task.
@@ -354,7 +628,7 @@ mod tests {
             ..Input::default()
         };
         let ids = |i: &Input| -> Vec<u64> {
-            let all = closest(&i.tasks, &i.others);
+            let all = closest(&i.tasks, &i.others, CLOSE);
             all.iter().map(|c| c.id).collect()
         };
         assert_eq!(ids(&input), [4, 1, 3, 2]);
@@ -374,5 +648,108 @@ mod tests {
             .collect();
         input.blockers = (0..999).map(|i| card(i, "a blocker", "")).collect();
         assert!(input.text().chars().count() <= 30_000);
+    }
+
+    const GROOMED: &str = r##"```json
+{"tags": ["live", "magic"], "after": [3, 99, 7], "before": ["5"], "cause": [], "title": "the \"login\" page",
+ "description": "Why.\n\n## [todo] not a task\n\n* a {b}\n</details>", "type": "bug", "verdict": "rip", "why": "5  did it", "open": ["which page?", ""]}
+```"##;
+
+    fn known(id: u64) -> bool {
+        [3, 5, 7].contains(&id)
+    }
+
+    #[test]
+    fn a_groomed_task_keeps_what_exists_and_its_text_is_no_other_task() {
+        let all = Groomed::read(GROOMED, 7, |t| t == "live", known).unwrap();
+        assert_eq!(all.links.tags, ["live"]);
+        assert_eq!(
+            (&all.links.after[..], &all.links.before[..]),
+            (&[3][..], &[5][..])
+        );
+        assert_eq!(all.title, "the \"login\" page");
+        assert_eq!(all.desc, "Why.\n\n\n**[todo] not a task**\n\n\n* a {b}");
+        assert_eq!((all.kind, all.verdict.as_str()), (Kind::Bug, "rip"));
+        assert_eq!((all.why.as_str(), all.open.len()), ("5 did it", 1));
+        for bad in [
+            "",
+            "no",
+            r#"{"title":"x"}"#,
+            r#"{"title":" ","description":"x"}"#,
+        ] {
+            assert_eq!(Groomed::read(bad, 7, |_| true, |_| true), None, "{bad}");
+        }
+        assert_eq!(safe("a\n```\n## x"), "a\n```\n## x\n```");
+    }
+
+    #[test]
+    fn an_unfinished_answer_shows_whole_values_only_and_ends_as_the_whole_one() {
+        let whole = Groomed::read(GROOMED, 7, |t| t == "live", known).unwrap();
+        let mut seen: Vec<Groomed> = Vec::new();
+        for (i, _) in GROOMED.char_indices().chain([(GROOMED.len(), ' ')]) {
+            let now = Groomed::unfinished(&GROOMED[..i], 7, |t| t == "live", known);
+            assert!(now.title.is_empty() || now.title == whole.title, "{now:?}");
+            assert!(now.desc.is_empty() || now.desc == whole.desc, "{now:?}");
+            assert!(whole.links.tags.starts_with(&now.links.tags));
+            assert!(whole.links.after.starts_with(&now.links.after));
+            if seen.last() != Some(&now) {
+                seen.push(now);
+            }
+        }
+        assert_eq!(seen.last(), Some(&whole));
+        // the tags stand before the links, the links before the texts
+        assert!(seen[1].links.tags == ["live"] && seen[1].links.after.is_empty());
+        assert!(seen[2].links.after == [3] && seen[2].title.is_empty());
+        // a number that may go on is no id yet
+        assert_eq!(complete(r#"{"after":[3, 17"#), Some(json!({"after": [3]})));
+        assert_eq!(complete(r#"{"a":1,"b"#), Some(json!({"a": 1})));
+        assert_eq!(complete("no"), None);
+        let rework = seen[1].rework("old");
+        assert_eq!((rework.title.as_str(), rework.id), ("old", 7));
+    }
+
+    #[test]
+    fn a_grooming_reads_the_links_and_what_was_done_since() {
+        let mut blocker = card(3, "the login form", "a form");
+        blocker.note = "Done with a field.".into();
+        let mut t = Task {
+            task: card(9, "the login page forgets the address", ""),
+            blockers: vec![blocker],
+            others: vec![
+                card(5, "the login page", ""),
+                card(12, "a login page", "New."),
+            ],
+            ..Task::default()
+        };
+        t.task.state = "draft".into();
+        let text = t.text();
+        assert!(
+            text.starts_with("point: grooming\nstate: draft\n\n# The task\n"),
+            "{text}"
+        );
+        assert!(text.contains("## 3 [done] the login form\n\na form\n\nDone with a field."));
+        assert!(!text.contains("# Done since") && !text.contains("# Your last"));
+        t.task.state = "backlog".into();
+        t.words = "shorter".into();
+        let text = t.text();
+        let since = text.split("# Done since it was written\n").nth(1).unwrap();
+        let since = since.split("\n# ").next().unwrap();
+        assert!(
+            since.contains("## 12 [done]") && !since.contains("## 5 "),
+            "{since}"
+        );
+        assert!(text.contains("# What the owner says to it\nshorter\n"));
+        // whatever is long in it, a call reads no more than it may
+        let long = "t ".repeat(40_000);
+        (t.task.text, t.last, t.words) = (long.clone(), long.clone(), long);
+        let many: Vec<Card> = (10..999)
+            .map(|i| card(i, "a login page", "words"))
+            .collect();
+        (t.blockers, t.blocks, t.causes) = (many.clone(), many.clone(), many.clone());
+        t.others = many;
+        t.tags = (0..999)
+            .map(|i| (format!("t{i}"), "x".repeat(99)))
+            .collect();
+        assert!(t.text().chars().count() <= 30_000);
     }
 }

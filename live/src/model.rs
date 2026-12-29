@@ -215,6 +215,40 @@ pub struct Terminal {
     pub model: String,
 }
 
+/// How far the grooming of a task is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GroomState {
+    Runs,
+    /// The result waits for the owner.
+    Ready,
+    /// It was accepted, and is written now.
+    Writing,
+    Failed,
+}
+
+/// The grooming of a task by the service model (`Session::grooming`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Grooming {
+    pub state: GroomState,
+    /// The number of the result: what was typed into another one is not for this one.
+    pub n: u64,
+    /// The task is in the backlog: the owner says where it goes.
+    #[serde(default)]
+    pub backlog: bool,
+    /// Where the model says it goes: `keep`, `todo` or `rip`; empty for a draft.
+    #[serde(default)]
+    pub verdict: String,
+    #[serde(default)]
+    pub why: String,
+    /// What the owner has to decide before the work can be planned.
+    #[serde(default)]
+    pub open: Vec<String>,
+    /// What went wrong, with the model or with the writing.
+    #[serde(default)]
+    pub failed: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub id: u64,
@@ -255,6 +289,9 @@ pub struct Session {
     /// of.
     #[serde(default)]
     pub mode: Option<Mode>,
+    /// It grooms its one task, with no agent: what it makes of the task is the rework in its plan.
+    #[serde(default)]
+    pub grooming: Option<Grooming>,
     /// The plan waits for the owner: the page may approve it.
     #[serde(default)]
     pub approve: bool,
@@ -474,16 +511,23 @@ pub const FINALIZING: &str = "finalizing";
 /// What a session is at now, whoever says it: its Claude Code, the agent of the live, or its tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
+    Grooming,
     Planning,
     Planned,
     Implementing,
 }
 
 impl Phase {
-    pub const ALL: [Phase; 3] = [Phase::Planning, Phase::Planned, Phase::Implementing];
+    pub const ALL: [Phase; 4] = [
+        Phase::Grooming,
+        Phase::Planning,
+        Phase::Planned,
+        Phase::Implementing,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
+            Phase::Grooming => "grooming",
             Phase::Planning => "planning",
             Phase::Planned => "planned",
             Phase::Implementing => "implementing",
@@ -492,6 +536,7 @@ impl Phase {
 
     pub fn color(self) -> Color32 {
         match self {
+            Phase::Grooming => theme::colors().teal,
             Phase::Planning => Mode::Planning.color(),
             Phase::Planned => State::Planned.color(),
             Phase::Implementing => Mode::Implementing.color(),
@@ -520,6 +565,9 @@ impl Phase {
         }
         if s.ended.is_some() {
             return None;
+        }
+        if s.grooming.is_some() {
+            return Some(Phase::Grooming);
         }
         let agent = s.agent.as_ref().map(|a| a.state);
         match (agent.filter(|a| *a != AgentState::Resumed), s.mode) {
@@ -664,6 +712,12 @@ pub struct Task {
     /// A draft drawn as the plan of a session reworks it (`with_plans`): `tf.md` has it otherwise.
     #[serde(skip)]
     pub reworked: bool,
+    /// The tags that rework adds: `tf.md` does not have them yet.
+    #[serde(skip)]
+    pub new_tags: Vec<String>,
+    /// It may be groomed, as the live says: a draft or a task of the backlog that no agent has.
+    #[serde(default)]
+    pub groom: bool,
     /// It is a card of a plan, not a task: `with_plans` makes it.
     #[serde(skip)]
     pub plan: Option<PlanCard>,
@@ -747,6 +801,9 @@ pub struct Input {
     /// From a task to the ones that came from it (`caused by`): it says nothing about the order of the work.
     #[serde(default)]
     pub causes: Vec<(u64, u64)>,
+    /// The links of both kinds that a rework adds (`with_plans`): `tf.md` does not have them yet.
+    #[serde(skip)]
+    pub new_links: Vec<(u64, u64)>,
     #[serde(default)]
     pub sessions: Vec<Session>,
     /// The sessions whose plan the owner saved, the newest first.
@@ -916,6 +973,24 @@ pub struct Rework {
     pub desc: String,
 }
 
+impl Rework {
+    /// The rework as the live reads it (`plan::parse_prepare` of the cli).
+    pub fn body(&self) -> String {
+        let title: Vec<&str> = self.title.split_whitespace().collect();
+        let (kind, title) = (self.kind.name(), title.join(" "));
+        let mut out = format!("task: {}\ntype: {kind}\ntitle: {title}\n", self.id);
+        for (name, all) in [
+            ("tag", &self.tags),
+            ("after", &self.after),
+            ("before", &self.before),
+            ("cause", &self.cause),
+        ] {
+            out.extend(all.iter().map(|v| format!("{name}: {v}\n")));
+        }
+        out + "\n" + &self.desc
+    }
+}
+
 /// A question an agent asks the owner in plan mode; `answer` is empty until the owner answers.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlanQuestion {
@@ -978,6 +1053,7 @@ pub fn with_plans(mut input: Input) -> Input {
     let mut nodes = Vec::new();
     let (mut edges, mut came): (Vec<(u64, u64)>, Vec<(u64, u64)>) = Default::default();
     let mut reworks: Vec<Rework> = Vec::new();
+    let mut links: Vec<(u64, u64)> = Vec::new();
     for plan in &input.plans {
         let session = input.sessions.iter().find(|s| s.id == plan.goal);
         let root = session.map_or(String::new(), |s| s.root.clone());
@@ -1003,6 +1079,8 @@ pub fn with_plans(mut input: Input) -> Input {
             resume: String::new(),
             commits: Vec::new(),
             reworked: false,
+            new_tags: Vec::new(),
+            groom: false,
             plan: Some(PlanCard {
                 session: plan.goal,
                 key: key.to_string(),
@@ -1023,9 +1101,16 @@ pub fn with_plans(mut input: Input) -> Input {
             }
         }
         for d in plan.drafts.iter().filter(|d| known.contains(&d.id)) {
-            edges.extend(d.after.iter().filter_map(end).map(|a| (a, d.id)));
-            edges.extend(d.before.iter().filter_map(end).map(|b| (d.id, b)));
-            came.extend(d.cause.iter().filter_map(end).map(|c| (c, d.id)));
+            let blocks: Vec<(u64, u64)> = (d.after.iter().filter_map(end).map(|a| (a, d.id)))
+                .chain(d.before.iter().filter_map(end).map(|b| (d.id, b)))
+                .collect();
+            let causes = d.cause.iter().filter_map(end).map(|c| (c, d.id));
+            let causes: Vec<(u64, u64)> = causes.collect();
+            // a link the file has already is not new
+            links.extend(blocks.iter().filter(|e| !input.edges.contains(e)));
+            links.extend(causes.iter().filter(|c| !input.causes.contains(c)));
+            edges.extend(blocks);
+            came.extend(causes);
             reworks.push(d.clone());
         }
         for q in plan.questions.iter().filter(|q| !q.ends) {
@@ -1069,10 +1154,12 @@ pub fn with_plans(mut input: Input) -> Input {
         });
         for tag in d.tags {
             if !t.tags.contains(&tag) {
+                t.new_tags.push(tag.clone());
                 t.tags.push(tag);
             }
         }
     }
+    input.new_links = links;
     input.nodes.extend(nodes);
     for e in edges {
         if !input.edges.contains(&e) {
@@ -1501,6 +1588,12 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     }
 }
 
+/// The tasks of `ids` that may be groomed, in the word of the live, as they are picked.
+pub fn groomable(input: &Input, ids: &[u64]) -> Vec<u64> {
+    let may = |id: &u64| input.nodes.iter().any(|t| t.id == *id && t.groom);
+    ids.iter().copied().filter(may).collect()
+}
+
 /// The values of a search box and how they go together: any of them is enough (OR), or, with
 /// `all`, every one must match (AND). No value lets everything through.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1907,6 +2000,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         kept.copied().collect()
     };
     Input {
+        new_links: input.new_links.clone(),
         version: input.version.clone(),
         all: input.all,
         nodes: input
@@ -2253,6 +2347,9 @@ mod tests {
         let t = &i.nodes[0];
         assert_eq!((t.title.as_str(), t.body.as_str()), ("clear", "text"));
         assert_eq!(t.tags, ["old", "live"]);
+        // what the file has is not new
+        assert_eq!(t.new_tags, ["live"]);
+        assert_eq!(i.new_links, [(TRANSIENT + 2, 1), (1, 3)]);
         assert!(t.reworked && t.state == State::Draft);
         assert_eq!(t.notes[0].text, "Original wording: raw\n\nwords");
         // a link the file has already is one edge, an unknown end none

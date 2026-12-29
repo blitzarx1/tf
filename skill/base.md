@@ -27,9 +27,11 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   write them.
 * A session that ended **runs again** when the owner sends it new tasks on the page: the same card
   and the same goal, with the old and the new tasks, and the same agent session.
-* A **session hook** is a small agent call the live makes at a point of a session: `planning`,
-  `planned` or `implemented`. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
+* A **session hook** is a small agent call the live makes at a point of a session: `grooming`, `groomed`,
+  `planning`, `planned` or `implemented`, and `groom` before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
   and `tf session hooks` lists them. The title and the summary come from the hook `title`.
+* A **grooming** is a session with no agent: the hook `groom` puts a draft or a task of the backlog in
+  order when the owner asks for it on the page, and `tf prepare` writes the result once the owner accepts it.
 
 ## task status
 
@@ -39,12 +41,14 @@ square brackets, then a space and the title. What the task is, its type, is a pr
 
 * `[draft]` draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
   agent proposes its title, description, tags, links and project in the plan and turns it to `[todo]`
-  at the approval (`tf plan commit`, `tf prepare`), which keeps the original words of the owner in an `A:` note;
+  at the approval (`tf plan commit`, `tf prepare`), which keeps the original words of the owner in an `A:` note.
+  The owner may also have it groomed on the page, which does the same without a plan;
 * `[todo]` open;
 * `[done]` done;
 * `[rip]` rip (was cancelled); its title is also struck through, with the `~~` around the title only:
   `## [rip] ~~<title>~~`;
-* `[backlog]` backlog: it waits for the owner.
+* `[backlog]` backlog: it waits for the owner, who may have it groomed on the page: its text is brought up to
+  date, and it stays, turns to `[todo]` or to `[rip]`.
 
 ## task type
 

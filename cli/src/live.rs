@@ -20,7 +20,7 @@
 //! shows up by itself), and an edit shows within a poll. Nothing is read from git.
 
 use crate::claude::{self, Work};
-use crate::groom::{self, Advice, For, Groom, Guess};
+use crate::groom::{self, Advice, For, Groom, Groomed, Guess};
 use crate::hook::{self, Event, Reply};
 use crate::index;
 use crate::live_assets;
@@ -32,7 +32,7 @@ use crate::service::{self, Said as HookSaid};
 use crate::session_hook::{self, Hook, Input, Point};
 use crate::store::{self, Spent, Store};
 use crate::tags;
-use crate::task::bare_title;
+use crate::task::{bare_title, check_tag};
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
 use crate::transcript::{self, Entry, Usage};
@@ -225,6 +225,14 @@ impl NoPlay {
             NoPlay::Queued => "locked: played already, it waits for the agent".into(),
         }
     }
+}
+
+/// Whether the task `id` may be groomed: a draft or a task of the backlog that no session, no play and no saved
+/// plan has. One rule for the page and for `POST /grooming`.
+fn groomable(pic: Pic, kind: Kind, id: u64, sessions: &[Session], queued: &[u64]) -> bool {
+    // the rule of a play, for a task that is open to it whatever its state
+    matches!(pic, Pic::Draft | Pic::Backlog)
+        && NoPlay::of(Pic::Draft, kind, id, sessions, queued).is_none()
 }
 
 /// Whether the agent of the session `s` implements, as far as the server knows: its hooks say so, or
@@ -535,8 +543,12 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             let noplay = NoPlay::of(*pic, t.kind, *id, sessions, queued);
             let locked = noplay.is_some_and(NoPlay::locked);
             let noplay = noplay.map_or(String::new(), NoPlay::text);
+            let groom = match groomable(*pic, t.kind, *id, sessions, queued) {
+                true => ",\"groom\":true",
+                false => "",
+            };
             nodes.push(format!(
-                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"{kind}{priority},\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}{commits}{session}}}",
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"{kind}{priority},\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}{groom}{commits}{session}}}",
                 // the state says that a task is cancelled, and the page strikes it by itself
                 escape(bare_title(&t.title)),
                 state,
@@ -645,11 +657,19 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         };
         // the model for the implementation, or that it is looked for
         let advice = s.hooks.iter().find(|h| h.name == groom::MODELS);
-        let advice = advice.and_then(|h| Advice::of(&h.text, For::Implementation));
+        let what = match s.grooming {
+            Some(_) => For::Planning,
+            None => For::Implementation,
+        };
+        let advice = advice.and_then(|h| Advice::of(&h.text, what));
         let mode = match (looks.contains(&s.id), advice) {
             (true, _) => format!("{mode},\"looks\":true"),
             (_, Some(a)) => format!("{mode},\"advice\":{}", a.json()),
             _ => mode,
+        };
+        let mode = match &s.grooming {
+            Some(g) => format!("{mode},\"grooming\":{}", g.json()),
+            None => mode,
         };
         // a plan that could start now, and must not beside what runs
         let could = s.is_planned() || planner.is_some_and(Planner::awaits_approval);
@@ -952,6 +972,55 @@ pub(crate) struct Session {
     /// The owner chose an option of the question how it ends, and the agent does it now. New work
     /// takes it back (`State::plan_event`).
     pub(crate) finalizing: bool,
+    /// It grooms its one task, with no agent. In memory only, as a plan is.
+    pub(crate) grooming: Option<Grooming>,
+}
+
+/// How far a grooming is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GroomState {
+    /// The hook is asked.
+    Runs,
+    /// The result waits for the owner.
+    Ready,
+    /// The owner accepted it, and `tf prepare` writes it.
+    Writing,
+    Failed,
+}
+
+/// The grooming of a task. What it makes of the task is a rework in the plan of its session
+/// (`State::plans`), as the one of a draft an agent plans: the page draws both in one way, and no file has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Grooming {
+    pub(crate) state: GroomState,
+    /// The number of the result: the page forgets what was typed into an older one.
+    n: u64,
+    /// The task as it was when the hook was asked (`Task::mark`).
+    mark: String,
+    backlog: bool,
+    /// The last result and what the owner said to it.
+    last: String,
+    words: String,
+    verdict: String,
+    why: String,
+    open: Vec<String>,
+    /// What went wrong: the call, or the writing of the result.
+    failed: String,
+    /// The session of this task in the history, which is there again when the grooming is dropped.
+    before: Option<Box<Session>>,
+}
+
+impl Grooming {
+    fn json(&self) -> serde_json::Value {
+        let state = match self.state {
+            GroomState::Runs => "runs",
+            GroomState::Ready => "ready",
+            GroomState::Writing => "writing",
+            GroomState::Failed => "failed",
+        };
+        serde_json::json!({"state": state, "n": self.n, "backlog": self.backlog, "verdict": self.verdict,
+            "why": self.why, "open": self.open, "failed": self.failed})
+    }
 }
 
 /// A run of a session that is over: it ran again after it.
@@ -998,6 +1067,9 @@ enum Phase {
     /// Nothing is planned yet, or the server does not know.
     #[default]
     Unknown,
+    Grooming,
+    /// The groomed task waits for the owner.
+    Groomed,
     Planning,
     Planned,
     Implementing,
@@ -1027,6 +1099,8 @@ impl Progress {
             _ => {}
         }
         match now {
+            Phase::Grooming => Some(Point::Grooming),
+            Phase::Groomed => Some(Point::Groomed),
             // a plan that goes back to the model is the same planning
             Phase::Planning => (was != Phase::Planned).then_some(Point::Planning),
             Phase::Planned => Some(Point::Planned),
@@ -1103,11 +1177,21 @@ impl Session {
             },
             groom::MODELS => {
                 let what = match point {
-                    Point::Groom | Point::Planning => For::Planning,
+                    Point::Groom | Point::Grooming | Point::Groomed | Point::Planning => {
+                        For::Planning
+                    }
                     Point::Planned | Point::Implemented => For::Implementation,
                 };
                 let advice = Advice::read(&said.text);
                 advice.map(|a| a.line(what)).ok_or(groom::NO_ADVICE)
+            }
+            // the result is on the card; the view of the session says why
+            groom::GROOM if point == Point::Grooming => {
+                let all = Groomed::unfinished(&said.text, 0, |_| false, |_| false);
+                match all.title.is_empty() || all.desc.is_empty() {
+                    true => Err(groom::NOT_GROOMED),
+                    false => Ok(all.why),
+                }
             }
             _ => Ok(said.text),
         };
@@ -1304,6 +1388,8 @@ pub(crate) struct Start {
     path_of: String,
     /// Whether the session hooks run; only a test switches them off.
     hooks: bool,
+    /// The `tf` that writes a groomed task: this program, but in a test.
+    tf: PathBuf,
 }
 
 impl Start {
@@ -1314,6 +1400,7 @@ impl Start {
             path: None,
             path_of: "the process that started the live".into(),
             hooks: true,
+            tf: std::env::current_exe().unwrap_or_else(|_| "tf".into()),
         }
     }
 
@@ -1529,7 +1616,12 @@ impl State {
             return;
         };
         let real = self.sessions.iter().filter(|s| !plan::transient(s.id));
-        let real: Vec<Session> = real.cloned().collect();
+        // a grooming is in memory only: the store keeps what was there before it
+        let kept = real.filter_map(|s| match &s.grooming {
+            Some(g) => g.before.as_deref(),
+            None => Some(s),
+        });
+        let real: Vec<Session> = kept.cloned().collect();
         if self.saved.0 == real && self.saved.1 == self.runs {
             return;
         }
@@ -1816,6 +1908,7 @@ impl State {
         let terminals = self.terminals();
         let real = self.sessions.iter();
         let real = real.filter(|s| !plan::transient(s.id) && !s.is_planned());
+        let real = real.filter(|s| s.grooming.is_none());
         let takes = real.map(|s| (s.id, self.takes(s))).collect();
         let grooms = self.grooms_json();
         // an agent of the server has the model it was started with
@@ -1827,7 +1920,10 @@ impl State {
         let model = |s: &Session| Some((s.id, self.model_of(s.claude.as_deref()?)));
         let models: HashMap<u64, String> = own.filter_map(model).collect();
         let looks = self.calls.iter();
-        let looks = looks.filter(|c| c.hook.name == groom::MODELS && c.point == Point::Planned);
+        let looks = looks.filter(|c| {
+            let ready = [Point::Planned, Point::Groomed].contains(&c.point);
+            c.hook.name == groom::MODELS && ready
+        });
         let looks: Vec<u64> = looks.map(|c| c.session).collect();
         let desk = Desk {
             sessions: &self.sessions,
@@ -1882,6 +1978,13 @@ impl State {
                     None => Phase::Ended,
                 };
             }
+            if let Some(g) = &s.grooming {
+                return match g.state {
+                    GroomState::Runs => Phase::Grooming,
+                    GroomState::Ready | GroomState::Writing => Phase::Groomed,
+                    GroomState::Failed => Phase::Unknown,
+                };
+            }
             let plan = self.plans.iter().find(|(g, _)| *g == s.id).map(|p| &p.1);
             let planner = self
                 .planners
@@ -1931,6 +2034,9 @@ impl State {
             return;
         };
         if !self.starter.hooks {
+            if point == Point::Grooming {
+                self.groom_failed(id, NO_GROOM);
+            }
             return;
         }
         let home = self.home.as_deref();
@@ -1942,6 +2048,11 @@ impl State {
             }
         }
         let on = |h: &(Hook, Option<String>)| h.1.is_none() && h.0.on.contains(&point);
+        let grooms = |h: &&(Hook, Option<String>)| on(h) && h.0.name == groom::GROOM;
+        if point == Point::Grooming && !all.iter().any(|h| grooms(&h)) {
+            self.groom_failed(id, NO_GROOM);
+            return;
+        }
         for (hook, _) in all.into_iter().filter(on) {
             let mut calls = self.calls.iter_mut();
             match calls.find(|c| c.session == id && c.hook.name == hook.name) {
@@ -1968,11 +2079,25 @@ impl State {
         let c = self.calls.iter().find(|c| c.n == n)?;
         let s = self.sessions.iter().find(|s| s.id == c.session)?;
         let plan = self.plans.iter().find(|(g, _)| *g == s.id);
+        if let Some(g) = s.grooming.as_ref().filter(|_| c.point == Point::Grooming) {
+            let text = self.grooming_input(s, g)?.text();
+            return Some((c.hook.clone(), text, s.root.clone()));
+        }
         let words = |t: &Task| {
             let title = bare_title(&t.title).to_string();
             (t.id.unwrap_or(0).to_string(), title, t.description())
         };
         let tasks = s.tasks.iter().filter_map(|t| self.task(t.0)).map(words);
+        // a groomed task is read as it will be written
+        let reworks = plan.iter().flat_map(|(_, p)| &p.drafts);
+        let reworks: Vec<_> = reworks.filter(|_| s.grooming.is_some()).collect();
+        let tasks =
+            tasks.map(
+                |(id, title, desc)| match reworks.iter().find(|d| d.id.to_string() == id) {
+                    Some(d) => (id, d.title.clone(), d.desc.clone()),
+                    None => (id, title, desc),
+                },
+            );
         let proposed = plan.iter().flat_map(|(_, p)| p.standing());
         let proposed = proposed.map(|p| (p.key.clone(), p.title.clone(), p.desc.clone()));
         let planner = self
@@ -2020,6 +2145,9 @@ impl State {
             self.calls.remove(at);
             return false;
         };
+        if hook.name == groom::GROOM && point == Point::Grooming {
+            self.groom_said(session, &said);
+        }
         self.sessions[i].hears(&hook.name, point, said);
         match next {
             Some((hook, point)) => {
@@ -2110,6 +2238,363 @@ impl State {
         }
     }
 
+    /// The tags of the project `root` with what they mean, the ones without a description too.
+    fn tags_of(&self, root: &Path) -> BTreeMap<String, String> {
+        let mut tags: BTreeMap<String, String> = BTreeMap::new();
+        for s in self.sources.iter().filter(|s| s.root == root) {
+            let used = s.doc.tasks.iter().flat_map(|t| &t.tags);
+            tags.extend(used.map(|t| (t.clone(), String::new())));
+            tags.extend(s.tags.clone());
+        }
+        tags
+    }
+
+    /// Starts the grooming of each of the tasks `ids` that may be groomed, a session for each. Returns their
+    /// goals.
+    fn start_grooming(&mut self, ids: &[u64]) -> Vec<u64> {
+        self.refresh();
+        let queued = self.queued();
+        let mut goals = Vec::new();
+        for &id in ids {
+            let Some(t) = self.task(id) else { continue };
+            let (Some(pic), kind, mark) = (t.pic, t.kind, t.mark()) else {
+                continue;
+            };
+            let root = self.owner(id).map(Path::to_path_buf);
+            let Some(root) = root.filter(|_| groomable(pic, kind, id, &self.sessions, &queued))
+            else {
+                continue;
+            };
+            let before = self.sessions.iter().position(|s| s.id == id);
+            let before = before.map(|i| Box::new(self.sessions.remove(i)));
+            self.progress.remove(&id);
+            self.calls.retain(|c| c.session != id);
+            let n = self.number();
+            self.sessions.push(Session {
+                id,
+                root,
+                tasks: vec![(id, Status::Pending)],
+                at: now(),
+                grooming: Some(Grooming {
+                    state: GroomState::Runs,
+                    n,
+                    mark,
+                    backlog: pic == Pic::Backlog,
+                    last: String::new(),
+                    words: String::new(),
+                    verdict: String::new(),
+                    why: String::new(),
+                    open: Vec::new(),
+                    failed: String::new(),
+                    before,
+                }),
+                ..Session::default()
+            });
+            goals.push(id);
+        }
+        self.count_logs();
+        goals
+    }
+
+    fn grooming(&mut self, goal: u64) -> Option<&mut Grooming> {
+        let mut all = self.sessions.iter_mut();
+        all.find(|s| s.id == goal && s.ended.is_none())?
+            .grooming
+            .as_mut()
+    }
+
+    /// The rework of the task of the grooming `goal`.
+    fn rework(&self, goal: u64) -> Option<&plan::Rework> {
+        let of = self.plans.iter().find(|(g, _)| *g == goal)?;
+        of.1.drafts.first()
+    }
+
+    fn groom_failed(&mut self, goal: u64, why: &str) {
+        self.plans.retain(|(g, _)| *g != goal);
+        if let Some(g) = self.grooming(goal) {
+            (g.state, g.failed) = (GroomState::Failed, why.into());
+        }
+    }
+
+    /// What the call that grooms the task of the session `s` reads.
+    fn grooming_input(&self, s: &Session, g: &Grooming) -> Option<groom::Task> {
+        let card = |t: &Task| {
+            let letter = match t.kind {
+                Kind::Question => 'C',
+                _ => 'A',
+            };
+            let mut notes = t.notes();
+            notes.retain(|n| n.0 == letter);
+            groom::Card {
+                id: t.id.unwrap_or(0),
+                title: bare_title(&t.title).to_string(),
+                state: t.pic.map_or("", Pic::name).into(),
+                tags: t.tags.clone(),
+                text: t.description(),
+                note: notes.pop().map_or(String::new(), |n| n.1),
+            }
+        };
+        let all = || self.sources.iter().flat_map(|s| &s.doc.tasks);
+        let task = self.task(s.id)?;
+        // a link stands on either side: the graph is the union of both
+        let linked = |own: &[u64], theirs: &dyn Fn(&Task) -> &[u64]| -> Vec<groom::Card> {
+            let of =
+                |t: &&Task| t.id.is_some_and(|id| own.contains(&id)) || theirs(t).contains(&s.id);
+            all().filter(of).map(card).collect()
+        };
+        let project = self.sources.iter().filter(|x| x.root == s.root);
+        let others = project.flat_map(|x| &x.doc.tasks);
+        let others = others.filter(|t| t.id != Some(s.id));
+        Some(groom::Task {
+            task: card(task),
+            last: g.last.clone(),
+            words: g.words.clone(),
+            blockers: linked(&task.blocked_by, &|t| &t.blocking),
+            blocks: linked(&task.blocking, &|t| &t.blocked_by),
+            causes: linked(&task.causes, &|_| &[]),
+            tags: self.tags_of(&s.root),
+            others: others.map(card).collect(),
+        })
+    }
+
+    /// The answer of the hook about the task `goal`, or None for one that says nothing of use. With `whole`
+    /// it is over, else it is what is complete so far.
+    fn read_groomed(&self, goal: u64, answer: &str, whole: bool) -> Option<Groomed> {
+        let tags = self.tags_of(self.owner(goal)?);
+        let tag = |t: &str| tags.contains_key(t);
+        let task = |id: u64| self.known(id);
+        let mut all = match whole {
+            true => Groomed::read(answer, goal, tag, task)?,
+            false => Groomed::unfinished(answer, goal, tag, task),
+        };
+        // what the task has already is nothing to add, and dropping it would do nothing
+        if let Some(t) = self.task(goal) {
+            let links = &mut all.links;
+            links.tags.retain(|x| !t.tags.contains(x));
+            let of = |x: &u64| self.task(*x);
+            let (after, before) = (&t.blocked_by, &t.blocking);
+            links.after.retain(|x| {
+                !after.contains(x) && of(x).is_none_or(|o| !o.blocking.contains(&goal))
+            });
+            links.before.retain(|x| {
+                !before.contains(x) && of(x).is_none_or(|o| !o.blocked_by.contains(&goal))
+            });
+            links.cause.retain(|x| !t.causes.contains(x));
+        }
+        Some(all)
+    }
+
+    /// Makes what the hook said so far of the task `goal` its rework; true when that changed something.
+    fn show_groomed(&mut self, goal: u64, all: &Groomed) -> bool {
+        let was = self.task(goal).map(|t| bare_title(&t.title).to_string());
+        let new = all.rework(&was.unwrap_or_default());
+        // nothing is said yet
+        let bare = all.links.is_empty() && all.title.is_empty() && all.desc.is_empty();
+        if bare || self.rework(goal) == Some(&new) {
+            return false;
+        }
+        self.plan_event(goal, plan::Event::Prepare(new)).is_ok()
+    }
+
+    /// The call `n` of the hook that grooms wrote `answer` so far. True when there is something new.
+    fn groom_hears(&mut self, n: u64, answer: &str) -> bool {
+        let Some(goal) = self.calls.iter().find(|c| c.n == n).map(|c| c.session) else {
+            return false;
+        };
+        let runs = self.grooming(goal).map(|g| g.state) == Some(GroomState::Runs);
+        let all = runs.then(|| self.read_groomed(goal, answer, false));
+        all.flatten().is_some_and(|x| self.show_groomed(goal, &x))
+    }
+
+    /// The hook that grooms the task `goal` is done.
+    fn groom_said(&mut self, goal: u64, said: &Result<HookSaid, String>) {
+        if self.grooming(goal).map(|g| g.state) != Some(GroomState::Runs) {
+            return;
+        }
+        let all = match said {
+            Ok(said) => self.read_groomed(goal, &said.text, true),
+            Err(why) => return self.groom_failed(goal, why),
+        };
+        let Some(all) = all else {
+            return self.groom_failed(goal, groom::NOT_GROOMED);
+        };
+        self.show_groomed(goal, &all);
+        let n = self.number();
+        if let Some(g) = self.grooming(goal) {
+            let verdict = if g.backlog {
+                all.verdict
+            } else {
+                String::new()
+            };
+            (g.state, g.n, g.verdict) = (GroomState::Ready, n, verdict);
+            (g.why, g.open) = (all.why, all.open);
+            g.failed.clear();
+        }
+    }
+
+    /// The owner corrects the result: a title, a text, tags and links of theirs take its place.
+    fn groom_edit(&mut self, goal: u64, d: plan::Rework) -> Result<(), String> {
+        if self.grooming(goal).ok_or("no such grooming")?.state != GroomState::Ready {
+            return Err("there is no result to change now".into());
+        }
+        let links = d.after.iter().chain(&d.before).chain(&d.cause);
+        let good = |a: &String| a.parse().is_ok_and(|id| id != goal && self.known(id));
+        if d.id != goal || !links.clone().all(good) {
+            return Err("a link names a task that is there, and not the task itself".into());
+        }
+        if d.title.trim().is_empty() {
+            return Err("the title is missing".into());
+        }
+        d.tags.iter().try_for_each(|t| check_tag(t))?;
+        let desc = groom::safe(&d.desc);
+        let e = plan::Event::Prepare(plan::Rework { desc, ..d });
+        self.plan_event(goal, e)?;
+        Ok(())
+    }
+
+    /// The hook is asked again, with what the owner says to its last answer.
+    fn groom_again(&mut self, goal: u64, words: &str) -> Result<(), String> {
+        self.refresh();
+        let mark = self.task(goal).map(Task::mark).ok_or(NO_TASK)?;
+        let last = self.rework(goal).map(|d| {
+            serde_json::json!({"tags": d.tags, "after": d.after, "before": d.before, "cause": d.cause,
+                "title": d.title, "description": d.desc, "type": d.kind.name()})
+            .to_string()
+        });
+        let g = self.grooming(goal).ok_or("no such grooming")?;
+        if !matches!(g.state, GroomState::Ready | GroomState::Failed) {
+            return Err("it is groomed now".into());
+        }
+        (g.state, g.mark) = (GroomState::Runs, mark);
+        (g.last, g.words) = (last.unwrap_or_default(), words.trim().into());
+        (g.verdict, g.why) = (String::new(), String::new());
+        g.open.clear();
+        g.failed.clear();
+        self.plans.retain(|(x, _)| *x != goal);
+        // it is a start again, also when the last one failed before anybody looked
+        self.progress.remove(&goal);
+        Ok(())
+    }
+
+    /// The owner does not want the result.
+    fn discard(&mut self, goal: u64) -> Result<(), &'static str> {
+        match self.grooming(goal).map(|g| g.state) {
+            Some(GroomState::Writing) => Err("it is written now"),
+            _ => self.drop_grooming(goal),
+        }
+    }
+
+    /// The grooming is over with nothing written: what was there before it is there again.
+    fn drop_grooming(&mut self, goal: u64) -> Result<(), &'static str> {
+        let has = |s: &Session| s.id == goal && s.grooming.is_some();
+        let at = self.sessions.iter().position(has);
+        let s = self.sessions.remove(at.ok_or("no such session")?);
+        self.sessions
+            .extend(s.grooming.and_then(|g| g.before).map(|b| *b));
+        self.plans.retain(|(g, _)| *g != goal);
+        self.calls.retain(|c| c.session != goal);
+        self.progress.remove(&goal);
+        self.count_logs();
+        Ok(())
+    }
+
+    /// The owner accepts the result: `to` is `todo`, `backlog` or `rip`, a draft takes `todo` only. Returns the
+    /// folder, the arguments of `tf prepare` and the description it reads.
+    fn groom_accept(
+        &mut self,
+        goal: u64,
+        to: &str,
+    ) -> Result<(PathBuf, Vec<String>, String), String> {
+        self.refresh();
+        let mark = self.task(goal).map(Task::mark);
+        let d = self.rework(goal).cloned();
+        let root = self.owner(goal).map(Path::to_path_buf).ok_or(NO_TASK)?;
+        let g = self.grooming(goal).ok_or("no such grooming")?;
+        let d = d.filter(|_| g.state == GroomState::Ready);
+        let d = d.ok_or("there is no result to accept now")?;
+        if !(to == "todo" || g.backlog && ["backlog", "rip"].contains(&to)) {
+            return Err("a draft becomes todo; a task of the backlog todo, backlog or rip".into());
+        }
+        if mark.as_ref() != Some(&g.mark) {
+            g.failed = "the task was changed since: groom it again".into();
+            return Err(g.failed.clone());
+        }
+        (g.state, g.failed) = (GroomState::Writing, String::new());
+        let mut args = vec!["prepare".to_string(), goal.to_string()];
+        args.extend(["--to", to].map(String::from));
+        if to == "rip" && !g.why.is_empty() {
+            args.extend(["--why".to_string(), g.why.clone()]);
+        }
+        args.extend(["--title".to_string(), d.title]);
+        for (name, all) in [
+            ("-t", d.tags),
+            ("--after", d.after),
+            ("--before", d.before),
+            ("--cause", d.cause),
+        ] {
+            if !all.is_empty() {
+                args.push(name.into());
+                args.extend(all);
+            }
+        }
+        match d.kind {
+            Kind::Bug => args.push("--bug".into()),
+            Kind::Question => args.push("-q".into()),
+            _ => {}
+        }
+        if !d.desc.is_empty() {
+            args.extend(["-d", "-"].map(String::from));
+        }
+        Ok((root, args, d.desc))
+    }
+
+    /// `tf prepare` is done: the session ends into the history, or the result waits again with what went wrong.
+    fn groom_written(&mut self, goal: u64, to: &str, done: &Result<(), String>) {
+        if self.grooming(goal).map(|g| g.state) != Some(GroomState::Writing) {
+            return;
+        }
+        if let Err(why) = done {
+            if let Some(g) = self.grooming(goal) {
+                (g.state, g.failed) = (GroomState::Ready, why.clone());
+            }
+            return;
+        }
+        self.refresh();
+        let s = self.sessions.iter_mut().find(|s| s.id == goal);
+        let Some(s) = s else { return };
+        let before = s.grooming.take().and_then(|g| g.before);
+        let (root, hooks) = (s.root.clone(), s.hooks.clone());
+        // an agent worked the task before: its session stays in the history, with what this used
+        if let Some(old) = before.filter(|b| b.claude.is_some() || b.run.is_some()) {
+            let service = store::sum(old.service.iter().chain(&s.service));
+            *s = Session { service, ..*old };
+            self.plans.retain(|(g, _)| *g != goal);
+            self.count_logs();
+        } else {
+            let _ = self.end(goal);
+        }
+        let n = self.changes.last().map_or(1, |c| c.0 + 1);
+        self.changes.push((n, root, vec![goal]));
+        // the recommendation is there when the list of `plan` opens: the task was looked at already
+        let advice = hooks.iter().find(|h| h.name == groom::MODELS);
+        let advice = advice.and_then(|h| Advice::of(&h.text, For::Planning));
+        if let Some(a) = advice.filter(|_| to == "todo") {
+            let said = HookSaid {
+                text: a.json().to_string(),
+                cost: Some(0),
+                ..HookSaid::default()
+            };
+            let (n, tasks) = (self.number(), self.marks(&[goal]));
+            self.grooms.push(Groom {
+                n,
+                tasks,
+                runs: Vec::new(),
+                said: vec![(groom::MODELS.into(), Ok(said))],
+                session: None,
+            });
+        }
+    }
+
     /// What the hooks read about the tasks of the project `root`.
     fn groom_input(&self, tasks: &[(u64, String)], root: &Path) -> groom::Input {
         let card = |t: &Task| groom::Card {
@@ -2118,6 +2603,7 @@ impl State {
             state: t.pic.map_or("", Pic::name).into(),
             tags: t.tags.clone(),
             text: t.description(),
+            note: String::new(),
         };
         let mine: Vec<&Task> = tasks.iter().filter_map(|t| self.task(t.0)).collect();
         let picked = |id: u64| tasks.iter().any(|t| t.0 == id);
@@ -2125,18 +2611,12 @@ impl State {
         let blockers = blockers.into_iter().filter(|id| !picked(*id));
         let blockers = blockers.filter_map(|id| self.task(id));
         let project = self.sources.iter().filter(|s| s.root == root);
-        let others = project.clone().flat_map(|s| &s.doc.tasks);
+        let others = project.flat_map(|s| &s.doc.tasks);
         let others = others.filter(|t| t.id.is_some_and(|id| !picked(id)));
-        let mut tags: BTreeMap<String, String> = BTreeMap::new();
-        for s in project {
-            let used = s.doc.tasks.iter().flat_map(|t| &t.tags);
-            tags.extend(used.map(|t| (t.clone(), String::new())));
-            tags.extend(s.tags.clone());
-        }
         groom::Input {
             tasks: mine.into_iter().map(card).collect(),
             blockers: blockers.filter(|t| t.is_open()).map(card).collect(),
-            tags,
+            tags: self.tags_of(root),
             others: others.map(card).collect(),
         }
     }
@@ -2287,11 +2767,10 @@ impl State {
         task.is_some_and(|t| t.pic == Some(Pic::Draft))
     }
 
-    /// Whether a session runs in the home folder `root`.
+    /// Whether a session runs in the home folder `root`; a grooming has no agent and is none.
     fn runs_in(&self, root: &Path) -> bool {
-        self.sessions
-            .iter()
-            .any(|s| s.ended.is_none() && s.root == root && !plan::transient(s.id))
+        let mut all = self.sessions.iter().filter(|s| s.grooming.is_none());
+        all.any(|s| s.ended.is_none() && s.root == root && !plan::transient(s.id))
     }
 
     /// Registers a session over `ids` (unknown ids are skipped); the first known one is its goal.
@@ -2325,6 +2804,17 @@ impl State {
             }
         }
         let goal = tasks.first().ok_or("no known task in the list")?.0;
+        // an agent works a task that is groomed: its word counts. What the grooming of the goal used goes on
+        // with it, and an accepted one left that in the history
+        let has = |s: &&Session| s.grooming.is_some() && tasks.iter().any(|t| t.0 == s.id);
+        let groomed: Vec<u64> = self.sessions.iter().filter(has).map(|s| s.id).collect();
+        let bare = |s: &&Session| s.id == goal && s.claude.is_none() && s.run.is_none();
+        let spent = self.sessions.iter().find(bare);
+        let spent = spent.filter(|s| s.ended.is_some() || s.grooming.is_some());
+        let spent = spent.map_or(Vec::new(), |s| s.service.clone());
+        for id in groomed {
+            let _ = self.drop_grooming(id);
+        }
         if let Some(id) = self.goes_on(run, claude) {
             return self.joins(id, tasks, run);
         }
@@ -2386,7 +2876,8 @@ impl State {
             .iter()
             .max_by_key(|x| x.hooks.iter().map(|t| t.at).max());
         let told = told.cloned().unwrap_or_default();
-        let service = store::sum(olds.iter().flat_map(|x| &x.service));
+        let service = olds.iter().flat_map(|x| &x.service).chain(&spent);
+        let service = store::sum(service);
         let was_planned = olds.iter().find_map(|x| x.planned.clone());
         if !olds.iter().any(|x| x.id == goal) {
             self.progress.remove(&goal);
@@ -2413,6 +2904,7 @@ impl State {
             planned: was_planned,
             refused: String::new(),
             finalizing: false,
+            grooming: None,
         };
         // a goal that starts again replaces its running session and its place in the history
         self.sessions
@@ -2681,6 +3173,9 @@ impl State {
     }
 
     fn end(&mut self, goal: u64) -> Result<(), &'static str> {
+        if self.grooming(goal).is_some() {
+            return self.discard(goal);
+        }
         let s = self
             .sessions
             .iter_mut()
@@ -3338,6 +3833,7 @@ impl State {
             planned: None,
             refused: String::new(),
             finalizing: false,
+            grooming: None,
         });
         self.count_logs();
         Ok(id)
@@ -3746,6 +4242,102 @@ fn run_hooks(shared: &Arc<Shared>) {
     }
 }
 
+/// Why a task is not groomed when no hook does it.
+const NO_GROOM: &str = "the hook `groom` is switched off: `tf session hooks` lists the hooks";
+
+/// `POST /grooming` (body: the ids) starts a grooming for each task that may be groomed, and says `session
+/// <goal>` for each. `POST /grooming/<goal>/<what>`: `edit` (the rework as `plan::prepare_body` writes it),
+/// `again` (the words of the owner), `discard`, and `accept` (`todo`, `backlog` or `rip`), which has `tf
+/// prepare` write the result: the server itself writes no `tf.md`.
+fn grooming_request(
+    s: &mut TcpStream,
+    shared: &Shared,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let goal = |g: &str| g.parse::<u64>().map_err(|_| "bad session id".to_string());
+    let said = match (method, parts.as_slice()) {
+        ("POST", ["grooming"]) => {
+            let mut st = shared.state.lock().unwrap();
+            let goals = st.start_grooming(&ids_of(body).unwrap_or_default());
+            st.render_and_tell(shared);
+            match goals.is_empty() {
+                true => Err(
+                    "only a draft or a task of the backlog that no session has is groomed".into(),
+                ),
+                false => Ok(goals.iter().map(|g| format!("session {g}\n")).collect()),
+            }
+        }
+        ("POST", ["grooming", g, "accept"]) => goal(g).and_then(|g| accept(shared, g, body.trim())),
+        ("POST", ["grooming", g, what @ ("edit" | "again" | "discard")]) => goal(g).and_then(|g| {
+            let mut st = shared.state.lock().unwrap();
+            let done = match *what {
+                "edit" => plan::parse_prepare(body)
+                    .map_err(String::from)
+                    .and_then(|d| st.groom_edit(g, d)),
+                "again" => st.groom_again(g, body),
+                _ => st.discard(g).map_err(String::from),
+            };
+            st.render_and_tell(shared);
+            done.map(|()| "ok".to_string())
+        }),
+        _ => return respond(s, "404 Not Found", "text/plain", b"not found"),
+    };
+    match said {
+        Ok(text) => respond(s, "200 OK", "text/plain", text.as_bytes()),
+        Err(e) => respond(s, "409 Conflict", "text/plain", e.as_bytes()),
+    }
+}
+
+/// Writes the groomed task `goal` with `tf prepare`. The state is not locked while it runs.
+fn accept(shared: &Shared, goal: u64, to: &str) -> Result<String, String> {
+    let mut st = shared.state.lock().unwrap();
+    let work = st.groom_accept(goal, to);
+    let (tf, home) = (st.starter.tf.clone(), st.home.clone());
+    st.render_and_tell(shared);
+    drop(st);
+    let (root, args, desc) = work?;
+    let done = prepare(&tf, home.as_deref(), &root, &args, &desc);
+    let mut st = shared.state.lock().unwrap();
+    st.groom_written(goal, to, &done);
+    st.render_and_tell(shared);
+    done.map(|()| "ok".to_string())
+}
+
+/// Runs `tf` with `args` in `root` and `desc` as its input; an error is what it said first.
+fn prepare(
+    tf: &Path,
+    home: Option<&Path>,
+    root: &Path,
+    args: &[String],
+    desc: &str,
+) -> Result<(), String> {
+    let mut cmd = Command::new(tf);
+    cmd.args(args)
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    clean_env(&mut cmd, None);
+    if let Some(home) = home {
+        cmd.env("HOME", home);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run `tf`: {e}"))?;
+    // the input is short: it fits a pipe, and `tf` reads it before it says anything
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(desc.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    let line = said.lines().find(|l| !l.trim().is_empty());
+    Err(line.unwrap_or("`tf prepare` failed").to_string())
+}
+
 /// How many looks at tasks are kept.
 const MOST_GROOMS: usize = 50;
 
@@ -3757,10 +4349,12 @@ const READ_WAIT: Duration = Duration::from_secs(5);
 
 /// Makes the call `n` of a session hook, and again for a point that comes while it runs. The state is
 /// not locked while Claude Code answers.
-fn run_call(shared: &Shared, n: u64) {
+fn run_call(shared: &Arc<Shared>, n: u64) {
     loop {
         let mut st = shared.state.lock().unwrap();
-        if st.store.is_some() {
+        let of = st.calls.iter().find(|c| c.n == n).map(|c| c.session);
+        let of = st.sessions.iter().find(|s| Some(s.id) == of);
+        if st.store.is_some() && of.is_some_and(|s| s.grooming.is_none()) {
             // what was said a moment ago belongs to it: one whole reading from now on
             let want = st.passes + 2;
             let late = |st: &mut State| st.passes < want;
@@ -3773,13 +4367,21 @@ fn run_call(shared: &Shared, n: u64) {
         };
         let path = st.starter.path.clone();
         drop(st);
-        let limit = service::LIMIT;
-        let said = service::call(
+        // a grooming is shown while it is written
+        let hears = Arc::clone(shared);
+        let heard: service::Heard = Box::new(move |text| {
+            let mut st = hears.state.lock().unwrap();
+            if st.groom_hears(n, text) {
+                st.render_and_tell(&hears);
+            }
+        });
+        let said = service::call_live(
             (&hook.prompt, &hook.model),
             input,
             &dir,
             path.as_deref(),
-            limit,
+            service::LIMIT,
+            (hook.name == groom::GROOM).then_some(heard),
         );
         let mut st = shared.state.lock().unwrap();
         let again = st.called(n, said);
@@ -4640,6 +5242,8 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     if posts.contains(&path)
         || path.starts_with("/session/")
         || path.starts_with("/plan/")
+        || path == "/grooming"
+        || path.starts_with("/grooming/")
         || path.starts_with("/update/")
         || path == "/changes"
     {
@@ -4671,6 +5275,9 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 st.render_and_tell(shared);
                 drop(st);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
+            }
+            p if p == "/grooming" || p.starts_with("/grooming/") => {
+                grooming_request(&mut s, shared, method, path, &body)
             }
             "/resume" => resume(&mut s, shared, method, body.trim()),
             "/pick" => pick(&mut s, shared, method, &body, root),
@@ -7625,6 +8232,212 @@ mod tests {
         let guess = call(port, "GET", "/plan/10/guess", "");
         assert!(guess.ends_with("\r\n\r\n10\tafter 3 a three\n"), "{guess}");
         assert!(call(port, "GET", "/plan/3/guess", "").ends_with("\r\n\r\n"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// What the hook says of a task: a tag and links that exist and that do not.
+    const GROOMED: &str = "{\"tags\":[\"ui\",\"nope\"],\"after\":[3,99,30],\"before\":[],\"cause\":[],\"title\":\"a clear title\",\"description\":\"# Why\\nit helps\",\"type\":\"bug\",\"verdict\":\"todo\",\"why\":\"3 is done\",\"open\":[\"which one?\"]}";
+
+    /// A server with the draft 30 and the task 40 of the backlog in `dev/a`. The hook that grooms writes the
+    /// links, waits for the file `dev/go` and says `GROOMED`; its calls read `dev/in.<n>`. The `tf` that writes
+    /// puts its arguments in `dev/args`, its input in `dev/desc`, takes `dev/after.md` as the new `tf.md`, and
+    /// fails while `dev/broken` is there.
+    fn groomer(name: &str) -> (PathBuf, u16) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = "[ \"$2\" = --safe-mode ] || exec sleep 5; in=$(cat); case \"$in\" in 'point: grooming'*) n=$(ls ../in.* 2>/dev/null | wc -l | tr -d ' '); echo \"$in\" > ../in.$n; cat ../part; while [ ! -f ../go ]; do sleep 0.02; done; cat ../answer;; *) cat ../look;; esac";
+        let (home, starter) = files(name, script);
+        let more = "\n## [draft] raw words\n`30`\n\n## [backlog] an old one\n`40` `ui`\nold text\n\n## [done] with a tag\n`50` `ui`\n";
+        let md = home.join("dev/a/.tf/tf.md");
+        let text = std::fs::read_to_string(&md).unwrap() + more;
+        std::fs::write(&md, text).unwrap();
+        let said = |words: &str| {
+            let words = serde_json::json!(words).to_string();
+            SAID.replace("\"WORDS\"", &words) + "\n"
+        };
+        std::fs::write(home.join("dev/answer"), said(GROOMED)).unwrap();
+        std::fs::write(home.join("dev/look"), said(LOOK)).unwrap();
+        let start = &GROOMED[..GROOMED.find("\"title\"").unwrap() + 12];
+        let part = serde_json::json!({"type": "stream_event", "event": {"type": "content_block_delta",
+            "delta": {"type": "text_delta", "text": start}}});
+        std::fs::write(home.join("dev/part"), format!("{part}\n")).unwrap();
+        std::fs::create_dir_all(home.join(".tf/hook")).unwrap();
+        let off = "---\nname: title\non:\n---\n";
+        std::fs::write(home.join(".tf/hook/title.md"), off).unwrap();
+        let tf = home.join("tf");
+        let writes = "#!/bin/sh\nfor a in \"$@\"; do echo \"$a\"; done > ../args; cat > ../desc\n[ -f ../broken ] && { echo 'tf: no room' >&2; exit 1; }\ncp ../after.md .tf/tf.md\n";
+        std::fs::write(&tf, writes).unwrap();
+        std::fs::set_permissions(&tf, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let hooks = true;
+        let port = disk_server(
+            &home,
+            Start {
+                hooks,
+                tf,
+                ..starter
+            },
+        );
+        (home, port)
+    }
+
+    #[test]
+    fn a_draft_is_groomed_in_memory_corrected_and_written_when_it_is_accepted() {
+        let (home, port) = groomer("groom-draft");
+        let md = home.join("dev/a/.tf/tf.md");
+        let was = std::fs::read_to_string(&md).unwrap();
+        let json = get(port, "/graph?all=1");
+        assert_eq!(json.matches("\"groom\":true").count(), 2, "{json}");
+        // a task that is ready, and one nobody knows
+        for bad in ["10", "99", ""] {
+            assert!(call(port, "POST", "/grooming", bad).starts_with("HTTP/1.1 409"));
+        }
+        let said = call(port, "POST", "/grooming", "30 10");
+        assert!(said.ends_with("\r\n\r\nsession 30\n"), "{said}");
+        // the links are there while it is written, what does not exist never is, and no title yet
+        let json = until(port, "\"tags\":[\"ui\"]");
+        assert!(json.contains("\"state\":\"runs\""), "{json}");
+        assert!(!json.contains("nope") && !json.contains("a clear title"));
+        // it is a session: nobody grooms or plays it now, or accepts what is not there
+        assert_eq!(json.matches("\"groom\":true").count(), 1);
+        for (path, body) in [
+            ("/grooming", "30"),
+            ("/grooming/30/accept", "todo"),
+            ("/grooming/30/again", "x"),
+        ] {
+            assert!(call(port, "POST", path, body).starts_with("HTTP/1.1 409"));
+        }
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        let json = until(port, "\"state\":\"ready\"");
+        assert!(json.contains("a clear title") && json.contains("**Why**"));
+        assert!(json.contains("\"why\":\"3 is done\"") && json.contains("which one?"));
+        // a draft has no verdict
+        assert!(json.contains("\"verdict\":\"\""), "{json}");
+        until(port, "\"advice\":{\"model\":\"claude-sonnet-5-6\"");
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), was);
+        let store = std::fs::read(crate::store::file(&home)).unwrap();
+        assert!(!String::from_utf8_lossy(&store).contains("a clear title"));
+        // the owner corrects it
+        let edit = |body: &str| call(port, "POST", "/grooming/30/edit", body);
+        let head = "task: 30\ntype: task\n";
+        for bad in [
+            "title: \n\nx",
+            "title: x\nafter: 99\n\nx",
+            "title: x\nafter: 30\n\nx",
+            "title: x\ntag: a b\n\nx",
+        ] {
+            let said = edit(&format!("{head}{bad}"));
+            assert!(said.starts_with("HTTP/1.1 409"), "{bad}: {said}");
+        }
+        let good = edit(&format!("{head}title: my title\ntag: ui\n\n## mine"));
+        assert!(good.starts_with("HTTP/1.1 200"), "{good}");
+        until(port, "my title");
+        // a draft becomes a todo only; what `tf` says is on the card and the result stays
+        assert!(call(port, "POST", "/grooming/30/accept", "rip").starts_with("HTTP/1.1 409"));
+        std::fs::write(home.join("dev/broken"), "").unwrap();
+        let said = call(port, "POST", "/grooming/30/accept", "todo");
+        assert!(said.ends_with("no room"), "{said}");
+        let json = until(port, "no room");
+        assert!(json.contains("my title") && json.contains("\"state\":\"ready\""));
+        std::fs::remove_file(home.join("dev/broken")).unwrap();
+        let after = was.replace("[draft] raw words", "[todo] my title");
+        std::fs::write(home.join("dev/after.md"), after).unwrap();
+        let said = call(port, "POST", "/grooming/30/accept", "todo");
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        let args = std::fs::read_to_string(home.join("dev/args")).unwrap();
+        let want = "prepare\n30\n--to\ntodo\n--title\nmy title\n-t\nui\n-d\n-\n";
+        assert_eq!(args, want);
+        let desc = std::fs::read_to_string(home.join("dev/desc")).unwrap();
+        assert_eq!(desc, "**mine**");
+        // it is in the history with what it used, and the list of `plan` has the model at once
+        let json = until(port, "\"history\":[{\"id\":30");
+        // groomed is not done
+        assert!(!json.contains("\"status\":\"done\""), "{json}");
+        assert!(json.contains("\"sessions\":[]") && json.contains("\"service\":[["));
+        call(port, "POST", "/groom", "30");
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains("\"grooms\":[{\"ids\":[30]"), "{json}");
+        assert!(json.contains("\"advice\":{\"model\":\"claude-sonnet-5-6\""));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_task_of_the_backlog_is_groomed_again_discarded_and_refused_when_it_changed() {
+        let (home, port) = groomer("groom-backlog");
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        let md = home.join("dev/a/.tf/tf.md");
+        let was = std::fs::read_to_string(&md).unwrap();
+        call(port, "POST", "/grooming", "40");
+        let json = until(port, "\"state\":\"ready\"");
+        assert!(json.contains("\"backlog\":true") && json.contains("\"verdict\":\"todo\""));
+        // again: the hook reads its last answer and the words
+        call(port, "POST", "/grooming/40/again", "shorter please");
+        let read = |n: usize| {
+            for _ in 0..250 {
+                let text = std::fs::read_to_string(home.join(format!("dev/in.{n}")));
+                if let Some(text) = text.ok().filter(|t| !t.is_empty()) {
+                    return text;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            panic!("no call {n}");
+        };
+        let first = read(0);
+        assert!(first.contains("old text") && !first.contains("shorter"));
+        let text = read(1);
+        assert!(text.contains("shorter please") && text.contains("a clear title"));
+        until(port, "\"state\":\"ready\"");
+        // discarded: nothing is left of it, and the file is as it was
+        assert!(call(port, "POST", "/grooming/40/discard", "").starts_with("HTTP/1.1 200"));
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains("\"sessions\":[]") && json.contains("\"history\":[]"));
+        assert!(!json.contains("a clear title"), "{json}");
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), was);
+        // the task is changed under it
+        call(port, "POST", "/grooming", "40");
+        until(port, "\"state\":\"ready\"");
+        std::fs::write(&md, was.replace("old text", "new text")).unwrap();
+        let said = call(port, "POST", "/grooming/40/accept", "backlog");
+        assert!(said.contains("the task was changed since"), "{said}");
+        assert!(!home.join("dev/args").exists());
+        // each choice goes to `tf prepare`; a rip with the reason
+        call(port, "POST", "/grooming/40/again", "");
+        until(port, "\"state\":\"ready\"");
+        std::fs::write(home.join("dev/broken"), "").unwrap();
+        for to in ["todo", "backlog", "rip"] {
+            call(port, "POST", "/grooming/40/accept", to);
+            let args = std::fs::read_to_string(home.join("dev/args")).unwrap();
+            assert!(args.starts_with(&format!("prepare\n40\n--to\n{to}\n")));
+            assert_eq!(args.contains("--why\n3 is done\n"), to == "rip", "{args}");
+            assert!(args.contains("--bug") && args.contains("--after\n3\n30\n"));
+            // it has the tag already
+            assert!(!args.contains("-t\n"), "{args}");
+        }
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_grooming_that_fails_says_why_and_a_play_ends_it() {
+        let (home, port) = groomer("groom-fails");
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        std::fs::write(home.join("dev/answer"), SAID).unwrap();
+        call(port, "POST", "/grooming", "30");
+        let json = until(port, "\"state\":\"failed\"");
+        assert!(json.contains(groom::NOT_GROOMED), "{json}");
+        // what was shown of it is gone
+        assert!(!json.contains("\"tags\":[\"ui\"],\"after\""), "{json}");
+        // the hook is off
+        let off = "---\nname: groom\non:\n---\n";
+        std::fs::write(home.join(".tf/hook/groom.md"), off).unwrap();
+        call(port, "POST", "/grooming/30/again", "");
+        until(port, "the hook `groom` is switched off");
+        // an agent starts on the task: it has the session, and its goal is the same
+        let root = home.join("dev/a").display().to_string();
+        let who = format!("Tf-Root: {root}\r\nTf-Claude: {CLAUDE}\r\n");
+        assert!(call_as(port, "POST", "/session", "30", &who).starts_with("HTTP/1.1 200"));
+        let json = get(port, "/graph?all=1");
+        assert!(!json.contains("\"grooming\":{"), "{json}");
+        assert!(json.contains("\"sessions\":[{\"id\":30"), "{json}");
+        // the failed call was paid, and is counted there
+        assert!(json.contains("\"service\":[["), "{json}");
         std::fs::remove_dir_all(home).unwrap();
     }
 
