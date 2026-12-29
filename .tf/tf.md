@@ -1,12 +1,3 @@
-## [draft] one search field for filters for task and 1 serch field for sessions
-`1798561911`
-
-use :p or :t for switching to search tags or project. display modes like chips
-
-remove search fields from ui from session ui and from filters ui.
-/       - opens overlay input with search input which support :p pr :t or bare (full text)
-ctrl+/  - opens overlay search input over sessions
-
 ## [draft] full screen plan preview with better markdown formatting
 `1798555363`\
 `<1798446252`
@@ -166,6 +157,94 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] live: one overlay search for the filters and one for the sessions, with `:p` and `:t` modes
+`1798561911` `live`\
+`<1797432834` `<1798189435` `<1798203607` `<1798565302` `<1798565303`\
+`86f46c86-5a56-4ed3-9e98-3798018a6bcc` `@99bfa2e`
+
+The sessions UI and the filters UI each have a search field in the page. Both fields should be
+removed. Search moves into two overlay inputs opened from the keyboard.
+
+- `/` opens an overlay search input over the filters. It searches full text by default. Typing `:p`
+  switches it to search projects, and `:t` switches it to search tags.
+- `ctrl+/` opens an overlay search input over the sessions.
+
+The owner also wants display modes like chips for these searches. How they work is still open (see
+below).
+
+* What should 'display modes like chips' mean for the overlay search? i mean the prefix :p or :d
+  should be displayhed as chips inside input
+* What does `ctrl+/` search in the sessions overlay? The same `:p`, `:t` and full-text modes as `/`
+
+<details><summary>A · A</summary>
+
+A: Original wording: one search field for filters for task and 1 serch field for sessions
+
+   use :p or :t for switching to search tags or project. display modes like chips
+
+   remove search fields from ui from session ui and from filters ui. / - opens overlay input with
+   search input which support :p pr :t or bare (full text) ctrl+/ - opens overlay search input over
+   sessions
+
+A: `/` opens the search of the tasks over the right bar, `ctrl+/` the one of the sessions over the
+   left bar.
+
+   * `:p` and `:t` switch to projects and tags, a chip in the input says which; backspace in the
+     empty input goes back to the text;
+   * enter keeps a text or takes the closest name, `↑` and `↓` choose another;
+   * the bars have a link `search` and the chosen values as chips; `or` / `and` is in the input;
+   * Esc closes only the search, and a text that was not kept goes;
+   * the sessions are searched by the tags of their tasks too.
+
+   Committed in 99bfa2e on the branch `overlay-search`.
+
+   The owner chose: close, commit, push, merge into main and push, deploy.
+   Pull request: https://github.com/blitzarx1/tf/compare/overlay-search?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+</details>
+
+## [done] where do the values you chose (texts, tags, projects) show once the overlay is closed?
+`1798565303` `!question` `live`\
+`^1798203607`
+
+For 1798561911: the search fields leave both bars. Where do the values you chose (texts, tags,
+projects) show once the overlay is closed? (from ^1798203607)
+
+* Chips in the bar (Recommended): The bar shows only the chosen values as chips, a click takes one
+  out, and a small link `search` with its key opens the overlay by mouse. With nothing chosen only
+  the link is there.
+* Chips, no link: The bar shows the chosen values as chips, and the overlay opens from the keyboard
+  only.
+* Only in the overlay: The bars show nothing of the search. A filter may then be on with no sign of
+  it until you open the overlay.
+
+<details><summary>C</summary>
+
+C: Chips in the bar (Recommended)
+
+</details>
+
+## [done] for 1798561911: where on the page does the overlay input open?
+`1798565302` `!question` `live`\
+`^1798561911`
+
+For 1798561911: where on the page does the overlay input open? (from ^1798561911)
+
+* On top of its bar (Recommended): `/` opens it over the top of the right bar (the filters),
+  `ctrl+/` over the top of the left bar (the sessions), so the place says what is searched. When
+  that bar is hidden, it opens at the same corner over the graph.
+* Top centre of the page: One wide input in the middle, as a command palette, for both keys; its
+  hint says whether it searches the tasks or the sessions. It covers a part of the graph while it is
+  open.
+
+<details><summary>C</summary>
+
+C: On top of its bar (Recommended)
+
+</details>
 
 ## [done] a groom button prepares a draft or refreshes a backlog task, as a session state of its own
 `1798551116` `live` `session` `cli` `skill`\
