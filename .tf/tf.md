@@ -1,16 +1,38 @@
-## [draft] convenient model options for plan and implementation with educated suggestions
-`1798548819`
+## [draft] full screen plan preview with better markdown formatting
+`1798555363`\
+`<1798446252`
 
-in live when you want to plan anything the default model should be picked as Opus 5.6 for planning. But you can have option to pick any other model. Same for implementation, default is Opus 5.6, but you can pick any other option. U should get recommendation in live ui what model to choose for planning and implementation. The suggestion should be educated, so there should be some other model (i know we use haiku in some places), maybe we can think of generatl background model mechanism for tracking stats and having a common approach to run service prompts with service model, in this case it should do some pre planning analysis, to understand the scope and what model to choose, it can be done on the stage when we select links and tags for the task being planned, crystalizing the pre plan stage to separarte lifecycle step and proposing hook oportunity for it. After the plan user should also get recommendation for which model to choose to perform the task. session stats should also include service model usage as separate block.
+Also in this task lets not hide plan into log section, let it always have a fixed section in a task.
 
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
+
+## [draft] task grooming
+`1798551116`
+
+* draft task - do the pre-plan step: title, description, tags, links, model; move to todo;
+               draft task also gets `groom` button, near `plan`, result of groom for draft task, should be explicitly accepted by user, like accepting plan. lets rename pre-plan step to groom. and it is a new session state, which has it own hooks. accepting result of grooming for draft makes task a todo status.
+* backlog task - actualize checking the status of blocked and ublocks tasks and how they correspond to the made decisions and project evolution while the task was in backlog.
+               backlog task gets `groom` button, near `plan`.
 
 ## [draft] concept for mobile device product
 `1798534042`
 
 ## [draft] keybindings for mac users (no mouse)
 `1798534073`
+
+## [draft] seed concept
+`1798551030`
+
+plant a tf seed in a repo and by giving instructional prompts let it grow into higly customized tf
+instance. achieve that by correct usage of hooks, custom skills and other customization options. it
+can be done after instruct tf about its extendability and architecture.
+
+## [draft] possibility to move status by statuses in ui
+`1798551062`
+
+## [draft] wizard for creation a task
+`1798551078`
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -143,6 +165,187 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] tf recommends the model for the planning and for the implementation of a task
+`1798548819` `live` `cli` `session`\
+`<1798555856` `<1798555857` `<1798555858` `<1798546877`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@37c1a8a`
+
+When the owner plans a task on the live page, or starts the implementation of its plan, the page
+recommends a model for that step, and the owner takes it or picks another one.
+
+* Before the planning a service model looks at the task, to understand its scope, and recommends the
+  model that plans it.
+* After the planning it recommends the model that implements the plan.
+* The recommendation is an educated one: it says in a few words why.
+* The service model is a small one (Haiku today). All service prompts of tf run in one common way,
+  and what they use is counted.
+
+<details><summary>A</summary>
+
+A: Original wording: convenient model options for plan and implementation with educated suggestions
+
+   in live when you want to plan anything the default model should be picked as Opus 5.6 for
+   planning. But you can have option to pick any other model. Same for implementation, default is
+   Opus 5.6, but you can pick any other option. U should get recommendation in live ui what model to
+   choose for planning and implementation. The suggestion should be educated, so there should be
+   some other model (i know we use haiku in some places), maybe we can think of generatl background
+   model mechanism for tracking stats and having a common approach to run service prompts with
+   service model, in this case it should do some pre planning analysis, to understand the scope and
+   what model to choose, it can be done on the stage when we select links and tags for the task
+   being planned, crystalizing the pre plan stage to separarte lifecycle step and proposing hook
+   oportunity for it. After the plan user should also get recommendation for which model to choose
+   to perform the task. session stats should also include service model usage as separate block.
+
+A: Done in 37c1a8a. The hook `models` (Haiku) recommends a model at `groom` and when the plan is
+   ready, with the size of the work and a short reason. It marks a model and never selects one.
+
+   It was tried on five finished tasks: Sonnet 5.6 for the three small and medium ones, Opus 5.6 for
+   the two large ones. The answers vary a little from run to run.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/model-options?expand=1
+
+   Note: a `models.md` hook with an empty `on:` switches the recommendation off.
+
+</details>
+
+## [done] pre-planning is a step of its own in the life of a session, with a point for session hooks
+`1798555857` `session` `live` `cli`\
+`<1798546877` `<1798555860` `<1798555861`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@489f839`
+
+Before an agent plans a task, a service model looks at it: what the task touches and how big it is.
+This step has a name in the life of a session, and the owner's own session hooks may run at it. It
+also makes a first guess of the tags and the links, which the planning agent corrects.
+
+<details><summary>A</summary>
+
+A: Done in 489f839. The step is the point `groom` of the session hooks. It runs when the list of
+   `plan` is opened, and what it says goes to the session of the play that follows.
+
+   The guess of tags and links is read with `tf plan guess <goal>`, as a hint for the planning
+   agent.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/model-options?expand=1
+
+   Note: the name is the one of the draft 1798551116. The button and the states of that draft are
+   not part of this task.
+
+</details>
+
+## [done] the owner picks the model that plans and the model that implements
+`1798555856` `live` `cli` `session`\
+`<1798204223` `<1797603623` `<1798546033` `<1798555859`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@038799d`
+
+On the live page a plan and an implementation start with a model. The default of both is Opus 5.6,
+and the owner may pick any other one before the start.
+
+<details><summary>A</summary>
+
+A: Done in 038799d. The list of `plan` always opens, with a row of models on top; the same row
+   stands above `start implementation`. Opus 5.6 is selected; Fable 5.2, Sonnet 5.6 and Haiku 5.5
+   can be picked.
+
+   A plan started with another model than the one that made it is saved, and a new agent implements
+   it on the same card, with the log and the costs of the planning. A terminal keeps its own model.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/model-options?expand=1
+
+</details>
+
+## [done] the statistics of a session show the use of the service model as a block of its own
+`1798555858` `live` `cli` `session`\
+`<1798546877` `<1798462187`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@910415e`
+
+The calls of the service model (the session hooks) are counted in the rows of the planning and the
+implementation today. They get a separate block in the statistics of the session.
+
+<details><summary>A</summary>
+
+A: Done in 910415e. The statistics have a fourth block, `service`, with its models under it;
+   planning and implementation are the agent only.
+
+   Every service prompt goes through `cli/src/service.rs` now. The sums belong to the session and
+   move with it.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/model-options?expand=1
+
+   Note: calls made before this version still count in the planning and the implementation of their
+   sessions.
+
+</details>
+
+## [done] for p2: when does the service model look at a task and recommend the model for its planning?
+`1798555861` `!question` `session` `live` `cli`\
+`^1798546877`
+
+For p2: when does the service model look at a task and recommend the model for its planning? (from
+^1798546877)
+
+* When you press plan (Recommended): The click opens the list of who plans it, with Opus 5.6
+  selected. The service model starts at that moment, and its recommendation with the reason appears
+  there some seconds later. You may start without waiting for it. A task you never plan costs
+  nothing.
+* When a task is written: Every new or changed open task is looked at in the background, so the
+  recommendation is there before you click. It costs a small call for each task and each change of
+  it, also for tasks you never plan.
+* As a step after the start: The click makes the session at once in a new phase `pre-planning`. The
+  agent starts only when the service model has answered and you confirmed the model on the session
+  card. One more click for every plan.
+
+<details><summary>C</summary>
+
+C: When you press plan (Recommended)
+
+</details>
+
+## [done] for p2: what does the pre-planning give besides the size of the task and the recommended model?
+`1798555860` `!question` `session` `live` `cli`\
+`^1798203871`
+
+For p2: what does the pre-planning give besides the size of the task and the recommended model?
+Today the planning agent chooses the tags and links as its first step, with a search of tf.md. (from
+^1798203871)
+
+* Only scope and model (Recommended): The planning agent goes on choosing tags and links. It can
+  search tf.md and the code; the service model has no tools and sees only what tf hands it. Your own
+  hooks may run at the new point and show anything else.
+* Also a first guess of tags and links: The service model also gets the list of tags and the closest
+  tasks from the search of tf, and proposes tags and links. The planning agent gets them as a start
+  and corrects them. More to build, and a small model guesses wrong more often.
+
+<details><summary>C</summary>
+
+C: Also a first guess of tags and links
+
+</details>
+
+## [done] how does the work go on?
+`1798555859` `!question` `live` `cli` `session`\
+`^1798209372`
+
+For p1: you approve a plan and pick another model for the implementation than the one that planned.
+A running agent cannot change its model. How does the work go on? With the same model nothing
+changes: the same agent goes on. (from ^1798209372)
+
+* A new agent reads the plan (Recommended): The planning agent ends, and a new one with the picked
+  model gets the approved plan and the tasks, as a saved plan starts today. It does not know the
+  conversation of the planning. It costs least, because no old conversation is read again.
+* The same conversation goes on: The agent is stopped and its conversation runs again with the
+  picked model. It remembers everything from the planning, but the new model reads all of it once at
+  the full price, often 100,000 tokens or more.
+
+<details><summary>C</summary>
+
+C: A new agent reads the plan (Recommended)
+
+</details>
 
 ## [done] the counters of the header stand in a row right under the logo
 `1798550783` `live`\
