@@ -17,6 +17,7 @@ pub const USAGE: &str =
        tf plan prepare <goal> <task_id> --title <title> [-d <text>|-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--cause <id|pN>...] [--bug|-q]
        tf plan list <goal>
        tf plan answers <goal>
+       tf plan guess <goal>
        tf plan changes <since>
        tf plan commit <goal>
        tf plan discard <goal>
@@ -32,6 +33,9 @@ pub const USAGE: &str =
             proposal. tf.md has it after the commit only
   list      the proposals and the questions of the plan
   answers   the questions, one per line: key, question, answer (empty while unanswered)
+  guess     the tags and the links a small model guessed for the tasks of the session before its planning,
+            a line per task: id, guess. It waits a moment for a call that still runs, and prints nothing
+            when there is none. A hint to check against the tasks, never the mapping itself
   changes   print the number of the last commit of any project and, in the next line, the ids of
             the tasks that commits of this project wrote since the number <since> (0: all);
             an agent runs it before it ends a plan and after an approval, to see what others wrote
@@ -604,6 +608,7 @@ enum Cmd {
     /// A request to the server: method, path, body, and the tags it gives to a task.
     Send(&'static str, String, String, Vec<String>),
     Commit(String),
+    Guess(String),
     Changes(u64),
     Show(u64),
 }
@@ -701,6 +706,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
             a[0].to_string(),
             vec![],
         )),
+        ["guess", g] => Ok(Cmd::Guess(goal(g)?)),
         ["changes", since] => Ok(Cmd::Changes(
             since.parse().map_err(|_| "`since` is a number")?,
         )),
@@ -977,6 +983,21 @@ pub fn run(args: &[String]) -> ExitCode {
                 Ok(Some((code, text))) => fail(format!("the live view answered {code}: {text}")),
                 Err(e) => fail(e),
             }
+        }
+        // no guess is no failure: the agent maps the task by itself
+        Cmd::Guess(g) => {
+            let r = session::Request {
+                method: "GET",
+                path: format!("/plan/{g}/guess"),
+                body: String::new(),
+                wait: crate::live::GUESS_WAIT.as_secs(),
+            };
+            match session::send(port, &r, &root) {
+                Ok(Some((200, text))) => print!("{text}"),
+                Ok(_) => {}
+                Err(e) => return fail(e),
+            }
+            ExitCode::SUCCESS
         }
         Cmd::Changes(since) => match ask("GET", format!("/changes?since={since}"), String::new()) {
             Ok(Some((200, text))) => {
@@ -1493,6 +1514,7 @@ mod tests {
         );
         assert_eq!(c(&["changes", "0"]).unwrap(), Cmd::Changes(0));
         assert_eq!(c(&["show", "5"]).unwrap(), Cmd::Show(5));
+        assert_eq!(c(&["guess", "-"]).unwrap(), Cmd::Guess("-".into()));
         for bad in [
             &["add"][..],
             &["add", "x", "t"],

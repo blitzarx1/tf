@@ -301,6 +301,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is the first task of your session, or `-` when it has none yet, as in `tf <description>`; the
     commands change no `tf.md`, so plan mode allows them). Do it as soon as you know of a task, not
     at the end of the plan: the owner sees it in the graph, as a card with a dashed border.
+    Begin with `tf plan guess <goal>`: a line for each task whose tags and links a small model guessed
+    before the planning (it may wait half a minute, and prints nothing when there is none). It saw titles
+    only, so it is a hint of where to look: check each against the search of rule 9, and never copy it.
     The first step of every plan is its drafts (`[draft]`), before you read any code: rework each one
     from its words and a search of `tf.md`, and send it with `tf plan prepare <goal> <id> --title
     <title> [-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--cause <id|pN>...] [--bug|-q]` (`tf-task`,

@@ -66,6 +66,18 @@ impl Model {
     }
 }
 
+/// The list for a prompt.
+pub fn text() -> String {
+    let one = |m: &Model| {
+        let price = m.price();
+        format!(
+            "* {} ({}): {}; {price} for a million tokens\n",
+            m.id, m.name, m.good
+        )
+    };
+    format!("# The models\n{}", ALL.iter().map(one).collect::<String>())
+}
+
 /// The list for the page.
 pub fn json() -> Value {
     let one =

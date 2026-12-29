@@ -57,7 +57,7 @@ the first step of its plan, before the code is read, is the preparation:
   from the description;
 * the first mapping, never left out: the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the
   vocabulary with their descriptions (`tf tags`), a new tag named as new and described in the plan; a
-  link of the task is a hint only;
+  link of the task is a hint only, and so is what `tf plan guess <goal>` prints (rule 13 of `tf`);
 * the links of the first mapping, both ways: what blocks the task (`--after`) and what it unblocks
   (`--before`), and for a bug what caused it (`--cause`), found by the search of rule 9, each with its reason; and the projects the agent
   spots. When nothing is found the plan says what was searched. The mapping is a start: the

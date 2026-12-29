@@ -2,6 +2,7 @@ mod claude;
 mod context;
 mod deps;
 mod explain;
+mod groom;
 mod hook;
 mod host;
 mod index;

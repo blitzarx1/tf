@@ -20,6 +20,7 @@
 //! shows up by itself), and an edit shows within a poll. Nothing is read from git.
 
 use crate::claude::{self, Work};
+use crate::groom::{self, Advice, For, Groom, Guess};
 use crate::hook::{self, Event, Reply};
 use crate::index;
 use crate::live_assets;
@@ -338,6 +339,10 @@ struct Desk<'a> {
     sizes: Option<&'a HashMap<u64, u64>>,
     /// How far the update of tf is; None is the same as nobody asked.
     update: Option<&'a Update>,
+    /// The looks at tasks no session has yet, as JSON.
+    grooms: Option<&'a serde_json::Value>,
+    /// The sessions a model is looked for now, to implement their plan.
+    looks: &'a [u64],
 }
 
 /// A Claude Code session in a terminal that listens for a play (`tf session wait`).
@@ -411,6 +416,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         takes,
         sizes,
         update,
+        grooms,
+        looks,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -625,6 +632,14 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             true => mode,
             false => format!("{mode},\"refused\":\"{}\"", escape(&s.refused)),
         };
+        // the model for the implementation, or that it is looked for
+        let advice = s.hooks.iter().find(|h| h.name == groom::MODELS);
+        let advice = advice.and_then(|h| Advice::of(&h.text, For::Implementation));
+        let mode = match (looks.contains(&s.id), advice) {
+            (true, _) => format!("{mode},\"looks\":true"),
+            (_, Some(a)) => format!("{mode},\"advice\":{}", a.json()),
+            _ => mode,
+        };
         // a plan that could start now, and must not beside what runs
         let could = s.is_planned() || planner.is_some_and(Planner::awaits_approval);
         let why = could.then(|| held(s, sources, &g, home, (sessions, runs, planners)));
@@ -716,8 +731,9 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         })
         .collect();
     format!(
-        "{{\"all\":{all},\"models\":{},\"version\":{},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"causes\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
+        "{{\"all\":{all},\"models\":{},\"grooms\":{},\"version\":{},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"causes\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
         models::json(),
+        grooms.unwrap_or(&serde_json::json!([])),
         update.unwrap_or(&Update::Rest).json(),
         plans.join(","),
         tags.join(","),
@@ -1031,6 +1047,69 @@ impl Session {
         &self.tasks[old.min(self.tasks.len())..]
     }
 
+    /// The hook `name` answered at `point`: its last words stay with the session, and what it used goes to
+    /// the statistics.
+    fn hears(&mut self, name: &str, point: Point, said: Result<HookSaid, String>) {
+        if !self.hooks.iter().any(|h| h.name == name) {
+            self.hooks.push(HookText {
+                name: name.into(),
+                ..HookText::default()
+            });
+        }
+        let of = self.hooks.iter_mut().find(|h| h.name == name);
+        let of = of.expect("it is there now");
+        of.at = now();
+        let said = match said {
+            Ok(said) => said,
+            Err(why) => {
+                of.failed = why;
+                return;
+            }
+        };
+        let used = Spent {
+            model: said.model,
+            secs: said.secs,
+            fresh: said.tokens[0],
+            cached: said.tokens[1],
+            out: said.tokens[2],
+            cost: said.cost.unwrap_or(0),
+            unpriced: said.cost.is_none() as u64,
+        };
+        // an answer that was used before is counted once
+        if said.tokens != [0; 3] || said.cost != Some(0) {
+            self.service = store::sum(self.service.iter().chain([&used]));
+        }
+        // two hooks have an answer of a fixed form, and one that has another form changes nothing; any other
+        // hook is only shown
+        let text = match name {
+            session_hook::TITLE => match session_hook::titled(&said.text) {
+                Some((title, summary)) => {
+                    let text = format!("**{title}**\n\n{summary}");
+                    (self.title, self.summary) = (title, summary);
+                    Ok(text)
+                }
+                None => Err("its answer is not the JSON of a title and a summary"),
+            },
+            groom::MODELS => {
+                let what = match point {
+                    Point::Groom | Point::Planning => For::Planning,
+                    Point::Planned | Point::Implemented => For::Implementation,
+                };
+                let advice = Advice::read(&said.text);
+                advice.map(|a| a.line(what)).ok_or(groom::NO_ADVICE)
+            }
+            _ => Ok(said.text),
+        };
+        match text {
+            // a look at the tasks that ends after the plan was ready comes too late
+            Ok(_)
+                if point == Point::Groom && Advice::of(&of.text, For::Implementation).is_some() => {
+            }
+            Ok(text) => (of.text, of.failed) = (text, String::new()),
+            Err(why) => of.failed = why.into(),
+        }
+    }
+
     /// Its plan is saved and waits for its start.
     fn is_planned(&self) -> bool {
         self.ended.is_some() && self.saved.is_some()
@@ -1339,6 +1418,8 @@ pub(crate) struct State {
     /// The conversations whose plan the owner started with another model: it is saved first, and then
     /// implemented with this one.
     switch: HashMap<String, &'static Model>,
+    /// The looks at tasks before their planning, the oldest first (`groom`). In memory only.
+    grooms: Vec<Groom>,
     /// The calls of session hooks that wait or run.
     calls: Vec<Call>,
     /// The hook files that are broken, each said once.
@@ -1368,6 +1449,7 @@ impl State {
             logs: HashMap::new(),
             stats: HashMap::new(),
             switch: HashMap::new(),
+            grooms: Vec::new(),
             sizes: HashMap::new(),
             transcripts: BTreeSet::new(),
             lent: HashMap::new(),
@@ -1702,6 +1784,10 @@ impl State {
         let real = self.sessions.iter();
         let real = real.filter(|s| !plan::transient(s.id) && !s.is_planned());
         let takes = real.map(|s| (s.id, self.takes(s))).collect();
+        let grooms = self.grooms_json();
+        let looks = self.calls.iter();
+        let looks = looks.filter(|c| c.hook.name == groom::MODELS && c.point == Point::Planned);
+        let looks: Vec<u64> = looks.map(|c| c.session).collect();
         let desk = Desk {
             sessions: &self.sessions,
             runs: &self.runs,
@@ -1716,6 +1802,8 @@ impl State {
             takes: Some(&takes),
             sizes: Some(&self.sizes),
             update: Some(&self.update),
+            grooms: Some(&grooms),
+            looks: &looks,
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -1860,7 +1948,16 @@ impl State {
             title: s.title.clone(),
             summary: s.summary.clone(),
         };
-        Some((c.hook.clone(), input.text(c.point), s.root.clone()))
+        let text = input.text(c.point);
+        // the one that recommends a model reads which there are, behind the line with the point
+        let text = match text.split_once('\n') {
+            Some((point, rest)) if c.hook.name == groom::MODELS => {
+                let text = format!("{point}\n\n{}{rest}", models::text());
+                service::cut(&text, session_hook::MOST)
+            }
+            _ => text,
+        };
+        Some((c.hook.clone(), text, s.root.clone()))
     }
 
     /// The call `n` is over: its answer goes to its session, and what it used to the statistics. True
@@ -1873,6 +1970,7 @@ impl State {
         let Call {
             session,
             hook,
+            point,
             next,
             ..
         } = self.calls[at].clone();
@@ -1880,49 +1978,7 @@ impl State {
             self.calls.remove(at);
             return false;
         };
-        let s = &mut self.sessions[i];
-        if !s.hooks.iter().any(|h| h.name == hook.name) {
-            s.hooks.push(HookText {
-                name: hook.name.clone(),
-                ..HookText::default()
-            });
-        }
-        let of = s.hooks.iter_mut().find(|h| h.name == hook.name);
-        let of = of.expect("it is there now");
-        of.at = now();
-        // the one that names the session has a fixed answer; any other one is only shown
-        let mut named = None;
-        if let Ok(said) = said.as_ref().map(|s| &s.text) {
-            named = (hook.name == session_hook::TITLE).then(|| session_hook::titled(said));
-        }
-        match said {
-            Ok(said) => {
-                let used = Spent {
-                    model: said.model,
-                    secs: said.secs,
-                    fresh: said.tokens[0],
-                    cached: said.tokens[1],
-                    out: said.tokens[2],
-                    cost: said.cost.unwrap_or(0),
-                    unpriced: said.cost.is_none() as u64,
-                };
-                s.service = store::sum(s.service.iter().chain([&used]));
-                (of.text, of.failed) = match named {
-                    Some(Some((title, summary))) => {
-                        let text = format!("**{title}**\n\n{summary}");
-                        (s.title, s.summary) = (title, summary);
-                        (text, String::new())
-                    }
-                    // the session keeps the words it has
-                    Some(None) => {
-                        let why = "its answer is not the JSON of a title and a summary";
-                        (std::mem::take(&mut of.text), why.into())
-                    }
-                    None => (said.text, String::new()),
-                };
-            }
-            Err(why) => of.failed = why,
-        }
+        self.sessions[i].hears(&hook.name, point, said);
         match next {
             Some((hook, point)) => {
                 let c = &mut self.calls[at];
@@ -1936,8 +1992,213 @@ impl State {
         }
     }
 
+    /// The tasks `ids` with their marks as they are now, sorted; the ones no file has are left out.
+    fn marks(&self, ids: &[u64]) -> Vec<(u64, String)> {
+        let ids: BTreeSet<u64> = ids.iter().copied().collect();
+        let mark = |id: u64| Some((id, self.task(id)?.mark()));
+        ids.into_iter().filter_map(mark).collect()
+    }
+
+    /// The owner is about to have the tasks `ids` planned: the hooks of the point `groom` look at them.
+    /// Tasks that were looked at and are as they were then need no new look, unless it failed.
+    fn groom(&mut self, shared: &Arc<Shared>, ids: &[u64]) {
+        let tasks = self.marks(ids);
+        let root = tasks.first().and_then(|t| self.owner(t.0));
+        let Some(root) = root.map(Path::to_path_buf) else {
+            return;
+        };
+        if !self.starter.hooks {
+            return;
+        }
+        let known = self.grooms.iter().rev().find(|g| g.tasks == tasks).cloned();
+        let known = known.filter(|g| g.said.iter().all(|s| s.1.is_ok()));
+        let n = self.number();
+        if let Some(g) = known {
+            // one that went to a session, and whose tasks are free again: its answer is counted there
+            let again = (g.session.is_some() && g.runs.is_empty()).then(|| Groom {
+                n,
+                said: Vec::from_iter(g.said.iter().cloned().map(|(name, said)| {
+                    let free = |s: HookSaid| HookSaid {
+                        text: s.text,
+                        cost: Some(0),
+                        ..HookSaid::default()
+                    };
+                    (name, said.map(free))
+                })),
+                session: None,
+                ..g.clone()
+            });
+            if g.session.is_none() || again.is_some() {
+                self.grooms.extend(again);
+                return;
+            }
+        }
+        let home = self.home.as_deref();
+        let entries = home.map(index::read).unwrap_or_default();
+        let (hooks, _) = session_hook::find(&root, home, &entries);
+        let on = |h: &(Hook, Option<String>)| h.1.is_none() && h.0.on.contains(&Point::Groom);
+        let hooks: Vec<Hook> = hooks.into_iter().filter(on).map(|h| h.0).collect();
+        if hooks.is_empty() {
+            return;
+        }
+        let input = self.groom_input(&tasks, &root).text();
+        self.grooms
+            .retain(|g| g.tasks != tasks || g.session.is_some());
+        self.grooms.push(Groom {
+            n,
+            tasks,
+            runs: hooks.iter().map(|h| h.name.clone()).collect(),
+            said: Vec::new(),
+            session: None,
+        });
+        let old = self.grooms.len().saturating_sub(MOST_GROOMS);
+        self.grooms.drain(..old);
+        for hook in hooks {
+            let (shared, input, root) = (Arc::clone(shared), input.clone(), root.clone());
+            let path = self.starter.path.clone();
+            thread::spawn(move || {
+                let prompt = (hook.prompt.as_str(), hook.model.as_str());
+                let said = service::call(prompt, input, &root, path.as_deref(), service::LIMIT);
+                let mut st = shared.state.lock().unwrap();
+                st.groomed(n, &hook.name, said);
+                st.render_and_tell(&shared);
+                // the agent that waits for the guess is woken also when the picture is the same
+                shared.changed.notify_all();
+            });
+        }
+    }
+
+    /// What the hooks read about the tasks of the project `root`.
+    fn groom_input(&self, tasks: &[(u64, String)], root: &Path) -> groom::Input {
+        let card = |t: &Task| groom::Card {
+            id: t.id.unwrap_or(0),
+            title: bare_title(&t.title).to_string(),
+            state: t.pic.map_or("", Pic::name).into(),
+            tags: t.tags.clone(),
+            text: t.description(),
+        };
+        let mine: Vec<&Task> = tasks.iter().filter_map(|t| self.task(t.0)).collect();
+        let picked = |id: u64| tasks.iter().any(|t| t.0 == id);
+        let blockers: BTreeSet<u64> = mine.iter().flat_map(|t| &t.blocked_by).copied().collect();
+        let blockers = blockers.into_iter().filter(|id| !picked(*id));
+        let blockers = blockers.filter_map(|id| self.task(id));
+        let project = self.sources.iter().filter(|s| s.root == root);
+        let others = project.clone().flat_map(|s| &s.doc.tasks);
+        let others = others.filter(|t| t.id.is_some_and(|id| !picked(id)));
+        let mut tags: BTreeMap<String, String> = BTreeMap::new();
+        for s in project {
+            let used = s.doc.tasks.iter().flat_map(|t| &t.tags);
+            tags.extend(used.map(|t| (t.clone(), String::new())));
+            tags.extend(s.tags.clone());
+        }
+        groom::Input {
+            tasks: mine.into_iter().map(card).collect(),
+            blockers: blockers.filter(|t| t.is_open()).map(card).collect(),
+            tags,
+            others: others.map(card).collect(),
+        }
+    }
+
+    /// The hook `name` of the look `n` answered: the session that has the tasks by now hears it.
+    fn groomed(&mut self, n: u64, name: &str, said: Result<HookSaid, String>) {
+        let Some(g) = self.grooms.iter_mut().find(|g| g.n == n) else {
+            return;
+        };
+        g.runs.retain(|r| r != name);
+        g.said.push((name.into(), said.clone()));
+        let goal = g.session;
+        if let Some(s) = self.sessions.iter_mut().find(|s| Some(s.id) == goal) {
+            s.hears(name, Point::Groom, said);
+        }
+    }
+
+    /// The tasks `ids` were played, and the session `goal` has them: the look at them is its own now.
+    fn take_groom(&mut self, ids: &[u64], goal: u64) {
+        let tasks = self.marks(ids);
+        let mut free = self.grooms.iter_mut().rev();
+        let g = free.find(|g| g.session.is_none() && g.tasks == tasks);
+        let s = self.sessions.iter_mut().find(|s| s.id == goal);
+        let (Some(g), Some(s)) = (g, s) else {
+            return;
+        };
+        g.session = Some(goal);
+        for (name, said) in g.said.clone() {
+            s.hears(&name, Point::Groom, said);
+        }
+    }
+
+    /// The guesses of a look; a tag or a task that does not exist is no guess.
+    fn guesses(&self, g: &Groom) -> Vec<Guess> {
+        let Some(Ok(said)) = g.answer() else {
+            return Vec::new();
+        };
+        let ids = g.ids();
+        let root = ids.first().and_then(|id| self.owner(*id));
+        let project = || {
+            self.sources
+                .iter()
+                .filter(|s| Some(s.root.as_path()) == root)
+        };
+        let tag = |t: &str| {
+            let has = |s: &Source| s.doc.tasks.iter().any(|x| x.tags.iter().any(|x| x == t));
+            project().any(|s| s.tags.contains_key(t) || has(s))
+        };
+        Guess::read(&said.text, &ids, tag, |id| self.known(id))
+    }
+
+    /// `tf plan guess`: a line for each task of the session `goal` that has a guess; nothing when there is
+    /// none.
+    fn guess_text(&self, goal: u64) -> String {
+        let title = |id: u64| {
+            self.task(id)
+                .map_or(String::new(), |t| bare_title(&t.title).into())
+        };
+        let mine = self.grooms.iter().filter(|g| g.session == Some(goal));
+        let all = mine.flat_map(|g| self.guesses(g));
+        all.map(|g| format!("{}\t{}\n", g.id, g.line(title)))
+            .collect()
+    }
+
+    /// The looks no session has yet, for the page: the tasks, and the recommendation and the guess, why
+    /// there is none, or that it is looked for.
+    fn grooms_json(&self) -> serde_json::Value {
+        let title = |id: u64| {
+            self.task(id)
+                .map_or(String::new(), |t| bare_title(&t.title).into())
+        };
+        let free = self.grooms.iter().filter(|g| g.session.is_none());
+        let free = free.filter(|g| self.marks(&g.ids()) == g.tasks);
+        let one = |g: &Groom| {
+            let ids = g.ids();
+            let v = match g.answer() {
+                None => {
+                    let looks = g.runs.iter().any(|r| r == groom::MODELS);
+                    serde_json::json!({"ids": ids, "looks": looks})
+                }
+                Some(Err(why)) => serde_json::json!({"ids": ids, "failed": why}),
+                Some(Ok(said)) => {
+                    let guess: Vec<String> =
+                        self.guesses(g).iter().map(|x| x.line(title)).collect();
+                    match Advice::read(&said.text) {
+                        Some(a) => {
+                            serde_json::json!({"ids": ids, "advice": a.json(), "guess": guess})
+                        }
+                        None => {
+                            serde_json::json!({"ids": ids, "failed": groom::NO_ADVICE, "guess": guess})
+                        }
+                    }
+                }
+            };
+            v
+        };
+        free.map(one).collect()
+    }
+
     /// The session `old` is the one of `goal` now: its hooks go on with it.
     fn moves(&mut self, old: u64, goal: u64) {
+        for g in self.grooms.iter_mut().filter(|g| g.session == Some(old)) {
+            g.session = Some(goal);
+        }
         if let Some(p) = self.progress.remove(&old) {
             self.progress.insert(goal, p);
         }
@@ -3306,7 +3567,15 @@ impl State {
             let of = |s: &&Session| s.ended.is_none() && s.tasks.iter().any(|(t, _)| t == id);
             Some(format!("session {}\n", self.sessions.iter().find(of)?.id))
         };
-        Ok(first.iter().filter_map(holds).collect::<String>() + &said)
+        let sessions = first.iter().filter_map(holds).collect::<String>();
+        let goal = sessions
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("session "));
+        if let Some(goal) = goal.and_then(|g| g.parse().ok()) {
+            self.take_groom(ids, goal);
+        }
+        Ok(sessions + &said)
     }
 
     /// Starts the agent of the server on the tasks `ids` of the home folder `root`, in the
@@ -3434,6 +3703,12 @@ fn run_hooks(shared: &Arc<Shared>) {
         }
     }
 }
+
+/// How many looks at tasks are kept.
+const MOST_GROOMS: usize = 50;
+
+/// How long `tf plan guess` waits for a look that still runs.
+pub(crate) const GUESS_WAIT: Duration = Duration::from_secs(30);
 
 /// How long a call waits for the transcripts to be read once more.
 const READ_WAIT: Duration = Duration::from_secs(5);
@@ -3794,6 +4069,18 @@ fn plan_request(
                     "ok".to_string()
                 })
             }
+            ("GET", ["plan", goal, "guess"]) => match goal.parse::<u64>() {
+                Ok(g) => {
+                    let mine = |x: &Groom| {
+                        x.session == Some(g) && x.runs.iter().any(|r| r == groom::MODELS)
+                    };
+                    let runs = |st: &mut State| st.grooms.iter().any(mine);
+                    let wait = shared.changed.wait_timeout_while(st, GUESS_WAIT, runs);
+                    st = wait.unwrap().0;
+                    Ok(st.guess_text(g))
+                }
+                Err(_) => Err("bad session id"),
+            },
             ("GET", ["plan", goal, "saved"]) => goal
                 .parse::<u64>()
                 .map_err(|_| "bad session id")
@@ -4297,7 +4584,8 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         };
     }
     let posts = [
-        "/play", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume", "/update",
+        "/play", "/groom", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
+        "/update",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -4321,6 +4609,18 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             "/play" => {
                 let who = (root, claude.as_deref());
                 play(&mut s, shared, method, query, &body, who)
+            }
+            "/groom" => {
+                // the page tells which tasks the owner is about to have planned
+                let ids = ids_of(&body).filter(|_| method == "POST");
+                let Some(ids) = ids else {
+                    return respond(&mut s, "400 Bad Request", "text/plain", b"body is the ids");
+                };
+                let mut st = shared.state.lock().unwrap();
+                st.groom(shared, &ids);
+                st.render_and_tell(shared);
+                drop(st);
+                respond(&mut s, "200 OK", "text/plain", b"ok")
             }
             "/resume" => resume(&mut s, shared, method, body.trim()),
             "/pick" => pick(&mut s, shared, method, &body, root),
@@ -6925,6 +7225,8 @@ mod tests {
         .unwrap();
         let mine = "---\nname: mine\non: planning, planned, implemented\n---\nsay it\n";
         std::fs::write(home.join(".tf/hook/mine.md"), mine).unwrap();
+        let off = "---\nname: models\non:\n---\n";
+        std::fs::write(home.join(".tf/hook/models.md"), off).unwrap();
         let hooks = true;
         let port = disk_server(&home, Start { hooks, ..starter });
         let root = home.join("dev/a").display().to_string();
@@ -7077,7 +7379,7 @@ mod tests {
         let n = st.calls[0].n;
         st.sessions.clear();
         assert!(st.call_of(n).is_none() && !st.called(n, Ok(answer)));
-        assert!(st.calls.is_empty());
+        assert!(st.calls.iter().all(|c| c.n != n));
     }
 
     /// Plans the task 10 (and what `tf plan add` proposes) in `dev/a` and saves the plan as `tf hook`
@@ -7215,6 +7517,112 @@ mod tests {
             "{json}"
         );
         std::fs::write(&go, "0").unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// A server whose service model answers `SAID` with the words `answer` once the file `dev/go` is there,
+    /// and writes what each call read to `dev/in.<n>`; the hook `title` is off, and an agent just waits.
+    fn grooming(name: &str, answer: &str) -> (PathBuf, u16) {
+        let said = SAID.replace("\"WORDS\"", &serde_json::json!(answer).to_string());
+        let script = "[ \"$2\" = --safe-mode ] || exec sleep 5; n=$(ls ../in.* 2>/dev/null | wc -l | tr -d ' '); cat > ../in.$n; while [ ! -f ../go ]; do sleep 0.02; done; cat ../answer";
+        let (home, starter) = files(name, script);
+        std::fs::write(home.join("dev/answer"), said).unwrap();
+        std::fs::create_dir_all(home.join(".tf/hook")).unwrap();
+        let off = "---\nname: title\non:\n---\n";
+        std::fs::write(home.join(".tf/hook/title.md"), off).unwrap();
+        let hooks = true;
+        let port = disk_server(&home, Start { hooks, ..starter });
+        (home, port)
+    }
+
+    /// The words of an answer about the tasks 10 and 7 with links that exist and that do not.
+    const LOOK: &str = r#"{"size":"small","model":"claude-sonnet-5-6","why":"one place","tasks":[{"id":10,"tags":["nope"],"after":[3,99]}]}"#;
+
+    #[test]
+    fn tasks_are_looked_at_once_before_a_play_that_takes_the_look_along() {
+        let (home, port) = grooming("groom", LOOK);
+        let calls = || {
+            let all = std::fs::read_dir(home.join("dev")).unwrap().flatten();
+            all.filter(|f| f.file_name().to_string_lossy().starts_with("in."))
+                .count()
+        };
+        assert!(call(port, "POST", "/groom", "x").starts_with("HTTP/1.1 400"));
+        assert!(call(port, "POST", "/groom", "99").starts_with("HTTP/1.1 200"));
+        assert!(call(port, "POST", "/groom", "10 7").starts_with("HTTP/1.1 200"));
+        until(port, "\"grooms\":[{\"ids\":[7,10],\"looks\":true}]");
+        // the list opens again while it runs and after it: one look
+        call(port, "POST", "/groom", "7 10");
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        let json = until(port, "\"advice\":{\"model\":\"claude-sonnet-5-6\"");
+        assert!(json.contains("\"guess\":[\"after 3 a three\"]"), "{json}");
+        // no session, so nothing in any statistics
+        assert!(json.contains("\"sessions\":[]"), "{json}");
+        call(port, "POST", "/groom", "10 7");
+        assert_eq!(calls(), 1);
+        let read = std::fs::read_to_string(home.join("dev/in.0")).unwrap();
+        assert!(read.starts_with("point: groom\n"), "{read}");
+        assert!(read.contains("claude-opus-5-6") && read.contains("## 10 [todo] a one"));
+        assert!(read.contains("## 7 [todo] a seven"));
+        assert!(
+            read.contains("# What blocks them\n* 20 [todo] b one\n"),
+            "{read}"
+        );
+        // the play takes it along: the session has the words, the use and the guess
+        call(port, "POST", "/play?to=new", "10 7");
+        let json = until(port, "for the planning: Sonnet 5.6 · small · one place");
+        assert!(json.contains("\"grooms\":[]") && json.contains("\"service\":[["));
+        assert!(!json.contains("\"advice\""), "{json}");
+        let guess = call(port, "GET", "/plan/10/guess", "");
+        assert!(guess.ends_with("\r\n\r\n10\tafter 3 a three\n"), "{guess}");
+        assert!(call(port, "GET", "/plan/3/guess", "").ends_with("\r\n\r\n"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_play_does_not_wait_for_the_look_and_the_guess_does() {
+        let (home, port) = grooming("groom-late", LOOK);
+        call(port, "POST", "/groom", "10");
+        until(port, "\"looks\":true");
+        let said = call(port, "POST", "/play?to=new", "10");
+        assert!(said.contains("session 10\n"), "{said}");
+        let guess = thread::spawn(move || call(port, "GET", "/plan/10/guess", ""));
+        thread::sleep(Duration::from_millis(100));
+        assert!(!guess.is_finished());
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        assert!(guess.join().unwrap().ends_with("10\tafter 3 a three\n"));
+        until(port, "for the planning: Sonnet 5.6");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_plan_that_waits_has_the_model_for_its_implementation() {
+        let (home, port) = grooming("advice", LOOK);
+        let root = home.join("dev/a").display().to_string();
+        let who = format!("Tf-Root: {root}\r\nTf-Claude: {CLAUDE}\r\n");
+        call_as(port, "POST", "/session", "10", &who);
+        let _page = page(port);
+        let hook = {
+            let who = who.clone();
+            thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &who))
+        };
+        until(port, "\"looks\":true");
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        let json = until(port, "\"advice\":{\"model\":\"claude-sonnet-5-6\"");
+        assert!(json.contains("for the implementation: Sonnet 5.6 · small · one place"));
+        let read = std::fs::read_to_string(home.join("dev/in.0")).unwrap();
+        assert!(
+            read.starts_with("point: planned\n\n# The models\n"),
+            "{read}"
+        );
+        // the saved plan has it too; an answer that is no recommendation is a failure of the hook
+        call(port, "POST", "/plan/10/save", "");
+        hook.join().unwrap();
+        crate::plan::save(port, &index::tf_md(Path::new(&root)), CLAUDE).unwrap();
+        let json = until(port, "\"planned\":[{\"id\":10");
+        assert!(json.contains("\"advice\":{"), "{json}");
+        std::fs::write(home.join("dev/answer"), SAID).unwrap();
+        call(port, "POST", "/groom", "3");
+        until(port, "\"failed\":\"its answer names no size");
         std::fs::remove_dir_all(home).unwrap();
     }
 
