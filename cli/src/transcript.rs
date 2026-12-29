@@ -644,6 +644,15 @@ impl Tail {
                 if results.peek().is_some() {
                     return results.flat_map(|b| self.decided(v, b)).collect();
                 }
+                // a play of the page reaches an agent that waits as the end of its `tf session wait`
+                if v["origin"]["kind"] == "task-notification" {
+                    let output = texts(&v["taskDelivery"]["result"]["content"]).join("\n");
+                    let ids = crate::session::played(&output);
+                    let said =
+                        ids.map(|ids| format!("pressed `plan` on the live page: /tf -t {ids}"));
+                    let said = said.map(|t| (Kind::Owner, String::new(), t));
+                    return said.into_iter().collect();
+                }
                 // the prompt of an agent the live started has no origin
                 let own = v["origin"]["kind"] == "human"
                     || v["origin"].is_null() && v["entrypoint"] == "sdk-cli";
@@ -928,6 +937,36 @@ mod tests {
         );
         assert!(got.iter().all(|e| e.at == 1_792_321_201));
         assert!(got.windows(2).all(|w| w[0].pos < w[1].pos));
+    }
+
+    #[test]
+    fn a_play_that_ends_a_wait_is_a_word_of_the_owner() {
+        let h = Home::new("play");
+        let ended = |text: &str| {
+            line(
+                json!({"type": "user", "origin": {"kind": "task-notification"},
+                "message": {"content": "<task-notification>"},
+                "taskDelivery": {"result": {"content": [{"type": "text", "text": text}], "isError": false}}}),
+            )
+        };
+        let says = "the owner pressed `plan` on the tf live page for these tasks: work them as";
+        h.add(&ended(&format!("12 34\n{says} `/tf -t 12 34`")));
+        for other in [
+            "test result: ok".to_string(),
+            "tf session: the live view is gone".to_string(),
+            "12 34".to_string(),
+            format!("{says} `/tf -t 12`"),
+            format!("12\n{says} `/tf -t 34`"),
+            format!("session.rs:\n{says} `/tf -t {{}}`"),
+            format!("12\n{says} `/tf -t 12`\nmore"),
+        ] {
+            h.add(&ended(&other));
+        }
+        let got = Reader::new(&h.0).read(ID, None).0;
+        assert_eq!(
+            brief(&got),
+            ["owner||pressed `plan` on the live page: /tf -t 12 34"]
+        );
     }
 
     #[test]

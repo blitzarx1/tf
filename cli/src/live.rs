@@ -5220,6 +5220,52 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_starts_from_a_play_has_its_own_log() {
+        let file = store::TempDb::new("played");
+        let home = std::env::temp_dir().join(format!("tf-played-{}", std::process::id()));
+        let dir = home.join(".claude/projects/-p");
+        std::fs::create_dir_all(&dir).unwrap();
+        let agent = |id: &str, secs: u64, text: &str, out: u64| {
+            serde_json::json!({"type": "assistant", "timestamp": format!("2026-10-18T11:00:{secs:02}Z"),
+                "message": {"id": id, "model": "claude-opus-5-6", "usage": {"output_tokens": out},
+                "content": [{"type": "text", "text": text}]}})
+        };
+        let play = "5\nthe owner pressed `plan` on the tf live page for these tasks: work them as `/tf -t 5`";
+        let lines = [
+            serde_json::json!({"type": "user", "timestamp": "2026-10-18T11:00:01Z", "origin": {"kind": "human"},
+                "message": {"content": "plan a"}}),
+            agent("a", 2, "done", 5),
+            // the first session ends at 11:00:10
+            agent("b", 11, "my report", 7),
+            serde_json::json!({"type": "user", "timestamp": "2026-10-18T11:00:20Z",
+                "origin": {"kind": "task-notification"}, "message": {"content": "<task-notification>"},
+                "taskDelivery": {"result": {"content": [{"type": "text", "text": play}]}}}),
+            agent("c", 21, "I look", 9),
+        ];
+        let lines: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.join(format!("{CLAUDE}.jsonl")), lines).unwrap();
+        let (entries, used) = transcript::Reader::new(&home).read(CLAUDE, None);
+        std::fs::remove_dir_all(&home).unwrap();
+
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.keep_in(Store::open(&file.0).unwrap()).unwrap();
+        st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
+        st.end(2).unwrap();
+        st.sessions[0].ended = Some(1_792_321_210);
+        st.begin(&[5], None, None, Some(CLAUDE)).unwrap();
+        st.log(CLAUDE, &entries, &used);
+        let texts = |goal: u64| -> Vec<String> {
+            let s = st.sessions.iter().find(|s| s.id == goal).unwrap();
+            st.said(s).unwrap().into_iter().map(|e| e.text).collect()
+        };
+        assert_eq!(texts(2), ["plan a", "done", "my report"]);
+        let pressed = "pressed `plan` on the live page: /tf -t 5";
+        assert_eq!(texts(5), [pressed, "I look"]);
+        let out = |goal: u64| -> u64 { st.stats[&goal].iter().flatten().map(|u| u.out).sum() };
+        assert_eq!((out(2), out(5)), (12, 9));
+    }
+
+    #[test]
     fn the_transcript_of_a_session_is_followed_and_given_to_the_page() {
         let file = store::TempDb::new("follow");
         let home = std::env::temp_dir().join(format!("tf-follow-{}", std::process::id()));

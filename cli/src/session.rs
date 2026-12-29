@@ -250,6 +250,24 @@ fn end_with_the_parent() {
     });
 }
 
+/// What `tf session wait` says to the agent when a play of the tasks `ids` comes. The transcript of
+/// the agent is searched for this very line (`played`).
+const PLAYED: &str =
+    "the owner pressed `plan` on the tf live page for these tasks: work them as `/tf -t ";
+
+fn play_line(ids: &str) -> String {
+    format!("{PLAYED}{ids}`")
+}
+
+/// The ids of the play when `output` is what `tf session wait` printed for one, and nothing else: the
+/// line of the ids, then the line that names them again.
+pub fn played(output: &str) -> Option<&str> {
+    let (ids, line) = output.trim().split_once('\n')?;
+    let ids = ids.trim();
+    let all = ids.split(' ').all(|id| id.parse::<u64>().is_ok());
+    (all && line.trim() == play_line(ids)).then_some(ids)
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     let cmd = match parse(args) {
         Ok(r) => r,
@@ -291,10 +309,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 Ok(Some(ids)) => {
                     print!("{ids}");
                     // a conversation that was cleared meanwhile does not know what it waited for
-                    eprintln!(
-                        "the owner pressed `plan` on the tf live page for these tasks: work them as `/tf -t {}`",
-                        ids.trim()
-                    );
+                    eprintln!("{}", play_line(ids.trim()));
                     ExitCode::SUCCESS
                 }
                 Ok(None) => ExitCode::from(3),
