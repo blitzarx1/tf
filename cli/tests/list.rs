@@ -109,6 +109,17 @@ fn filters() {
     assert_eq!(list("-i --scope all -r secret"), "10\n");
 }
 #[test]
+fn the_priority_is_a_filter_and_a_chip_of_the_row() {
+    let data = "## [todo] a\n`1` `!bug` `+high` `t`\n\n## [todo] b\n`2`\n\n## [todo] c\n`3` `+medium`\n\n## [todo] d\n`4` `+low`\n";
+    assert_eq!(run(data, "list -i --priority high", 0), "1\n");
+    // with none set a task counts as medium
+    assert_eq!(run(data, "list -i --priority medium", 0), "2\n3\n");
+    let two = "list -i --priority high --priority low";
+    assert_eq!(run(data, two, 0), "1\n4\n");
+    assert!(run(data, "list --id 1", 0).contains("[todo] 1 [!bug +high t] a"));
+    run(data, "list --priority urgent", 2);
+}
+#[test]
 fn search_finds_as_the_page_does_the_closest_title_first() {
     // the letters of a word in one word of the title or of the description; the notes never
     assert_eq!(list("-i --state all --search shp"), "10\n");

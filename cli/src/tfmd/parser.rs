@@ -99,6 +99,36 @@ impl Kind {
     }
 }
 
+/// How much the owner wants a task, the chip `+<level>` after its type. A task with no chip has none
+/// set, and stands where a medium one does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Priority {
+    High,
+    Medium,
+    Low,
+}
+
+impl Priority {
+    pub const ALL: [Priority; 3] = [Priority::High, Priority::Medium, Priority::Low];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Priority::High => "high",
+            Priority::Medium => "medium",
+            Priority::Low => "low",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Priority> {
+        Priority::ALL.into_iter().find(|p| p.name() == name)
+    }
+
+    /// The chip, without its backticks.
+    pub fn chip(self) -> String {
+        format!("+{}", self.name())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     /// 1-based line in the source.
@@ -114,6 +144,8 @@ pub struct Task {
     pub lines: Vec<String>,
     pub pic: Option<Pic>,
     pub kind: Kind,
+    /// None when it is not set: it counts as medium (`level`).
+    pub priority: Option<Priority>,
     pub title: String,
     pub id: Option<u64>,
     pub runs: Option<u64>,
@@ -158,6 +190,11 @@ pub struct Document {
 }
 
 impl Task {
+    /// The priority it counts with.
+    pub fn level(&self) -> Priority {
+        self.priority.unwrap_or(Priority::Medium)
+    }
+
     /// A mark of the whole entry as it is written: another one means that the task was changed
     /// (FNV-1a, the same in every version of the cli).
     pub fn mark(&self) -> String {
@@ -187,6 +224,7 @@ impl Task {
             line,
             pic,
             kind: Kind::Task,
+            priority: None,
             title: if pic.is_some() {
                 rest.to_string()
             } else {
@@ -341,6 +379,18 @@ impl Task {
                 None => diags.push(Diagnostic {
                     line,
                     message: format!("unknown type `{chip}`"),
+                }),
+            }
+        } else if let Some(name) = chip.strip_prefix('+') {
+            match Priority::named(name) {
+                Some(p) if self.priority.is_none() => self.priority = Some(p),
+                Some(_) => diags.push(Diagnostic {
+                    line,
+                    message: format!("a second priority `{chip}`"),
+                }),
+                None => diags.push(Diagnostic {
+                    line,
+                    message: format!("unknown priority `{chip}`"),
                 }),
             }
         } else if chip.starts_with('/') {

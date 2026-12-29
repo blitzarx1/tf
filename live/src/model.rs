@@ -102,6 +102,43 @@ impl Kind {
     }
 }
 
+/// How much the owner wants a task. A task may have none set: it counts as medium, and no mark says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    High,
+    Medium,
+    Low,
+}
+
+impl Priority {
+    pub fn name(self) -> &'static str {
+        match self {
+            Priority::High => "high",
+            Priority::Medium => "medium",
+            Priority::Low => "low",
+        }
+    }
+
+    pub fn color(self) -> Color32 {
+        let c = theme::colors();
+        match self {
+            Priority::High => c.red,
+            Priority::Medium => c.orange,
+            Priority::Low => c.grey,
+        }
+    }
+
+    /// The priority a word of the last line of a card names (`label`): `+high`, as its chip in
+    /// `tf.md`, which no tag can be.
+    pub fn of_mark(mark: &str) -> Option<Priority> {
+        let name = mark.strip_prefix('+')?;
+        [Priority::High, Priority::Medium, Priority::Low]
+            .into_iter()
+            .find(|p| p.name() == name)
+    }
+}
+
 /// How dangerous an option of a question is, as the agent marks it in front of its label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Danger {
@@ -458,6 +495,8 @@ pub struct Task {
     #[serde(default, rename = "type")]
     pub kind: Kind,
     #[serde(default)]
+    pub priority: Option<Priority>,
+    #[serde(default)]
     pub tags: Vec<String>,
     /// The home folder of the `.tf` that holds the task, relative to `~` (`~` for the home itself):
     /// a play of the task goes to an agent that listens there.
@@ -741,6 +780,7 @@ pub fn with_plans(mut input: Input) -> Input {
             title: title.to_string(),
             state,
             kind: Kind::Task,
+            priority: None,
             tags: Vec::new(),
             root: root.clone(),
             projects: Some(root.clone())
@@ -1111,10 +1151,12 @@ pub fn label(t: &Task, title_chars: usize) -> String {
         marks.push_str("  · rip");
     }
     let mut out = format!("{}{marks}\n{title}", utc(t.id));
-    // the tags are the third line of the card: they hold no spaces and no newlines
-    if !t.tags.is_empty() {
+    // the priority and the tags are the third line of the card: they hold no spaces and no newlines
+    let priority = t.priority.map(|p| format!("+{}", p.name()));
+    let chips: Vec<String> = priority.into_iter().chain(t.tags.iter().cloned()).collect();
+    if !chips.is_empty() {
         out.push('\n');
-        out.push_str(&t.tags.join(" "));
+        out.push_str(&chips.join(" "));
     }
     out
 }
@@ -1368,6 +1410,10 @@ pub struct Chips {
     pub bug: bool,
     pub question: bool,
     pub job: bool,
+    /// The priorities: a task with none set is a medium one.
+    pub high: bool,
+    pub medium: bool,
+    pub low: bool,
 }
 
 impl Chips {
@@ -1399,6 +1445,20 @@ impl Chips {
             Kind::Job => self.job,
         };
         of_kind && (self.any_state() || self.of_state(state))
+    }
+
+    /// Whether the chips let the priority of the task through. A job has none: a chip of this row
+    /// leaves it out.
+    pub fn of_priority(&self, t: &Task) -> bool {
+        if !(self.high || self.medium || self.low) {
+            return true;
+        }
+        let on = match t.priority.unwrap_or(Priority::Medium) {
+            Priority::High => self.high,
+            Priority::Medium => self.medium,
+            Priority::Low => self.low,
+        };
+        on && t.kind != Kind::Job
     }
 
     fn of_state(&self, state: State) -> bool {
@@ -1482,7 +1542,8 @@ impl View {
 
 /// The ids of the tasks the chips show.
 pub fn by_state(input: &Input, chips: Chips) -> HashSet<u64> {
-    let shown = input.nodes.iter().filter(|t| chips.shows(t.state, t.kind));
+    let passes = |t: &&Task| chips.shows(t.state, t.kind) && chips.of_priority(t);
+    let shown = input.nodes.iter().filter(passes);
     shown.map(|t| t.id).collect()
 }
 
@@ -2711,6 +2772,44 @@ mod tests {
                 .collect::<Vec<_>>(),
             [2]
         );
+    }
+
+    #[test]
+    fn the_priority_is_a_row_of_chips_and_the_first_chip_of_a_card() {
+        let mut i = input();
+        i.nodes.truncate(3);
+        i.nodes[0].priority = Some(Priority::High);
+        i.nodes[0].tags = vec!["t".into()];
+        i.nodes[1].priority = None;
+        i.nodes[2].priority = Some(Priority::Low);
+        i.nodes[2].tags.clear();
+        let ids: Vec<u64> = i.nodes.iter().map(|t| t.id).collect();
+        let of = |chips: Chips| {
+            let found = super::by_state(&i, chips);
+            let on = ids.iter().map(|id| found.contains(id));
+            on.collect::<Vec<bool>>()
+        };
+        let none = Chips::default();
+        assert_eq!(of(none), [true; 3]);
+        assert_eq!(of(Chips { high: true, ..none }), [true, false, false]);
+        let medium = Chips {
+            medium: true,
+            ..none
+        };
+        assert_eq!(of(medium), [false, true, false]);
+        let two = Chips {
+            high: true,
+            low: true,
+            ..none
+        };
+        assert_eq!(of(two), [true, false, true]);
+        assert!(label(&i.nodes[0], 64).ends_with("\n+high t"));
+        assert!(label(&i.nodes[2], 64).ends_with("\n+low"));
+        assert_eq!(Priority::of_mark("+low"), Some(Priority::Low));
+        assert_eq!(Priority::of_mark("low"), None);
+        let one = r#"{"id":1,"title":"a","state":"todo","priority":"high"}"#;
+        let t: Task = serde_json::from_str(one).unwrap();
+        assert_eq!(t.priority, Some(Priority::High));
     }
 
     #[test]

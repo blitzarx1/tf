@@ -795,6 +795,7 @@ pub fn write(
             cause: vec![],
             pic: Pic::Todo,
             kind: Kind::Task,
+            priority: None,
             first: false,
         };
         let id = task::new_task(doc, &p.title, &n, now, others)?;
@@ -833,6 +834,7 @@ pub fn write(
             cause: links(&d.cause)?,
             pic: Pic::Todo,
             kind: d.kind,
+            priority: None,
             first: false,
         };
         task::prepare(doc, d.id, &d.title, &n, others)?;

@@ -32,11 +32,13 @@ commands:
   init    create the .tf folder of the current project and register it in the index of ~/.tf
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
-  new     create a task, last of its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [-b] [-q|--bug]
+  new     create a task, last of its priority in its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug]
   prepare rewrite a draft as an open task and keep its original words in a note: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q]
   todo|backlog|done|rip <task_id>...
           move tasks to a status (done refuses while a blocking task is open); the type stays
   type    set the type of tasks, in any status: tf type task|bug|question <task_id>...
+  priority
+          set the priority of tasks and move the open ones to it: tf priority high|medium|low|none <task_id>...
   list    list tasks from tf.md: tf list [filters] [--sort <order>] [--next]
   deps    show the tasks that block a task, its upper cone: tf deps <task_id> [-f] [-r] [-v] [-t] [-H] [--ref <ref>]
   context the headers of the tasks around the ones you work, level by level: tf context <task_id>... [--level cones|tags|project|all] [--limit N]
@@ -57,10 +59,10 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 24] = [
-    "init", "sync", "roots", "new", "prepare", "todo", "backlog", "done", "rip", "type", "list",
-    "deps", "context", "work", "tags", "live", "session", "plan", "hook", "host", "resume",
-    "skills", "update", "version",
+const COMMANDS: [&str; 25] = [
+    "init", "sync", "roots", "new", "prepare", "todo", "backlog", "done", "rip", "type",
+    "priority", "list", "deps", "context", "work", "tags", "live", "session", "plan", "hook",
+    "host", "resume", "skills", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -76,6 +78,7 @@ fn help(cmd: &str) -> Option<String> {
             task::STATE_USAGE
         ),
         "type" => task::TYPE_USAGE.to_string(),
+        "priority" => task::PRIORITY_USAGE.to_string(),
         "list" => list::USAGE.to_string(),
         "deps" => deps::USAGE.to_string(),
         "context" => context::USAGE.to_string(),
@@ -165,6 +168,7 @@ fn main() -> ExitCode {
         Some("resume") => resume::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
         Some("type") => task::run_type(&args[1..]),
+        Some("priority") => task::run_priority(&args[1..]),
         Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
             let state = match c {
                 "todo" => task::State::Todo,

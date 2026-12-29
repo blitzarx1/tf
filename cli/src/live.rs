@@ -482,11 +482,15 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 Kind::Task => String::new(),
                 k => format!(",\"type\":\"{}\"", k.name()),
             };
+            // left out when none is set
+            let priority = t
+                .priority
+                .map_or(String::new(), |p| format!(",\"priority\":\"{}\"", p.name()));
             let noplay = NoPlay::of(*pic, t.kind, *id, sessions, queued);
             let locked = noplay.is_some_and(NoPlay::locked);
             let noplay = noplay.map_or(String::new(), NoPlay::text);
             nodes.push(format!(
-                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"{kind},\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}{commits}{session}}}",
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"{kind}{priority},\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}{commits}{session}}}",
                 // the state says that a task is cancelled, and the page strikes it by itself
                 escape(bare_title(&t.title)),
                 state,
@@ -3883,6 +3887,18 @@ mod tests {
         // on the first task and on the session, each commit once
         assert_eq!(json.matches(both).count(), 2, "{json}");
         assert_eq!(json.matches("\"commits\":[\"aaaa111\"]").count(), 1);
+    }
+
+    #[test]
+    fn the_priority_of_a_task_goes_out_when_it_is_set() {
+        let json = one(
+            "## [todo] a\n`1` `!bug` `+high` `t`\n\n## [todo] b\n`2`\n",
+            &[],
+            true,
+        );
+        let want = r#""state":"todo","type":"bug","priority":"high","tags":["t"]"#;
+        assert!(json.contains(want), "{json}");
+        assert_eq!(json.matches("priority").count(), 1);
     }
 
     #[test]

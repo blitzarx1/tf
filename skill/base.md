@@ -12,7 +12,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   heading line is exempt: a `##` heading cannot continue on the next line, so a title is one line,
   however long.
 * The tasks are grouped by status, in this order: `[todo]` and `[draft]` first, in the order of the
-  owner's priority (what stands first is done first); then `[backlog]`; then `[done]` and `[rip]`,
+  owner's priority (what stands first is done first, `## priority`); then `[backlog]`; then `[done]` and `[rip]`,
   newest first; then the jobs (`!job`).
 * Angle brackets in titles and text go in backticks (a bare `<var>` is HTML and disappears when
   rendered); templates go in code fences.
@@ -53,6 +53,18 @@ stays through every status: a bug that is done is still a bug.
 `tf new` and `tf prepare` write the type (`--bug`, `-q`), and `tf type task|bug|question <id>` sets
 it on a task in any status. A `!bug` or a `!question` may be a `[draft]` too.
 
+## priority
+
+The priority says how much the owner wants a task. It is a chip with a leading `+` after the type (after
+the id when there is none), one at most, in any status: `+high`, `+medium` or `+low`. No chip means that
+none is set, and the task counts as a medium one. A job has none.
+
+The order of the file stays the only order of the work: `tf 1` takes what stands first and never compares
+priorities. The cli keeps the file so: `tf priority high|medium|low|none <id>...` writes the chip and moves
+an open task, or one of the backlog, after the last task of its new priority; `tf new --priority <level>`
+places a new one there, and one with none goes before the low ones. A task the owner moves by hand stays
+where it is. The priority is the owner's: the agent sets one only when the owner says so.
+
 ## task header
 
 Up to four lines under the heading. A chip is a value in backticks; a line holds one kind of
@@ -60,18 +72,18 @@ property, and the lines go in this order:
 
 ```
 ## [todo] <title>
-`<id>` `!<type>` `<tag>` `<tag>`\
+`<id>` `!<type>` `+<priority>` `<tag>` `<tag>`\
 `/<path>` `/<path>`\
 `<<id>` `<<id>` `><id>` `^<id>`\
 `<session>` `@<commit>` `@<commit>`
 ```
 
-1. The id, then the type if it has one (`## task type`), then the tags. The id is required: every task has one, in every state, from the moment it
+1. The id, then the type if it has one (`## task type`), then the priority if one is set (`## priority`), then the tags. The id is required: every task has one, in every state, from the moment it
    is written. The id is a unix timestamp in seconds (UTC), unique within the file; it is
    recognised by being all digits, so a tag may not be all digits, and it reads as an RFC3339 date
    (`1792321201` is `2026-10-18T11:00:01Z`). A job has its run counter `#<runs>` after its type,
    so a tag may not start with `#`; a job that has never run has no counter. A tag may not start
-   with `!` either: that is the type.
+   with `!` or `+` either: those are the type and the priority.
 2. The projects, each path with a leading `/`, relative to the `home folder` of the `.tf` that holds
    the task (the folder that contains that `.tf`). The path is that folder's content or below, never
    above it: no `..`, no `~`, no absolute path outside it. A project is a git repository, and its
@@ -88,7 +100,7 @@ property, and the lines go in this order:
 A line that has nothing to say is left out; the first one always exists. Every header line but the
 last ends with `\`, so that a preview keeps them on separate lines. A links line that passes 100
 columns continues on the next line, with no `\` between its parts. A task without a project is about
-the home folder itself. There is no priority.
+the home folder itself.
 
 The title is one sentence that starts with a lowercase letter, with no triple backticks.
 
@@ -113,7 +125,7 @@ The title is one sentence that starts with a lowercase letter, with no triple ba
   chip is written in the file of the blocked task only; the cli builds one graph over all the
   files, and `tf deps` prints a task of another `.tf` with the home folder of its `.tf` after an
   `@` (`123[todo]@dev/app`).
-* Nothing else ties tasks together: there are no epics, no splits and no priority.
+* Nothing else ties tasks together: there are no epics and no splits.
 
 `^123` says where a task came from, and nothing more. Task 123 is not done first because of it, no task
 waits for it, `tf deps` does not follow it and it is no weight. It is written on the task that came from
@@ -132,7 +144,7 @@ The graph of links orders the work:
   and names every task it covers.
 * A task is done only when all its `<` tasks are done: it is never `[done]` while one of them is open.
   Each task of the plan is closed on its own, with its own `A:` note.
-* The order of the file is the owner's priority among goals: what stands first is done first, with
+* The order of the file is the order of the goals (`## priority`): what stands first is done first, with
   everything it is blocked by.
 * `[done]` unblocks; `[rip]` unblocks too, and the agent names it in the plan, because the task that was
   blocked by it may make no sense any more.

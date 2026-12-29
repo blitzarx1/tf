@@ -96,6 +96,9 @@ fn list(a: &Args) -> String {
     if let Some(kind) = a.one(&["--type"]) {
         out.push_str(&format!(", of the type `{kind}`"));
     }
+    if let Some(level) = a.one(&["--priority"]) {
+        out.push_str(&format!(", of {level} priority"));
+    }
     if a.has(&["--all"]) {
         out.push_str(", in every project");
     }
@@ -204,6 +207,10 @@ pub fn explain(call: &str) -> String {
             }
         }
         "type" => format!("make {} a {}", tasks(&a.ids()), first.unwrap_or("task")),
+        "priority" => match first {
+            Some("none") => format!("take the priority off {}", tasks(&a.ids())),
+            level => format!("give {} {} priority", tasks(&a.ids()), level.unwrap_or("a")),
+        },
         "list" => list(&a),
         "deps" => deps(&a),
         "context" => context(&a),

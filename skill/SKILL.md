@@ -169,11 +169,14 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> --agent
    [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...]
-   [--cause <id>...] [-b] [-q|--bug]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
-   todo|backlog|done|rip <id>...`, `tf type task|bug|question <id>...`. `tf new --batch <title>...` makes one task of each quoted
+   [--cause <id>...] [--priority <level>] [-b] [-q|--bug]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
+   todo|backlog|done|rip <id>...`, `tf type task|bug|question <id>...`, `tf priority
+   high|medium|low|none <id>...` (it moves an open task to its priority; `--priority <level>` of `tf new` does the
+   same; only when the owner says how important a task is). `tf new --batch <title>...` makes one task of each quoted
    title, with no description (several pieces of work at once). A new task goes to the end of its
    group, as in a queue (the owner's priority is the order of the file, and what is typed later
-   waits its turn); `--first` puts it before the first task of the group, and the agent passes it
+   waits its turn), before the ones of a low priority; `--first` puts it before the first task of its
+   priority, and the agent passes it
    only for a task the session works at once (`tf <description>`, rule 7). The state commands move the task to its group (a
    task that is in it already keeps its place), strike a rip title and refuse a `done` while a `<`
    task is open. `--bug` writes a bug (`!bug`) and `-q` a question (`!question`); `tf type` sets the type of

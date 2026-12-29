@@ -3787,8 +3787,8 @@ impl App {
             egui::Id::new(SEARCH_ID),
         );
         self.group_search_ui(ui);
-        // one row says how far a task is, the other what it is: a task passes when both let it
-        // through
+        // one row says how far a task is, one what it is, one how much it is wanted: a task passes when
+        // all of them let it through
         let c = &mut self.filters.chips;
         let status = [
             (&mut c.draft, model::State::Draft),
@@ -3809,7 +3809,14 @@ impl App {
         ]
         .map(|(on, k)| (on, k.name(), k.color().unwrap_or(colors().muted)));
         chip_row(ui, "status", status);
+        let priority = [
+            (&mut c.high, model::Priority::High),
+            (&mut c.medium, model::Priority::Medium),
+            (&mut c.low, model::Priority::Low),
+        ]
+        .map(|(on, p)| (on, p.name(), p.color()));
         chip_row(ui, "type", kind);
+        chip_row(ui, "priority", priority);
         if let Some(axis) = self.axis.filter(|(first, last)| first < last) {
             time_row(ui, &mut self.filters.span, axis, now_secs());
         }
@@ -3907,6 +3914,7 @@ impl App {
         // the badge of the type stands beside the status; the one of a job is its status already
         let kind = task.kind;
         let own = kind.name() == status;
+        let priority = task.priority;
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let task_session = (task.session.clone(), task.resume.clone());
         let task_commits = task.commits.clone();
@@ -3944,6 +3952,11 @@ impl App {
                     if let Some(badge) = kind_badge(kind) {
                         ui.add_space(if own { 0.0 } else { 8.0 });
                         ui.add(badge);
+                    }
+                    if let Some(p) = priority {
+                        ui.add_space(8.0);
+                        let chip = chip(p.name(), p.color()).sense(egui::Sense::hover());
+                        ui.add(chip).on_hover_text("the priority");
                     }
                 });
                 if reworked {
@@ -4863,12 +4876,12 @@ fn session_counts(input: &Input) -> BTreeMap<&str, usize> {
     out
 }
 
-/// A row of the chips of the statuses or of the types, after its name.
+/// A row of the chips of the statuses, of the types or of the priorities, after its name.
 fn chip_row<const N: usize>(ui: &mut egui::Ui, name: &str, chips: [(&mut bool, &str, Color32); N]) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(name).small().weak());
         let hint = "show the tasks of any value that is on in this row; a row with none on lets \
-                    every task through, and a task passes both rows";
+                    every task through, and a task passes every row";
         for (on, text, color) in chips {
             filter_chip(ui, on, text, color, hint);
         }
@@ -5570,8 +5583,10 @@ mod tests {
         let mut app = app(TWO);
         app.input.nodes[0].title = "the title".into();
         app.input.nodes[0].body = "the body".into();
+        app.input.nodes[0].priority = Some(model::Priority::High);
         app.selected = Some(1);
         let text = drawn_text(|ui| app.panel(ui));
+        assert!(text.contains("1  todo\nhigh\n"), "{text}");
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
         assert!(at("the title") < at("▶ plan"));
         assert!(at("▶ plan") < at("1  todo"));

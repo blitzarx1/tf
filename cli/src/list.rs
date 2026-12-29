@@ -5,7 +5,7 @@ use crate::index;
 use crate::tfmd::{
     self,
     graph::{Dir, Graph},
-    parser::{Document, Kind, Pic, Task},
+    parser::{Document, Kind, Pic, Priority, Task},
     Others, World,
 };
 use regex::Regex;
@@ -24,6 +24,7 @@ pub const USAGE: &str =
   --state STATE    todo, draft, backlog, done, rip or all
   --type TYPE      task, bug, question or job; a job is listed only with `--type job`,
                    `--state all` or --id
+  --priority LEVEL high, medium or low; a task with none set counts as medium
   -b, --backlog    add backlog to the selected states
   --id ID          exact ID (defaults to all states)
   --project PATH   exact project chip, / for the home folder
@@ -32,7 +33,7 @@ pub const USAGE: &str =
                    '^ID' for a task that came from ID (`caused by`)
                    (a link may name a task of another registered .tf: its state counts for
                    --ready, --blocked and --sort graph, and --next may return it, with its file)
-  Repeat states, types, IDs, projects or roots for alternatives, tags or links to require each.
+  Repeat states, types, priorities, IDs, projects or roots for alternatives, tags or links to require each.
   With --all or --root the rows of a file follow those of the file before it, each row starts
   with the absolute path of its tf.md, the other filters and --sort work inside each file, and
   --limit counts the whole output; --next takes one file (no --all, one --root at most).
@@ -64,6 +65,7 @@ enum Output {
 struct Query<'a> {
     states: Vec<&'a str>,
     kinds: Vec<Kind>,
+    levels: Vec<Priority>,
     ids: Vec<u64>,
     projects: Vec<&'a str>,
     /// `--all`: every registered `.tf`.
@@ -139,6 +141,11 @@ fn parse(args: &[String]) -> Result<Query<'_>, String> {
                     let v = value()?;
                     q.kinds
                         .push(Kind::named(v).ok_or_else(|| format!("unknown type {v}"))?)
+                }
+                "--priority" => {
+                    let v = value()?;
+                    q.levels
+                        .push(Priority::named(v).ok_or_else(|| format!("unknown priority {v}"))?)
                 }
                 "--backlog" => q.backlog = true,
                 // which files are read is no selection of tasks: `--next` takes one of them
@@ -241,6 +248,7 @@ impl Query<'_> {
         (state || self.backlog && pic == Pic::Backlog)
             && job
             && (self.kinds.is_empty() || self.kinds.contains(&t.kind))
+            && (self.levels.is_empty() || self.levels.contains(&t.level()))
             && (self.ids.is_empty() || self.ids.contains(&id))
             && (self.projects.is_empty()
                 || self.projects.iter().any(|&p| {
@@ -301,10 +309,11 @@ pub fn relative(cwd: &Path, path: &Path) -> PathBuf {
     path.to_owned()
 }
 
-/// The row of a task: where it is, its status, its id, its type, tags and projects, its title.
+/// The row of a task: where it is, its status, its id, its type, priority, tags and projects, its title.
 /// `extra` is one more word among the chips.
 pub fn header(path: &Path, t: &Task, extra: Option<String>) -> String {
     let mut chips: Vec<String> = t.kind.chip().into_iter().collect();
+    chips.extend(t.priority.map(Priority::chip));
     chips.extend(t.tags.iter().cloned());
     chips.extend(t.projects.iter().cloned());
     chips.extend(extra);

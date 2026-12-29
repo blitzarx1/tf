@@ -5,7 +5,7 @@
 //! see `model::paint`; the focused ones are named by `set_focused`. A card of a plan has a dashed
 //! border: it is no task yet; a question that waits for its answer has a mark that breathes.
 
-use crate::model::{transient, Kind, Payload, State};
+use crate::model::{transient, Kind, Payload, Priority, State};
 use crate::theme::{self, colors};
 use eframe::egui::{
     epaint::{shape_transform::adjust_colors, text::LayoutJob, RectShape, TextShape},
@@ -224,7 +224,7 @@ impl Card {
         DisplayNode::<Payload, (), Directed, DefaultIx>::shapes(&mut self, ctx)
     }
 
-    /// The tags as a row of chips at the bottom of the card, in the colour of the tag; the ones
+    /// The priority and the tags as a row of chips at the bottom of the card, each in its colour; the ones
     /// that do not fit the width are one `+N` chip.
     fn tag_chips(
         &self,
@@ -247,6 +247,10 @@ impl Card {
         let mut at = x;
         for (i, tag) in tags.iter().enumerate() {
             let rest = tags.len() - i;
+            let (tag, color) = match Priority::of_mark(tag) {
+                Some(p) => (p.name(), p.color()),
+                None => (*tag, theme::tag(tag)),
+            };
             let galley = ctx
                 .ctx
                 .fonts_mut(|f| f.layout_no_wrap(tag.to_string(), font.clone(), dark));
@@ -277,7 +281,7 @@ impl Card {
                 Pos2::new(at, top),
                 Vec2::new(galley.size().x + 2.0 * pad, height),
             );
-            let color = fade(theme::tag(tag));
+            let color = fade(color);
             shapes
                 .push(RectShape::filled(r, CornerRadius::same((height / 2.0) as u8), color).into());
             let pos = r.center() - galley.size() / 2.0;

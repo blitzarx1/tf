@@ -90,13 +90,14 @@ folder holds the current folder with the longest path, else `~/.tf`. Under a `.t
 registered (a fresh clone, a copy) they fail and say to run `tf init` there, so that a task never
 lands in another file in silence. The agent uses them so that every agent does the same thing:
 
-* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [-b] [-q|--bug]`
+* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug]`
   writes a task with a fresh id (`[todo]` with `--agent`, which the agent always passes; without it a `[draft]`
   draft, a task of the owner that is not prepared: the agent proposes its title, its description
   and its tags in its plan, and they are written at the approval; `-t`
   writes the tags it is given, the cli never chooses one) and prints the id. The task goes to the
-  end of its group, as in a queue: after the last open task (after the last task of the backlog
-  with `-b`); `--first` puts it before the first task of the group instead. The description is
+  end of its priority in its group, as in a queue: after the last open task that is as important or more
+  (of the backlog with `-b`); `--first` puts it before the first task of its priority instead, and
+  `--priority high|medium|low` sets one. The description is
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
   ids and cycles are refused), `--cause` the `^` links (what the task came from), `-b` creates the task in the backlog; `-q` makes it a question
@@ -112,6 +113,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   that group already keeps its place); `rip` strikes the title, `done` refuses while a `<` task is
   open, a job (`!job`) never changes. The type of a task stays: a bug that is done is still a bug;
 * `tf type task|bug|question <id>...` sets the type of tasks, in any status, and moves nothing;
+* `tf priority high|medium|low|none <id>...` sets the priority of tasks and moves the open ones, and the ones
+  of the backlog, after the last task of that priority, so `tf 1` still takes what stands first in the
+  file. With none set a task counts as medium;
 * `tf list` lists and filters tasks, see [list](#list) below.
 * `tf work <id> [--diff [<path>...] | --plan]` says what was done for a finished task, from the commits and
   the session on its header: the files each commit changed, with `--diff` the changes (of the named files
@@ -340,14 +344,17 @@ lands in another file in silence. The agent uses them so that every agent does t
   The panel has two tabs, `tree` and `areas`: they draw the
   tasks as the dependency tree or pulled together by tags and projects, and share one search and
   one set of chips. The search, the tags, the projects, the chips and the interval of time
-  make one filtered set: the tasks the chips and the interval let through, that the search finds. The chips stand in two rows, the status and
-  the type (task, bug, question, job; `task` is a plain task, with no type of its own). Any chip that is on in a row is enough for that row, a row with
-  none on lets every task through, and a task has to pass both: `bug` shows the bugs, open and
+  make one filtered set: the tasks the chips and the interval let through, that the search finds. The chips stand in three rows, the status,
+  the type (task, bug, question, job; `task` is a plain task, with no type of its own) and the priority
+  (`medium` also finds the tasks with none set). Any chip that is on in a row is enough for that row, a row with
+  none on lets every task through, and a task has to pass all of them: `bug` shows the bugs, open and
   closed, `bug` with `done` the closed ones. A job shows with `job`, or with no chip on. A card has
   the colour of the status, and in its corner a filled badge of the type in the colour of its chip (a plain task has
   none): one letter, `b` for a bug, `q` for a question, `j` for a job, and the pointer on it says the word.
   A link to a task in the bars has the same badge before it. In the card of a session a done task is
-  `✔ done` in green, and only a cancelled one is struck through, as its title is on its card. The first line of the card is the time the task was made, in
+  `✔ done` in green, and only a cancelled one is struck through, as its title is on its card.
+  A priority that is set is the first chip of the bottom row of the card, before the tags: `high` in red,
+  `medium` in orange, `low` in grey. The first line of the card is the time the task was made, in
   UTC; a click on the icon beside it copies the id.
   The row `time` under the chips has two sliders, the start and the end of an interval, from the
   first task to the last; both ends are inclusive, and the interval is written under them in UTC. It
@@ -436,6 +443,7 @@ tf list --root ~/dev/backend --state all -r auth
 * `--state` accepts `todo`, `draft`, `backlog`, `done`, `rip` or `all`, and `--type` accepts `task`,
   `bug`, `question` or `job`; they combine (`--type bug --state done`: the closed bugs). Jobs are
   listed only with `--type job`, `--state all` or `--id`. `-b` / `--backlog` adds backlog. Exact `--id` queries default to all states.
+  `--priority` accepts `high`, `medium` (also the tasks with none set) or `low`.
 * `--project` matches an exact chip (`/` for no project), `--tag` an exact tag.
   `--link 123` matches direct neighbors on either side. Quote `'<123'` for tasks that
   depend on 123 or `'>123'` for tasks that 123 depends on, `'^123'` for tasks that came from 123. Either end can declare the edge.
@@ -607,7 +615,7 @@ The status is the pic in the heading: `[draft]` draft (open, not prepared yet), 
 `[rip]` rip (cancelled; the title is struck through) and `[backlog]` backlog. The first header line is the
 id, a unix timestamp in UTC (`1792321201` is 2026-10-18T11:00:01Z), then the type, if it is no plain task: `!bug` (worked as a task,
 the root cause first), `!question` (answered, not implemented) or `!job`. The type stays when the
-status changes. Then come the tags in backticks (areas of work, chosen by the agent;
+status changes. Then comes the priority, if one is set: `+high`, `+medium` or `+low`. Then come the tags in backticks (areas of work, chosen by the agent;
 what each means is in `.tf/tags.md`, see `tf tags`);
 the next ones are the projects (`/path`, relative to the folder that holds `.tf`) and the links.
 A done task has a last line with the session: the UUID of the Claude Code session that closed it,
@@ -619,7 +627,7 @@ full format is in `skill/base.md`.
 ## Links
 
 Tasks are tied only by links, and the graph they make decides the order of the work. There are no
-epics and no priority: what stands first in the file is done first, with everything it is
+epics: what stands first in the file is done first, with everything it is
 blocked by.
 
 * `<123` is "previous": task 123 is done first, and this task is blocked by it;

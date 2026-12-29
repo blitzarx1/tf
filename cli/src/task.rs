@@ -2,7 +2,7 @@
 
 use crate::tags;
 use crate::tfmd::graph::{Dir, Graph};
-use crate::tfmd::parser::{commit_of, is_session_id, Document, Kind, Pic, Task};
+use crate::tfmd::parser::{commit_of, is_session_id, Document, Kind, Pic, Priority, Task};
 use crate::tfmd::wrap::{markdown, markdown_to, wrap_words, WIDTH};
 use crate::tfmd::{self, Others, World};
 use std::path::Path;
@@ -19,7 +19,7 @@ pub(crate) fn check_tag(tag: &str) -> Result<(), String> {
     let bad = tag.is_empty()
         || tag.chars().all(|c| c.is_ascii_digit())
         || is_session_id(tag)
-        || tag.starts_with(['#', '<', '>', '^', '/', '@', '!'])
+        || tag.starts_with(['#', '<', '>', '^', '/', '@', '!', '+'])
         || tag.contains(|c: char| c.is_whitespace() || c == '`');
     if bad {
         Err(format!("`{tag}` is not a valid tag"))
@@ -28,19 +28,26 @@ pub(crate) fn check_tag(tag: &str) -> Result<(), String> {
     }
 }
 
-/// Index where a task of `group` is inserted: after the last task of a group <= `group`
-/// (`top`: before the first task of a group >= `group`, so a closed task goes to the top).
-fn insert_at(doc: &Document, group: u8, top: bool) -> usize {
-    let g = Task::group;
+/// Index where a task of `group` with the priority `level` is inserted: after the last task that
+/// goes before it or beside it (`top`: before the first one beside it or after it, so a closed task
+/// goes to the top). The groups go in their order, and inside the open tasks and the backlog the
+/// priorities in theirs; a closed task and a job have no order by priority.
+fn insert_at(doc: &Document, group: u8, level: Priority, top: bool) -> usize {
+    let rank = |group: u8, level: Priority| match group {
+        0 | 1 => (group, level as u8),
+        _ => (group, 0),
+    };
+    let own = rank(group, level);
+    let of = |t: &Task| rank(t.group(), t.level());
     if top {
         doc.tasks
             .iter()
-            .position(|t| g(t) >= group)
+            .position(|t| of(t) >= own)
             .unwrap_or(doc.tasks.len())
     } else {
         doc.tasks
             .iter()
-            .rposition(|t| g(t) <= group)
+            .rposition(|t| of(t) <= own)
             .map_or(0, |i| i + 1)
     }
 }
@@ -58,7 +65,8 @@ pub struct NewTask {
     pub cause: Vec<u64>,
     pub pic: Pic,
     pub kind: Kind,
-    /// Put it before the first task of its group (`--first`), not after the last one.
+    pub priority: Option<Priority>,
+    /// Put it before the first task of its priority in its group (`--first`), not after the last one.
     pub first: bool,
 }
 
@@ -72,6 +80,7 @@ impl Default for NewTask {
             cause: vec![],
             pic: Pic::Todo,
             kind: Kind::Task,
+            priority: None,
             first: false,
         }
     }
@@ -97,11 +106,13 @@ fn check_links(doc: &Document, n: &NewTask, others: &Others) -> Result<(), Strin
     Ok(())
 }
 
-/// The header lines of an open task: the id, the type and the tags, the projects, the links. Every line but
-/// the last ends with `\`.
+/// The header lines of an open task: the id, the type, the priority and the tags, the projects, the
+/// links. Every line but the last ends with `\`.
+#[allow(clippy::too_many_arguments)]
 fn header_lines(
     id: u64,
     kind: Kind,
+    priority: Option<Priority>,
     tags: &[String],
     projects: &[String],
     after: &[u64],
@@ -114,6 +125,7 @@ fn header_lines(
     };
     let mut first = vec![id.to_string()];
     first.extend(kind.chip());
+    first.extend(priority.map(Priority::chip));
     first.extend(tags.iter().cloned());
     let mut header = vec![chips(&first)];
     if !projects.is_empty() {
@@ -158,7 +170,16 @@ pub fn new_task(
     while doc.find(id).is_some() || others.file.contains_key(&id) {
         id += 1;
     }
-    let header = header_lines(id, n.kind, &n.tags, &[], &n.after, &n.before, &n.cause);
+    let header = header_lines(
+        id,
+        n.kind,
+        n.priority,
+        &n.tags,
+        &[],
+        &n.after,
+        &n.before,
+        &n.cause,
+    );
     let mut text = format!("## {} {title}\n{}", n.pic.mark(), header.join("\n"));
     let desc = markdown(&n.desc);
     if !desc.is_empty() {
@@ -167,7 +188,7 @@ pub fn new_task(
     }
     let mut diags = vec![];
     let task = Task::parse(0, text.lines().map(str::to_string).collect(), &mut diags);
-    let at = insert_at(doc, n.pic.group(), n.first);
+    let at = insert_at(doc, n.pic.group(), task.level(), n.first);
     doc.tasks.insert(at, task);
     Ok(id)
 }
@@ -293,6 +314,7 @@ pub fn prepare(
     let header = header_lines(
         id,
         kind,
+        old.priority,
         &joined(&old.tags, &n.tags),
         &old.projects,
         &joined(&old.blocked_by, &n.after),
@@ -382,6 +404,7 @@ pub fn new_answered(
         let header = header_lines(
             own,
             old.kind,
+            old.priority,
             &old.tags,
             &old.projects,
             &after,
@@ -533,7 +556,7 @@ pub fn set_state(
         }
         let mut task = work.tasks.remove(i);
         set_heading(&mut task, want, by);
-        let at = insert_at(&work, want.group(), closing);
+        let at = insert_at(&work, want.group(), task.level(), closing);
         work.tasks.insert(at, task);
     }
     *doc = work;
@@ -568,6 +591,48 @@ pub fn set_kind(
         *task = Task::parse(task.line, lines, &mut diags);
         if task.kind != kind || !diags.is_empty() {
             return Err(format!("task {id}: its type is not right after its id"));
+        }
+    }
+    *doc = work;
+    Ok(())
+}
+
+/// Gives the tasks `ids` the priority `to` (None: takes it off). An open task and one of the backlog
+/// go after the last task of the new priority, in the order given, so the file stays the order of the
+/// work; one that counts as it did keeps its place, and so does a closed one. Changes `doc` only when
+/// all succeed.
+pub fn set_priority(
+    doc: &mut Document,
+    ids: &[u64],
+    to: Option<Priority>,
+    others: &Others,
+) -> Result<(), String> {
+    let mut work = doc.clone();
+    for &id in ids {
+        let i = work.find(id).ok_or_else(|| not_here(id, others))?;
+        let old = &work.tasks[i];
+        if old.kind == Kind::Job {
+            return Err(format!("task {id} is a job: a job has no priority"));
+        }
+        let was = old.level();
+        // the chip stands after the id and the type, on the first header line
+        let chip = |c: Option<String>| c.map_or(String::new(), |c| format!(" `{c}`"));
+        let line = old.lines[1].replacen(&chip(old.priority.map(Priority::chip)), "", 1);
+        let own = format!("`{id}`{}", chip(old.kind.chip()));
+        let mut lines = old.lines.clone();
+        lines[1] = line.replacen(&own, &format!("{own}{}", chip(to.map(Priority::chip))), 1);
+        let mut diags = vec![];
+        let task = Task::parse(old.line, lines, &mut diags);
+        if task.priority != to || !diags.is_empty() {
+            return Err(format!(
+                "task {id}: its first header line does not start with the id and the type"
+            ));
+        }
+        work.tasks[i] = task;
+        if work.tasks[i].level() != was && work.tasks[i].group() < 2 {
+            let task = work.tasks.remove(i);
+            let at = insert_at(&work, task.group(), task.level(), false);
+            work.tasks.insert(at, task);
         }
     }
     *doc = work;
@@ -626,10 +691,12 @@ pub(crate) fn edit_path(
     Ok(msg)
 }
 
-pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [-b] [-q|--bug]
-  The task goes to the end of its group, as in a queue: after the last open task, or after the
-  last task of the backlog with -b.
-  --first   put it before the first task of its group instead
+pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug]
+  The task goes to the end of its priority in its group, as in a queue: after the last open task that
+  is as important or more, or after the last such task of the backlog with -b.
+  --first   put it before the first task of its priority instead
+  --priority
+            high, medium or low (`tf priority`); without it none is set, and the task counts as medium
   --batch   every word of the title part is a title of its own (quote the ones with spaces); the
             options apply to all of them; no description. The first title goes first of them
   --agent   the caller is an agent: the task is open ([todo]); without it the task is a draft ([draft]), the
@@ -668,6 +735,7 @@ fn parse_new(
         After,
         Before,
         Cause,
+        Priority,
         Nothing,
     }
     let (mut title, mut n, mut cur, mut agent) = (vec![], NewTask::default(), In::Title, false);
@@ -682,6 +750,7 @@ fn parse_new(
             "--after" => cur = In::After,
             "--before" => cur = In::Before,
             "--cause" => cur = In::Cause,
+            "--priority" => cur = In::Priority,
             // a word of its own, as `--agent`: the title may come before or after it
             "--bug" => {
                 if n.kind != Kind::Task {
@@ -701,6 +770,11 @@ fn parse_new(
                 In::Title => title.push(s),
                 In::Tags => n.tags.push(s.to_string()),
                 In::Desc => desc.push(s),
+                In::Priority => {
+                    let level = Priority::named(s)
+                        .ok_or_else(|| format!("`{s}` is no priority: high, medium or low"))?;
+                    (n.priority, cur) = (Some(level), In::Nothing);
+                }
                 In::After | In::Before | In::Cause => {
                     let id = s
                         .parse::<u64>()
@@ -717,6 +791,9 @@ fn parse_new(
     }
     if title.is_empty() {
         return Err("the title is missing".into());
+    }
+    if cur == In::Priority {
+        return Err("--priority needs high, medium or low".into());
     }
     if batch && !desc.is_empty() {
         return Err("--batch takes no description".into());
@@ -764,7 +841,7 @@ pub fn run_new(args: &[String]) -> ExitCode {
 pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q]
   Prepares a draft ([draft]): the agent rewrites the words of the owner, and the cli keeps the
   original title and description in an `A:` note of the task. The draft becomes an open task
-  ([todo]) and keeps its id, its projects, its notes and its place in the file. Any other task is
+  ([todo]) and keeps its id, its priority, its projects, its notes and its place in the file. Any other task is
   refused.
   --title   the new title, one line; required
   -d        the new description (markdown); `-d -` reads it from stdin; without it the one of the
@@ -788,10 +865,12 @@ fn parse_prepare(
     if let Some(a) = rest.first().filter(|a| !is_flag(a)) {
         return Err(format!("unexpected `{a}`"));
     }
-    if let Some(a) = rest
-        .iter()
-        .find(|a| matches!(a.as_str(), "--agent" | "--batch" | "--first" | "-b"))
-    {
+    if let Some(a) = rest.iter().find(|a| {
+        matches!(
+            a.as_str(),
+            "--agent" | "--batch" | "--first" | "--priority" | "-b"
+        )
+    }) {
         return Err(format!("unknown option `{a}`"));
     }
     // `tf new` takes its title from the words before the options: they are put there
@@ -841,6 +920,27 @@ pub fn run_type(args: &[String]) -> ExitCode {
         set_kind(doc, &ids, kind, others)?;
         let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
         Ok(format!("{}: {}", kind.name(), ids.join(" ")))
+    })
+}
+
+pub const PRIORITY_USAGE: &str = "usage: tf priority high|medium|low|none <task_id>...
+  Sets the priority of the tasks, the chip after the type: `+high`, `+medium`, `+low`, or none. A task
+  with none counts as medium. An open task and one of the backlog move after the last task of that
+  priority, so that the file stays the order of the work: `tf 1` takes what stands first. A task whose
+  level does not change keeps its place, and so does a closed one. A job is refused.";
+
+pub fn run_priority(args: &[String]) -> ExitCode {
+    let level = args.first().map(String::as_str).unwrap_or("");
+    let to = Priority::named(level);
+    let ids: Option<Vec<u64>> = args.iter().skip(1).map(|a| a.parse().ok()).collect();
+    let ids = ids.filter(|i| !i.is_empty() && (to.is_some() || level == "none"));
+    let Some(ids) = ids else {
+        return fail(PRIORITY_USAGE);
+    };
+    edit_file("priority", |doc, others| {
+        set_priority(doc, &ids, to, others)?;
+        let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+        Ok(format!("{level}: {}", ids.join(" ")))
     })
 }
 
@@ -1319,6 +1419,87 @@ mod tests {
         )
         .unwrap();
         assert_eq!(d.tasks[d.find(id).unwrap()].lines[0], "## [todo] mine");
+    }
+
+    #[test]
+    fn the_priority_is_the_place_in_the_file() {
+        let none = Others::default();
+        let mut d = Document::parse("");
+        let mut add = |id: u64, priority: Option<Priority>, first: bool, pic: Pic| {
+            let n = NewTask {
+                priority,
+                first,
+                pic,
+                ..NewTask::default()
+            };
+            new_task(&mut d, "x", &n, id, &none).unwrap();
+            order(&d)
+        };
+        use Priority::{High, Low, Medium};
+        add(1, None, false, Pic::Todo);
+        add(2, Some(Low), false, Pic::Todo);
+        // none set goes with the medium ones, before the low
+        assert_eq!(add(3, None, false, Pic::Todo), [1, 3, 2]);
+        assert_eq!(add(4, Some(High), false, Pic::Draft), [4, 1, 3, 2]);
+        // the first of its priority passes no high one
+        assert_eq!(add(5, Some(Medium), true, Pic::Todo), [4, 5, 1, 3, 2]);
+        assert_eq!(add(6, Some(High), false, Pic::Backlog), [4, 5, 1, 3, 2, 6]);
+        assert_eq!(add(7, None, false, Pic::Backlog), [4, 5, 1, 3, 2, 6, 7]);
+
+        let mut set = |ids: &[u64], to| {
+            set_priority(&mut d, ids, to, &none).unwrap();
+            order(&d)
+        };
+        assert_eq!(set(&[2, 3], Some(High)), [4, 2, 3, 5, 1, 6, 7]);
+        // it counts as it did: it keeps its place
+        assert_eq!(set(&[5], None), [4, 2, 3, 5, 1, 6, 7]);
+        assert_eq!(set(&[4], Some(Low)), [2, 3, 5, 1, 4, 6, 7]);
+        // a task of the backlog stays there
+        assert_eq!(set(&[7], Some(High)), [2, 3, 5, 1, 4, 6, 7]);
+        assert_eq!(lines(&d, 7)[1], "`7` `+high`");
+        // back from the backlog it goes to its priority
+        let by = Closing::default;
+        set_state(&mut d, &[7], State::Todo, &none, by()).unwrap();
+        assert_eq!(order(&d), [2, 3, 7, 5, 1, 4, 6]);
+        // a closed task keeps its chip, and gets another with no move
+        set_state(&mut d, &[2, 3], State::Done, &none, by()).unwrap();
+        assert_eq!(order(&d), [7, 5, 1, 4, 6, 3, 2]);
+        set_priority(&mut d, &[2], Some(Low), &none).unwrap();
+        assert_eq!(order(&d), [7, 5, 1, 4, 6, 3, 2]);
+        assert_eq!(lines(&d, 2)[1], "`2` `+low`");
+        assert!(Document::parse(&d.render()).diagnostics.is_empty());
+    }
+
+    #[test]
+    fn the_priority_chip_stands_after_the_type_and_a_draft_keeps_it() {
+        let none = Others::default();
+        let mut d =
+            Document::parse("## [draft] raw\n`1` `!bug` `cli`\n\n## [todo] j\n`2` `!job`\n");
+        set_priority(&mut d, &[1], Some(Priority::High), &none).unwrap();
+        assert_eq!(lines(&d, 1)[1], "`1` `!bug` `+high` `cli`");
+        set_kind(&mut d, &[1], Kind::Question, &none).unwrap();
+        assert_eq!(lines(&d, 1)[1], "`1` `!question` `+high` `cli`");
+        prepare(&mut d, 1, "clear", &NewTask::default(), &none).unwrap();
+        assert_eq!(lines(&d, 1)[1], "`1` `!question` `+high` `cli`");
+        set_priority(&mut d, &[1], None, &none).unwrap();
+        assert_eq!(lines(&d, 1)[1], "`1` `!question` `cli`");
+        let job = set_priority(&mut d, &[2], Some(Priority::Low), &none);
+        assert!(job.unwrap_err().contains("job"));
+        for (chips, says) in [("`+high` `+low`", "second"), ("`+urgent`", "unknown")] {
+            let d = Document::parse(&format!("## [todo] a\n`1` {chips}\n"));
+            assert!(d.diagnostics[0].message.contains(says), "{chips}");
+        }
+        assert!(check_tag("+high").is_err());
+        let a = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        let no = || Ok(String::new());
+        let (title, n) = parse_new(&a("a b --priority low -t cli"), no).unwrap();
+        assert_eq!(
+            (title[0].as_str(), n.priority),
+            ("a b", Some(Priority::Low))
+        );
+        assert!(parse_new(&a("a --priority"), no).is_err());
+        assert!(parse_new(&a("a --priority soon"), no).is_err());
+        assert!(parse_prepare(&a("1 --title a --priority low"), no).is_err());
     }
 
     #[test]
