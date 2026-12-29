@@ -1,23 +1,7 @@
-## [draft] cosmetics
-`1798549208`
-
-1. add the version timestamp near the version hash in live, so user can relate on timescale how long
-   ago the last update was made
-2. first row if session should not have session running, session end etc. there should be session
-   title. the round indicator is enough to understand session state
-
 ## [draft] convenient model options for plan and implementation with educated suggestions
 `1798548819`
 
 in live when you want to plan anything the default model should be picked as Opus 5.6 for planning. But you can have option to pick any other model. Same for implementation, default is Opus 5.6, but you can pick any other option. U should get recommendation in live ui what model to choose for planning and implementation. The suggestion should be educated, so there should be some other model (i know we use haiku in some places), maybe we can think of generatl background model mechanism for tracking stats and having a common approach to run service prompts with service model, in this case it should do some pre planning analysis, to understand the scope and what model to choose, it can be done on the stage when we select links and tags for the task being planned, crystalizing the pre plan stage to separarte lifecycle step and proposing hook oportunity for it. After the plan user should also get recommendation for which model to choose to perform the task. session stats should also include service model usage as separate block.
-
-## [draft] at the top righ area (next to tf logo) add info on amount of sessions planning, sessions planned and sessions implementing right now, like a smal status area, with green, blue nad cyan indicators
-`1798546861`
-
-## [draft] when agent terminal session is planning, implementing, and we chosed som tasks for planning in ui, the busy session should not be available for selection
-`1798546364` `session`
-
-It must be shown in the list of available session, but should be faded and said that the session is busy.
 
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
@@ -159,6 +143,137 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the time of the version, the title first on a session card, and `finalizing` while a session ends
+`1798549208` `session` `live` `cli`\
+`<1798542625` `<1798545992` `<1798195587` `<1798549655`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@f45e882`
+
+1. The time of the version stands near its hash on the live page, so that the owner sees how long
+   ago the last update was made.
+2. The first row of a session card is the title of the session, not `session running` or `session
+   ended`: the round indicator is enough to understand the state.
+3. While a session does what the owner chose as its end, it says `finalizing` and not
+   `implementing`.
+
+<details><summary>A</summary>
+
+A: Original wording: cosmetics
+
+   1. add the version timestamp near the version hash in live, so user can relate on timescale how
+      long ago the last update was made
+   2. first row if session should not have session running, session end etc. there should be session
+      title. the round indicator is enough to understand session state
+   3. when session is in the process of performing the last session ending option it should change
+      `implementing` indicator to finalizing or something similar
+
+A: Done in f45e882.
+
+   * The time of the commit and its age stand near the hash of the version.
+   * The first row of a session is its indicator, its title and its age; the hover of the indicator
+     names the state. With no title yet the title of the goal stands there.
+   * `finalizing` starts with an option of the question how the session ends, on the page or in the
+     terminal, and outlives a restart of the live. Words of the owner's own do not start it, and new
+     work takes it back.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/busy-terminals-and-session-counters?expand=1
+
+   Note: an age of two days or more is in days now, everywhere on the page.
+
+</details>
+
+## [done] the header of the page counts the sessions that plan, are planned and implement
+`1798546861` `session` `live`\
+`<1797437626` `<1798545992` `<1798549656`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@cce5e32` `@f45e882`
+
+A small status area at the top right, next to the `tf` logo, shows how many sessions are planning,
+planned and implementing right now, each with an indicator in its own colour.
+
+<details><summary>A</summary>
+
+A: Original wording: at the top righ area (next to tf logo) add info on amount of sessions planning,
+   sessions planned and sessions implementing right now, like a smal status area, with green, blue
+   nad cyan indicators
+
+A: Done in cce5e32. Three dots with a number stand beside the logo: planning (blue), planned (pink),
+   implementing (magenta). They count every project, whatever the filters say; a zero is faded. In a
+   narrow bar they have a row of their own (f45e882).
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/busy-terminals-and-session-counters?expand=1
+
+</details>
+
+## [done] a terminal session that works is faded in the list of `plan` and takes no tasks
+`1798546364` `session` `live` `cli`\
+`<1798453063` `<1798546033`\
+`0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@940003c`
+
+When an agent session in a terminal plans or implements, and tasks are chosen on the page to be
+planned, that session must not be available for selection.
+
+It stays in the list of the sessions, but faded, and the list says that it is busy.
+
+<details><summary>A</summary>
+
+A: Original wording: when agent terminal session is planning, implementing, and we chosed som tasks
+   for planning in ui, the busy session should not be available for selection
+
+   It must be shown in the list of available session, but should be faded and said that the session
+   is busy.
+
+A: Done in 940003c. In the list of `plan` a terminal whose session runs is faded, says `busy` with
+   what it does, and takes no click; the server refuses it too. The free ones stand first, and with
+   none a new session in the background is the recommended one.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/busy-terminals-and-session-counters?expand=1
+
+   Note: tasks can no longer be queued to a terminal that works. Tried with stand-in terminals, not
+   with a real Claude.
+
+</details>
+
+## [done] which colours should the counters have?
+`1798549656` `!question` `session` `live`\
+`^1798546861`
+
+Task 1798546861: you wrote green, blue and cyan. The page already has a colour for each of these
+states: planning is blue, a saved plan is pink, implementing is magenta. Which colours should the
+counters have? (from ^1798546861)
+
+* The colours the page already has (Recommended): Blue, pink and magenta. A counter then has the
+  same colour as the cards and the status chips it counts.
+* Green, blue, cyan in the counters only: Planning green, planned blue, implementing cyan. Blue
+  would then mean planned in the header and planning on a card.
+* Green, blue, cyan everywhere: The counters, cards, chips and modes all change to these colours.
+  Green is also `done`, `plan ready` and the running dot, so these would look alike.
+
+<details><summary>C</summary>
+
+C: The colours the page already has (Recommended)
+
+</details>
+
+## [done] which time should stand near the version hash?
+`1798549655` `!question` `session` `live` `cli`\
+`^1798542625`
+
+Task 1798549208: which time should stand near the version hash? (from ^1798542625)
+
+* When tf was updated on this machine (Recommended): The time the installed version was built here,
+  which is your last update, like `2h ago`. The hover shows the full UTC time and also the time of
+  the commit.
+* When the version was committed: The time of the commit behind the hash. It is the same on every
+  machine, but says how old the version is, not when you updated.
+
+<details><summary>C</summary>
+
+C: When the version was committed
+
+</details>
 
 ## [done] a session that starts from a play on the page has an empty log: its log counts to the session before it
 `1798547487` `live` `cli`\
