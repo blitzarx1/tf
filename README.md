@@ -175,6 +175,19 @@ lands in another file in silence. The agent uses them so that every agent does t
   the server starts `claude` in the background, in plan mode (it changes nothing before you approve
   the plan). So you can plan many tasks at once, each with an agent of its own; a task that is being
   planned is locked, so no two agents plan the same one.
+* You choose the model of an agent the live starts, for the planning in the list of `plan` and for the
+  implementation above `start implementation`: Opus 5.6 (the default of both), Fable 5.2, Sonnet 5.6 or Haiku
+  5.5. The hint of each says what it is good for and what a million tokens cost, and the session card names the
+  one that works. A terminal keeps the model it runs with: a plan made there has `this terminal` as its first
+  choice. When the plan starts with the model that made it, the same agent goes on; with another one, or for
+  another model than the terminal has, the plan is saved and a new agent reads and implements it, on the same
+  card and in the same log. When that start is refused, the plan stays saved and the card says why.
+* A small model (Haiku) recommends one, and says how big it finds the work and why: for the planning when
+  you open the list of `plan`, for the implementation when the plan is ready. It only marks a model as
+  `recommended`; the default stays selected until you pick another one, and nothing waits for it. Before the planning
+  it also guesses the tags and the links of the tasks, from the titles of the tasks that share the most words with
+  them: the agent that plans reads the guess (`tf plan guess <goal>`) as a hint, and maps the task by itself.
+  Tasks that did not change are looked at once. What it reads goes to Claude, as every word of an agent does.
 * Implementations run side by side only when they cannot meet. `start implementation`, of a plan that
   waits or of a saved one, is off, and refused by the server, while an implementation runs that
 
@@ -303,8 +316,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   line (exit 3 on a timeout, none by default), and the agent runs it in the background; when the live
   stops it connects again by itself, in silence. You choose who gets a play: a click
   on `plan` lists the terminal sessions that wait in the project of the task, the last used first (`recommended`;
-  `works` marks one that has a session now), then `new session in the background`. With no terminal
-  and no session to go on with the click starts the background session at once. A terminal waits once tf was used in it (type `tf` there).
+  `works` marks one that has a session now), then `new session in the background`, which starts with the model
+  selected on top. A terminal waits once tf was used in it (type `tf` there).
   The session is on the page at once, and focused: until the agent of the terminal says its first word its block says `waits
   for the terminal` and has an `end` button.
   New tasks may go to a session that is there already, also one that has ended: the list of `▶ plan` has the
@@ -314,7 +327,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   the same card, with its old tasks, the new ones and one log, and its agent goes on with the same
   conversation, in its terminal when that listens, else in the background. The button is grey, with the
   reason, while the agent of the session works, when its conversation works another session, when it is
-  open in a terminal that does not listen, and when the conversation is not on this machine. A multiselect over several projects has no list: it is split,
+  open in a terminal that does not listen, and when the conversation is not on this machine. A multiselect over several projects has one choice in the list, `a session in each project`: it is split,
   the agent that waits in a project while no session runs there gets its tasks, else a new one. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
   that waits to be taken, is locked (`· locked` on its card). There is no
@@ -322,7 +335,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
   to every `POST /play`. The lock ends with the session; a session whose plan is ready and that
   nobody resumed has an `end` button on its block for that, the only session the page ends. The
-  hint of the button says who gets the tasks when there is no list. The page shows a block
+  hint of the button says who gets the tasks in each project. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
   ones (the last 50, kept in `~/.tf/.tf.db`); the search box on top of the bar hides the sessions
   that do not match its text: a part of the goal id, of the Claude session id or of the project, its title or its summary, the
@@ -359,7 +372,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   calls of the cli count, not a script that mentions `tf`; when a call is mixed with other commands in one
   script, the log shows the call and how long the output was, not the output. It is kept after the implementation starts and after the session ends; a click on `log`
   folds it, for every session until a reload. A table above it says what the session used, in all, while
-  it planned and while it implemented, each with its models under it: the time the agent worked (not the
+  it planned and while it implemented, and what the calls of its session hooks used (`service`), each with its models under it: the time the agent worked (not the
   time it waited for you), the input tokens that were new, the ones that came from the cache, the output,
   those of its subagents too, and what all of it costs in dollars at the public prices of the Claude API
   (on a subscription an equivalent, not a bill; a `?` stands for a model whose price tf does not know).
@@ -763,7 +776,7 @@ skill, or ask the owner for the key. Put the key in the branch name too.
   and the owner's choice before a push to the default branch, nor the format of `tf.md`.
 
 **Session hooks**, for a small agent call the live makes by itself at a fixed point of a session: when
-its planning starts (`planning`), when its plan is ready (`planned`) and when its implementation is over
+you open the list of `plan` for tasks, before there is a session (`groom`), when its planning starts (`planning`), when its plan is ready (`planned`) and when its implementation is over
 (`implemented`). A hook is one file in any `.tf`, `.tf/hook/<name>.md`:
 
 ```markdown
@@ -779,10 +792,13 @@ instructions. Name the three biggest risks of the plan, one short line each.
 ```
 
 * the call is `claude -p` with this prompt. It reads the tasks, the plan and the log of the session, at
-  most 30,000 characters: the first message of yours, then the newest that fit. It has no tools, changes
+  most 30,000 characters: the first message of yours, then the newest that fit. At `groom` it reads the tasks,
+  what blocks them, the tags of the project and the 20 tasks that share the most words with them; its answer
+  goes to the session of the play that follows, and is forgotten when none does. It has no tools, changes
   no file, and never holds up the agent of the session;
 * its last answer is in the session view on the page, folded under the name of the hook; what it used is
-  the block `service` in the statistics of the session, beside the agent. A call that fails, or takes more than two minutes, is a small line there;
+  the block `service` in the statistics of the session, beside the agent. A call that fails, or takes more
+  than two minutes, is a small line there;
 * a session has one call of a hook at a time: a point that comes meanwhile waits, the newest one only;
 * they are found as the custom skills are, `~/.tf/hook` included, and the nearest file of a name wins. An
   empty `on:` switches a hook off. `model` is `haiku` when it is left out;
@@ -791,7 +807,11 @@ instructions. Name the three biggest risks of the plan, one short line each.
 * tf ships the hook `title`: it gives a session its title and its summary, so that its card says what the
   work is about and not only which task it started with, and the search box of the sessions finds it by these
   words. A `title.md` of yours takes its place; its answer is always `{"title": "...", "summary": "..."}`, and
-  another answer leaves the words as they are.
+  another answer leaves the words as they are;
+* tf ships the hook `models` too (`on: groom, planned`), which makes the recommendation. A `models.md` of yours takes
+  its place, for rules of your own on which model does what; with an empty `on:` nothing is recommended and no
+  call is made. Its answer is `{"size": "small|medium|large", "model": "<id>", "why": "...", "tasks": [{"id": 1, "tags":
+  [], "after": [], "before": [], "cause": []}]}`; a model, a tag or a task that does not exist is dropped.
 
 **A plain `AGENTS.md` or `CLAUDE.md`**, for short rules that always hold (code style, conventions,
 commands), in every session and not only under `tf`. tf has no part in it: the agent loads them

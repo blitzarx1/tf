@@ -29,8 +29,9 @@ Answer with one JSON object and nothing else, with no code fence:
 
 {"size": "small", "model": "<an id of the list>", "why": "...", "tasks": [{"id": 1, "tags": [], "after": [], "before": [], "cause": []}]}
 
-* why: the reason for this model in this work, at most 120 characters, in plain words. Name what makes the work easy
-  or hard, never only the size or the price.
+* why: the reason for this model in this work, in plain words: one short phrase of at most 12 words (a longer one is
+  cut off). Name what makes the work easy or hard, never only the size or the price, and claim nothing about code
+  the input does not show.
 * tasks: only at `groom`, one entry for each task under `# The tasks`; leave it out at `planned`.
   * tags: one to three, only from `# The tags`, by what they mean.
   * after: the ids of tasks this one builds on or must wait for. before: the ids of tasks that wait for this one.

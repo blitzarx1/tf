@@ -74,7 +74,14 @@ mod web {
         send(Msg::Refused(goal as u64, why.to_string()));
     }
 
-    /// A click on the play button as JSON `[tasks, to]`, else `null`; `to` is who the owner chose: a
+    /// The tasks of a list of `plan` that was opened, as JSON, else `null`: the server lets a small model
+    /// look at them.
+    #[wasm_bindgen]
+    pub fn take_groom() -> String {
+        serde_json::to_string(&crate::app::take_groom()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// A click on the play button as JSON `[tasks, to, model]`, else `null`; `to` is who the owner chose: a
     /// terminal, `goal:<id>` for the session of that goal, `new`, or empty for the rule of the server.
     #[wasm_bindgen]
     pub fn take_play() -> String {

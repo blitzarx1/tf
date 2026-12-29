@@ -73,6 +73,7 @@ thread_local! {
     /// The tasks of a click on the play button and who gets them (a terminal, `goal:<id>` for a session
     /// that is there, `new`, or empty: the
     /// rule of the server); the page sends them to the server.
+    static GROOM: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     static PLAY: RefCell<Option<(Vec<u64>, String, String)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
@@ -121,6 +122,12 @@ pub fn take_update() -> Option<&'static str> {
 /// Whether a text field has the focus: the page does not load itself again then.
 pub fn typing() -> bool {
     TYPING.with(Cell::get)
+}
+
+/// The tasks the owner is about to have planned, if the list of a play button was opened since the last
+/// call: the server lets a small model look at them.
+pub fn take_groom() -> Option<Vec<u64>> {
+    GROOM.with(|g| g.borrow_mut().take())
 }
 
 /// The tasks the owner sent with the play button, to whom, and the model of the agent, if any since the
@@ -3064,9 +3071,10 @@ impl App {
         let runs = s.agent.as_ref().filter(|a| a.state.runs());
         let own = runs.is_none().then_some("this terminal");
         let model = match proposes || !s.tasks.is_empty() {
-            true => self.models_ui(ui, ("start", s.id), own),
+            true => self.models_ui(ui, ("start", s.id), own, s.advice.as_ref()),
             false => String::new(),
         };
+        Self::look_ui(ui, s.looks, "looking at the plan...", "");
         let name = self.input.models.iter().find(|m| m.id == model);
         let same = name.is_none_or(|m| runs.is_some_and(|a| a.model == m.name));
         let hint = match same {
@@ -3126,7 +3134,8 @@ impl App {
             ui.add(egui::Label::new(RichText::new(text).color(colors().orange)).wrap());
         }
         Self::held_ui(ui, s);
-        let model = self.models_ui(ui, ("start", s.id), None);
+        let model = self.models_ui(ui, ("start", s.id), None, s.advice.as_ref());
+        Self::look_ui(ui, s.looks, "looking at the plan...", "");
         let sessions = model::sessions_of(&self.input, &s.root);
         // whether the list of who may implement it is open
         let list = egui::Id::unique(("start list", s.id));
@@ -4239,6 +4248,9 @@ impl App {
         let open = egui::Id::unique(("play list", ids));
         let clicked = ui.button(text).on_hover_text(&hint).clicked();
         let mut shown = ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) != clicked;
+        if shown && clicked {
+            GROOM.with(|g| *g.borrow_mut() = Some(play.ids.clone()));
+        }
         if shown {
             if let Some((to, model)) = self.play_list_ui(ui, &play) {
                 PLAY.with(|p| *p.borrow_mut() = Some((play.ids.clone(), to, model)));
@@ -4254,14 +4266,26 @@ impl App {
         play.skipped
     }
 
+    /// That a small model looks for a recommendation (`what`), or why it has none.
+    fn look_ui(ui: &mut egui::Ui, looks: bool, what: &str, failed: &str) {
+        let text = match (looks, failed) {
+            (true, _) => what.to_string(),
+            (_, "") => return,
+            (_, why) => format!("no recommendation: {why}"),
+        };
+        let text = RichText::new(text).small().color(colors().muted);
+        ui.add(egui::Label::new(text).wrap());
+    }
+
     /// The models an agent may run with, for the choice `key`: the default is selected until the owner picks
-    /// another one, which stays for this choice. `own` is a first choice that is no model of the list:
+    /// another one, which stays for this choice. `advice` marks a model and says why, and selects none. `own` is a first choice that is no model of the list:
     /// the terminal that goes on with its own. Returns the id of the selected one, empty for `own`.
     fn models_ui(
         &self,
         ui: &mut egui::Ui,
         key: impl std::hash::Hash + std::fmt::Debug,
         own: Option<&str>,
+        advice: Option<&model::Advice>,
     ) -> String {
         let models = &self.input.models;
         let Some(default) = models.first() else {
@@ -4283,12 +4307,27 @@ impl App {
             }
             for m in models {
                 let hint = format!("{}\n{} for a million tokens", m.good, m.price);
-                let b = ui.selectable_label(picked == m.id, &m.name);
+                // the recommended one has the colour of the line that says why
+                let name = match advice.is_some_and(|a| a.model == m.id) && picked != m.id {
+                    true => RichText::new(&m.name).color(colors().green),
+                    false => RichText::new(&m.name),
+                };
+                let b = ui.selectable_label(picked == m.id, name);
                 if b.on_hover_text(hint).clicked() {
                     picked = m.id.clone();
                 }
             }
         });
+        let named = |a: &&model::Advice| models.iter().find(|m| m.id == a.model);
+        if let Some((a, m)) = advice.and_then(|a| Some((a, named(&a)?))) {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let name = RichText::new(format!("recommended: {}", m.name)).small();
+                ui.label(name.color(colors().green));
+                let why = RichText::new(format!(" · {} · {}", a.size, a.why)).small();
+                ui.label(why.color(colors().muted));
+            });
+        }
         ui.data_mut(|d| d.insert_temp(id, picked.clone()));
         picked
     }
@@ -4343,7 +4382,18 @@ impl App {
         let mut to = None;
         let mut model = String::new();
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            model = self.models_ui(ui, ("play", &play.ids), None);
+            let mut ids = play.ids.clone();
+            ids.sort();
+            let look = self.input.grooms.iter().find(|g| g.ids == ids);
+            let advice = look.and_then(|g| g.advice.as_ref());
+            model = self.models_ui(ui, ("play", &play.ids), None, advice);
+            if let Some(g) = look {
+                Self::look_ui(ui, g.looks, "looking at the task...", &g.failed);
+                for line in &g.guess {
+                    let text = RichText::new(format!("a first guess: {line}")).small();
+                    ui.add(egui::Label::new(text.color(colors().muted)).wrap());
+                }
+            }
             let (busy, free): (Vec<_>, Vec<_>) = terminals.iter().partition(|t| t.busy);
             let none_free = free.is_empty();
             for (i, t) in free.into_iter().chain(busy).enumerate() {
@@ -6054,6 +6104,51 @@ mod tests {
         let to = |model: &str| Some((vec![1], "new".to_string(), model.to_string()));
         assert_eq!(sent(&["▶ plan", new]), to("m-big"));
         assert_eq!(sent(&["▶ plan", "Small 5", new]), to("m-small"));
+    }
+
+    #[test]
+    fn a_recommendation_marks_a_model_and_selects_none() {
+        let mut app = app(TWO);
+        app.input.models = serde_json::from_str(MODELS).unwrap();
+        app.input.nodes[0].root = "dev/a".into();
+        let new = "new session in the background";
+        // the list asks for a look when it is opened, and only then
+        let _ = take_groom();
+        click_all(&["▶ plan"], |ui| {
+            app.play_button(ui, &[1]);
+        });
+        assert_eq!((take_groom(), take_groom()), (Some(vec![1]), None));
+        let list = |app: &App| drawn_text(|ui| drop(app.play_list_ui(ui, &play(&[], &[]))));
+        let look = |json: &str| serde_json::from_str(json).unwrap();
+        assert!(!list(&app).contains("looking"));
+        app.input.grooms = look(r#"[{"ids":[1],"looks":true},{"ids":[1,2],"failed":"other"}]"#);
+        let text = list(&app);
+        assert!(text.contains("looking at the task...") && !text.contains("other"));
+        app.input.grooms = look(r#"[{"ids":[1],"failed":"no answer in 120 s"}]"#);
+        assert!(list(&app).contains("no recommendation: no answer in 120 s"));
+        app.input.grooms = look(
+            r#"[{"ids":[1],"advice":{"model":"m-small","size":"small","why":"one place"},"guess":["tags live"]}]"#,
+        );
+        let text = list(&app);
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
+        assert!(at("Small 5") < at("recommended: Small 5"));
+        assert!(at("recommended: Small 5") < at("small · one place"));
+        assert!(at("small · one place") < at("a first guess: tags live"));
+        // the default goes, unless the owner picks the recommended one
+        let _ = take_play();
+        click_all(&["▶ plan", new], |ui| {
+            app.play_button(ui, &[1]);
+        });
+        assert_eq!(take_play().unwrap().2, "m-big");
+        // the same for the implementation, of a terminal too
+        let json = r#"{"id":1,"mode":"plan ready","approve":true,"tasks":[{"id":1}],
+            "advice":{"model":"m-small","size":"small","why":"the plan is complete"}}"#;
+        let s: model::Session = serde_json::from_str(json).unwrap();
+        let text = drawn_text(|ui| app.approve_ui(ui, &s));
+        assert!(text.contains("this terminal") && text.contains("small · the plan is complete"));
+        let _ = take_plan();
+        click_all(&["▶ start implementation"], |ui| app.approve_ui(ui, &s));
+        assert_eq!(take_plan(), [(1, "start", String::new())]);
     }
 
     #[test]

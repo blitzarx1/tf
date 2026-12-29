@@ -261,6 +261,12 @@ pub struct Session {
     /// Why the start with another model did not go on after its plan was saved; mostly empty.
     #[serde(default)]
     pub refused: String,
+    /// The model recommended for the implementation of its plan.
+    #[serde(default)]
+    pub advice: Option<Advice>,
+    /// That model is looked for now.
+    #[serde(default)]
+    pub looks: bool,
     /// Why its plan must not be implemented now, beside the implementations that run; empty when
     /// it may.
     #[serde(default)]
@@ -720,6 +726,9 @@ pub struct Input {
     /// The models the owner may pick for an agent of the live, the default first.
     #[serde(default)]
     pub models: Vec<Model>,
+    /// The looks at tasks that no session has yet.
+    #[serde(default)]
+    pub grooms: Vec<Groom>,
     /// The version of tf that serves the page.
     #[serde(default)]
     pub version: Version,
@@ -770,6 +779,31 @@ pub struct Model {
     /// The prices of a million tokens.
     #[serde(default)]
     pub price: String,
+}
+
+/// The model a small model recommends for the work, how big it finds it, and why.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Advice {
+    /// The id of the model.
+    pub model: String,
+    pub size: String,
+    pub why: String,
+}
+
+/// The look of a small model at tasks that nobody plans yet.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Groom {
+    /// The tasks, sorted.
+    pub ids: Vec<u64>,
+    /// It still looks.
+    pub looks: bool,
+    pub advice: Option<Advice>,
+    /// A line for each task whose tags and links it guesses.
+    pub guess: Vec<String>,
+    /// Why there is no recommendation.
+    pub failed: String,
 }
 
 /// The version of tf the server runs, and how far its update from the page is.
@@ -1882,6 +1916,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         history: input.history.clone(),
         waiting: input.waiting.clone(),
         models: input.models.clone(),
+        grooms: input.grooms.clone(),
         terminals: input.terminals.clone(),
         plans: input.plans.clone(),
         tags: input.tags.clone(),
