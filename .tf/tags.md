@@ -58,6 +58,11 @@ project has.
 The live page and its server: what the owner sees and clicks in the browser, the sessions bar, the
 details and the filters.
 
+## `session`
+
+The life of a session: its title and summary, its hooks, its phases, how it starts, ends and runs
+again, and which conversation it belongs to.
+
 ## `skill`
 
 The instructions an agent follows: the shipped skills, their rules and steps, and how custom skills

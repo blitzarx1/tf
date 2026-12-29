@@ -1,3 +1,8 @@
+## [draft] convenient model options for plan and implementation with educated suggestions
+`1798548819`
+
+in live when you want to plan anything the default model should be picked as Opus 5.6 for planning. But you can have option to pick any other model. Same for implementation, default is Opus 5.6, but you can pick any other option. U should get recommendation in live ui what model to choose for planning and implementation. The suggestion should be educated, so there should be some other model (i know we use haiku in some places), maybe we can think of generatl background model mechanism for tracking stats and having a common approach to run service prompts with service model, in this case it should do some pre planning analysis, to understand the scope and what model to choose, it can be done on the stage when we select links and tags for the task being planned, crystalizing the pre plan stage to separarte lifecycle step and proposing hook oportunity for it. After the plan user should also get recommendation for which model to choose to perform the task. session stats should also include service model usage as separate block.
+
 ## [draft] at the top righ area (next to tf logo) add info on amount of sessions planning, sessions planned and sessions implementing right now, like a smal status area, with green, blue nad cyan indicators
 `1798546861`
 
@@ -5,52 +10,6 @@
 `1798546364` `session`
 
 It must be shown in the list of available session, but should be faded and said that the session is busy.
-
-## [todo] new tasks are planned and implemented in an existing session, an ended one included
-`1798546033` `session` `live` `cli` `skill`\
-`<1798545992` `<1797603623` `<1797437626` `<1798453990` `<1798453063` `<1798546878` `<1798546882`
-`<1798546883`
-
-Allow to plan and to implement tasks in a session that exists already, also in one that has ended,
-and not only in a new one. The same session runs again: its card goes from `history` to `running`,
-with the same log and the old tasks, and its agent resumes the same Claude conversation.
-
-The owner chooses the session:
-
-* in the list of `▶ plan`;
-* in the same list at `start implementation` of a saved plan;
-* on the card of the session in the left bar, for the tasks selected in the graph.
-
-The page shows the size of the conversation before the choice. A session whose background agent
-works is not offered, and the page says why.
-
-<details><summary>A</summary>
-
-A: Original wording: allow to plan, implement tasks in existing, ended sessions
-
-</details>
-
-## [todo] a session has a title and a summary, kept true by a session hook while the session runs
-`1798545992` `session` `live` `cli`\
-`<1797436173` `<1798546877` `<1798546879` `<1798546880` `<1798546881`
-
-A session has a title and a summary of its own, which always say what the session is about now. They
-are updated while the session is active, at the points where they are worth rethinking:
-
-* the start of the planning;
-* the end of the planning;
-* the end of the implementation.
-
-The session hook `title` writes them, with Haiku. The page shows them on the card and in the view of
-the session, and the search of the sessions finds them.
-
-<details><summary>A</summary>
-
-A: Original wording: session title, summary; while session is active it should constantly update it
-   title, summary. good points for rethinking title, summary - planning start, planning end,
-   implementation end
-
-</details>
 
 ## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
 `1798446252`
@@ -61,19 +20,11 @@ A: Original wording: session title, summary; while session is active it should c
 ## [draft] keybindings for mac users (no mouse)
 `1798534073`
 
-## [todo] session hooks: tf runs a predefined agent call at the points of a session
-`1798546877` `session` `live` `cli`\
-`<1798191989` `<1798195586`
+## [todo] a session that starts from a play on the page has an empty log: its log counts to the session before it
+`1798547487` `live` `cli`\
+`<1798195586` `<1798547488` `<1798547489`
 
-At fixed points of a session the live runs a small agent call by itself, a session hook. The points
-are the start of the planning, the plan that is ready, and the end of the implementation.
-
-* A hook is a markdown file `.tf/hook/<name>.md`: its frontmatter has the points and the model, and
-  the text below it is the prompt.
-* tf ships the hook `title` inside the cli. The owner may add hooks in any `.tf`. The nearest file
-  wins, and one named like a shipped hook replaces it.
-* The call gets the tasks and the log of the session. It has no tools and changes no file.
-* `tf session hooks` lists the hooks that apply in a folder.
+The log of a session starts at the next typed message of the owner, and a play is none.
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -206,6 +157,141 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] new tasks are planned and implemented in an existing session, an ended one included
+`1798546033` `session` `live` `cli` `skill`\
+`<1798545992` `<1797603623` `<1797437626` `<1798453990` `<1798453063` `<1798546878` `<1798546882`
+`<1798546883`\
+`6085d6c0-c37f-4228-8273-a67ffd00413b` `@f0e50ed`
+
+Allow to plan and to implement tasks in a session that exists already, also in one that has ended,
+and not only in a new one. The same session runs again: its card goes from `history` to `running`,
+with the same log and the old tasks, and its agent resumes the same Claude conversation.
+
+The owner chooses the session:
+
+* in the list of `▶ plan`;
+* in the same list at `start implementation` of a saved plan;
+* on the card of the session in the left bar, for the tasks selected in the graph.
+
+The page shows the size of the conversation before the choice. A session whose background agent
+works is not offered, and the page says why.
+
+<details><summary>A</summary>
+
+A: Original wording: allow to plan, implement tasks in existing, ended sessions
+
+A: Done in f0e50ed. An ended session runs again on its card, with one log and the same
+   conversation. It is chosen in the list of `plan`, at the start of a saved plan, or on its card;
+   a session that takes no tasks says why.
+
+   The owner chose: close, commit, push, merge into `main` and deploy.
+
+   https://github.com/blitzarx1/tf/compare/session-hooks-titles-and-reuse?expand=1
+
+   Note: that a session goes on with its unmerged branch is a rule of `base.md`, not tried with a
+   real agent.
+
+</details>
+
+## [done] a session has a title and a summary, kept true by a session hook while the session runs
+`1798545992` `session` `live` `cli`\
+`<1797436173` `<1798546877` `<1798546879` `<1798546880` `<1798546881`\
+`6085d6c0-c37f-4228-8273-a67ffd00413b` `@40a2546`
+
+A session has a title and a summary of its own, which always say what the session is about now. They
+are updated while the session is active, at the points where they are worth rethinking:
+
+* the start of the planning;
+* the end of the planning;
+* the end of the implementation.
+
+The session hook `title` writes them, with Haiku. The page shows them on the card and in the view of
+the session, and the search of the sessions finds them.
+
+<details><summary>A</summary>
+
+A: Original wording: session title, summary; while session is active it should constantly update it
+   title, summary. good points for rethinking title, summary - planning start, planning end,
+   implementation end
+
+A: Done in 40a2546. The hook `title` writes the title and the summary; an answer that is not the
+   expected JSON keeps the old words.
+
+   The owner chose: close, commit, push, merge into `main` and deploy.
+
+   https://github.com/blitzarx1/tf/compare/session-hooks-titles-and-reuse?expand=1
+
+</details>
+
+## [done] session hooks: tf runs a predefined agent call at the points of a session
+`1798546877` `session` `live` `cli`\
+`<1798191989` `<1798195586`\
+`6085d6c0-c37f-4228-8273-a67ffd00413b` `@319a0bd`
+
+At fixed points of a session the live runs a small agent call by itself, a session hook. The points
+are the start of the planning, the plan that is ready, and the end of the implementation.
+
+* A hook is a markdown file `.tf/hook/<name>.md`: its frontmatter has the points and the model, and
+  the text below it is the prompt.
+* tf ships the hook `title` inside the cli. The owner may add hooks in any `.tf`. The nearest file
+  wins, and one named like a shipped hook replaces it.
+* The call gets the tasks and the log of the session. It has no tools and changes no file.
+* `tf session hooks` lists the hooks that apply in a folder.
+
+<details><summary>A</summary>
+
+A: Done in 319a0bd. The live runs a hook once at each point it is on for, in the background; its
+   last answer is in the view of the session, folded, and its tokens count in the statistics.
+
+   The owner chose: close, commit, push, merge into `main` and deploy.
+
+   https://github.com/blitzarx1/tf/compare/session-hooks-titles-and-reuse?expand=1
+
+   Note: a plan that is dropped, or a session that ends with no implementation, fires no
+   `implemented`.
+
+</details>
+
+## [done] where should I fix the empty log?
+`1798547489` `!question` `live` `cli`\
+`^1798547487`
+
+p1: another agent is implementing 1798545992 in dev/tf right now, on its branch
+`session-hooks-titles-and-reuse`. Where should I fix the empty log? (from ^p1)
+
+* In a separate clone, now (Recommended): A clone in ~/.tf/.worktrees with its own branch from main.
+  The other agent is not disturbed. It changes how logs are cut too, so its branch may need a small
+  merge later.
+* In dev/tf, after the other session ends: No second copy and no merge, but the fix waits until that
+  work is finished.
+* Give it to the other session: I only write the bug to tf.md with the cause and the fix. The agent
+  of 1798545992 or a later play works it.
+
+<details><summary>C</summary>
+
+C: In dev/tf, after the other session ends
+
+</details>
+
+## [done] should I repair them once, by hand?
+`1798547488` `!question` `live` `cli`\
+`^1798195586`
+
+p1: three sessions in your history already have an empty log for this reason (1798542625,
+1798534201, 1798540564). Their text is not lost: it is shown under the session before them. Should I
+repair them once, by hand? (from ^1798195586)
+
+* Yes, once after the deploy (Recommended): With the live stopped for the deploy, I back up
+  ~/.tf/.tf.db and delete the stored log of this one conversation. The live then reads it again from
+  the transcript and cuts it correctly. No repair code goes into tf.
+* No, only new sessions: The old cards stay without a log.
+
+<details><summary>C</summary>
+
+C: Yes, once after the deploy (Recommended)
+
+</details>
 
 ## [done] the live page shows the version of tf and updates it on a click
 `1798542625` `live` `cli` `install`\
