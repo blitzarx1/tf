@@ -2021,10 +2021,11 @@ impl App {
         preview: bool,
     ) -> egui::Response {
         let task = self.input.nodes.iter().find(|t| t.id == id);
-        let r = match task.and_then(|t| kind_badge(t.kind)) {
-            Some(badge) => {
+        let kind = task.map(|t| t.kind).filter(|k| *k != model::Kind::Task);
+        let r = match kind {
+            Some(kind) => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.add(badge);
+                    link_badge(ui, kind);
                     ui.link(text)
                 })
                 .inner
@@ -2934,17 +2935,10 @@ impl App {
             ui.add(egui::Label::new(RichText::new(title).color(muted)).wrap());
             for st in &s.tasks {
                 let task = self.input.nodes.iter().find(|t| t.id == st.id);
-                let closed = task.is_some_and(|t| t.state == model::State::Done);
-                let (mark, color) = match (closed, st.status) {
-                    (true, _) => ("✔ done", live),
-                    (_, model::Status::Done) => ("done", muted),
-                    (_, model::Status::Working) => ("▶ working", colors().blue),
-                    (_, model::Status::Blocked) => ("■ blocked", colors().orange),
-                    (_, model::Status::Pending) => ("·", muted),
-                };
+                let (mark, color, dropped) = task_mark(task.map(|t| t.state), st.status);
                 let name = task.map_or(String::new(), |t| t.title.clone());
                 let mut text = RichText::new(format!("{mark}  {}  {name}", st.id)).color(color);
-                if st.status == model::Status::Done {
+                if dropped {
                     text = text.strikethrough();
                 }
                 // no hover text here: it would open over the next task and take its click
@@ -4945,6 +4939,28 @@ fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hin
     }
 }
 
+/// How a task of a session looks in its card: the mark, its colour, and whether it is struck through.
+/// What `tf.md` says of a closed task is over what the agent reports. Only a dropped task is struck.
+fn task_mark(state: Option<model::State>, status: model::Status) -> (&'static str, Color32, bool) {
+    use model::{State, Status};
+    match (state, status) {
+        (Some(State::Rip), _) => ("rip", State::Rip.color(), true),
+        (Some(State::Done), _) | (_, Status::Done) => ("✔ done", State::Done.color(), false),
+        (_, Status::Working) => ("▶ working", colors().blue, false),
+        (_, Status::Blocked) => ("■ blocked", colors().orange, false),
+        (_, Status::Pending) => ("·", colors().muted, false),
+    }
+}
+
+/// The badge of a type before a link to a task: the one of its card (`card::badge`), and the pointer
+/// on it says the word.
+fn link_badge(ui: &mut egui::Ui, kind: model::Kind) {
+    let size = egui::Vec2::splat(card::BADGE);
+    let (at, r) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().extend(card::badge(ui.ctx(), at, kind, |c| c));
+    r.on_hover_text(kind.name());
+}
+
 /// The badge of a type, as its filter looks when it is on; a plain task has none.
 fn kind_badge(kind: model::Kind) -> Option<egui::Button<'static>> {
     Some(chip(kind.name(), kind.color()?).sense(egui::Sense::hover()))
@@ -6061,8 +6077,38 @@ mod tests {
         assert_eq!(wires, BTreeSet::from([(1, 2), (4, 2), (1, 3)]));
         // a link to a task with a type has its badge
         let said = |id| drawn_text(|ui| drop(app.task_link(ui, RichText::new("it"), id, false)));
-        assert!(said(3).contains("bug") && said(4).contains("question"));
-        assert!(!said(1).contains("task"));
+        assert_eq!((said(3), said(4)), ("b\nit\n".into(), "q\nit\n".into()));
+        assert_eq!(said(1), "it\n");
+    }
+
+    #[test]
+    fn a_task_of_a_session_card_has_one_mark_and_only_a_dropped_one_is_struck() {
+        use model::{State, Status};
+        let of = |state, status| {
+            let (mark, _, struck) = task_mark(state, status);
+            (mark, struck)
+        };
+        // closed in `tf.md`, reported by the agent, or both: one look
+        for (state, status) in [
+            (Some(State::Done), Status::Pending),
+            (Some(State::Done), Status::Done),
+            (Some(State::InProgress), Status::Done),
+            (None, Status::Done),
+        ] {
+            assert_eq!(of(state, status), ("✔ done", false));
+        }
+        for status in [Status::Pending, Status::Working, Status::Done] {
+            assert_eq!(of(Some(State::Rip), status), ("rip", true));
+        }
+        assert_eq!(of(Some(State::InProgress), Status::Working).0, "▶ working");
+        let mut app = app(FOUR);
+        app.input.nodes[1].state = State::Rip;
+        let json =
+            r#"{"id":3,"ended":9,"tasks":[{"id":3,"status":"done"},{"id":2,"status":"done"}]}"#;
+        let s: model::Session = serde_json::from_str(json).unwrap();
+        let card = drawn_text(|ui| app.session_card(ui, &s, &mut None));
+        assert!(card.contains("✔ done  3  c"), "{card}");
+        assert!(card.contains("b\nrip  2  b"), "{card}");
     }
 
     #[test]

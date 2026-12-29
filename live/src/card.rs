@@ -140,9 +140,32 @@ fn line_font(z: f32) -> FontId {
     FontId::new(11.0 * z, FontFamily::Monospace)
 }
 
+/// The side of the badge of a type at the zoom 1.
+pub const BADGE: f32 = 18.0;
+
+/// The badge of the type `kind` in the square `at`: a filled round with the first letter of the type,
+/// for there is no room for the word, which the pointer on it says. It is the same on a card and in
+/// the bars. A plain task has none.
+pub fn badge(ctx: &Context, at: Rect, kind: Kind, fade: impl Fn(Color32) -> Color32) -> Vec<Shape> {
+    let Some(color) = kind.color() else {
+        return Vec::new();
+    };
+    let z = at.width() / BADGE;
+    let font = FontId::new(14.0 * z, FontFamily::Proportional);
+    let ink = fade(colors().ink);
+    let name = kind.name().chars().take(1).collect();
+    let galley = ctx.fonts_mut(|f| f.layout_no_wrap(name, font, ink));
+    let round = CornerRadius::same((9.0 * z) as u8);
+    let pos = at.center() - galley.size() / 2.0;
+    vec![
+        RectShape::filled(at, round, fade(color)).into(),
+        TextShape::new(pos, galley, ink).into(),
+    ]
+}
+
 /// Where the badge of the type is on the card that has `rect` of the screen, at the zoom `z`.
 fn badge_place(rect: Rect, z: f32) -> Rect {
-    let size = Vec2::splat(18.0 * z);
+    let size = Vec2::splat(BADGE * z);
     let corner = rect.right_top() + Vec2::new(-6.0, 4.0) * z;
     Rect::from_min_size(corner - Vec2::new(size.x, 0.0), size)
 }
@@ -354,18 +377,10 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         // the type is a filled badge in the corner, as the chip of the filter that is on: it is a
         // block of colour also where no text can be read
         let mut right = rect.right() - 6.0 * z;
-        if let Some((kind, color)) = kind.and_then(|k| Some((k, k.color()?))) {
-            let font = FontId::new(14.0 * z, FontFamily::Proportional);
-            let ink = fade(colors().ink);
-            // one letter: the time needs the room, and the pointer on it says the word
-            let name = kind.name().chars().take(1).collect();
-            let galley = ctx.ctx.fonts_mut(|f| f.layout_no_wrap(name, font, ink));
-            let badge = badge_place(rect, z);
-            let round = CornerRadius::same((9.0 * z) as u8);
-            shapes.push(RectShape::filled(badge, round, fade(color)).into());
-            let pos = badge.center() - galley.size() / 2.0;
-            shapes.push(TextShape::new(pos, galley, ink).into());
-            right = badge.left() - 4.0 * z;
+        if let Some(kind) = kind {
+            let at = badge_place(rect, z);
+            shapes.extend(badge(ctx.ctx, at, kind, fade));
+            right = at.left() - 4.0 * z;
         }
         if let Some(mut dot) = awaits {
             dot.translate(Vec2::new(right - rect.right() + 4.0 * z, 0.0));

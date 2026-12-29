@@ -343,7 +343,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   closed, `bug` with `done` the closed ones. A job shows with `job`, or with no chip on. A card has
   the colour of the status, and in its corner a filled badge of the type in the colour of its chip (a plain task has
   none): one letter, `b` for a bug, `q` for a question, `j` for a job, and the pointer on it says the word.
-  The bars have the whole word before a task. The first line of the card is the time the task was made, in
+  A link to a task in the bars has the same badge before it. In the card of a session a done task is
+  `✔ done` in green, and only a cancelled one is struck through. The first line of the card is the time the task was made, in
   UTC; a click on the icon beside it copies the id.
   The row `time` under the chips has two sliders, the start and the end of an interval, from the
   first task to the last; both ends are inclusive, and the interval is written under them in UTC. It

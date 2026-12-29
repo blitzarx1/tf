@@ -454,12 +454,13 @@ fn set_closing(task: &mut Task, session: Option<&str>, commits: Vec<String>) {
     task.commits = commits;
 }
 
+/// A title without the strike of a cancelled task.
+pub fn bare_title(title: &str) -> &str {
+    title.trim_start_matches("~~").trim_end_matches("~~")
+}
+
 fn set_heading(task: &mut Task, pic: Pic, by: Closing) {
-    let title = task
-        .title
-        .trim_start_matches("~~")
-        .trim_end_matches("~~")
-        .to_string();
+    let title = bare_title(&task.title).to_string();
     let title = if pic == Pic::Rip {
         format!("~~{title}~~")
     } else {

@@ -27,6 +27,7 @@ use crate::plan::{self, Plan};
 use crate::resume::Handed;
 use crate::store::{self, Spent, Store};
 use crate::tags;
+use crate::task::bare_title;
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
 use crate::transcript::{self, Entry, Usage};
@@ -486,7 +487,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             let noplay = noplay.map_or(String::new(), NoPlay::text);
             nodes.push(format!(
                 "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"{kind},\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked},\"noplay\":\"{}\",\"locked\":{locked}{commits}{session}}}",
-                escape(&t.title),
+                // the state says that a task is cancelled, and the page strikes it by itself
+                escape(bare_title(&t.title)),
                 state,
                 quoted(&t.tags),
                 escape(&index::label(home_of, home)),
@@ -3881,6 +3883,13 @@ mod tests {
         // on the first task and on the session, each commit once
         assert_eq!(json.matches(both).count(), 2, "{json}");
         assert_eq!(json.matches("\"commits\":[\"aaaa111\"]").count(), 1);
+    }
+
+    #[test]
+    fn a_cancelled_task_goes_out_without_the_strike_of_its_title() {
+        let json = one("## [rip] ~~a `b`~~\n`1`\n", &[], true);
+        let want = r#""title":"a `b`","state":"rip""#;
+        assert!(json.contains(want), "{json}");
     }
 
     #[test]
