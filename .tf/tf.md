@@ -157,6 +157,20 @@ The owner does not like how the header of the right bar looks, and wants it rewo
 * the counters of the sessions move to the right, where the switch of the theme was, one above the
   other, on one line with the logo. The hover says what they count.
 
+<details><summary>A</summary>
+
+A: Done in a0b5f8e. A grey sun or moon under the logo switches the theme; `check for updates`,
+   `update to ...` and `restart now` are links; the counters stand one above the other at the right
+   edge, on the line of the logo, and one hover says what all three count.
+
+   The symbols are painted, because the ones of the font have colours. `restart now` keeps its
+   `danger` badge.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/quiet-header?expand=1
+
+</details>
+
 ## [done] the time of the version, the title first on a session card, and `finalizing` while a session ends
 `1798549208` `session` `live` `cli`\
 `<1798542625` `<1798545992` `<1798195587` `<1798549655`\
