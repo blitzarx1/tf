@@ -193,7 +193,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   terminal is not opened twice. The command sets `TF_AGENT_RUN` for
   the session it opens, so the live knows the resumed session as the one it started: the block turns
   to `resumed`, and whatever goal that session starts with, it stays one session on the page. A
-  session resumed another way (the picker of `claude --resume`) is not known as that one. The
+  session resumed another way (the picker of `claude --resume`) is known by its Claude Code session: it
+  takes the place of the old one when it starts with one of its tasks. The
   server starts `claude` with the `PATH` of your login shell (`$SHELL -l -i`, asked once when the
   server starts), so the `claude` your terminal finds is found wherever `tf live` was run from: a
   terminal, an agent, an editor that never reads the startup files of the shell. The server answers only requests that name it as their host
@@ -279,7 +280,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of
-  several agents and projects show side by side. Every `tf session` command from Claude Code carries the id of that session (`CLAUDE_CODE_SESSION_ID`), so every session block has its row, whoever started it, and a click on it copies `claude --resume <id>`. `tf session picked` prints the tasks of its project
+  several agents and projects show side by side. An agent has one running session: when it starts again
+  with one of its tasks, in any order, the new session takes the place of the old one with its questions,
+  and with other tasks only the old one ends. It ends last, after the deploy when you chose one. The page
+  follows the server by itself: when the connection is lost it says `connection lost, reconnecting`, and
+  then shows what it missed, so an answer given in the terminal is on the page too. Every `tf session` command from Claude Code carries the id of that session (`CLAUDE_CODE_SESSION_ID`), so every session block has its row, whoever started it, and a click on it copies `claude --resume <id>`. `tf session picked` prints the tasks of its project
   the owner picked on the page (ctrl, cmd or shift click: a multiselect, the union of their cones is
   highlighted), one id per line, for the plan. The `▶ plan` button in the details of a task, or of a
   multiselect, asks an agent to plan it, whether a session runs or an agent only waits (a bare

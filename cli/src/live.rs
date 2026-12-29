@@ -62,7 +62,7 @@ pub const USAGE: &str = "usage: tf live [--port <n>] [--no-open]
   --no-open do not open the browser";
 const DEFAULT_PORT: u16 = 7878;
 const POLL: Duration = Duration::from_secs(1);
-const KEEP_ALIVE: Duration = Duration::from_secs(15);
+const KEEP_ALIVE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Default, PartialEq)]
 struct Opts {
@@ -1523,12 +1523,29 @@ impl State {
             Some(r) => r.to_path_buf(),
             None => self.owner(goal).unwrap_or(Path::new("")).to_path_buf(),
         };
+        // an agent has one running session: the others its Claude Code session has are the old ones.
+        // One that shares a task with this one goes on in it, whatever its goal; one that shares none
+        // is over
+        let (same, over): (Vec<&Session>, Vec<&Session>) = self
+            .sessions
+            .iter()
+            .filter(|x| x.ended.is_none() && !plan::transient(x.id))
+            .filter(|x| x.id != goal && claude.is_some() && x.claude.as_deref() == claude)
+            .partition(|x| x.tasks.iter().any(|t| tasks.iter().any(|n| n.0 == t.0)));
+        let ids_of = |all: Vec<&Session>| all.iter().map(|x| x.id).collect::<Vec<u64>>();
+        let kept_run = same.iter().find_map(|x| x.run);
+        let (same, mut over) = (ids_of(same), ids_of(over));
+        // a play its terminal has not taken yet is no old work: it still waits for the agent
+        over.retain(|g| !self.unheard.contains(g));
         // a goal that starts again keeps the agent the server started for it
         let before = self.sessions.iter().find(|x| x.id == goal);
         let kept = before.filter(|x| x.ended.is_none()).and_then(|x| x.run);
+        let kept = kept.or(kept_run);
         let run = run.filter(|n| self.runs.iter().any(|r| r.n == *n)).or(kept);
-        let replaced =
-            |x: &&Session| x.ended.is_none() && (x.id == goal || (run.is_some() && x.run == run));
+        let replaced = |x: &&Session| {
+            let again = x.id == goal || same.contains(&x.id);
+            x.ended.is_none() && (again || (run.is_some() && x.run == run))
+        };
         let claude = claude
             .map(str::to_string)
             .or_else(|| self.sessions.iter().find(replaced)?.claude.clone());
@@ -1565,10 +1582,12 @@ impl State {
         // a goal that starts again replaces its running session and its place in the history
         self.sessions
             .retain(|x| x.id != goal && !(run.is_some() && x.run == run && x.ended.is_none()));
-        // the session its Claude Code had while it planned with no goal is this one: the plan goes
-        // over with it
+        // the session its Claude Code had while it planned, with no goal or with another one, is this
+        // one: the plan goes over with it
         let before = |x: &&Session| plan::transient(x.id) && x.claude == s.claude;
-        if let Some(old) = self.sessions.iter().find(before).map(|x| x.id) {
+        let planned = self.sessions.iter().find(before).map(|x| x.id);
+        for old in planned.into_iter().chain(same) {
+            self.unheard.retain(|g| *g != old);
             self.sessions.retain(|x| x.id != old);
             let has = self.plans.iter().any(|(g, _)| *g == goal);
             self.plans.retain(|(g, _)| *g != old || !has);
@@ -1579,6 +1598,9 @@ impl State {
         self.sessions.push(s);
         // the agent of a terminal speaks, maybe as another Claude Code session (after `/clear`)
         self.unheard.retain(|g| *g != goal);
+        for old in over {
+            let _ = self.end(old);
+        }
         self.count_logs();
         self.unpick(&root);
         Ok(goal)
@@ -2601,8 +2623,10 @@ fn events(s: &mut TcpStream, shared: &Shared) -> std::io::Result<()> {
     s.write_all(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
     )?;
+    // the page may have been away: it loads the graph with every stream it opens. A stream that is
+    // lost is opened again well before `NO_PAGE` is over
     let mut seen = shared.state.lock().unwrap().version;
-    s.write_all(b": tf live\n\n")?;
+    s.write_all(format!("retry: 1000\nevent: graph\ndata: {seen}\n\n").as_bytes())?;
     loop {
         let (guard, timeout) = shared
             .changed
@@ -2612,7 +2636,8 @@ fn events(s: &mut TcpStream, shared: &Shared) -> std::io::Result<()> {
             .unwrap();
         if timeout.timed_out() {
             drop(guard);
-            s.write_all(b": keep-alive\n\n")?;
+            // an event, not a comment: the page has to see that the stream lives
+            s.write_all(b"event: beat\ndata:\n\n")?;
         } else {
             seen = guard.version;
             drop(guard);
@@ -4525,6 +4550,75 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_has_one_running_session_whatever_its_first_task() {
+        let doc = "## [todo] a\n`1`\n\n## [todo] b\n`2`\n\n## [todo] c\n`3`\n\n## [done] which?\n`7` `!question`\n";
+        let file = store::TempDb::new("one-session");
+        let server = || {
+            let store = Store::open(&file.0).unwrap();
+            let none = no_start();
+            server_over(vec![src(P, doc)], Path::new(HOME), none, Some(store))
+        };
+        let port = server();
+        let graph = |port| -> serde_json::Value {
+            let g = get(port, "/graph?all=1");
+            serde_json::from_str(g.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+        };
+        let of = |v: &serde_json::Value| -> Vec<(u64, Vec<u64>)> {
+            let ids = |s: &serde_json::Value| {
+                let tasks = s["tasks"].as_array().unwrap().iter();
+                tasks.map(|t| t["id"].as_u64().unwrap()).collect()
+            };
+            let all = v.as_array().unwrap().iter();
+            all.map(|s| (s["id"].as_u64().unwrap(), ids(s))).collect()
+        };
+        // it plans, its questions are answered and written, and it starts in another order
+        call_as(port, "POST", "/session", "1 2", &me());
+        call_as(port, "POST", "/plan/1/committed", "7", &me());
+        call_as(port, "POST", "/plan/1/add", "title: later\n\n", &me());
+        assert!(call_as(port, "POST", "/session", "2 1", &me()).ends_with("\r\n\r\n2"));
+        let g = graph(port);
+        assert_eq!(of(&g["sessions"]), [(2, vec![2, 1, 7])]);
+        assert_eq!(of(&g["history"]), []);
+        // its plan went over too
+        assert!(call_as(port, "GET", "/plan/2", "", &me()).contains("later"));
+        // an agent that is another one has a session of its own
+        let other = me().replace("d746a8bc", "e746a8bc");
+        call_as(port, "POST", "/session", "3", &other);
+        assert_eq!(of(&graph(port)["sessions"]).len(), 2);
+        call_as(port, "DELETE", "/session/3", "", &other);
+        // the next work of the agent shares no task with the last: that one is over
+        assert!(call_as(port, "POST", "/session", "3", &me()).ends_with("\r\n\r\n3"));
+        let g = graph(port);
+        assert_eq!(of(&g["sessions"]), [(3, vec![3])]);
+        assert_eq!(of(&g["history"]), [(2, vec![2, 1, 7])]);
+        // a deploy restarts the server: the session of a terminal runs on, and ends after it
+        let next = server();
+        assert_eq!(of(&graph(next)["sessions"]), [(3, vec![3])]);
+        assert!(call_as(next, "DELETE", "/session/3", "", &me()).starts_with("HTTP/1.1 200"));
+        assert_eq!(of(&graph(next)["sessions"]), []);
+    }
+
+    #[test]
+    fn a_play_that_waits_for_a_busy_terminal_is_not_ended_by_its_other_work() {
+        let mut st = State::new(world(), Some(PathBuf::from(HOME)), no_start());
+        let a = Path::new("/h/dev/a");
+        let running = |st: &State| -> Vec<u64> {
+            let on = st.sessions.iter().filter(|s| s.ended.is_none());
+            on.map(|s| s.id).collect()
+        };
+        st.listening.push((CLAUDE.into(), a.to_path_buf()));
+        st.send_play(CLAUDE, a, vec![7]).unwrap();
+        // the agent starts other work before it takes the play
+        assert_eq!(st.begin(&[10], Some(a), None, Some(CLAUDE)), Ok(10));
+        assert_eq!(running(&st), [7, 10]);
+        assert_eq!(st.sent[CLAUDE].len(), 1);
+        // it takes the play into its session: one session again
+        assert_eq!(st.begin(&[10, 7], Some(a), None, Some(CLAUDE)), Ok(10));
+        assert_eq!(running(&st), [10]);
+        assert!(st.unheard.is_empty());
+    }
+
+    #[test]
     fn a_draft_is_reworked_in_the_plan_only() {
         let port = server(vec![src(P, "## [draft] raw\n`1`\n\n## [todo] open\n`2`\n")]);
         call(port, "POST", "/session", "1");
@@ -6038,9 +6132,9 @@ mod tests {
         write!(ev, "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
         let mut line = String::new();
         let mut r = BufReader::new(ev.try_clone().unwrap());
-        while !line.starts_with(": tf live") {
+        while !line.starts_with("event: graph") {
             line.clear();
-            r.read_line(&mut line).unwrap();
+            assert!(r.read_line(&mut line).unwrap() > 0);
         }
         assert_eq!(ping(port).unwrap().pages, 1);
         assert!(call(port, "POST", "/opened", "").starts_with("HTTP/1.1 200"));
@@ -6167,13 +6261,16 @@ mod tests {
         assert!(get(port, "/graph?all=1").ends_with(&one(DOC, &[], true)));
 
         let mut ev = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        ev.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        ev.set_read_timeout(Some(KEEP_ALIVE * 2)).unwrap();
         write!(ev, "GET /events HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
         let mut r = BufReader::new(ev);
         let mut line = String::new();
-        while !line.starts_with(": tf live") {
-            line.clear();
-            r.read_line(&mut line).unwrap();
+        // a stream says at its start that there is a graph to load, and then that it lives
+        for want in ["event: graph", "event: beat"] {
+            while !line.starts_with(want) {
+                line.clear();
+                assert!(r.read_line(&mut line).unwrap() > 0);
+            }
         }
         *text.lock().unwrap() = format!("{DOC}\n## [todo] third\n`9`\n");
         let mut got = String::new();

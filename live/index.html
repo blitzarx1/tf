@@ -7,10 +7,13 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; }
       canvas { width: 100vw; height: 100vh; display: block; outline: none; }
+      #lost { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); padding: 4px 12px;
+        border-radius: 6px; background: #b3261e; color: #fff; font: 13px sans-serif; }
     </style>
   </head>
   <body>
     <canvas id="tf_live"></canvas>
+    <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <script type="module">
       import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_play, take_end, take_plan, wants_log, set_log, played } from "./tf_live.js";
       await init();
@@ -19,12 +22,61 @@
       // first graph, so that its cards are drawn where they were
       set_layout(await (await fetch("layout")).text());
       let all = null;
+      const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+      // one load at a time, so that an old graph never comes after a new one: a change during a load
+      // makes one more, and a load that fails or hangs is tried again
+      let stale = false;
+      let loading = false;
       const load = async () => {
-        all = wants_all();
-        set_graph(await (await fetch(all ? "graph?all=1" : "graph")).text());
+        stale = true;
+        if (loading) return;
+        loading = true;
+        while (stale) {
+          stale = false;
+          all = wants_all();
+          try {
+            const got = await fetch(all ? "graph?all=1" : "graph", { signal: AbortSignal.timeout(10000) });
+            if (!got.ok) throw new Error(`graph: ${got.status}`);
+            set_graph(await got.text());
+          } catch (e) {
+            console.warn("tf live: the graph is loaded again:", e);
+            stale = true;
+            await pause(1000);
+          }
+        }
+        loading = false;
       };
-      await load();
-      new EventSource("events").addEventListener("graph", load);
+      // the stream of the server says when the graph changed, at its start too, and beats every 5
+      // seconds. One that is closed or silent is opened again, whatever the browser does with it: the
+      // page would show an old picture, and the server would ask in the terminal
+      const SILENT = 15000;
+      const lost = document.getElementById("lost");
+      let stream = null;
+      let heard = 0;
+      const connect = () => {
+        stream?.close();
+        heard = Date.now();
+        stream = new EventSource("events");
+        const alive = () => {
+          heard = Date.now();
+          lost.hidden = true;
+        };
+        stream.addEventListener("beat", alive);
+        stream.addEventListener("graph", () => {
+          alive();
+          load();
+        });
+        stream.addEventListener("error", () => (lost.hidden = false));
+      };
+      const watch = () => {
+        const silent = Date.now() - heard > SILENT;
+        if (silent) lost.hidden = false;
+        // a closed stream is tried again every second, by this check
+        if (silent || stream.readyState === EventSource.CLOSED) connect();
+      };
+      connect();
+      setInterval(watch, 1000);
+      document.addEventListener("visibilitychange", () => document.hidden || watch());
       // the "show closed" box of the page changes the url of the graph
       setInterval(() => wants_all() !== all && load(), 200);
       // the log of the session that is shown, again when it grew
