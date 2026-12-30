@@ -47,9 +47,6 @@ tasks tab show what it is showing now.
 ## [draft] focus works across tabs
 `1798621693` `workspaces`
 
-## [draft] only session which had finalized step completed end up in history, others end up in the corresponding blocks: groomed, planned, implemented
-`1798625384`
-
 ## [todo] make regrooming with answers the default and let grooming link the task into a tree
 `1798625557` `grooming` `live` `skill`\
 `<1798551116`
@@ -311,39 +308,6 @@ A: Original wording: a task reference in any view shows only its id; it should b
 
 </details>
 
-## [todo] task shows its lifecycle with the session links of each stage in which it was performed
-`1798641788` `session` `live`\
-`<1798625384` `<1798628144` `<1798625135`
-
-The task should display its lifecycle, with a link to the session in which each corresponding stage
-was performed.
-
-The task is not limited to one session. It can be groomed in one session, planned in another,
-groomed again in a third and implemented in a fourth.
-
-The owner's decided restrictions:
-
-- Only one session works on the task at a time.
-- The next stage starts after the previous session has ended.
-- When a session stops before its stage is finished, the next session takes the task over as soon as
-  the previous one ends.
-
-These restrictions are implemented explicitly, so that a whole class of problems with races and
-similar problems is excluded.
-
-<details><summary>A</summary>
-
-A: Original wording: task should display it lifecycle with session links in which the corresponding
-   stage was performed
-
-   no need to limit task to 1 session. it can be groomed in 1 session, planned in other, regroomed
-   in another, implemented in other...
-
-   think of sane restrictions and lets explicitly implement them if any needed at all, to exlcude
-   class of problems with races and other problems
-
-</details>
-
 ## [todo] make the sidebars almost monochrome, with color kept for links
 `1798642395` `live` `filters`\
 `<1798032174` `<1798539524` `<1797430363`
@@ -370,16 +334,57 @@ A: Original wording: make the sidebar ui almost monochrome, keeping links in lin
 
 </details>
 
-## [draft] a per-project queue for implementation of planned tasks, at most 10 long, chosen after planning instead of starting at once
-`1798642701` `dynamic-plan-mode` `live`\
-`<1798225695`
+## [todo] a per-project queue for implementing planned tasks, at most 10 long, where the owner chooses after planning whether to implement now or queue the task
+`1798642701` `dynamic-plan-mode` `live` `session`\
+`<1798225695` `<1798204223`
 
-per project queue for implementation:
+After a task is planned, the owner chooses whether to implement it now or queue it for
+implementation.
 
-after task is planned, choose implement now or queue for implementation. this can regulate the
-parallel planning and implementation of tasks in 1 project. makes implementation order transparent.
-queue size id 10 max when queued for implementaiton reuses 'save as plan and implement later
-functionalit'
+- The queue is per project.
+- Its purpose is to regulate the parallel planning and implementation of tasks in one project.
+- It makes the order of implementation transparent.
+- The queue holds at most 10 tasks. When it already holds 10, queuing is refused, and the owner can
+  only implement now or keep the plan saved.
+- Queuing a task reuses the existing "save as plan and implement later" functionality.
+- The next queued task starts automatically when the previous implementation ends, in the order the
+  tasks were queued.
+
+<details><summary>A</summary>
+
+A: Original wording: a per-project queue for implementation of planned tasks, at most 10 long,
+   chosen after planning instead of starting at once
+
+   per project queue for implementation:
+
+   after task is planned, choose implement now or queue for implementation. this can regulate the
+   parallel planning and implementation of tasks in 1 project. makes implementation order
+   transparent. queue size id 10 max when queued for implementaiton reuses 'save as plan and
+   implement later functionalit'
+
+</details>
+
+## [todo] remove the limit of N generations from the focus, so the flat graph and the layer show every generation
+`1798644556` `graph` `ilayer` `live`\
+`<1798444410` `<1798447445` `<1798464932` `<1798464256`
+
+When the focused state of the interaction layer is shown, it clips the data above the Nth
+generation.
+
+The owner thinks that data should be kept on the layer, and the limit of N generations should be
+removed from the focused state.
+
+Decision from the owner: the flat graph and the layer both show every generation, with no limit.
+
+<details><summary>A</summary>
+
+A: Original wording: remove the limit of N generations from the focused state of the interaction
+   layer, keeping all its data on the layer
+
+   when we display the ilayer focused state clips data above Nth generations, i thinks we should
+   keep it, on the layer and remove this N generation limit
+
+</details>
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -512,6 +517,96 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] task shows its lifecycle with the session links of each stage in which it was performed
+`1798641788` `session` `live`\
+`<1798625384` `<1798628144` `<1798625135`\
+`24785777-89b9-4a1d-b7ff-3632f7d99a38` `@6c5d506`
+
+The task should display its lifecycle, with a link to the session in which each corresponding stage
+was performed.
+
+The task is not limited to one session. It can be groomed in one session, planned in another,
+groomed again in a third and implemented in a fourth.
+
+The owner's decided restrictions:
+
+- Only one session works on the task at a time.
+- The next stage starts after the previous session has ended.
+- When a session stops before its stage is finished, the next session takes the task over as soon as
+  the previous one ends.
+
+These restrictions are implemented explicitly, so that a whole class of problems with races and
+similar problems is excluded.
+
+<details><summary>A</summary>
+
+A: Original wording: task should display it lifecycle with session links in which the corresponding
+   stage was performed
+
+   no need to limit task to 1 session. it can be groomed in 1 session, planned in other, regroomed
+   in another, implemented in other...
+
+   think of sane restrictions and lets explicitly implement them if any needed at all, to exlcude
+   class of problems with races and other problems
+
+A: a task lists under each of its four stages all the sessions that did it, the newest first, and a
+   click focuses one. A session has an id of its own beside its goal, so a task may have several.
+
+   The answers of the owner:
+
+   * when a new session starts: the pick of the agent decides. `fresh` is a new session, `goes on in
+     its conversation` is the same one; a plan after a grooming is always a new session, and finalize
+     stays with the implementation;
+   * a stage that comes again: four stages, each with all its sessions.
+
+   The restrictions follow from one rule, which session has a task (`attached` in `cli/src/live.rs`),
+   and are listed in `README.md`: one running session at most, an agent that is gone is taken over, only
+   the last session offers the next step, a saved plan starts only while its tasks are its own, and a
+   late command of an older agent is refused.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Committed in 6c5d506,
+   merge request: https://github.com/blitzarx1/tf/compare/a-task-goes-through-sessions?expand=1
+
+   Note: 1798626267, 1798635384 and 1798642701 were written for the old sessions; look at them again
+   before they are planned.
+
+</details>
+
+## [done] the history of the sessions bar has only the sessions that finalized or whose tasks went on in a later session, the others stand in the blocks `groomed`, `planned` and `implemented`
+`1798625384` `session` `live`\
+`<1798628144` `<1798625135` `>1798641788`\
+`24785777-89b9-4a1d-b7ff-3632f7d99a38` `@6c5d506`
+
+Only a session that completed the step `finalize` ends up in the block `history` of the sessions
+bar.
+
+The other sessions that ended stand in the block of the last stage they completed:
+
+- `groomed`
+- `planned`
+- `implemented`
+
+A session whose tasks went on in a later session goes to `history` too. It has no button for the
+next step of the lifecycle there, because it is not the last session that changed the task.
+
+<details><summary>A</summary>
+
+A: Original wording: only session which had finalized step completed end up in history, others end
+   up in the corresponding blocks: groomed, planned, implemented
+
+A: the sessions bar has the ended sessions by the last stage they completed, and a block `stopped` for
+   one that completed none and has an open task (it replaces `to plan`). The server says the block by
+   rule (`block_of` in `cli/src/live.rs`), the page only draws it. The history has no next step.
+
+   The owner's answer to what happens with a session whose tasks went on: it goes to the history,
+   without the possibility to advance to the next lifecycle step, as it is not the last session which
+   changed the task.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Committed in 6c5d506,
+   merge request: https://github.com/blitzarx1/tf/compare/a-task-goes-through-sessions?expand=1
+
+</details>
 
 ## [done] interaction layers shown as an ordered horizontal list of filter chips, where a click goes to a level and deletes all levels above it, and a click with ctrl starts a new branch
 `1798637190` `live` `filters` `graph` `ilayer`\
