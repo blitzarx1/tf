@@ -106,7 +106,7 @@
         const ids = JSON.parse(take_pick());
         if (ids) fetch("pick", { method: "POST", body: ids.join(" ") });
       }, 200);
-      // the play button sends the tasks to the agent the owner chose, and the page focuses its session
+      // the play button starts a new session with the tasks, and the page focuses its session
       setInterval(async () => {
         // the list of a play button was opened: a small model looks at its tasks meanwhile
         const looked = JSON.parse(take_groom());

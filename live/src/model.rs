@@ -193,28 +193,6 @@ pub struct SessionTask {
     pub status: Status,
 }
 
-/// A session of an agent: the tasks of its plan in order, the first is the goal that names it, and
-/// the unix time of its last update.
-/// A Claude Code session in a terminal that listens for a play.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Terminal {
-    pub claude: String,
-    /// The project it listens in (`Task::root`): it gets the tasks that live there.
-    pub root: String,
-    /// The unix time it was used last, to the minute; 0 when it is not known.
-    #[serde(default)]
-    pub at: u64,
-    /// The goal of the last session it worked.
-    #[serde(default)]
-    pub goal: Option<u64>,
-    /// A session of it runs: it takes no play.
-    #[serde(default)]
-    pub busy: bool,
-    /// The name of the model it runs; empty when it is not known.
-    #[serde(default)]
-    pub model: String,
-}
-
 /// How far the grooming of a task is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -260,6 +238,8 @@ pub struct Grooming {
     pub failed: String,
 }
 
+/// A session of an agent: the tasks of its plan in order, the first is the goal that names it, and
+/// the unix time of its last update.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub id: u64,
@@ -346,9 +326,6 @@ pub struct Session {
     /// `background`, an agent of the live that goes on with its conversation. Empty when nobody does.
     #[serde(default)]
     pub takes: String,
-    /// Why nobody does.
-    #[serde(default)]
-    pub busy: String,
     /// How long its conversation is, in tokens: what goes on with it reads all of them. 0 when it is not
     /// known.
     #[serde(default)]
@@ -826,14 +803,6 @@ pub struct Input {
     /// The other ended sessions the server keeps, the newest first.
     #[serde(default)]
     pub history: Vec<Session>,
-    /// The projects (`Task::root`) where an agent waits for a play (`tf session wait`) and no session
-    /// runs: it gets a play of a task that lives there. Elsewhere the live starts an agent.
-    #[serde(default)]
-    pub waiting: Vec<String>,
-    /// The terminal sessions that listen for a play, the last used first: the owner may send a play to
-    /// one of them.
-    #[serde(default)]
-    pub terminals: Vec<Terminal>,
     /// The plans the agents of the running sessions propose in plan mode (kept in the memory of the
     /// server only): nothing of them is in `tf.md` before the approval.
     #[serde(default)]
@@ -1548,18 +1517,12 @@ pub fn code_block(text: &str) -> String {
 pub struct Play {
     /// The tasks the play takes, in the order of `ids`: the ones the live gives no `noplay`.
     pub ids: Vec<u64>,
-    /// Whether the click plays anything: a task is taken and every project of the taken ones has
-    /// an agent, or the live starts one.
+    /// Whether the click plays anything: a task is taken.
     pub can: bool,
     /// A line for each project of the taken tasks: who gets them.
     pub lines: Vec<String>,
     /// A line for each task that is not taken: its id and why, in the words of the live.
     pub skipped: Vec<String>,
-    /// The terminals the owner may send it to, the last used first; none when the taken tasks are
-    /// of several projects.
-    pub terminals: Vec<Terminal>,
-    /// The sessions it may be sent to, by id (`sessions_of`); none for several projects too.
-    pub sessions: Vec<u64>,
 }
 
 /// The most sessions a list offers: the last ones.
@@ -1573,33 +1536,18 @@ pub fn sessions_of(input: &Input, root: &str) -> Vec<u64> {
     of.map(|s| s.id).take(OFFERED).collect()
 }
 
-/// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`);
-/// who gets them is the rule of the server: an agent that waits in the project gets it; else the
-/// live starts its agent.
+/// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`), which
+/// starts a new agent in each project of them.
 pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     let picked = |id: &u64| input.nodes.iter().find(|t| t.id == *id);
     let picked: Vec<&Task> = ids.iter().filter_map(picked).collect();
     let taken: Vec<&&Task> = picked.iter().filter(|t| t.noplay.is_empty()).collect();
     let roots: BTreeSet<&str> = taken.iter().map(|t| t.root.as_str()).collect();
-    let has = |list: &[String], root: &str| list.iter().any(|l| l == root);
     let can = !roots.is_empty();
-    let lines: Vec<String> = roots
-        .iter()
-        .map(|root| {
-            let does = if has(&input.waiting, root) {
-                "goes to the waiting agent".to_string()
-            } else {
-                "starts claude".to_string()
-            };
-            format!("{root}: {does}")
-        })
-        .collect();
+    let lines = roots.iter().map(|root| format!("{root}: starts claude"));
+    let lines = lines.collect();
     let skipped = picked.iter().filter(|t| !t.noplay.is_empty());
-    let there = |t: &&Terminal| roots.len() == 1 && roots.contains(t.root.as_str());
-    let one = roots.first().filter(|_| roots.len() == 1);
     Play {
-        sessions: one.map_or(Vec::new(), |root| sessions_of(input, root)),
-        terminals: input.terminals.iter().filter(there).cloned().collect(),
         ids: taken.iter().map(|t| t.id).collect(),
         can,
         lines,
@@ -2036,10 +1984,8 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         sessions: input.sessions.clone(),
         planned: input.planned.clone(),
         history: input.history.clone(),
-        waiting: input.waiting.clone(),
         models: input.models.clone(),
         grooms: input.grooms.clone(),
-        terminals: input.terminals.clone(),
         plans: input.plans.clone(),
         tags: input.tags.clone(),
     }
@@ -2747,32 +2693,18 @@ mod tests {
         let play = play_does(&i, &[a]);
         assert!(play.can);
         assert_eq!(play.lines, ["dev/a: starts claude"]);
-        i.waiting = vec!["dev/a".into()];
         let play = play_does(&i, &[c, a, b]);
         assert!(play.can);
         assert_eq!(play.ids, [c, a, b]);
         assert_eq!(
             play.lines,
             [
-                "dev/a: goes to the waiting agent",
+                "dev/a: starts claude",
                 "dev/b: starts claude",
                 "dev/c: starts claude"
             ]
         );
         assert!(!play_does(&i, &[]).can);
-        // the terminals of the project are offered, for the tasks of one project only
-        let terminal = |claude: &str, root: &str| Terminal {
-            claude: claude.into(),
-            root: root.into(),
-            at: 0,
-            goal: None,
-            busy: false,
-            model: String::new(),
-        };
-        i.terminals = vec![terminal("u-2", "dev/b"), terminal("u-1", "dev/a")];
-        let offered = |ids: &[u64]| play_does(&i, ids).terminals;
-        assert_eq!(offered(&[a]), [terminal("u-1", "dev/a")]);
-        assert!(offered(&[a, b]).is_empty() && offered(&[c]).is_empty());
     }
 
     #[test]
@@ -2838,7 +2770,6 @@ mod tests {
         assert_eq!(i.sessions[0].claude, "u-1");
         assert_eq!(i.sessions[0].resume, "tf resume u-1");
         assert_eq!(i.sessions[1].claude, "");
-        assert_eq!(i.waiting.len(), 1);
     }
 
     #[test]

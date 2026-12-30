@@ -4877,7 +4877,7 @@ fn plan_request(
                     let ids: Vec<u64> = s.tasks.iter().map(|t| t.0).collect();
                     match *what {
                         "again" => st
-                            .dispatch(shared, &ids, None, models::DEFAULT)
+                            .dispatch(shared, &ids, Some("new"), models::DEFAULT)
                             .unwrap_or_else(|e| e),
                         _ => "ok".to_string(),
                     }
@@ -9355,6 +9355,10 @@ mod tests {
         assert!(get(port, "/graph").contains("\"planned\":[]"));
         call(port, "DELETE", "/session/7", "");
         save_a_plan(&home, port);
+        // a terminal that waits gets no plan: each one is a new session
+        let who = format!("Tf-Root: {root}\r\n");
+        thread::spawn(move || call_as(port, "GET", "/play?wait=5", "", &who));
+        until(port, "\"waiting\":[\"dev/a\"]");
         let said = call(port, "POST", "/plan/10/again", "");
         assert!(said.ends_with("started claude\n"), "{said}");
         let json = until(port, "\"state\":\"planning\"");
