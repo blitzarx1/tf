@@ -5,7 +5,7 @@ Rules for working on this repository (the cli, the skills, the installer). They 
 
 ## core values
 
-Three values, in order of priority. Keep them in mind in every task: use them as guidelines when
+Four values, in order of priority. Keep them in mind in every task: use them as guidelines when
 you plan and when you propose features. When what the owner asks contradicts one of them, say so
 before you plan, naming the value; the owner decides. A higher value wins over a lower one.
 
@@ -26,6 +26,9 @@ before you plan, naming the value; the owner decides. A higher value wins over a
    too: its text only, for its tasks are written to `tf.md` when it is saved, so deleting the file loses
    the saved plans and no task. So are the last five texts of the window `new task` that were closed and not created:
    they are no tasks yet, and deleting the file loses them.
+4. **Small context.** An agent loads what its step needs and nothing twice: the cost of a step is what its
+   agent reads. A feature says what it adds to the context of an agent, and what it saves; where a long
+   conversation and a fresh agent both work, the owner sees the size and chooses.
 
 ## before 1.0.0
 

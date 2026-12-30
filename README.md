@@ -177,8 +177,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   may still work), with the line that resumes it.
 * The agent the live starts by itself is Claude Code. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
-  the page always starts a new session: the server runs `claude` in the background, in plan mode (it changes nothing before you approve
-  the plan). So you can plan many tasks at once, each with an agent of its own; a task that is being
+  the page runs `claude` in the background, in plan mode (it changes nothing before you approve
+  the plan), in the session its tasks have, or in a new one when they have none. So you can plan many tasks at once, each with an agent of its own; a task that is being
   planned is locked, so no two agents plan the same one.
 * You choose the model of an agent the live starts, for the planning in the list of `plan`, where a click
   on a model starts, and for the implementation above `start implementation`: Opus 5.6 (the default there), Fable 5.2, Sonnet 5.6 or Haiku
@@ -224,7 +224,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   the session it opens, so the live knows the resumed session as the one it started: the block turns
   to `resumed`, and whatever goal that session starts with, it stays one session on the page. A
   session resumed another way (the picker of `claude --resume`) is known by its Claude Code session: it
-  takes the place of the old one when it starts with one of its tasks. The
+  goes on in the old one when it starts with one of its tasks. The
   server starts `claude` with the `PATH` of your login shell (`$SHELL -l -i`, asked once when the
   server starts), so the `claude` your terminal finds is found wherever `tf live` was run from: a
   terminal, an agent, an editor that never reads the startup files of the shell. The server answers only requests that name it as their host
@@ -293,9 +293,9 @@ lands in another file in silence. The agent uses them so that every agent does t
     them. `start implementation` starts an agent
     in the background, in the auto mode of Claude Code, with nothing but the plan (`tf -p <goal>`,
     which reads it with `tf plan show <goal>`), so the conversation of the planning is not paid for
-    again; it is off, and refused by the server, for an outdated plan. When there are sessions that can go
-    on, the click lists them under `new session in the background`, which stays the recommended choice; the
-    plan and its tasks then join the chosen session. When the agent fails the plan
+    again; it is off, and refused by the server, for an outdated plan. When the conversation of the planning
+    can go on, you choose the agent: `fresh`, which reads the plan only, or `goes on in its conversation`, with its size.
+    Both stay on the same card, with one log. When the agent fails the plan
     waits again. `plan again` plans the tasks anew, `discard` forgets the plan and leaves the tasks. A
     session that works one of the tasks in another way ends the plan too.
 
@@ -313,21 +313,26 @@ lands in another file in silence. The agent uses them so that every agent does t
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of
   several agents and projects show side by side. An agent has one running session: when it starts again
-  with one of its tasks, in any order, the new session takes the place of the old one with its questions,
-  and with other tasks only the old one ends. It ends last, after the deploy when you chose one. The page
+  with one of its tasks, in any order, it goes on in that session, and with other tasks the old one ends. It ends last, after the deploy when you chose one. The page
   follows the server by itself: when the connection is lost it says `connection lost, reconnecting`, and
   then shows what it missed, so an answer given in the terminal is on the page too. Every `tf session` command from Claude Code carries the id of that session (`CLAUDE_CODE_SESSION_ID`), so every session block has its row, whoever started it, and a click on it copies `claude --resume <id>`. `tf session picked` prints the tasks of its project
   the owner picked on the page (ctrl, cmd or shift click: a multiselect, the union of their cones is
   highlighted), one id per line, for the plan. The `▶ plan` button in the details of a task, or of a
-  multiselect, has it planned: a click opens the list of the models, and a click on one starts a new session in the
-  background with it, every time. The session is on the page at once, and focused.
+  multiselect, has it planned: a click opens the list of the models, and a click on one starts the planning in the
+  background with it. The session is on the page at once, and focused.
+* One session goes with its tasks through their whole life: grooming, plan, implementation, deploy. A task has one session, and
+  the page shows the next step of it (`groom`, `plan`, the plan to approve, `start implementation`, the end) in the same words on the card, in
+  the details of the session and in the details of the task, which name each other as links. When a task has a session already, `plan` goes on in it, with all its open tasks
+  (`▶ plan 3 tasks of this session`). An agent that ends, stops or fails leaves its open tasks there. You free them with `end` or
+  `discard` on the card; they are free too when the session is gone from the history. The tasks that your approved plan
+  writes join the session, and so do the open tasks that block one of its tasks. Any other is refused with the reason: it has a session of its own.
   The `groom` button beside it, for a draft and for a task of the backlog (or `groom 2 of 5 tasks` of a multiselect), has a model put
   the task in order with no planning: a clear title and description, its tags and its links. A click opens the list of the models, and
-  a click on one starts it, with a session for each task: `default` is the one the hook `groom` names (Haiku), and the pick is not
+  a click on one starts it, with one session for all of them (one for each project): `default` is the one the hook `groom` names (Haiku), and the pick is not
   kept for the next time. What it finds shows in the graph while it is written, dashed, for nothing of it is in `tf.md`: it is in the memory of the
   live only, and a restart loses it. On the card of the session you correct the texts, set the type (when the model finds that another one fits, it is
   suggested, and only your click changes it) and drop a tag or a link with a click, answer
-  what is unclear, with one of the options it offers or in your words, and see which model is recommended for the planning, and then `accept` it: the draft is a `[todo]`. For the backlog you choose
+  what is unclear, with one of the options it offers or in your words, and see which model is recommended for the planning, and then `accept` it: the draft is a `[todo]`. Each task is accepted, corrected, groomed again or discarded by itself; a discarded one leaves the session. When none waits the session stays, and its next step is `plan`. For the backlog you choose
   `keep in backlog`, `move to todo` or `rip`, and one of them is recommended with its reason. `groom again` sends it back
   with your words and your answers, to the same model or to another one you pick above it (an answer you accept without that is written under the text), and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
   Beside `groom` stands `edit`, for one draft or one task of the backlog: it opens the title and the description as text boxes in the
@@ -335,17 +340,14 @@ lands in another file in silence. The agent uses them so that every agent does t
   pick a model, and `groom again` starts a grooming with your words; its card is the one of a draft, and the accepted task stays a `[todo]`. A task
   that a session or a saved plan has gets neither, nor does a closed one. When the task was changed in `tf.md` while you typed, the
   edit is refused with the reason, and your words stay in the box.
-  A saved plan may be implemented in a session that is there already, also one that has ended: the list of `start
-  implementation` has the last five of the project under the new session, each with its title, when it ended and how long its
-  conversation is (`142.0k tokens`, all of which its agent reads again). The session runs again on
-  the same card, with its old tasks, the new ones and one log, and its agent goes on with the same
-  conversation in the background. The list leaves out a session whose agent works, whose conversation works another
-  session or is not on this machine; one that is open in a terminal is refused at the click, with the reason. A multiselect over several projects starts a session in each. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
+  A session that goes on asks with which agent: the one that `goes on in its conversation`, with how long that is
+  (`142.0k tokens`, all of which it reads again), or a `fresh` one. The first is not there when the
+  conversation works another session or is not on this machine; one that is open in a terminal is refused at the click, with the reason. A multiselect over several projects starts a session in each. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session is locked (`· locked` on its card). There is no
   button where it can plan nothing, only the reason, and of
   a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
-  to every `POST /play`. The lock ends with the session; a session whose plan is ready and that
-  nobody resumed has an `end` button on its block for that, the only session the page ends. The
+  to every `POST /play`. The lock ends when the task is closed or free; a session that
+  no agent works has an `end` button on its block for that, and the page ends no other. The
   hint of the button names the projects in which a session starts. The page shows a block
   per session in the left bar, with its project: the running ones, then the history of the ended
   ones (the last 50, kept in `~/.tf/.tf.db`); the search of the bar (`ctrl+/`) hides the sessions

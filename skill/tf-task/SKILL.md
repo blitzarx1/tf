@@ -36,8 +36,8 @@ and before reading the code; the plan names the custom skills it applies, or say
    Plan (plan mode, rule 3) the implementation and ask about anything it leaves open (rule 13 of
    `tf`: the tasks the plan derives go to the live page with `tf plan`, the questions with
    `AskUserQuestion`, always with options);
-   start the live session (rule 12 of `tf`) before plan mode, and read the tasks
-   the owner picked (`tf session picked`); implement only after the owner approves the plan. The plan covers the open tasks behind the
+   read the tasks the owner picked (`tf session picked`) and start the live session with them (rule 12 of
+   `tf`) before plan mode; implement only after the owner approves the plan. The plan covers the open tasks behind the
    task as the skill `tf` says (`## deps`): the order, any `[rip]` task, any `[backlog]` task it promotes, a
    job it runs, and where it proposes to stop. Implement them in that order and close each as
    `tf-followup` says. A task created by `tf <description>` is worked the same way once written;

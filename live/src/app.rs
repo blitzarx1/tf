@@ -88,7 +88,7 @@ thread_local! {
     static GROOM: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     /// The requests about groomings, the path and the body; the page sends each to the server, in order.
     static GROOMING: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
-    static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
+    static PLAY: RefCell<Option<(Vec<u64>, String, bool)>> = const { RefCell::new(None) };
     /// The task typed in the window, as the body of a request; the page sends it to the server.
     static NEW: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     /// What the server is to be asked about the unfinished tasks, in order.
@@ -159,7 +159,7 @@ pub fn take_grooming() -> Vec<(String, String)> {
 
 /// The tasks the owner sent with the play button and the model of the agent, if any since the
 /// last call.
-pub fn take_play() -> Option<(Vec<u64>, String)> {
+pub fn take_play() -> Option<(Vec<u64>, String, bool)> {
     PLAY.with(|p| p.borrow_mut().take())
 }
 
@@ -1007,11 +1007,11 @@ impl App {
         let waits = |r: &(u64, String)| input.planned.iter().any(|s| s.id == r.0);
         self.start_refused = self.start_refused.take().filter(waits);
         // the words are about the result that is there
-        let ready = |s: &model::Session| {
-            let g = s.grooming.as_ref();
-            g.is_some_and(|g| g.state == model::GroomState::Ready)
+        let ready = |g: &model::Grooming| g.state == model::GroomState::Ready;
+        let there = |r: &(u64, String)| {
+            let mut all = input.sessions.iter().flat_map(|s| &s.groomings);
+            all.any(|g| g.id == r.0 && ready(g))
         };
-        let there = |r: &(u64, String)| input.sessions.iter().any(|s| s.id == r.0 && ready(s));
         self.groom_refused = self.groom_refused.take().filter(there);
         let first = self.input.nodes.is_empty();
         let (old_nodes, old_edges) = shape(&self.input);
@@ -3387,7 +3387,12 @@ impl App {
             self.open_overlay(Of::Sessions);
         }
         let [running, planned, history] = self.visible_sessions();
-        if running.is_empty() && planned.is_empty() && history.is_empty() {
+        // the ones that rest with open tasks wait for the owner, as a saved plan does
+        let (rest, history): (Vec<_>, Vec<_>) = history.into_iter().partition(|s| s.next.is_some());
+        if [&running, &planned, &rest, &history]
+            .iter()
+            .all(|x| x.is_empty())
+        {
             ui.add_space(4.0);
             ui.label(RichText::new("no session matches").small().color(muted));
             return;
@@ -3403,7 +3408,11 @@ impl App {
                 self.session_block(ui, s, &mut select, &mut whole);
             }
         }
-        for (name, sessions) in [("planned", planned), ("history", history)] {
+        for (name, sessions) in [
+            ("planned", planned),
+            ("to plan", rest),
+            ("history", history),
+        ] {
             if sessions.is_empty() {
                 continue;
             }
@@ -3488,9 +3497,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|a| a.state == model::AgentState::Ready)
             || s.approve
-            || s.grooming
-                .as_ref()
-                .is_some_and(|g| g.state == model::GroomState::Ready)
+            || s.next == Some(model::Next::Groom)
             || model::end_question(&self.input, s.id)
                 .is_some_and(|q| q.awaits == model::Awaits::Page);
         let mut frame = egui::Frame::group(ui.style());
@@ -3530,26 +3537,9 @@ impl App {
                 let line = ui.label(RichText::new(text).small().color(muted));
                 line.on_hover_text(COST_HINT);
             }
-            if running {
-                self.end_ui(ui, s.id, "card");
-                self.approve_ui(ui, s);
-                match &s.grooming {
-                    Some(g) => self.groom_ui(ui, s, g),
-                    None => self.plan_ui(ui, s.id, select),
-                }
-            }
-            self.saved_ui(ui, s);
-            // the live says which session the page may end: a plan that waits and nobody resumed
-            if s.ends
-                && ui
-                    .small_button("end")
-                    .on_hover_text(
-                        "end this session: its tasks are free to play again; the plan stays in \
-                         the session of the agent, its id above still resumes it",
-                    )
-                    .clicked()
-            {
-                END.with(|e| e.set(Some(s.id)));
+            self.next_ui(ui, s, "card", None);
+            if running && s.groomings.is_empty() {
+                self.plan_ui(ui, s.id, select);
             }
             self.goal_ui(ui, s);
             for st in &s.tasks {
@@ -3566,6 +3556,67 @@ impl App {
                 }
             }
         });
+    }
+
+    /// What the owner does next with the session, in one way wherever it is drawn: on its card, in its view and in
+    /// the view of the task `task` of it. More than one of them may be on the screen, so `place` is in the ids.
+    fn next_ui(&self, ui: &mut egui::Ui, s: &model::Session, place: &str, task: Option<u64>) {
+        if s.ended.is_none() {
+            // the view of a session asks it over everything else
+            if place != "summary" {
+                self.end_ui(ui, s.id, place);
+            }
+            self.approve_ui(ui, s, place);
+            let mine = |g: &&model::Grooming| task.is_none_or(|id| id == g.id);
+            for (i, g) in s.groomings.iter().filter(mine).enumerate() {
+                if i > 0 {
+                    ui.separator();
+                }
+                self.groom_ui(ui, s, g, place);
+            }
+        }
+        self.saved_ui(ui, s, place);
+        // the view of a task has the button at its top
+        if s.next == Some(model::Next::Plan) && task.is_none() {
+            let open = model::open_tasks(&self.input, s.id);
+            ui.push_id(("play", place), |ui| self.play_button(ui, &open));
+        }
+        // the live says which session the page may end
+        let hint =
+            "end this session: its open tasks are free, and another session may take them. The \
+                    id of its conversation still resumes it";
+        if s.ends && ui.small_button("end").on_hover_text(hint).clicked() {
+            END.with(|e| e.set(Some(s.id)));
+        }
+    }
+
+    /// Whether the next agent goes on in the conversation of the session or is a fresh one: a click picks, and
+    /// the pick stays for this choice. `first` is what is picked before. True for the conversation.
+    fn way_ui(ui: &mut egui::Ui, s: &model::Session, first: bool) -> bool {
+        let id = egui::Id::unique(("way", s.id));
+        let mut pick = ui.data(|d| d.get_temp::<bool>(id));
+        let on = pick.unwrap_or(first);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("agent").small().color(colors().muted));
+            let hint = "a new conversation: the agent reads the plan or the tasks and nothing else, which \
+                        costs least";
+            let fresh = ui.selectable_label(!on, "fresh");
+            if fresh.on_hover_text(hint).clicked() {
+                pick = Some(false);
+            }
+            let name = match Self::size_of(s) {
+                Some(size) => format!("goes on in its conversation ({size})"),
+                None => "goes on in its conversation".into(),
+            };
+            let hint = "the agent remembers all that was said, and reads all of it again";
+            if ui.selectable_label(on, name).on_hover_text(hint).clicked() {
+                pick = Some(true);
+            }
+        });
+        if let Some(pick) = pick {
+            ui.data_mut(|d| d.insert_temp(id, pick));
+        }
+        pick.unwrap_or(first)
     }
 
     /// The first row of a session: the indicator of its state, which the hover names, its title and its
@@ -3677,7 +3728,7 @@ impl App {
 
     /// The approval of a plan that waits for it: `start implementation`, or `keep planning` with
     /// what the owner wants changed.
-    fn approve_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+    fn approve_ui(&self, ui: &mut egui::Ui, s: &model::Session, place: &str) {
         if !s.approve {
             let stopped = |a: &model::Started| a.state == model::AgentState::Stopped;
             if s.mode == Some(model::Mode::Ready) && !s.agent.as_ref().is_some_and(stopped) {
@@ -3701,16 +3752,27 @@ impl App {
         Self::look_ui(ui, s.looks, "looking at the plan...", "");
         let name = self.input.models.iter().find(|m| m.id == model);
         let same = name.is_none_or(|m| runs.is_some_and(|a| a.model == m.name));
-        let hint = match same {
-            true => "approve the plan: the agent leaves plan mode and starts the work",
-            false => {
-                "approve the plan: it is saved, and a new agent with this model reads and implements it"
+        // the conversation of a terminal is open: only the terminal itself goes on in it
+        let on = match runs {
+            Some(_) if !model.is_empty() => Self::way_ui(ui, s, same),
+            _ => same,
+        };
+        let hint = match (same, on) {
+            (true, true) => "approve the plan: the agent leaves plan mode and starts the work",
+            (false, true) => {
+                "approve the plan: it is saved, and this model goes on in the conversation and implements it"
             }
+            _ => "approve the plan: it is saved, and a new agent reads and implements it",
+        };
+        let how = match (runs.is_some() && !model.is_empty(), on) {
+            (false, _) => model,
+            (_, true) => format!("{model} on"),
+            (_, false) => format!("{model} fresh"),
         };
         ui.horizontal_wrapped(|ui| {
             let start = ui.add_enabled(s.held.is_empty(), start);
             if start.on_hover_text(hint).clicked() {
-                Self::say(s.id, "start", model);
+                Self::say(s.id, "start", how);
             }
             // a plan with no task has nothing to be kept for
             if proposes || !s.tasks.is_empty() {
@@ -3723,7 +3785,7 @@ impl App {
             }
         });
         Self::held_ui(ui, s);
-        let id = egui::Id::unique(("keep planning", s.id));
+        let id = egui::Id::unique(("keep planning", place, s.id));
         let (text, _) = kept_input(ui, id, "what to change", "");
         ui.horizontal_wrapped(|ui| {
             let hint = "do not approve: the agent goes on planning, with your words";
@@ -3746,7 +3808,7 @@ impl App {
     }
 
     /// What the owner does with a saved plan.
-    fn saved_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+    fn saved_ui(&self, ui: &mut egui::Ui, s: &model::Session, place: &str) {
         let Some(saved) = &s.saved else { return };
         ui.add_space(4.0);
         if !saved.changed.is_empty() {
@@ -3760,49 +3822,31 @@ impl App {
         Self::held_ui(ui, s);
         let model = self.models_ui(ui, ("start", s.id), None, s.advice.as_ref());
         Self::look_ui(ui, s.looks, "looking at the plan...", "");
-        let sessions = model::sessions_of(&self.input, &s.root);
-        // whether the list of who may implement it is open
-        let list = egui::Id::unique(("start list", s.id));
-        let mut open = ui.data(|d| d.get_temp::<bool>(list)).unwrap_or(false);
-        ui.horizontal_wrapped(|ui| {
-            let start = RichText::new("▶ start implementation").color(colors().ink);
-            let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
-            let hint = "the live starts an agent on this plan: it implements it with no planning";
-            let may = saved.changed.is_empty() && s.held.is_empty();
-            let start = ui.add_enabled(may, start);
-            if start.on_hover_text(hint).clicked() {
-                if sessions.is_empty() {
-                    Self::say(s.id, "implement", model.clone());
-                }
-                open = !open;
-            }
-            open &= may && !sessions.is_empty();
-            let hint = "forget this plan and plan its tasks again, as `▶ plan` does";
-            if ui.small_button("plan again").on_hover_text(hint).clicked() {
-                Self::say(s.id, "again", String::new());
-            }
-            let hint = "forget this plan: its tasks stay in tf.md, open and free";
-            if ui.small_button("discard").on_hover_text(hint).clicked() {
-                Self::say(s.id, "discard", String::new());
-            }
-        });
-        if open {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
+        let on = s.takes && Self::way_ui(ui, s, false);
+        ui.push_id(place, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let start = RichText::new("▶ start implementation").color(colors().ink);
+                let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
                 let hint =
-                    "a new agent reads the plan and nothing else: the fresh start costs least";
-                let mut to =
-                    Self::offer(ui, "new session in the background", hint, true).then(String::new);
-                if let Some(id) = self.sessions_list_ui(ui, &sessions) {
-                    to = Some(id.to_string());
+                    "the live starts an agent on this plan: it implements it with no planning";
+                let may = saved.changed.is_empty() && s.held.is_empty();
+                let start = ui.add_enabled(may, start);
+                if start.on_hover_text(hint).clicked() {
+                    let how = if on { "on" } else { "fresh" };
+                    let how = format!("{model} {how}").trim().to_string();
+                    Self::say(s.id, "implement", how);
                 }
-                if let Some(to) = to {
-                    let to = format!("{to} {model}").trim().to_string();
-                    Self::say(s.id, "implement", to);
-                    open = false;
+                let hint = "forget this plan and plan the open tasks of the session again";
+                if ui.small_button("plan again").on_hover_text(hint).clicked() {
+                    Self::say(s.id, "again", String::new());
+                }
+                let hint =
+                    "forget this plan and end the session: its tasks stay in tf.md, open and free";
+                if ui.small_button("discard").on_hover_text(hint).clicked() {
+                    Self::say(s.id, "discard", String::new());
                 }
             });
-        }
-        ui.data_mut(|d| d.insert_temp(list, open));
+        });
         let refused = self.start_refused.as_ref().filter(|r| r.0 == s.id);
         let why = refused.map_or(&s.refused, |r| &r.1);
         if !why.is_empty() {
@@ -4106,6 +4150,7 @@ impl App {
                 .show(ui, |ui| self.end_ui(ui, s.id, "summary"));
             ui.separator();
         }
+        let mut jump = None;
         egui::ScrollArea::vertical()
             .id_salt(("session view", s.id))
             .auto_shrink([false, false])
@@ -4116,6 +4161,7 @@ impl App {
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
                 self.session_id_ui(ui, &s.claude, &s.resume);
                 self.commits_ui(ui, &s.commits);
+                self.next_ui(ui, s, "summary", None);
                 Self::stats_ui(ui, s);
                 ui.add_space(6.0);
                 let count = |of: &dyn Fn(&&model::Task) -> bool| tasks.iter().filter(of).count();
@@ -4145,7 +4191,9 @@ impl App {
                 ui.add_space(6.0);
                 for t in &tasks {
                     let text = RichText::new(format!("· {}", t.title)).color(t.color());
-                    ui.add(egui::Label::new(text).wrap());
+                    if self.task_link(ui, text, t.id, false).clicked() {
+                        jump = Some(t.id);
+                    }
                 }
                 if !s.plan.is_empty() {
                     ui.separator();
@@ -4161,6 +4209,10 @@ impl App {
                 self.hooks_ui(ui, s);
                 self.log_ui(ui, s.id);
             });
+        // a click on a task of it focuses that
+        if let Some(id) = jump {
+            self.focus_on(id, ui.input(|i| i.time));
+        }
     }
 
     /// What the session hooks said last, each folded under its name; a call that failed is a small
@@ -4695,7 +4747,8 @@ impl App {
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let task_session = (task.session.clone(), task.resume.clone());
         let task_commits = task.commits.clone();
-        let (mut jump, mut by_tag, mut by_project) = (None, None, None);
+        let attached = task.attached;
+        let (mut jump, mut go, mut by_tag, mut by_project) = (None, None, None, None);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -4714,21 +4767,26 @@ impl App {
                 }
                 self.session_id_ui(ui, &task_session.0, &task_session.1);
                 self.commits_ui(ui, &task_commits);
-                // the session that holds this task: the agent the live started for it, and the
-                // Claude Code session it runs in
-                let session = self
-                    .input
-                    .sessions
-                    .iter()
-                    .find(|s| s.tasks.iter().any(|t| t.id == id));
+                // the session it is attached to: a click focuses it, and its next step is here too
+                let session = attached.and_then(|goal| self.session(goal));
                 if let Some(s) = session {
-                    if let Some(started) = &s.agent {
+                    let name = match s.title.is_empty() {
+                        true => self.session_title(s),
+                        false => s.title.clone(),
+                    };
+                    let hint = "the session of this task: a click focuses it";
+                    let text = RichText::new(format!("session · {name}")).small();
+                    if ui.link(text).on_hover_text(hint).clicked() {
+                        go = Some(s.id);
+                    }
+                    if let Some(started) = s.agent.as_ref().filter(|_| s.ended.is_none()) {
                         self.started_ui(ui, started, s.finalizing);
                     }
                     // a task that names a session itself has its row already
                     if task_session.0.is_empty() {
                         self.session_id_ui(ui, &s.claude, &s.resume);
                     }
+                    self.next_ui(ui, s, "task", Some(id));
                 }
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
@@ -4746,7 +4804,7 @@ impl App {
                     }
                 });
                 if reworked {
-                    let groomed = session.is_some_and(|s| s.grooming.is_some());
+                    let groomed = session.is_some_and(|s| !s.groomings.is_empty());
                     let text = match groomed {
                         true => "as it was groomed: `tf.md` gets it when you accept it",
                         false => "a draft as the plan reworks it: `tf.md` gets it at the approval",
@@ -4842,6 +4900,9 @@ impl App {
         if let Some(id) = jump {
             self.focus_on(id, ui.input(|i| i.time));
         }
+        if let Some(id) = go {
+            self.focus_session(id, ui.input(|i| i.time));
+        }
         if let Some(tag) = by_tag {
             self.filter_by_tag(tag);
         }
@@ -4870,6 +4931,10 @@ impl App {
             return play.skipped;
         }
         let text = match (ids.len(), play.ids.len()) {
+            // with all that is open there
+            _ if play.new == 0 && play.sessions.len() == 1 && play.all > 1 => {
+                format!("▶ plan {} tasks of this session", play.all)
+            }
             (1, _) => "▶ plan".to_string(),
             (all, taken) if taken == all => format!("▶ plan {all} tasks"),
             (all, taken) => format!("▶ plan {taken} of {all} tasks"),
@@ -4895,8 +4960,8 @@ impl App {
             GROOM.with(|g| *g.borrow_mut() = Some(play.ids.clone()));
         }
         if shown {
-            if let Some(model) = self.play_list_ui(ui, &play) {
-                PLAY.with(|p| *p.borrow_mut() = Some((play.ids.clone(), model)));
+            if let Some((model, on)) = self.play_list_ui(ui, &play) {
+                PLAY.with(|p| *p.borrow_mut() = Some((play.ids.clone(), model, on)));
                 shown = false;
             }
         }
@@ -4948,8 +5013,8 @@ impl App {
         }
     }
 
-    /// The models for the grooming of the tasks `ids`, while the list is open: a click on one starts it, with a
-    /// session for each task. The pick is not kept. `toggled` opens or closes the list, and `close` closes it.
+    /// The models for the grooming of the tasks `ids`, while the list is open: a click on one starts it, in
+    /// one session for all of them. The pick is not kept. `toggled` opens or closes the list, and `close` closes it.
     fn groom_list_ui(&self, ui: &mut egui::Ui, ids: &[u64], toggled: bool, close: bool) {
         let id = egui::Id::unique(("groom list", ids));
         let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) != toggled;
@@ -4976,14 +5041,14 @@ impl App {
     /// The grooming of a task on the card of its session: what the model makes of it while it writes, then
     /// the result, which the owner corrects and accepts, sends back or drops. Nothing of it is in `tf.md`
     /// before.
-    fn groom_ui(&self, ui: &mut egui::Ui, s: &model::Session, g: &model::Grooming) {
+    fn groom_ui(&self, ui: &mut egui::Ui, s: &model::Session, g: &model::Grooming, place: &str) {
         use model::GroomState::*;
         let muted = colors().muted;
         let small = |ui: &mut egui::Ui, text: &str, color| {
             ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap())
         };
         let say = |what: &str, body: String| {
-            Self::groom_say(format!("grooming/{}/{what}", s.id), body);
+            Self::groom_say(format!("grooming/{}/{}/{what}", s.id, g.id), body);
         };
         let named = self.input.models.iter().find(|m| m.id == g.model);
         let phase = match (g.state, named) {
@@ -4998,7 +5063,13 @@ impl App {
             _ => model::Phase::Grooming.color(),
         };
         ui.label(RichText::new(phase).color(color).strong());
-        let refused = self.groom_refused.as_ref().filter(|r| r.0 == s.id);
+        // with others beside it the result says whose it is
+        if s.groomings.len() > 1 && place != "task" {
+            let task = self.input.nodes.iter().find(|t| t.id == g.id);
+            let name = task.map_or(String::new(), |t| t.title.clone());
+            small(ui, &format!("{}  {name}", g.id), muted);
+        }
+        let refused = self.groom_refused.as_ref().filter(|r| r.0 == g.id);
         let why = refused.map_or(&g.failed, |r| &r.1);
         if !why.is_empty() {
             small(ui, why, colors().orange);
@@ -5006,10 +5077,10 @@ impl App {
         let ready = g.state == Ready;
         let (mut answers, mut unsent) = (Vec::new(), None);
         let plan = self.input.plans.iter().find(|p| p.goal == s.id);
-        if let Some(d) = plan.and_then(|p| p.drafts.first()) {
+        if let Some(d) = plan.and_then(|p| p.drafts.iter().find(|d| d.id == g.id)) {
             // the texts belong to this result: another one starts with its own, also after a restart of the
             // server, which counts from the start again
-            let id = egui::Id::unique(("groomed", s.id, s.at, g.n));
+            let id = egui::Id::unique(("groomed", place, g.id, s.at, g.n));
             let mut now = d.clone();
             let mut left = false;
             if ready {
@@ -5089,7 +5160,7 @@ impl App {
         if g.state == Writing {
             return;
         }
-        let id = egui::Id::unique(("groom again", s.id));
+        let id = egui::Id::unique(("groom again", place, g.id));
         let words = match g.state {
             Runs => String::new(),
             _ => kept_input(ui, id, "what to change", "").0,
@@ -5097,7 +5168,7 @@ impl App {
         // the model of the next try: the one of this try until the owner picks another
         let mut picked = g.model.clone();
         if g.state != Runs {
-            let id = egui::Id::unique(("groomed", s.id, s.at, g.n)).with("model");
+            let id = egui::Id::unique(("groomed", place, g.id, s.at, g.n)).with("model");
             picked = ui.data(|d| d.get_temp(id)).unwrap_or(picked);
             groom_model_row(ui, &self.input.models, &mut picked);
             ui.data_mut(|d| d.insert_temp(id, picked.clone()));
@@ -5351,42 +5422,27 @@ impl App {
         row.inner
     }
 
-    /// The sessions whose conversation an agent may go on with: what each is about, when it ended and
-    /// how long it is. Returns the one that was clicked.
-    fn sessions_list_ui(&self, ui: &mut egui::Ui, ids: &[u64]) -> Option<u64> {
-        let mut to = None;
-        let all = ids.iter().filter_map(|id| self.session(*id));
-        for s in all {
-            let name = match s.title.is_empty() {
-                true => self.session_title(s),
-                false => s.title.clone(),
-            };
-            let hint =
-                "the session runs again with these tasks too: an agent in the background goes on \
-                        with its conversation, and reads all of it again";
-            if Self::offer(ui, &name, hint, false) {
-                to = Some(s.id);
-            }
-            let since = ago(now_secs().saturating_sub(s.ended.unwrap_or(s.at)));
-            let mut about = vec![format!("ended {since} ago")];
-            about.extend(Self::size_of(s));
-            let about = RichText::new(about.join(" · ")).small();
-            ui.label(about.color(colors().muted));
-        }
-        to
-    }
-
-    /// The models for the planning of the tasks of `play`: a click on one starts it, always with a new session in
-    /// the background, one in each project. The recommended one says so, and why. Returns the clicked one.
-    fn play_list_ui(&self, ui: &mut egui::Ui, play: &model::Play) -> Option<String> {
-        let mut picked = None;
+    /// The models for the planning of the tasks of `play`: a click on one starts it in the background, in the session of
+    /// the tasks, or in a new one in each project. The recommended one says so, and why. Returns the clicked one, and whether it
+    /// goes on in the conversation of that session.
+    fn play_list_ui(&self, ui: &mut egui::Ui, play: &model::Play) -> Option<(String, bool)> {
+        let (mut picked, mut on) = (None, false);
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            let text = match play.lines.len() {
-                0 | 1 => "plan in a new session with".to_string(),
-                n => format!("plan in {n} new sessions, one in each project, with"),
+            let text = match (play.sessions.len(), play.new) {
+                (0, 1) => "plan in a new session with".to_string(),
+                (0, n) => format!("plan in {n} new sessions, one in each project, with"),
+                (1, 0) => "plan in this session with".to_string(),
+                (old, new) => {
+                    format!("plan in {old} sessions they are attached to and {new} new ones with")
+                }
             };
             let text = RichText::new(text).small().color(colors().muted);
             ui.add(egui::Label::new(text).wrap());
+            // the choice is about one conversation
+            if let ([goal], 0) = (&play.sessions[..], play.new) {
+                let s = self.session(*goal).filter(|s| s.takes);
+                on = s.is_some_and(|s| Self::way_ui(ui, s, false));
+            }
             let mut ids = play.ids.clone();
             ids.sort();
             let look = self.input.grooms.iter().find(|g| g.ids == ids);
@@ -5400,7 +5456,7 @@ impl App {
                 }
             }
         });
-        picked
+        picked.map(|model| (model, on))
     }
 
     /// The tasks a play does not take, a small line for each, with the reason.
@@ -7682,7 +7738,7 @@ mod tests {
         let session = |id: u64| {
             format!(
                 r#"{{"id":{id},"tasks":[{{"id":{id}}}],"advice":{{"model":"m-small","size":"small","why":"one place"}},
-                "grooming":{{"state":"{state}","n":1,"backlog":{},"why":"3 did a part","open":[{{"question":"which one?"}},{{"question":"how far?","options":["all of it","a part"]}}]{more}}}}}"#,
+                "next":"groom","groomings":[{{"id":{id},"state":"{state}","n":1,"backlog":{},"why":"3 did a part","open":[{{"question":"which one?"}},{{"question":"how far?","options":["all of it","a part"]}}]{more}}}]}}"#,
                 id == 2
             )
         };
@@ -7692,7 +7748,7 @@ mod tests {
             )
         };
         app(&format!(
-            r#"{{"nodes":[{{"id":1,"title":"raw","state":"draft","tags":["old"]}},
+            r#"{{"nodes":[{{"id":1,"title":"raw","state":"draft","tags":["old"],"attached":1}},
             {{"id":2,"title":"b","state":"backlog"}},{{"id":3,"title":"c","state":"todo"}}],
             "models":{MODELS},"sessions":[{},{}],"plans":[{},{}]}}"#,
             session(1),
@@ -7868,7 +7924,7 @@ mod tests {
             click_all(texts, |ui| app.session_block(ui, &s, &mut None, &mut None));
             requests()
         };
-        let to = |id: &str| [(format!("grooming/1/again?model={id}"), String::new())];
+        let to = |id: &str| [(format!("grooming/1/1/again?model={id}"), String::new())];
         assert_eq!(again(&["groom again"]), to("m-small"));
         assert_eq!(again(&["Big 5", "groom again"]), to("m-big"));
         assert_eq!(again(&["default", "groom again"]), to(""));
@@ -7882,21 +7938,21 @@ mod tests {
         let mut draw = |ui: &mut egui::Ui| app.session_block(ui, &s, &mut None, &mut None);
         requests();
         click_text("accept", &mut draw);
-        let accept = ("grooming/1/accept".to_string(), "todo".to_string());
+        let accept = ("grooming/1/1/accept".to_string(), "todo".to_string());
         assert_eq!(requests(), std::slice::from_ref(&accept));
         // a dropped chip is sent at once, with the rest as it is
         click_text("old ×", &mut draw);
         let body = "task: 1\ntype: bug\ntitle: clear\ntag: live\nafter: 3\n\ntext";
         assert_eq!(
             requests(),
-            [("grooming/1/edit".to_string(), body.to_string())]
+            [("grooming/1/1/edit".to_string(), body.to_string())]
         );
         // another type is sent at once too, and a proposed one is written only then
         click_text("question", &mut draw);
         let other = body
             .replace("bug", "question")
             .replace("tag: live", "tag: old\ntag: live");
-        assert_eq!(requests(), [("grooming/1/edit".to_string(), other)]);
+        assert_eq!(requests(), [("grooming/1/1/edit".to_string(), other)]);
         let suggests = groomed("ready", r#","fits":"question""#);
         let suggests = &suggests.input.sessions[0];
         let text = drawn_text(|ui| app.session_block(ui, suggests, &mut None, &mut None));
@@ -7908,7 +7964,7 @@ mod tests {
         assert_eq!(requests(), std::slice::from_ref(&accept));
         // a title that was typed
         let typed = |ui: &mut egui::Ui| {
-            let id = egui::Id::unique(("groomed", 1u64, s.at, 1u64)).with("title");
+            let id = egui::Id::unique(("groomed", "card", 1u64, s.at, 1u64)).with("title");
             ui.data_mut(|d| d.insert_temp(id, "mine  now".to_string()));
             app.session_block(ui, &s, &mut None, &mut None)
         };
@@ -7916,9 +7972,12 @@ mod tests {
         let edit = body
             .replace("clear", "mine now")
             .replace("tag: live", "tag: old\ntag: live");
-        assert_eq!(requests(), [("grooming/1/edit".to_string(), edit), accept]);
+        assert_eq!(
+            requests(),
+            [("grooming/1/1/edit".to_string(), edit), accept]
+        );
         click_text("discard", &mut draw);
-        assert_eq!(requests()[0].0, "grooming/1/discard");
+        assert_eq!(requests()[0].0, "grooming/1/1/discard");
         // why the server did not take it is on the card, and goes with the result
         let mut refused = groomed("ready", "");
         refused.groom_refused = Some((1, "no such tag".into()));
@@ -7938,7 +7997,7 @@ mod tests {
             out.textures_delta.clear();
         }
         let kept = |at: u64| {
-            let id = egui::Id::unique(("groomed", 1u64, at, 1u64)).with("title");
+            let id = egui::Id::unique(("groomed", "card", 1u64, at, 1u64)).with("title");
             ctx.data(|d| d.get_temp::<String>(id)).unwrap()
         };
         assert_eq!((kept(0), kept(9)), ("clear".into(), "fresh".into()));
@@ -7948,7 +8007,7 @@ mod tests {
         });
         assert_eq!(
             requests(),
-            [("grooming/2/accept".to_string(), "backlog".to_string())]
+            [("grooming/2/2/accept".to_string(), "backlog".to_string())]
         );
     }
 
@@ -7956,7 +8015,7 @@ mod tests {
     fn an_open_question_is_answered_on_the_card() {
         let app = groomed("ready", "");
         let s = app.input.sessions[0].clone();
-        let id = egui::Id::unique(("groomed", 1u64, s.at, 1u64));
+        let id = egui::Id::unique(("groomed", "card", 1u64, s.at, 1u64));
         let draw = |title: &'static str| {
             let (app, s) = (&app, &s);
             move |ui: &mut egui::Ui| {
@@ -7974,10 +8033,10 @@ mod tests {
         // back to the model, after a title that was typed
         click_text("groom again with the answers", draw("mine"));
         let sent = requests();
-        assert_eq!(sent[0].0, "grooming/1/edit");
+        assert_eq!(sent[0].0, "grooming/1/1/edit");
         assert!(sent[0].1.contains("title: mine\n") && !sent[0].1.contains("the first"));
         let words = "You asked: which one?\nThe answer: the first";
-        assert_eq!(sent[1], ("grooming/1/again?model=".into(), words.into()));
+        assert_eq!(sent[1], ("grooming/1/1/again?model=".into(), words.into()));
         // an option is an answer as it stands, and a second click takes it back
         let show = |ui: &mut egui::Ui| app.session_block(ui, &s, &mut None, &mut None);
         assert!(card.contains("how far?\nall of it\na part\nor another answer\n"));
@@ -7985,12 +8044,12 @@ mod tests {
         let words = "You asked: how far?\nThe answer: a part";
         assert_eq!(
             requests(),
-            [("grooming/1/again?model=".into(), words.into())]
+            [("grooming/1/1/again?model=".into(), words.into())]
         );
         click_all(&["all of it", "all of it", "groom again"], show);
         assert_eq!(
             requests(),
-            [("grooming/1/again?model=".into(), String::new())]
+            [("grooming/1/1/again?model=".into(), String::new())]
         );
         // accepted as it is: the answer is in the text
         click_text("accept", draw("clear"));
@@ -7999,7 +8058,7 @@ mod tests {
             sent[0].1.ends_with("\n\ntext\n\n* which one? the first"),
             "{sent:?}"
         );
-        assert_eq!(sent[1].0, "grooming/1/accept");
+        assert_eq!(sent[1].0, "grooming/1/1/accept");
     }
 
     #[test]
@@ -8081,37 +8140,58 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_always_starts_a_new_session() {
-        let mut app = app(TWO);
-        app.input.models = serde_json::from_str(MODELS).unwrap();
-        app.input.nodes[0].root = "dev/a".into();
-        app.selected = Some(1);
-        let one = |id: u64, root: &str| {
-            format!(
-                r#"{{"id":{id},"root":"{root}","ended":5,"title":"the login","takes":true,"tasks":[]}}"#
-            )
+    fn a_plan_starts_in_the_session_of_its_tasks_or_in_a_new_one() {
+        let json = format!(
+            r#"{{"models":{MODELS},"nodes":[{{"id":1,"title":"one","state":"todo","root":"dev/a","attached":1}},
+            {{"id":2,"title":"two","state":"todo","root":"dev/a","attached":1}},
+            {{"id":3,"title":"three","state":"todo","root":"dev/a"}},{{"id":4,"title":"four","state":"todo","root":"dev/b"}}],
+            "history":[{{"id":1,"root":"dev/a","ended":5,"title":"the login","next":"plan","ends":true,"takes":true,"tasks":[{{"id":1}},{{"id":2}}]}}]}}"#
+        );
+        let app = app(&json);
+        let sent = |ids: &[u64], texts: &[&str]| {
+            let _ = take_play();
+            let seen = click_all(texts, |ui| drop(app.play_button(ui, ids)));
+            let seen: String = seen.into_iter().map(|t| t.0 + "\n").collect();
+            (take_play(), seen)
         };
-        let all = [one(5, "dev/a"), one(6, "dev/b")];
-        app.input.history = serde_json::from_str(&format!("[{}]", all.join(","))).unwrap();
-        // a saved plan may go to a session of its project, a plan may not
-        assert_eq!(model::sessions_of(&app.input, "dev/a"), [5]);
-        let list = |lines: &[&str]| {
-            let play = model::Play {
-                ids: vec![1],
-                can: true,
-                lines: lines.iter().map(|l| l.to_string()).collect(),
-                ..Default::default()
-            };
-            drawn_text(|ui| drop(app.play_list_ui(ui, &play)))
-        };
-        let text = list(&["dev/a: starts claude"]);
-        assert!(text.contains("plan in a new session with\n") && text.contains("Big 5\n"));
-        assert!(!text.contains("the login") && !text.contains("terminal"));
-        let two = list(&["dev/a: starts claude", "dev/b: starts claude"]);
-        assert!(two.contains("plan in 2 new sessions, one in each project, with\n"));
-        let s = app.input.history[0].clone();
-        let card = drawn_text(|ui| app.session_block(ui, &s, &mut None, &mut None));
-        assert!(!card.contains("selected here"), "{card}");
+        // the free ones: a new session in each project, and no conversation to go on in
+        let (_, seen) = sent(&[3], &["▶ plan"]);
+        assert!(seen.contains("plan in a new session with\n") && seen.contains("Big 5\n"));
+        assert!(!seen.contains("goes on"), "{seen}");
+        let (_, seen) = sent(&[3, 4], &["▶ plan 2 tasks"]);
+        assert!(seen.contains("plan in 2 new sessions, one in each project, with\n"));
+        // one of a session: all that is open there goes with it
+        let button = "▶ plan 2 tasks of this session";
+        let (_, seen) = sent(&[1], &[button]);
+        assert!(seen.contains("plan in this session with\n"), "{seen}");
+        let to = |on: bool| Some((vec![1], "m-big".to_string(), on));
+        assert_eq!(sent(&[1], &[button, "Big 5"]).0, to(false));
+        let on = "goes on in its conversation";
+        assert_eq!(sent(&[1], &[button, on, "Big 5"]).0, to(true));
+        // both together
+        let (_, seen) = sent(&[1, 3], &["▶ plan 2 tasks"]);
+        assert!(seen.contains("plan in 1 sessions they are attached to and 1 new ones with\n"));
+        // the session stands apart from the history, with the same step and its end
+        let bar = drawn_text(|ui| {
+            let s = &app.input.history[0];
+            app.session_block(ui, s, &mut None, &mut None)
+        });
+        assert!(bar.contains(button) && bar.contains("end\n"), "{bar}");
+    }
+
+    #[test]
+    fn the_next_step_of_a_session_is_the_same_in_every_view() {
+        let mut one = groomed("ready", "");
+        one.selected = Some(1);
+        let task = drawn_text(|ui| one.panel(ui));
+        assert!(task.contains("groomed · waits for you") && task.contains("accept\n"));
+        assert!(task.contains("session · 1  clear"), "{task}");
+        let s = one.input.sessions[0].clone();
+        let view = drawn_text(|ui| one.session_summary_ui(ui, &s));
+        assert!(view.contains("groomed · waits for you") && view.contains("accept\n"));
+        let _ = requests();
+        click_all(&["accept"], |ui| one.session_summary_ui(ui, &s));
+        assert_eq!(requests()[0].0, "grooming/1/1/accept");
     }
 
     const MODELS: &str = r#"[{"model":"m-big","name":"Big 5","good":"most tasks","price":"$4 in, $20 out"},
@@ -8171,7 +8251,7 @@ mod tests {
         };
         // the button only opens the list: nothing starts before a model is clicked
         assert_eq!(sent(&["▶ plan"]), None);
-        let to = |model: &str| Some((vec![1], model.to_string()));
+        let to = |model: &str| Some((vec![1], model.to_string(), false));
         assert_eq!(sent(&["▶ plan", "Big 5"]), to("m-big"));
         assert_eq!(sent(&["▶ plan", "Small 5"]), to("m-small"));
     }
@@ -8215,10 +8295,12 @@ mod tests {
         let json = r#"{"id":1,"mode":"plan ready","approve":true,"tasks":[{"id":1}],
             "advice":{"model":"m-small","size":"small","why":"the plan is complete"}}"#;
         let s: model::Session = serde_json::from_str(json).unwrap();
-        let text = drawn_text(|ui| app.approve_ui(ui, &s));
+        let text = drawn_text(|ui| app.approve_ui(ui, &s, "card"));
         assert!(text.contains("this terminal") && text.contains("small · the plan is complete"));
         let _ = take_plan();
-        click_all(&["▶ start implementation"], |ui| app.approve_ui(ui, &s));
+        click_all(&["▶ start implementation"], |ui| {
+            app.approve_ui(ui, &s, "card")
+        });
         assert_eq!(take_plan(), [(1, "start", String::new())]);
     }
 
@@ -8245,7 +8327,7 @@ mod tests {
             );
             let s: model::Session = serde_json::from_str(&json).unwrap();
             let _ = take_plan();
-            click_all(texts, |ui| app.approve_ui(ui, &s));
+            click_all(texts, |ui| app.approve_ui(ui, &s, "card"));
             take_plan()
         };
         let start = "▶ start implementation";
@@ -8254,83 +8336,50 @@ mod tests {
         assert_eq!(said(&["Small 5", start], ""), is("m-small"));
         assert_eq!(said(&["Small 5", "this terminal", start], ""), is(""));
         let agent = r#","agent":{"name":"claude","state":"plan ready","model":"Small 5"}"#;
-        assert_eq!(said(&[start], agent), is("m-big"));
-        assert_eq!(said(&["Small 5", start], agent), is("m-small"));
-        // a saved one: a new agent with the model, or the session that is chosen; a refusal is said
+        assert_eq!(said(&[start], agent), is("m-big fresh"));
+        assert_eq!(said(&["Small 5", start], agent), is("m-small on"));
+        // the agent of the live may leave its place to a fresh one, and its conversation to another model
+        let how = is("m-small fresh");
+        assert_eq!(said(&["Small 5", "fresh", start], agent), how);
+        let goes = "goes on in its conversation";
+        assert_eq!(said(&["Big 5", goes, start], agent), is("m-big on"));
+        // a saved one: a fresh agent with the model; a refusal is said
         let json = r#"{"id":1,"root":"dev/a","ended":5,"refused":"another one runs","saved":{"changed":[]},"tasks":[{"id":1}]}"#;
         let s: model::Session = serde_json::from_str(json).unwrap();
         let _ = take_plan();
-        click_all(&["Small 5", start], |ui| app.saved_ui(ui, &s));
-        assert_eq!(take_plan(), [(1, "implement", "m-small".to_string())]);
-        let text = drawn_text(|ui| app.saved_ui(ui, &s));
+        click_all(&["Small 5", start], |ui| app.saved_ui(ui, &s, "card"));
+        assert_eq!(take_plan(), [(1, "implement", "m-small fresh".to_string())]);
+        let text = drawn_text(|ui| app.saved_ui(ui, &s, "card"));
         assert!(text.contains("another one runs") && !text.contains("this terminal"));
-        let done =
-            r#"{"id":2,"root":"dev/a","ended":5,"title":"the login","takes":true,"tasks":[]}"#;
-        app.input.history = vec![serde_json::from_str(done).unwrap()];
-        click_all(&[start, "the login"], |ui| app.saved_ui(ui, &s));
-        assert_eq!(take_plan(), [(1, "implement", "2 m-big".to_string())]);
     }
 
     #[test]
-    fn a_saved_plan_starts_in_a_new_session_or_in_the_one_that_is_chosen() {
+    fn a_saved_plan_starts_with_a_fresh_agent_or_goes_on_in_its_conversation() {
         let mut app = app(TWO);
-        let plan = r#"{"id":1,"root":"dev/a","ended":5,"saved":{"changed":[]},"tasks":[{"id":1}]}"#;
-        let s: model::Session = serde_json::from_str(plan).unwrap();
-        app.input.planned = vec![s.clone()];
-        let done =
-            r#"{"id":2,"root":"dev/a","ended":5,"title":"the login","takes":true,"tasks":[]}"#;
-        app.input.history = vec![serde_json::from_str(done).unwrap()];
-        let ctx = egui::Context::default();
-        let click = |app: &App, on: &str| {
+        let plan = |more: &str| -> model::Session {
+            let json = format!(
+                r#"{{"id":1,"root":"dev/a","ended":5,"saved":{{"changed":[]}},"size":142000{more},"tasks":[{{"id":1}}]}}"#
+            );
+            serde_json::from_str(&json).unwrap()
+        };
+        let start = "▶ start implementation";
+        let said = |s: &model::Session, texts: &[&str]| {
             let _ = take_plan();
-            let mut spots = Vec::new();
-            for events in 0..4 {
-                let mut input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(500.0, 900.0),
-                    )),
-                    ..Default::default()
-                };
-                if events >= 2 {
-                    let of = |(t, _): &&(String, egui::Rect)| t.contains(on);
-                    let pos = spots.iter().find(of).unwrap().1.center();
-                    input.events = vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed: events == 2,
-                            modifiers: Default::default(),
-                        },
-                    ];
-                }
-                let mut out = ctx.run_ui(input, |ui| app.saved_ui(ui, &s));
-                out.textures_delta.clear();
-                let text = |c: &egui::epaint::ClippedShape| match &c.shape {
-                    egui::Shape::Text(t) => {
-                        let at = t.visual_bounding_rect();
-                        Some((t.galley.text().to_string(), at))
-                    }
-                    _ => None,
-                };
-                spots = out.shapes.iter().filter_map(text).collect();
-            }
+            click_all(texts, |ui| app.saved_ui(ui, s, "card"));
             take_plan()
         };
-        // the click opens the list; a new session stands first
-        assert!(click(&app, "start implementation").is_empty());
-        let said = click(&app, "the login");
-        assert_eq!(said, [(1, "implement", "2".to_string())]);
-        assert!(click(&app, "start implementation").is_empty());
-        let said = click(&app, "new session in the background");
-        assert_eq!(said, [(1, "implement", String::new())]);
-        // with no session to choose it starts at once, and a refusal is said under the button
-        app.input.history.clear();
-        let said = click(&app, "start implementation");
-        assert_eq!(said, [(1, "implement", String::new())]);
+        let is = |how: &str| [(1, "implement", how.to_string())];
+        let s = plan(r#","takes":true"#);
+        assert_eq!(said(&s, &[start]), is("fresh"));
+        let on = "goes on in its conversation (142.0k tokens)";
+        assert_eq!(said(&s, &[on, start]), is("on"));
+        assert_eq!(said(&s, &[on, "fresh", start]), is("fresh"));
+        // a conversation that is gone is not offered
+        let bare = plan("");
+        assert!(!drawn_text(|ui| app.saved_ui(ui, &bare, "card")).contains("goes on"));
+        assert_eq!(said(&bare, &[start]), is("fresh"));
         app.start_refused = Some((1, "its conversation is open".into()));
-        assert!(drawn_text(|ui| app.saved_ui(ui, &s)).contains("is open"));
+        assert!(drawn_text(|ui| app.saved_ui(ui, &s, "card")).contains("is open"));
     }
 
     #[test]
@@ -10641,7 +10690,7 @@ mod tests {
             agent("plan ready"),
             on(r#","mode":"implementing""#),
             agent("implementing"),
-            on(r#","grooming":{"state":"ready","n":1}"#),
+            on(r#","groomings":[{"id":1,"state":"ready","n":1}]"#),
             // its draft is groomed first, with an agent of the live or of a terminal
             on(r#","mode":"planning","grooms":[7]"#),
             r#"{"id":1,"tasks":[],"grooms":[7],"agent":{"name":"claude","state":"planning"}}"#

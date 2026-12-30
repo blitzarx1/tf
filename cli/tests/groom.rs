@@ -88,7 +88,7 @@ fn an_accepted_result_is_in_the_file_as_tf_prepare_writes_it() {
         assert!(said.starts_with("HTTP/1.1 200"), "{said}");
         h.until("\"state\":\"ready\"");
         assert!(!file().contains(line));
-        let said = h.call("POST", &format!("/grooming/{id}/accept"), to);
+        let said = h.call("POST", &format!("/grooming/{id}/{id}/accept"), to);
         assert!(said.starts_with("HTTP/1.1 200"), "{said}");
         assert!(file().contains(line), "{}", file());
     }
@@ -96,7 +96,7 @@ fn an_accepted_result_is_in_the_file_as_tf_prepare_writes_it() {
     let said = h.call("POST", "/grooming/50/regroom", "say why");
     assert!(said.starts_with("HTTP/1.1 200"), "{said}");
     h.until("\"state\":\"ready\"");
-    let said = h.call("POST", "/grooming/50/accept", "todo");
+    let said = h.call("POST", "/grooming/50/50/accept", "todo");
     assert!(said.starts_with("HTTP/1.1 200"), "{said}");
     let note = "A: Wording before it was groomed again: ready\n\n   first text\n";
     assert!(file().contains(note), "{}", file());

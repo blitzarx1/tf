@@ -109,15 +109,16 @@
         const ids = JSON.parse(take_pick());
         if (ids) fetch("pick", { method: "POST", body: ids.join(" ") });
       }, 200);
-      // the play button starts a new session with the tasks, and the page focuses its session
+      // the play button starts an agent on the tasks, in the session they are attached to or in a new one, and the page focuses its session
       setInterval(async () => {
         // the list of a play button was opened: a small model looks at its tasks meanwhile
         const looked = JSON.parse(take_groom());
         if (looked) fetch("groom", { method: "POST", body: looked.join(" ") });
         const play = JSON.parse(take_play());
         if (!play) return;
-        const [ids, model] = play;
-        const url = `play?model=${model}`;
+        const [ids, model, on] = play;
+        // `on`: the agent goes on in the conversation of the session the tasks are attached to
+        const url = `play?model=${model}${on ? "&on" : ""}`;
         const said = await fetch(url, { method: "POST", body: ids.join(" ") });
         // what the server did, or why it did nothing
         played(await said.text());
@@ -195,17 +196,19 @@
         grooming = grooming.then(async () => {
           const refused = new Set();
           for (const [path, body] of all) {
-            const goal = path.split("/")[1];
-            if (goal && refused.has(goal)) continue;
+            // the task: `grooming/<goal>/<id>/<what>`, `grooming/<id>/regroom`, `task/<id>/edit`
+            const parts = path.split("/");
+            const id = parts[parts.length > 3 ? 2 : 1];
+            if (id && refused.has(id)) continue;
             try {
               const said = await fetch(path, { method: "POST", body });
               const why = said.ok ? "" : await said.text();
-              if (why) refused.add(goal);
-              if (goal) groom_refused(Number(goal), why);
+              if (why) refused.add(id);
+              if (id) groom_refused(Number(id), why);
             } catch {
-              if (goal) {
-                refused.add(goal);
-                groom_refused(Number(goal), "the live does not answer");
+              if (id) {
+                refused.add(id);
+                groom_refused(Number(id), "the live does not answer");
               }
             }
           }
@@ -215,7 +218,7 @@
       setInterval(() => {
         for (const [goal, what, body] of JSON.parse(take_plan())) {
           const sent = fetch(`plan/${goal}/${what}`, { method: "POST", body });
-          // the conversation of the chosen session may be open in a terminal, as only the server learns
+          // the conversation of the session may be open in a terminal, as only the server learns
           if (what === "implement") sent.then(async (r) => r.ok || refused(goal, await r.text()));
         }
       }, 200);

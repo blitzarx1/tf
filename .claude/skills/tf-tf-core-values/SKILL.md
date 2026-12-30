@@ -1,6 +1,6 @@
 ---
 name: tf-tf-core-values
-description: Use when planning a task of the tf repository, proposing a feature, a job, a script, a custom skill or a cli extension, or when what the owner asks may contradict the core values of tf (deterministic, approachable, local) in `AGENTS.md`.
+description: Use when planning a task of the tf repository, proposing a feature, a job, a script, a custom skill or a cli extension, or when what the owner asks may contradict the core values of tf (deterministic, approachable, local, small context) in `AGENTS.md`.
 ---
 
 # tf-tf-core-values
@@ -9,7 +9,7 @@ Custom skill of this repository (rule 11 of `tf`), for developing tf itself. It 
 users of tf have their own values. The values and their order are in `## core values` of
 `AGENTS.md`; this skill is how to apply them.
 
-1. Check the request and the plan against the three values, in order.
+1. Check the request and the plan against the four values, in order.
 2. When the request contradicts one, say so before planning, naming the value and what it
    conflicts with. The owner decides; a higher value wins over a lower one.
 3. In the plan, name for each proposal the value it serves and the value it trades away.
@@ -30,6 +30,8 @@ proposal that makes an agent load or work out what one of these answers is again
   use all of this in plain words, and a custom skill may refine it.
 * **Local**: the tasks of a saved plan are in `tf.md`, its text in `$HOME/.tf/.tf.db`; parallel
   sessions meet in the live server of this machine and nowhere else.
+* **Small context**: one session goes with its tasks from the grooming to the deploy, but its conversation
+  does not have to: the plan is enough by itself, so a fresh agent can implement it on the same card.
 
 What each saves: a level of context saves the rest of the file (measure it: `tf context <id> | wc
 -c` against `wc -c .tf/tf.md`), a saved plan saves the conversation that made it, parallel plans

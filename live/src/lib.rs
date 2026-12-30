@@ -89,13 +89,13 @@ mod web {
         serde_json::to_string(&crate::app::take_grooming()).unwrap_or_else(|_| "[]".into())
     }
 
-    /// Why the server did not do what the owner wanted of the grooming of the task `goal`.
+    /// Why the server did not do what the owner wanted of the grooming of the task `id`.
     #[wasm_bindgen]
-    pub fn groom_refused(goal: f64, why: &str) {
-        send(Msg::GroomRefused(goal as u64, why.to_string()));
+    pub fn groom_refused(id: f64, why: &str) {
+        send(Msg::GroomRefused(id as u64, why.to_string()));
     }
 
-    /// A click on the play button as JSON `[tasks, model]`, else `null`.
+    /// A click on the play button as JSON `[tasks, model, on]`, else `null`; `on`: in the conversation of their session.
     #[wasm_bindgen]
     pub fn take_play() -> String {
         serde_json::to_string(&crate::app::take_play()).unwrap_or_else(|_| "null".into())

@@ -215,9 +215,11 @@ pub struct Open {
     pub options: Vec<String>,
 }
 
-/// The grooming of a task by a model with no agent (`Session::grooming`).
+/// The grooming of a task by a model with no agent (`Session::groomings`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Grooming {
+    /// The task.
+    pub id: u64,
     pub state: GroomState,
     /// The number of the result: what was typed into another one is not for this one.
     pub n: u64,
@@ -244,6 +246,22 @@ pub struct Grooming {
     /// What went wrong, with the model or with the writing.
     #[serde(default)]
     pub failed: String,
+}
+
+/// The next step of a session, which is the owner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Next {
+    /// A result of its grooming waits.
+    Groom,
+    /// It rests, and its open tasks are planned next.
+    Plan,
+    /// Its plan waits for the approval.
+    Approve,
+    /// Its saved plan waits for the start.
+    Start,
+    /// It asks how it ends.
+    Finalize,
 }
 
 /// A session of an agent: the tasks of its plan in order, the first is the goal that names it, and
@@ -285,9 +303,12 @@ pub struct Session {
     /// of.
     #[serde(default)]
     pub mode: Option<Mode>,
-    /// It grooms its one task, with no agent: what it makes of the task is the rework in its plan.
+    /// The tasks it grooms, with no agent: what it makes of each is a rework in its plan.
     #[serde(default)]
-    pub grooming: Option<Grooming>,
+    pub groomings: Vec<Grooming>,
+    /// What the owner does next with it, in the word of the live; None while it waits for nothing.
+    #[serde(default)]
+    pub next: Option<Next>,
     /// The drafts among its tasks that are groomed now, as the first step of its planning.
     #[serde(default)]
     pub grooms: Vec<u64>,
@@ -330,7 +351,7 @@ pub struct Session {
     /// changes.
     #[serde(default)]
     pub log: usize,
-    /// An agent in the background may go on with its conversation, to implement a saved plan.
+    /// An agent in the background may go on with its conversation.
     #[serde(default)]
     pub takes: bool,
     /// How long its conversation is, in tokens: what goes on with it reads all of them. 0 when it is not
@@ -561,7 +582,7 @@ impl Phase {
         if s.ended.is_some() {
             return None;
         }
-        if s.grooming.is_some() {
+        if !s.groomings.is_empty() {
             return Some(Phase::Grooming);
         }
         // the drafts of a planning are groomed first, while its agent starts
@@ -701,6 +722,9 @@ pub struct Task {
     /// An agent has it: it is in a running session.
     #[serde(default)]
     pub locked: bool,
+    /// The session it is attached to, by its goal, or the last one that had it.
+    #[serde(default)]
+    pub attached: Option<u64>,
     /// The Claude Code session of the task: the one that closed it (the chip of a done task) or
     /// the one that holds it (`in progress`); empty when none is known.
     #[serde(default)]
@@ -1075,6 +1099,7 @@ pub fn with_plans(mut input: Input) -> Input {
             blocked: false,
             noplay: "planning: it is no task before the plan is approved".into(),
             locked: false,
+            attached: None,
             session: String::new(),
             resume: String::new(),
             commits: Vec::new(),
@@ -1111,7 +1136,7 @@ pub fn with_plans(mut input: Input) -> Input {
             links.extend(causes.iter().filter(|c| !input.causes.contains(c)));
             edges.extend(blocks);
             came.extend(causes);
-            let grooming = session.and_then(|s| s.grooming.as_ref());
+            let grooming = session.and_then(|s| s.groomings.iter().find(|g| g.id == d.id));
             let again = grooming.is_some_and(|g| g.todo);
             reworks.push((d.clone(), grooming.is_some(), again));
         }
@@ -1543,42 +1568,67 @@ pub struct Play {
     pub ids: Vec<u64>,
     /// Whether the click plays anything: a task is taken.
     pub can: bool,
-    /// A line for each project of the taken tasks: who gets them.
+    /// A line for each session and each project of the taken tasks: who gets them.
     pub lines: Vec<String>,
+    /// The sessions they are attached to, how many new ones the free ones get, and how many tasks are planned
+    /// in all.
+    pub sessions: Vec<u64>,
+    pub new: usize,
+    pub all: usize,
     /// A line for each task that is not taken: its id and why, in the words of the live.
     pub skipped: Vec<String>,
 }
 
-/// The most sessions a list offers: the last ones.
-const OFFERED: usize = 5;
-
-/// The sessions of the project `root` whose conversation an agent in the background may go on with, the
-/// last one first.
-pub fn sessions_of(input: &Input, root: &str) -> Vec<u64> {
-    let all = input.sessions.iter().chain(&input.history);
-    let of = all.filter(|s| s.takes && s.root == root);
-    of.map(|s| s.id).take(OFFERED).collect()
-}
-
-/// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`), which
-/// starts a new agent in each project of them.
+/// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`). The ones that are
+/// attached to a session go on in it, with all its open tasks; the others get a new one in each project.
 pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     let picked = |id: &u64| input.nodes.iter().find(|t| t.id == *id);
     let picked: Vec<&Task> = ids.iter().filter_map(picked).collect();
-    let taken: Vec<&&Task> = picked.iter().filter(|t| t.noplay.is_empty()).collect();
-    let roots: BTreeSet<&str> = taken.iter().map(|t| t.root.as_str()).collect();
-    let can = !roots.is_empty();
-    let lines = roots.iter().map(|root| format!("{root}: starts claude"));
-    let lines = lines.collect();
+    let taken: Vec<&Task> = picked
+        .iter()
+        .copied()
+        .filter(|t| t.noplay.is_empty())
+        .collect();
+    let of = |t: &Task| input.all_sessions().find(|s| Some(s.id) == t.attached);
+    let mut sessions: Vec<u64> = Vec::new();
+    let mut roots: BTreeSet<&str> = BTreeSet::new();
+    let (mut lines, mut all) = (Vec::new(), 0);
+    for t in &taken {
+        let Some(s) = of(t) else {
+            roots.insert(&t.root);
+            all += 1;
+            continue;
+        };
+        if !sessions.contains(&s.id) {
+            let open = open_tasks(input, s.id).len();
+            lines.push(format!(
+                "goes on in the session {} with its {open} open tasks",
+                s.id
+            ));
+            all += open;
+            sessions.push(s.id);
+        }
+    }
+    let new = roots.len();
+    lines.extend(roots.iter().map(|root| format!("{root}: starts claude")));
     let skipped = picked.iter().filter(|t| !t.noplay.is_empty());
     Play {
         ids: taken.iter().map(|t| t.id).collect(),
-        can,
+        can: !taken.is_empty(),
         lines,
+        sessions,
+        new,
+        all,
         skipped: skipped
             .map(|t| format!("no play: {}  {}", t.id, t.noplay))
             .collect(),
     }
+}
+
+/// The open tasks that are attached to the session `goal` and that a play takes.
+pub fn open_tasks(input: &Input, goal: u64) -> Vec<u64> {
+    let of = |t: &&Task| t.attached == Some(goal) && t.noplay.is_empty();
+    input.nodes.iter().filter(of).map(|t| t.id).collect()
 }
 
 /// The text of a task without its images, and the images: the name and the file of each. An image is a line

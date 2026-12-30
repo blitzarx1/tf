@@ -13,7 +13,7 @@
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
 
-use crate::live::{HookText, Part, Planned, Run, RunState, Saved, Session, Status};
+use crate::live::{HookText, Part, Run, RunState, Saved, Session, Status};
 use crate::transcript::{Entry, Kind, Usage};
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS session_part (
     last    INTEGER NOT NULL,
     ended   INTEGER NOT NULL,   -- the unix time that run ended
     again   INTEGER NOT NULL,   -- the unix time the next one started
-    tasks   INTEGER NOT NULL,   -- how many tasks the session had then
+    tasks   INTEGER NOT NULL,   -- how many of its tasks were done then
     PRIMARY KEY (session, pos)
 );
 CREATE TABLE IF NOT EXISTS session_title (
@@ -96,12 +96,14 @@ CREATE TABLE IF NOT EXISTS run_model (
     n     INTEGER PRIMARY KEY,  -- the run
     model TEXT NOT NULL         -- the id of the model it was started with
 );
-CREATE TABLE IF NOT EXISTS session_planned (
-    session INTEGER PRIMARY KEY, -- a session whose plan was made in another conversation
-    claude  TEXT NOT NULL,      -- that Claude Code session
-    first   INTEGER NOT NULL,   -- the places of the planning in its log
-    last    INTEGER NOT NULL,
-    ended   INTEGER NOT NULL    -- the unix time the planning ended
+CREATE TABLE IF NOT EXISTS session_talk (
+    session INTEGER NOT NULL,   -- a session that ran again
+    pos     INTEGER NOT NULL,   -- the run of `session_part`
+    claude  TEXT NOT NULL,      -- the Claude Code session that run was in
+    PRIMARY KEY (session, pos)
+);
+CREATE TABLE IF NOT EXISTS session_free (
+    session INTEGER PRIMARY KEY -- a session the owner ended: its open tasks are attached to it no more
 );
 CREATE TABLE IF NOT EXISTS view (
     name  TEXT PRIMARY KEY,     -- the tab of the page: tree, areas
@@ -276,7 +278,7 @@ impl Store {
             "SELECT name, at, text, failed FROM session_hook WHERE session = ?1 ORDER BY rowid",
         )?;
         let mut parts = self.db.prepare(
-            "SELECT first, last, ended, again, tasks FROM session_part WHERE session = ?1 ORDER BY pos",
+            "SELECT first, last, ended, again, tasks, coalesce(claude, '') FROM session_part LEFT JOIN session_talk USING (session, pos) WHERE session = ?1 ORDER BY pos",
         )?;
         let mut service = self.db.prepare(
             "SELECT model, secs, fresh, cached, out, cost, unpriced FROM session_service WHERE session = ?1 ORDER BY model",
@@ -284,9 +286,9 @@ impl Store {
         let mut titles = self
             .db
             .prepare("SELECT title, summary FROM session_title WHERE session = ?1")?;
-        let mut planned = self
+        let mut free = self
             .db
-            .prepare("SELECT claude, first, last, ended FROM session_planned WHERE session = ?1")?;
+            .prepare("SELECT 1 FROM session_free WHERE session = ?1")?;
         let mut finals = self
             .db
             .prepare("SELECT 1 FROM session_final WHERE session = ?1")?;
@@ -332,7 +334,8 @@ impl Store {
                     last: n(1)?,
                     ended: n(2)?,
                     again: n(3)?,
-                    tasks: n(4)? as usize,
+                    done: n(4)? as usize,
+                    claude: r.get(5)?,
                 })
             })?;
             s.parts = of.collect::<rusqlite::Result<_>>()?;
@@ -353,16 +356,7 @@ impl Store {
             for t in of {
                 (s.title, s.summary) = t?;
             }
-            let of = planned.query_map([s.id as i64], |r| {
-                let n = |i| r.get::<_, i64>(i).map(|n| n as u64);
-                Ok(Planned {
-                    claude: r.get(0)?,
-                    first: n(1)?,
-                    last: n(2)?,
-                    ended: n(3)?,
-                })
-            })?;
-            s.planned = of.last().transpose()?;
+            s.free = free.exists([s.id as i64])?;
             s.finalizing = finals.exists([s.id as i64])?;
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
             if let Some(text) = of.last() {
@@ -407,7 +401,7 @@ impl Store {
             "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
              DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;
              DELETE FROM session_part; DELETE FROM session_final; DELETE FROM session_service;
-             DELETE FROM session_planned; DELETE FROM run_model;",
+             DELETE FROM session_talk; DELETE FROM session_free; DELETE FROM run_model;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -434,10 +428,10 @@ impl Store {
                     params![s.id as i64, s.title, s.summary],
                 )?;
             }
-            if let Some(p) = &s.planned {
+            if s.free {
                 tx.execute(
-                    "INSERT INTO session_planned (session, claude, first, last, ended) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![s.id as i64, p.claude, p.first as i64, p.last as i64, p.ended as i64],
+                    "INSERT INTO session_free (session) VALUES (?1)",
+                    params![s.id as i64],
                 )?;
             }
             if s.finalizing {
@@ -447,10 +441,14 @@ impl Store {
                 )?;
             }
             for (at, p) in s.parts.iter().enumerate() {
-                let n = [p.first, p.last, p.ended, p.again, p.tasks as u64].map(|n| n as i64);
+                let n = [p.first, p.last, p.ended, p.again, p.done as u64].map(|n| n as i64);
                 tx.execute(
                     "INSERT INTO session_part (session, pos, first, last, ended, again, tasks) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![s.id as i64, at as i64, n[0], n[1], n[2], n[3], n[4]],
+                )?;
+                tx.execute(
+                    "INSERT INTO session_talk (session, pos, claude) VALUES (?1, ?2, ?3)",
+                    params![s.id as i64, at as i64, p.claude],
                 )?;
             }
             for u in &s.service {
@@ -816,7 +814,8 @@ mod tests {
                     last: END,
                     ended: 5,
                     again: 6,
-                    tasks: 1,
+                    done: 1,
+                    claude: "c".into(),
                 }],
                 title: "a title".into(),
                 summary: "what it is".into(),
@@ -846,12 +845,7 @@ mod tests {
                 run: Some(1798000000),
                 claude: Some("d746a8bc-01a1-4548-94b5-e74de1e25e00".into()),
                 finalizing: true,
-                planned: Some(Planned {
-                    claude: "c".into(),
-                    first: 3,
-                    last: END,
-                    ended: 90,
-                }),
+                free: true,
                 ..Session::default()
             },
         ];
