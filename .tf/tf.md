@@ -243,12 +243,28 @@ picture until it ends, saying so on the page.
 The finalization option should be decided in planning, so that the implementation queue is not
 interrupted by asking the owner to choose it at the end of implementation.
 
-<details><summary>A</summary>
+<details><summary>A · A</summary>
 
 A: Original wording: the end of a session is decided in planning
 
    finalization opption should be decided in planning, to not interrupt implementation queue by
    asking user to choose the finalization option at the end of implementation
+
+A: `End session` is the last question of every planning. The answer is in the plan as `## End`, and
+   the implementation does it without asking.
+
+   * the live sends back a plan that never asked it, and the answer may change until the approval;
+   * `tf session finalize <goal>` says that the work is done and the chosen end begins;
+   * the agent asks after the work only when that end no longer fits.
+
+   Committed in 92eb1ed on the branch `decide-how-a-session-ends-in-planning`. Closed by the option
+   `close, commit, push, merge into main and push, deploy`:
+   https://github.com/blitzarx1/tf/compare/decide-how-a-session-ends-in-planning?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: an agent session that already runs keeps the old skill text; its next plan is sent back
+   once, with the instruction to ask first.
 
 </details>
 
