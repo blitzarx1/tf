@@ -48,7 +48,8 @@ tasks tab show what it is showing now.
 `1798621693` `workspaces`
 
 ## [todo] attach a session to the tasks it grooms, the same way tasks are attached to a session
-`1798625135` `session` `live` `skill` `context`
+`1798625135` `session` `live` `skill` `context`\
+`<1798629292`
 
 The link between a session and its tasks should work in both directions: a session is attached to a
 task the same way a task is attached to a session.
@@ -195,12 +196,6 @@ this config and some more on your choice, should create custom agent.md and skil
 local .tf to be configured according to users choice.,
 
 the process of initing new .tf should be called `seeding` as we seed the .tf and later grow and customize it along with project development.
-
-## [draft] make sure that is task is draft and we pressed plan insted of grooming, grooming is done by default under the hood, as firt item of lifecycle of the session
-`1798627621` `session` `grooming` `live`
-
-## [draft] time filter should work like or and not like radiobuttons
-`1798627836` `filters`
 
 ## [todo] one universal way to show progress in the task view and in the session view
 `1798628144` `live` `session`\
@@ -360,6 +355,209 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] the service model proposes the title, the tags and the links of a new task from its description
+`1798628750` `wizard` `live`\
+`<1798626750` `<1798551078` `<1798551116` `<1798629294` `<1798629295`\
+`4ef642d5-7681-425e-8cdb-12f7ac9a6372` `@ddf3297`
+
+While the owner types the description in the window `new task`, the service model (Haiku) proposes
+the title of the task, its tags and its links.
+
+* The title is filled in as long as the owner has not typed one, so a description alone is enough.
+* Tags and links are offered as dashed chips; a click takes one, and nothing else is written.
+* The other logic that proposes links in the window is removed, to keep it simple: the selected and
+  the newest open tasks are not offered any more. A task is still found by words or id.
+* The first guess of tags and links before a planning stays.
+
+<details><summary>A · A</summary>
+
+A: Original wording: service model proposing new task props
+
+   let service model (haiku) propose the title of the task when i type description as well as tags
+   and links
+
+   remove any other links proposing logic, just to keep it simple
+
+A: The new hook `propose` (point `typing`) proposes the title, the tags and the links while the
+   description is typed.
+
+   * It is asked when the text has 20 characters and rests for 1.5 s, one call at a time.
+   * The title is filled in until the owner types one; tags and links are dashed chips to click.
+   * A `propose.md` with an empty `on:` switches it off.
+
+   Committed in ddf3297.
+
+   Note: the first wording of the prompt left out clear links. Asking the model to go through every
+   close task fixed it (20 of 20 runs). The hook `groom` has the old wording and misses links too,
+   which is for `1798625557`.
+
+   Branch `planning-a-draft-grooms-it-first`. The owner chose: close, commit, push, merge into main
+   and push, deploy.
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/planning-a-draft-grooms-it-first?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+</details>
+
+## [done] planning a draft grooms it first, as the first step of its session
+`1798627621` `session` `grooming` `live`\
+`<1798551116` `<1798555857` `>1798625135`\
+`4ef642d5-7681-425e-8cdb-12f7ac9a6372` `@bf68b4b`
+
+When the owner presses `plan` on a draft instead of `groom`, the draft is groomed all the same: by
+default, under the hood, as the first item in the lifecycle of the session. The planning goes on
+from the groomed task, and the owner accepts both with one approval, the one of the plan.
+
+<details><summary>A · A</summary>
+
+A: Original wording: make sure that is task is draft and we pressed plan insted of grooming,
+   grooming is done by default under the hood, as firt item of lifecycle of the session
+
+A: A draft that is planned is groomed by the hook `groom` while its agent starts.
+
+   * The card says `grooming · the draft first`, and the result is drawn in the plan as it is written.
+   * The agent reads it with `tf plan groomed <goal>`, corrects it and asks what is open. A rework it
+     sent first stands.
+   * With the hook off, or when the call fails, the agent reworks the draft by itself.
+
+   Tried with the real small model and a stand-in for the agent that plans.
+
+   Committed in bf68b4b.
+
+   Branch `planning-a-draft-grooms-it-first`. The owner chose: close, commit, push, merge into main
+   and push, deploy.
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/planning-a-draft-grooms-it-first?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+</details>
+
+## [done] the presets of the time filter can be combined, instead of working like radio buttons
+`1798627836` `filters` `live`\
+`<1798446574` `<1798464065` `<1798629293`\
+`4ef642d5-7681-425e-8cdb-12f7ac9a6372` `@6c087f5`
+
+The chips of the time filter (`today`, `yesterday`, `last 3d`, `last 7d`, `last 30d`) exclude each
+other today: a click on one switches the other off, as with radio buttons. They should work as "or":
+several can be on at once, and a task is shown when it is in any of them.
+
+* Every chip is a switch of its own; with none on there is no limit.
+* The page still opens with `last 3d` on. To see only `today`, switch `last 3d` off.
+* Moving a slider switches the chips off.
+
+<details><summary>A · A</summary>
+
+A: Original wording: time filter should work like or and not like radiobuttons
+
+A: The chips of the time filter are switches of their own, and a task passes when any of them holds
+   it.
+
+   * While a chip is on, the interval is counted anew, so `today` is right after midnight.
+   * A slider that is moved switches the chips off.
+
+   Committed in 6c087f5.
+
+   Branch `planning-a-draft-grooms-it-first`. The owner chose: close, commit, push, merge into main
+   and push, deploy.
+   Merge request:
+   https://github.com/blitzarx1/tf/compare/planning-a-draft-grooms-it-first?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+</details>
+
+## [done] for 1798628750: which other logic that proposes links should go?
+`1798629295` `!question` `wizard` `live`\
+`^1798627846`
+
+For 1798628750: which other logic that proposes links should go? Two places have it: the link input
+of the window `new task` (selected tasks and newest open ones before you type), and the `first
+guess` of tags and links in the list of `plan` (`tf plan guess`), which you asked for in an earlier
+plan. (from ^1798627846)
+
+* Both (Recommended): Only the model proposes links in the window; search by words or id stays for
+  linking by hand. The first guess goes too: a draft gets its links from the grooming that `plan`
+  now runs, and the planning agent searches for the links of a todo by itself. The recommendation of
+  the model for planning stays.
+* Only in the window: The offer of selected and newest tasks goes. The first guess before the
+  planning stays, so a draft is mapped by two small calls: the guess and the grooming.
+* Window, keep selected: The newest open tasks and the first guess go. The tasks you selected on the
+  page are still offered first: that is your own choice, not a guess.
+
+<details><summary>C</summary>
+
+C: Only in the window
+
+</details>
+
+## [done] for 1798628750: how do the proposals of the model land in the window `new task`?
+`1798629294` `!question` `wizard` `live`\
+`^1798551078`
+
+For 1798628750: how do the proposals of the model land in the window `new task`? A model may answer
+differently for the same text, which goes against the value `deterministic`, so what you confirm
+yourself is the safer way. (from ^1798551078)
+
+* Offered, click takes (Recommended): After a pause in typing, dashed chips appear under the title,
+  the tags and the links. A click takes one. Nothing you typed is changed, and what you did not take
+  is not written.
+* Filled in at once: The title (while you have not typed one), the tags and the links are filled in
+  and follow the description. You take out what is wrong. Fewer clicks, but a wrong link is written
+  when you miss it.
+* Title filled, rest offered: The title is filled in while you have not typed one, so a description
+  alone is enough to create a task. Tags and links are dashed chips that you click.
+
+<details><summary>C</summary>
+
+C: Title filled, rest offered
+
+</details>
+
+## [done] which way should it work?
+`1798629293` `!question` `filters` `live`\
+`^1798464065`
+
+For 1798627836: `today` lies inside `last 3d`, `last 7d` and `last 30d`, so with a pure `or` a click
+on `today` or `yesterday` changes nothing while `last 3d` is on, and the page opens with it on.
+Which way should it work? (from ^1798464065)
+
+* Pure or (Recommended): Every chip is a switch of its own, and the tasks in any of the chosen ones
+  are shown. To see only `today`, switch `last 3d` off first. Moving a slider switches the chips
+  off.
+* Or, open with no chip: The same, but the page opens with no time filter, so the first click on
+  `today` narrows at once. This drops the default `last 3d` you asked for earlier.
+* Or for days that do not overlap: `today` and `yesterday` combine with each other; a click on a
+  `last` chip replaces them, and the other way round. Every click changes something, but the `last`
+  chips stay like radio buttons.
+
+<details><summary>C</summary>
+
+C: Pure or (Recommended)
+
+</details>
+
+## [done] should 1798625135 join this plan?
+`1798629292` `!question` `session` `live` `skill` `context`\
+`^1798625135`
+
+On the page you have 1798625135 (attach a session to the tasks it grooms) picked, with two tasks
+that are done already (1798625804, 1798625841). Should 1798625135 join this plan? It changes the
+whole lifecycle of a session: one session from the grooming to the deploy. (from ^1798625135)
+
+* Leave it out (Recommended): This plan stays with the three tasks. 1798625135 gets the link
+  `blocked by 1798627621`, as grooming inside the planning session is its first step, and is planned
+  by itself next.
+* Add it to this plan: I investigate it and plan it as the fourth task, after the other three. The
+  plan gets much larger, with more questions for you.
+
+<details><summary>C</summary>
+
+C: Leave it out (Recommended)
+
+</details>
 
 ## [done] a draft or a backlog task can be edited on the live page, and a todo can be groomed again
 `1798627345` `grooming` `live` `cli`\

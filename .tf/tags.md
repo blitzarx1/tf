@@ -28,6 +28,11 @@ change a task.
 Epics, the former way to split a big task into subtasks; removed from the format, kept for the
 closed tasks.
 
+## `filters`
+
+The filters of the live page: which tasks are shown, faded or hidden by their status, type,
+priority, tags, project, text and time.
+
 ## `format`
 
 How a task is written in `tf.md`: the heading, the status, the type, the header chips, the body and
