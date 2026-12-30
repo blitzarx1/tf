@@ -374,14 +374,16 @@ lands in another file in silence. The agent uses them so that every agent does t
   the task in order with no planning: a clear title and description, its tags and its links. A click opens the list of the models, and
   a click on one starts it, with one session for all of them (one for each project): `default` is the one the hook `groom` names (Haiku), and the pick is not
   kept for the next time. What it finds shows in the graph while it is written, dashed, for nothing of it is in `tf.md`: it is in the memory of the
-  live only, and a restart loses it. On the card of the session you correct the texts, set the type (when the model finds that another one fits, it is
-  suggested, and only your click changes it) and drop a tag or a link with a click, answer
-  what is unclear, with one of the options it offers or in your words, and see which model is recommended for the planning, and then `accept as is`: the draft is a `[todo]`, with your answers under its text. Each task is accepted, corrected, groomed again or discarded by itself; a discarded one leaves the session. When none waits the session stays, and its next step is `plan`. For the backlog you choose
+  live only, and a restart loses it. The card of the session has one line for it (`groom · 2 of 3 questions await your answer`), and a click on the card opens
+  the full view of the session with the result. There you correct the texts, set the type (when the model finds that another one fits, it is
+  suggested, and only your click changes it) and drop a tag or a link with a click, and see
+  which model is recommended for the planning. What is unclear is asked as in a planning: each question is a dashed card, listed as `awaiting answer`, and the right bar
+  has the options it offers and a field for your own words; `change the answer` works until the result is accepted or groomed again. Then `accept as is`: the draft is a `[todo]`, with your answers under its text. Each task is accepted, corrected, groomed again or discarded by itself; a discarded one leaves the session. When none waits the session stays, and its next step is `plan`. For the backlog you choose
   `keep in backlog`, `move to todo` or `rip`, and one of them is recommended with its reason. `groom again` sends it back
-  with your words and your answers, to the same model or to another one you pick above it; it is the green button as soon as there is something to send, and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
+  with your words and your answers, to the same model or to another one you pick under it; it is the green button as soon as there is something to send, and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
   Beside `groom` stands `edit`, for one draft or one task of the backlog: it opens the title and the description as text boxes in the
   details, and `save` has `tf edit` write them. An open task (`[todo]`) has `regroom` instead: say what to change or to improve and
-  pick a model, and `groom again` starts a grooming with your words; its card is the one of a draft, and the accepted task stays a `[todo]`. A task
+  pick a model, and `groom again` starts a grooming with your words; its view is the one of a draft, and the accepted task stays a `[todo]`. A task
   of a running session gets neither, nor does a closed one. When the task was changed in `tf.md` while you typed, the
   edit is refused with the reason, and your words stay in the box.
   When one session has the tasks you are asked with which agent they go on: the one that `goes on in its conversation`, with how long that is

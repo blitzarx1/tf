@@ -1021,9 +1021,10 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         .map(|(g, p)| {
             let asked = planners.iter().flat_map(Planner::asked).collect::<Vec<_>>();
             let of = sessions.iter().find(|s| s.id == *g);
+            let grooms = of.is_some_and(|s| !s.groomings.is_empty());
             let of = of.and_then(|s| s.claude.as_deref());
             let planner = planners.iter().find(|x| Some(x.claude.as_str()) == of);
-            plan_json(*g, p, &asked, planner)
+            plan_json(*g, p, &asked, planner, grooms)
         })
         .collect();
     format!(
@@ -1047,8 +1048,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
 /// their task, and the proposals and the questions, each with the id of its card. `awaits` says where an unanswered question is answered: on the
 /// `page`, or in the `terminal` (a question of the model's own tool no hook waits for: its card is
 /// not in `asked`). `change` says that its answer may be changed, `changed` that the model does not
-/// have the new one yet.
-fn plan_json(g: u64, p: &Plan, asked: &[u64], planner: Option<&Planner>) -> String {
+/// have the new one yet. The questions of a session that `grooms` wait for the page, with no hook and no agent.
+fn plan_json(g: u64, p: &Plan, asked: &[u64], planner: Option<&Planner>, grooms: bool) -> String {
     let list = |v: &[String]| {
         let v: Vec<String> = v.iter().map(|x| format!("\"{}\"", escape(x))).collect();
         format!("[{}]", v.join(","))
@@ -1097,7 +1098,7 @@ fn plan_json(g: u64, p: &Plan, asked: &[u64], planner: Option<&Planner>) -> Stri
             let card = p.card(&q.key);
             let awaits = match q.answer {
                 Some(_) => "",
-                None if asked.contains(&card) => "page",
+                None if grooms || asked.contains(&card) => "page",
                 None => "terminal",
             };
             let options: Vec<String> = q
@@ -1111,7 +1112,7 @@ fn plan_json(g: u64, p: &Plan, asked: &[u64], planner: Option<&Planner>) -> Stri
                     )
                 })
                 .collect();
-            let change = q.may_change() && planner.is_some_and(Planner::takes_changes);
+            let change = q.may_change() && (grooms || planner.is_some_and(Planner::takes_changes));
             let changed = planner.is_some_and(|p| p.changed.iter().any(|(k, _)| *k == q.key));
             format!(
                 "{{\"key\":\"{}\",\"card\":{card},\"text\":\"{}\",\"answer\":\"{}\",\"change\":{change},\"changed\":{changed},\"awaits\":\"{awaits}\",\"header\":\"{}\",\"multi\":{},\"ends\":{},\"options\":[{}]}}",
@@ -1317,6 +1318,12 @@ impl Talk {
     }
 }
 
+/// What stands before a question of the grooming of the task `id` in the plan of its session: by it the card of the
+/// question hangs after the task, and the question goes when the result goes.
+fn groom_asks(id: u64) -> String {
+    format!("{id}: ")
+}
+
 /// How far a grooming is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GroomState {
@@ -1353,7 +1360,6 @@ pub(crate) struct Grooming {
     kind: Kind,
     /// The type the model says fits it.
     fits: Option<Kind>,
-    open: Vec<groom::Open>,
     /// What went wrong: the call, or the writing of the result.
     failed: String,
 }
@@ -1366,12 +1372,9 @@ impl Grooming {
             GroomState::Writing => "writing",
             GroomState::Failed => "failed",
         };
-        let open = self.open.iter();
-        let open = open.map(|o| serde_json::json!({"question": o.question, "options": o.options}));
-        let open: Vec<serde_json::Value> = open.collect();
         let fits = self.fits.filter(|k| *k != self.kind).map(Kind::name);
         serde_json::json!({"id": self.id, "state": state, "fits": fits, "n": self.n, "backlog": self.pic == Pic::Backlog, "todo": self.pic == Pic::Todo, "model": self.model, "verdict": self.verdict,
-            "why": self.why, "open": open, "failed": self.failed})
+            "why": self.why, "failed": self.failed})
     }
 }
 
@@ -3028,7 +3031,6 @@ impl State {
                 why: String::new(),
                 kind,
                 fits: None,
-                open: Vec::new(),
                 failed: String::new(),
             });
             self.ask_groom(key, id);
@@ -3092,12 +3094,27 @@ impl State {
         of.1.drafts.iter().find(|d| d.id == id)
     }
 
-    /// Takes the rework of the task `id` out of the plan of the session `goal`.
+    /// Takes the rework of the task `id` out of the plan of the session `goal`, with the questions of its
+    /// grooming.
     fn drop_rework(&mut self, goal: u64, id: u64) {
         if let Some((_, p)) = self.plans.iter_mut().find(|(g, _)| *g == goal) {
             p.drafts.retain(|d| d.id != id);
+            let name = groom_asks(id);
+            p.questions.retain(|q| !q.text.starts_with(&name));
         }
         self.plans.retain(|(g, p)| *g != goal || !p.is_empty());
+    }
+
+    /// The questions of the grooming of the task `id` that the owner answered, each with the answer.
+    fn groom_answers(&self, goal: u64, id: u64) -> Vec<(String, String)> {
+        let name = groom_asks(id);
+        let of = self.plans.iter().filter(|(g, _)| *g == goal);
+        let all = of.flat_map(|(_, p)| &p.questions).filter_map(|q| {
+            let answer = q.answer.as_deref()?.split_whitespace();
+            let answer = answer.collect::<Vec<_>>().join(" ");
+            Some((q.text.strip_prefix(&name)?.to_string(), answer))
+        });
+        all.collect()
     }
 
     fn groom_failed(&mut self, goal: u64, id: u64, why: &str) {
@@ -3344,6 +3361,25 @@ impl State {
             return self.groom_failed(goal, id, groom::NOT_GROOMED);
         };
         self.show_groomed(goal, id, &all);
+        // they are questions of the plan, as the ones an agent asks: the page draws and answers both in one way
+        for o in &all.open {
+            let choice = |label: &String| plan::Choice {
+                label: label.clone(),
+                desc: String::new(),
+            };
+            let _ = self.plan_event(
+                goal,
+                plan::Event::Ask(plan::Question {
+                    key: String::new(),
+                    text: format!("{}{}", groom_asks(id), o.question),
+                    answer: None,
+                    header: String::new(),
+                    options: o.options.iter().map(choice).collect(),
+                    multi: false,
+                    planned: true,
+                }),
+            );
+        }
         let n = self.number();
         if let Some(g) = self.grooming(goal, id) {
             let verdict = if g.pic == Pic::Backlog {
@@ -3352,7 +3388,7 @@ impl State {
                 String::new()
             };
             (g.state, g.n, g.verdict) = (GroomState::Ready, n, verdict);
-            (g.why, g.open, g.fits) = (all.why, all.open, all.kind);
+            (g.why, g.fits) = (all.why, all.kind);
             g.failed.clear();
         }
     }
@@ -3381,8 +3417,8 @@ impl State {
         Ok(())
     }
 
-    /// The hook is asked again, with what the owner says to its last answer and with `model`
-    /// (`groom_model`).
+    /// The hook is asked again, with the answers to its questions, what the owner says to its last answer and
+    /// with `model` (`groom_model`).
     fn groom_again(&mut self, goal: u64, id: u64, words: &str, model: &str) -> Result<(), String> {
         self.refresh();
         let mark = self.task(id).map(Task::mark).ok_or(NO_TASK)?;
@@ -3392,20 +3428,25 @@ impl State {
                 "title": d.title, "description": d.desc, "type": fits.unwrap_or(d.kind).name()})
             .to_string()
         });
+        let answers = self.groom_answers(goal, id).into_iter();
+        let mut said: Vec<String> = answers
+            .map(|(q, a)| format!("You asked: {q}\nThe answer: {a}"))
+            .collect();
+        said.extend(Some(words.trim().to_string()).filter(|w| !w.is_empty()));
+        let words = said.join("\n\n");
         let g = self.grooming(goal, id).ok_or("no such grooming")?;
         if !matches!(g.state, GroomState::Ready | GroomState::Failed) {
             return Err("it is groomed now".into());
         }
         (g.state, g.mark) = (GroomState::Runs, mark);
         // what the owner asked of a call that failed is still asked
-        let words = match words.trim() {
+        let words = match words.as_str() {
             "" if g.last.is_empty() && last.is_none() => std::mem::take(&mut g.words),
             w => w.into(),
         };
         (g.last, g.words) = (last.unwrap_or_default(), words);
         g.model = model.into();
         (g.verdict, g.why) = (String::new(), String::new());
-        g.open.clear();
         g.fits = None;
         g.failed.clear();
         self.drop_rework(goal, id);
@@ -3473,7 +3514,8 @@ impl State {
         }
     }
 
-    /// The owner accepts the result: `to` is `todo`, `backlog` or `rip`, a draft and an open task take `todo` only. Returns the
+    /// The owner accepts the result, and the answers the model did not work in go under its text, so that none is
+    /// lost: `to` is `todo`, `backlog` or `rip`, a draft and an open task take `todo` only. Returns the
     /// folder, the arguments of `tf prepare` and the description it reads.
     fn groom_accept(
         &mut self,
@@ -3483,7 +3525,13 @@ impl State {
     ) -> Result<(PathBuf, Vec<String>, String), String> {
         self.refresh();
         let mark = self.task(id).map(Task::mark);
-        let d = self.rework(goal, id).cloned();
+        let mut d = self.rework(goal, id).cloned();
+        if let Some(d) = d.as_mut() {
+            for (i, (q, a)) in self.groom_answers(goal, id).iter().enumerate() {
+                let gap = if i == 0 { "\n\n" } else { "\n" };
+                d.desc = format!("{}{gap}* {q} {a}", d.desc.trim_end());
+            }
+        }
         let root = self.owner(id).map(Path::to_path_buf).ok_or(NO_TASK)?;
         let g = self.grooming(goal, id).ok_or("no such grooming")?;
         let d = d.filter(|_| g.state == GroomState::Ready);
@@ -4597,6 +4645,10 @@ impl State {
         };
         if new.is_empty() {
             return Err("the new answer is empty");
+        }
+        // no agent has the old one: the next try of the grooming reads what stands then
+        if !self.running(session)?.groomings.is_empty() {
+            return self.plan_event(session, answer);
         }
         let claude = self.running(session)?.claude.clone().unwrap_or_default();
         let p = self.planner(&claude).filter(|p| may && p.takes_changes());
@@ -10349,9 +10401,17 @@ mod tests {
         let json = until(port, "\"state\":\"ready\"");
         assert!(json.contains("a clear title") && json.contains("**Why**"));
         assert!(json.contains("\"why\":\"3 is done\"") && json.contains("which one?"));
-        assert!(json.contains("\"options\":[\"a\",\"b\"]"), "{json}");
+        assert!(json.contains("\"options\":[{\"label\":\"a\""), "{json}");
         // a draft has no verdict
         assert!(json.contains("\"verdict\":\"\""), "{json}");
+        // its question is one of the plan, for the page
+        assert!(
+            json.contains("\"text\":\"30: which one?\"") && json.contains("\"awaits\":\"page\"")
+        );
+        assert!(call(port, "POST", "/plan/30/answer", "q1 a").starts_with("HTTP/1.1 200"));
+        until(port, "\"answer\":\"a\",\"change\":true");
+        call(port, "POST", "/plan/30/answer", "q1 my own");
+        until(port, "\"answer\":\"my own\"");
         until(port, "\"advice\":{\"model\":\"claude-sonnet-5-6\"");
         assert_eq!(std::fs::read_to_string(&md).unwrap(), was);
         let store = std::fs::read(crate::store::file(&home)).unwrap();
@@ -10390,7 +10450,7 @@ mod tests {
         let want = "prepare\n30\n--to\ntodo\n--title\nmy title\n-t\nui\n-q\n-d\n-\n";
         assert_eq!(args, want);
         let desc = std::fs::read_to_string(home.join("dev/desc")).unwrap();
-        assert_eq!(desc, "**mine**");
+        assert_eq!(desc, "**mine**\n\n* which one? my own");
         // it is in the history with what it used, and the list of `plan` has the model at once
         let json = until(port, "\"history\":[{\"id\":30");
         // groomed is not done
@@ -10478,6 +10538,7 @@ mod tests {
         let json = until(port, "\"state\":\"ready\"");
         assert!(json.contains("\"backlog\":true") && json.contains("\"verdict\":\"todo\""));
         // again: the hook reads its last answer and the words
+        call(port, "POST", "/plan/40/answer", "q1 b");
         call(port, "POST", "/grooming/40/40/again", "shorter please");
         let read = |n: usize| {
             for _ in 0..1500 {
@@ -10493,6 +10554,7 @@ mod tests {
         assert!(first.contains("old text") && !first.contains("shorter"));
         let text = read(1);
         assert!(text.contains("shorter please") && text.contains("a clear title"));
+        assert!(text.contains("You asked: which one?\nThe answer: b\n\nshorter please"));
         until(port, "\"state\":\"ready\"");
         // discarded: nothing is left of it, and the file is as it was
         assert!(call(port, "POST", "/grooming/40/40/discard", "").starts_with("HTTP/1.1 200"));
