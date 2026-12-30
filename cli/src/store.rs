@@ -15,7 +15,7 @@
 
 use crate::live::{HookText, Part, Run, RunState, Saved, Session, Status};
 use crate::progress::{Stage, Stay, Step, StepState};
-use crate::transcript::{Entry, Kind, Usage};
+use crate::transcript::{Entry, Kind, SkillUse, Usage};
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -174,6 +174,20 @@ CREATE TABLE IF NOT EXISTS usage (
     cost     INTEGER,           -- in nano-dollars; NULL when the model has no known price
     PRIMARY KEY (claude, id)
 );
+CREATE TABLE IF NOT EXISTS usage_skill (
+    claude TEXT NOT NULL,       -- the Claude Code session
+    id     TEXT NOT NULL,       -- the answer of the model, as in `usage`
+    pos    INTEGER NOT NULL,
+    skill  TEXT NOT NULL,       -- the skill that was loaded last; empty for none
+    PRIMARY KEY (claude, id)
+);
+CREATE TABLE IF NOT EXISTS skill_use (
+    claude TEXT NOT NULL,       -- the Claude Code session
+    id     TEXT NOT NULL,       -- the call that loaded it, or the command of the owner
+    pos    INTEGER NOT NULL,    -- the place in the transcript, as in the log
+    skill  TEXT NOT NULL,
+    PRIMARY KEY (claude, id)
+);
 ";
 
 /// A change of the layout: a line of the format.
@@ -258,6 +272,36 @@ pub fn sum<'a>(rows: impl Iterator<Item = &'a Spent>) -> Vec<Spent> {
         };
     }
     all.into_values().collect()
+}
+
+/// What was done while a skill was the one that was loaded last.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Skilled {
+    /// Its name; empty for the answers of no skill.
+    pub skill: String,
+    /// How often it was called, typed or read.
+    pub uses: u64,
+    /// One of the custom skills of tf (`skills`).
+    pub custom: bool,
+    /// The sums of every model; the name of the model is empty.
+    pub spent: Spent,
+}
+
+/// The rows of several runs as one for each skill: the dearest first, the answers of no skill last.
+pub fn by_skill(rows: impl Iterator<Item = Skilled>) -> Vec<Skilled> {
+    let mut all: BTreeMap<String, Skilled> = BTreeMap::new();
+    for r in rows {
+        let of = all.entry(r.skill.clone()).or_default();
+        *of = Skilled {
+            uses: of.uses + r.uses,
+            custom: false,
+            spent: sum([&of.spent, &r.spent].into_iter()).remove(0),
+            skill: r.skill,
+        };
+    }
+    let mut all: Vec<Skilled> = all.into_values().collect();
+    all.sort_by_key(|s| (s.skill.is_empty(), std::cmp::Reverse(s.spent.cost)));
+    all
 }
 
 pub struct Store {
@@ -587,8 +631,68 @@ impl Store {
                 params![claude, u.id, n[0], n[1], n[2], n[3], n[4], n[5], u.model, u.cost.map(|c| c as i64)],
             )
             .map_err(said)?;
+            tx.execute(
+                "INSERT OR REPLACE INTO usage_skill (claude, id, pos, skill) VALUES (?1, ?2, ?3, ?4)",
+                params![claude, u.id, n[0], u.skill],
+            )
+            .map_err(said)?;
         }
         tx.commit().map_err(said)
+    }
+
+    /// Keeps the skills the session `claude` used; one that is there already is written again.
+    pub fn add_skills(&mut self, claude: &str, used: &[SkillUse]) -> Result<(), String> {
+        let said = |e: rusqlite::Error| format!("the store: {e}");
+        let tx = self.db.transaction().map_err(said)?;
+        for u in used {
+            tx.execute(
+                "INSERT OR REPLACE INTO skill_use (claude, id, pos, skill) VALUES (?1, ?2, ?3, ?4)",
+                params![claude, u.id, u.pos as i64, u.skill],
+            )
+            .map_err(said)?;
+        }
+        tx.commit().map_err(said)
+    }
+
+    /// The skills of `claude` in the places `span`: the answers that are marked with each, and how often it
+    /// was used. An answer of which no mark was kept is in none.
+    pub fn skills(&self, claude: &str, span: &Range<u64>) -> Vec<Skilled> {
+        let read = || -> rusqlite::Result<Vec<Skilled>> {
+            let of = params![claude, span.start as i64, span.end as i64];
+            let mut rows = self.db.prepare(
+                "SELECT s.skill, total(secs), total(fresh), total(cached), total(out), total(cost), count(*) - count(cost) FROM usage u JOIN usage_skill s ON s.claude = u.claude AND s.id = u.id WHERE u.claude = ?1 AND u.pos >= ?2 AND u.pos < ?3 GROUP BY s.skill",
+            )?;
+            let spent = rows.query_map(of, |r| {
+                let n = |i| r.get::<_, f64>(i).map(|n| n as u64);
+                Ok(Skilled {
+                    skill: r.get(0)?,
+                    spent: Spent {
+                        model: String::new(),
+                        secs: n(1)?,
+                        fresh: n(2)?,
+                        cached: n(3)?,
+                        out: n(4)?,
+                        cost: n(5)?,
+                        unpriced: r.get::<_, i64>(6)? as u64,
+                    },
+                    ..Skilled::default()
+                })
+            })?;
+            let mut all = spent.collect::<rusqlite::Result<Vec<Skilled>>>()?;
+            let mut rows = self.db.prepare(
+                "SELECT skill, count(*) FROM skill_use WHERE claude = ?1 AND pos >= ?2 AND pos < ?3 GROUP BY skill",
+            )?;
+            let uses = rows.query_map(of, |r| {
+                Ok(Skilled {
+                    skill: r.get(0)?,
+                    uses: r.get::<_, i64>(1)? as u64,
+                    ..Skilled::default()
+                })
+            })?;
+            all.extend(uses.collect::<rusqlite::Result<Vec<Skilled>>>()?);
+            Ok(all)
+        };
+        read().unwrap_or_default()
     }
 
     /// What `claude` used in the places `span`, a sum for each model by its name: while it planned and
@@ -678,7 +782,7 @@ impl Store {
 
     /// Forgets the log of `claude`, and what it used, in the places `span`.
     pub fn drop_log(&mut self, claude: &str, span: &Range<u64>) -> Result<(), String> {
-        for table in ["log", "usage"] {
+        for table in ["log", "usage", "usage_skill", "skill_use"] {
             let sql = format!("DELETE FROM {table} WHERE claude = ?1 AND pos >= ?2 AND pos < ?3");
             let span = params![claude, span.start as i64, span.end as i64];
             let done = self.db.execute(&sql, span);
@@ -1058,5 +1162,56 @@ mod tests {
         .unwrap();
         let e = Store::open(&file.0).err().unwrap();
         assert!(e.contains(&file.0.display().to_string()), "{e}");
+    }
+
+    #[test]
+    fn the_skills_of_a_span_have_what_was_done_while_they_were_loaded() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let used = |pos: u64, skill: &str, cost: u64| Usage {
+            id: pos.to_string(),
+            pos,
+            secs: 2,
+            out: 3,
+            model: "m".into(),
+            cost: Some(cost),
+            skill: skill.into(),
+            ..Usage::default()
+        };
+        let all = [
+            used(1, "", 90),
+            used(2, "tf", 5),
+            used(3, "tf", 5),
+            used(4, "mr", 20),
+            used(9, "tf", 1),
+        ];
+        db.add_usage("c", &all).unwrap();
+        let of = |pos: u64, skill: &str| SkillUse {
+            id: format!("u{pos}"),
+            pos,
+            skill: skill.into(),
+        };
+        // a second reading writes the same ones again
+        for _ in 0..2 {
+            db.add_skills("c", &[of(2, "tf"), of(4, "mr"), of(5, "read-only")])
+                .unwrap();
+        }
+        let rows = |db: &Store, span: Range<u64>| -> Vec<(String, u64, u64, u64)> {
+            let all = by_skill(db.skills("c", &span).into_iter()).into_iter();
+            all.map(|s| (s.skill, s.uses, s.spent.secs, s.spent.cost))
+                .collect()
+        };
+        let row = |name: &str, uses, secs, cost| (name.to_string(), uses, secs, cost);
+        // the dearest first, no skill last
+        assert_eq!(
+            rows(&db, 0..9),
+            [
+                row("mr", 1, 2, 20),
+                row("tf", 1, 4, 10),
+                row("read-only", 1, 0, 0),
+                row("", 0, 2, 90)
+            ]
+        );
+        db.drop_log("c", &(0..5)).unwrap();
+        assert_eq!(rows(&db, 0..9), [row("read-only", 1, 0, 0)]);
     }
 }

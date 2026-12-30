@@ -347,6 +347,9 @@ pub struct Session {
     /// What the calls of the service model for it used, a row for each model; it is in no other sum.
     #[serde(default)]
     pub service: Vec<Row>,
+    /// The skills it used, the dearest first; empty when none was.
+    #[serde(default)]
+    pub skills: Vec<Skill>,
     /// How many entries its log has: the page asks for the log of the session it shows when this
     /// changes.
     #[serde(default)]
@@ -485,6 +488,30 @@ impl From<(String, u64, u64, u64, u64, u64, u64)> for Row {
             unpriced,
         };
         Row { model, used }
+    }
+}
+
+/// What was done while a skill was the one that was loaded last, as the live sends it: its name (empty for
+/// the answers of no skill), the numbers of `Used`, how often it was used, and whether it is a custom one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "(String, u64, u64, u64, u64, u64, u64, u64, bool)")]
+pub struct Skill {
+    pub name: String,
+    pub used: Used,
+    pub uses: u64,
+    pub custom: bool,
+}
+
+impl From<(String, u64, u64, u64, u64, u64, u64, u64, bool)> for Skill {
+    fn from(row: (String, u64, u64, u64, u64, u64, u64, u64, bool)) -> Skill {
+        let (name, secs, fresh, cached, out, cost, unpriced, uses, custom) = row;
+        let used = Row::from((String::new(), secs, fresh, cached, out, cost, unpriced)).used;
+        Skill {
+            name,
+            used,
+            uses,
+            custom,
+        }
     }
 }
 

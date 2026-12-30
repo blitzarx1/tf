@@ -109,6 +109,33 @@ pub struct Usage {
     pub model: String,
     /// In nano-dollars; None when the price of the model is not known.
     pub cost: Option<u64>,
+    /// The skill Claude Code marks the answer with, the one that was loaded last; empty for none.
+    pub skill: String,
+}
+
+/// A skill was used: the agent called it, the owner typed it as a command, or its file was read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillUse {
+    /// What names this use at every reading.
+    pub id: String,
+    pub pos: u64,
+    pub skill: String,
+}
+
+/// The skill whose folder is `path`, as Claude Code names it.
+fn folder_name(path: &str) -> &str {
+    path.trim()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+}
+
+/// The custom skill of tf whose `SKILL.md` is `path`; None for any other file.
+fn custom_file(path: &str) -> Option<&str> {
+    let folder = path.strip_suffix("/SKILL.md")?;
+    let (above, name) = folder.rsplit_once('/')?;
+    (above.ends_with("/.claude/skills") && name.starts_with("tf-")).then_some(name)
 }
 
 impl Usage {
@@ -124,6 +151,7 @@ impl Usage {
             out: n("output_tokens"),
             model: price::name(m["model"].as_str().unwrap_or("")).to_string(),
             cost: price::cost(m),
+            skill: v["attributionSkill"].as_str().unwrap_or("").to_string(),
             ..Usage::default()
         })
     }
@@ -432,6 +460,9 @@ fn texts(content: &Value) -> Vec<&str> {
     }
 }
 
+/// What a reading gives: what was said, what was used, and the skills.
+pub type Reading = (Vec<Entry>, Vec<Usage>, Vec<SkillUse>);
+
 /// How far the transcript of a session was read.
 #[derive(Default)]
 struct Tail {
@@ -445,6 +476,8 @@ struct Tail {
     /// The `tf` calls that wait for their output, each with the goal of the agent, by the id of the
     /// tool call.
     calls: HashMap<String, (String, Calls)>,
+    /// The command the owner typed last, until the text of its skill follows.
+    command: String,
     planning: bool,
     /// The time of the last line, and whether the agent rests since: its turn is over.
     seen: u64,
@@ -564,6 +597,61 @@ impl Tail {
             self.planning = false;
         }
         usage
+    }
+
+    /// The skills the line says were used. A command is one when the text of its skill follows; the text of a
+    /// skill alone is none, for Claude Code repeats it after the conversation was made short.
+    fn uses(&mut self, v: &Value, pos: u64) -> Vec<SkillUse> {
+        if ["isSidechain", "isCompactSummary"]
+            .iter()
+            .any(|k| v[*k] == true)
+        {
+            return Vec::new();
+        }
+        let content = &v["message"]["content"];
+        let one = |id: &str, skill: &str| SkillUse {
+            id: id.into(),
+            pos,
+            skill: skill.into(),
+        };
+        match v["type"].as_str().unwrap_or("") {
+            "assistant" => {
+                self.command.clear();
+                let blocks = content.as_array().into_iter().flatten();
+                let calls = blocks.filter(|b| b["type"] == "tool_use");
+                let of = |b: &Value| {
+                    let input = &b["input"];
+                    let skill = match b["name"].as_str()? {
+                        "Skill" => input["skill"].as_str()?,
+                        "Read" => custom_file(input["file_path"].as_str()?)?,
+                        _ => return None,
+                    };
+                    Some(one(b["id"].as_str()?, skill.trim_start_matches('/')))
+                };
+                calls.filter_map(of).collect()
+            }
+            "user" => {
+                let mut out = Vec::new();
+                for text in texts(content) {
+                    if let Some(name) = inside(text, "command-name") {
+                        self.command = name.trim().trim_start_matches('/').to_string();
+                    }
+                    let from = text.trim_start();
+                    let from = from.strip_prefix("Base directory for this skill:");
+                    let from = from.and_then(|t| t.lines().next()).map(folder_name);
+                    // the skill `<name>` of a plugin is typed as `<plugin>:<name>`
+                    let own = self.command.rsplit(':').next();
+                    if from.is_some() && from == own.filter(|n| !n.is_empty()) {
+                        out.push(one(
+                            &format!("typed {pos}"),
+                            &std::mem::take(&mut self.command),
+                        ));
+                    }
+                }
+                out
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// What the subagents of the session used since the last reading, in the mode the session was in
@@ -696,19 +784,20 @@ impl Tail {
 
     /// What the whole lines that were added since the last reading say. A file that got shorter is
     /// another file: it is read from the start.
-    fn read(&mut self) -> std::io::Result<(Vec<Entry>, Vec<Usage>)> {
+    fn read(&mut self) -> std::io::Result<Reading> {
         let len = fs::metadata(&self.path)?.len();
         if len < self.offset {
             *self = Tail::of(std::mem::take(&mut self.path));
         }
         if len == self.offset {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Reading::default());
         }
-        let (mut out, mut used) = (Vec::new(), Vec::new());
+        let (mut out, mut used, mut skills) = (Vec::new(), Vec::new(), Vec::new());
         for (start, end, v) in lines_after(&self.path, self.offset)? {
             self.offset = end;
             let at = v["timestamp"].as_str().and_then(unix).unwrap_or(0);
             let said = self.said(&v);
+            skills.extend(self.uses(&v, start * PER_LINE));
             if let Some(u) = self.used(&v, at, start * PER_LINE, &said) {
                 used.retain(|x: &Usage| x.id != u.id);
                 used.push(u);
@@ -724,7 +813,7 @@ impl Tail {
         }
         used.extend(self.used_by_subagents());
         self.last = out.last().map(|e| e.pos).or(self.last);
-        Ok((out, used))
+        Ok((out, used, skills))
     }
 
     fn of(path: PathBuf) -> Tail {
@@ -807,10 +896,10 @@ impl Reader {
     /// entry that is kept of it. The first reading of this reader is of the whole transcript, and so
     /// is the one after its log was dropped: the places are the same at every reading, so what is
     /// kept already is only written again.
-    pub fn read(&mut self, claude: &str, last: Option<u64>) -> (Vec<Entry>, Vec<Usage>) {
+    pub fn read(&mut self, claude: &str, last: Option<u64>) -> Reading {
         if self.tails.get(claude).is_none_or(|t| last < t.last) {
             let Some(path) = find(&self.projects, claude) else {
-                return (Vec::new(), Vec::new());
+                return Reading::default();
             };
             self.tails.insert(claude.to_string(), Tail::of(path));
         }
@@ -820,7 +909,7 @@ impl Reader {
             // the file is gone, or cannot be read: it is looked for again
             _ => {
                 self.tails.remove(claude);
-                (Vec::new(), Vec::new())
+                Reading::default()
             }
         }
     }
@@ -870,6 +959,56 @@ mod tests {
         let of = entries.iter();
         of.map(|e| format!("{}|{}|{}", e.kind.name(), e.head, e.text))
             .collect()
+    }
+
+    #[test]
+    fn a_skill_is_used_when_it_is_called_typed_or_read_and_not_when_its_text_is_repeated() {
+        let h = Home::new("skills");
+        let text = |t: &str| {
+            line(
+                json!({"type": "user", "isMeta": true, "message": {"content": [{"type": "text", "text": t}]}}),
+            )
+        };
+        let call = |id: &str, name: &str, input: Value| {
+            line(
+                json!({"type": "assistant", "attributionSkill": "tf-task", "message": {"id": id, "usage": {"output_tokens": 1},
+                "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}),
+            )
+        };
+        let typed = |name: &str| {
+            owner(&format!(
+                "<command-name>/{name}</command-name>\n<command-args>1</command-args>"
+            ))
+        };
+        let base = |name: &str| {
+            text(&format!(
+                "Base directory for this skill: /h/.claude/skills/{name}\n\n# text"
+            ))
+        };
+        h.add(&typed("tf"));
+        h.add(&base("tf"));
+        // a command that is no skill, and the texts of a conversation that was made short
+        h.add(&typed("compact"));
+        h.add(&base("tf"));
+        h.add(&base("tf-task"));
+        h.add(&call("a", "Skill", json!({"skill": "tf-task"})));
+        h.add(&base("tf-task"));
+        h.add(&typed("tools:run"));
+        h.add(&base("run"));
+        h.add(&call(
+            "b",
+            "Read",
+            json!({"file_path": "/h/dev/.claude/skills/tf-dev-mr/SKILL.md"}),
+        ));
+        h.add(&call(
+            "c",
+            "Read",
+            json!({"file_path": "/h/dev/.claude/skills/other/SKILL.md"}),
+        ));
+        let (_, used, skills) = Reader::new(&h.0).read(ID, None);
+        let names: Vec<&str> = skills.iter().map(|s| s.skill.as_str()).collect();
+        assert_eq!(names, ["tf", "tf-task", "tools:run", "tf-dev-mr"]);
+        assert!(used.iter().all(|u| u.skill == "tf-task") && used.len() == 3);
     }
 
     #[test]
@@ -1163,7 +1302,7 @@ mod tests {
         )
         .unwrap();
         let mut reader = Reader::new(&h.0);
-        let (said, used) = reader.read(ID, None);
+        let (said, used, _) = reader.read(ID, None);
         let brief: Vec<_> = used
             .iter()
             .map(|u| (u.id.as_str(), u.planning, u.secs, u.fresh, u.cached, u.out))

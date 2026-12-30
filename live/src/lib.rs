@@ -10,6 +10,7 @@ pub mod card;
 pub mod focus;
 pub mod layout;
 pub mod lift;
+pub mod memory;
 pub mod model;
 pub mod new_task;
 pub mod progress;

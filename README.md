@@ -391,11 +391,15 @@ lands in another file in silence. The agent uses them so that every agent does t
   its output (folded: a click shows the call and the output as code, exactly what the model read). Only
   calls of the cli count, not a script that mentions `tf`; when a call is mixed with other commands in one
   script, the log shows the call and how long the output was, not the output. It is kept after the implementation starts and after the session ends; a click on `log`
-  folds it, for every session until a reload. A table above it says what the session used, in all, while
+  folds it. The page remembers what is folded and how far each session and each task is scrolled, until a reload or a day
+  after it was on the screen last. The block `stats`, folded at first with the tokens and the cost in its title, says what the session used, in all, while
   it planned and while it implemented, and what the calls of its session hooks used (`service`), each with its models under it: the time the agent worked (not the
   time it waited for you), the input tokens that were new, the ones that came from the cache, the output,
   those of its subagents too, and what all of it costs in dollars at the public prices of the Claude API
   (on a subscription an equivalent, not a bill; a `?` stands for a model whose price tf does not know).
+  Under the models stand the skills: how often each was used (called, typed as a command, or its file read), and the time, the tokens and
+  the cost of the answers that Claude Code marks with it. The mark is the skill that was loaded last, so a row is what was done under it and not what the
+  skill costs; `no skill` is the rest, and your custom skills have a badge. A custom skill that was only read as a file has dashes.
   The session card has it in one line, `12m · 1.9M tokens · +$4.12`; both grow while the session runs. The session card,
   the summary and the details of a done task name the commits of the work; a click copies the hash.
   The panel has two tabs, `tree` and `areas`: they draw the

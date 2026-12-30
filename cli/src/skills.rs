@@ -85,6 +85,12 @@ fn named(text: &str) -> Option<(String, String)> {
     Some((some("name")?, some("description")?))
 }
 
+/// The names of the custom skills of the `.tf` in `root`, as Claude Code has them.
+pub fn names(root: &Path) -> Vec<String> {
+    let all = read_of(root, &mut Vec::new()).into_iter();
+    all.map(|s| s.name).collect()
+}
+
 /// The custom skills of the `.tf` in `root`, by name, and the warnings for the broken ones.
 fn read_of(root: &Path, warnings: &mut Vec<String>) -> Vec<Skill> {
     let Ok(entries) = fs::read_dir(folder(root)) else {

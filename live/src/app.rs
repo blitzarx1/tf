@@ -33,6 +33,7 @@ use crate::card;
 use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::lift::{self, Motion, Spot};
+use crate::memory;
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::new_task::{self, Ask, NewTask, Stage};
 use crate::progress;
@@ -542,8 +543,6 @@ struct Overlay {
 pub struct App {
     /// The left bar (the sessions) and the right bar (the details) are shown.
     left_open: bool,
-    /// Whether the log of the session view is open, for every session.
-    log_open: bool,
     right_open: bool,
     /// Fit the view to the cards whenever one of them moves (the checkbox `fit`, off by default);
     /// space fits once.
@@ -772,7 +771,6 @@ impl App {
         let input = Input::default();
         Self {
             left_open: true,
-            log_open: true,
             right_open: true,
             replay: None,
             fit: false,
@@ -2858,54 +2856,51 @@ impl App {
     fn areas_ui(&mut self, ui: &mut egui::Ui) {
         let old = self.areas.clone();
         let mut restart = false;
-        egui::CollapsingHeader::new("visual")
-            .id_salt(("visual", self.epoch))
-            .default_open(false)
-            .show(ui, |ui| {
-                self.fit_ui(ui);
-                let p = &mut self.areas;
-                ui.checkbox(&mut p.tag_halos, "tag halos");
-                ui.checkbox(&mut p.project_halos, "project halos");
-                // a switched off halo or link has no force: its controls are inactive
-                ui.add_enabled(
-                    p.tag_halos || p.project_halos,
-                    egui::Checkbox::new(&mut self.gradient, "halos fade out at the edges"),
-                );
-                ui.checkbox(&mut p.links, "dependency links");
-                ui.add_enabled(
-                    p.tag_halos,
-                    egui::Slider::new(&mut p.tag_pull, 0.0..=3.0).text("pull by a shared tag"),
-                );
-                ui.add_enabled(
-                    p.tag_halos,
-                    egui::Slider::new(&mut p.tag_alien_push, 0.0..=3.0)
-                        .text("push aliens out of a tag"),
-                );
-                ui.add_enabled(
-                    p.project_halos,
-                    egui::Slider::new(&mut p.project_pull, 0.0..=3.0)
-                        .text("pull by a shared project"),
-                );
-                ui.add_enabled(
-                    p.project_halos,
-                    egui::Slider::new(&mut p.project_alien_push, 0.0..=3.0)
-                        .text("push aliens out of a project"),
-                );
-                ui.add_enabled(
-                    p.links,
-                    egui::Slider::new(&mut p.link_pull, 0.0..=1.0).text("pull by a link"),
-                );
-                ui.add(egui::Slider::new(&mut p.repulsion, 0.1..=4.0).text("push apart"));
-                ui.add(egui::Slider::new(&mut p.gravity, 0.0..=1.0).text("pull to the centre"));
-                ui.add(egui::Slider::new(&mut p.damping, 0.2..=0.95).text("damping"));
-                ui.add(egui::Slider::new(&mut p.cooling, 0.002..=0.05).text("cooling"));
-                ui.horizontal(|ui| {
-                    restart = ui.button("restart").clicked();
-                    if ui.button("defaults").clicked() {
-                        *p = areas::Params::default();
-                    }
-                });
+        let key = format!("visual areas {}", self.epoch);
+        memory::fold(ui, &key, "visual", false, |ui| {
+            self.fit_ui(ui);
+            let p = &mut self.areas;
+            ui.checkbox(&mut p.tag_halos, "tag halos");
+            ui.checkbox(&mut p.project_halos, "project halos");
+            // a switched off halo or link has no force: its controls are inactive
+            ui.add_enabled(
+                p.tag_halos || p.project_halos,
+                egui::Checkbox::new(&mut self.gradient, "halos fade out at the edges"),
+            );
+            ui.checkbox(&mut p.links, "dependency links");
+            ui.add_enabled(
+                p.tag_halos,
+                egui::Slider::new(&mut p.tag_pull, 0.0..=3.0).text("pull by a shared tag"),
+            );
+            ui.add_enabled(
+                p.tag_halos,
+                egui::Slider::new(&mut p.tag_alien_push, 0.0..=3.0)
+                    .text("push aliens out of a tag"),
+            );
+            ui.add_enabled(
+                p.project_halos,
+                egui::Slider::new(&mut p.project_pull, 0.0..=3.0).text("pull by a shared project"),
+            );
+            ui.add_enabled(
+                p.project_halos,
+                egui::Slider::new(&mut p.project_alien_push, 0.0..=3.0)
+                    .text("push aliens out of a project"),
+            );
+            ui.add_enabled(
+                p.links,
+                egui::Slider::new(&mut p.link_pull, 0.0..=1.0).text("pull by a link"),
+            );
+            ui.add(egui::Slider::new(&mut p.repulsion, 0.1..=4.0).text("push apart"));
+            ui.add(egui::Slider::new(&mut p.gravity, 0.0..=1.0).text("pull to the centre"));
+            ui.add(egui::Slider::new(&mut p.damping, 0.2..=0.95).text("damping"));
+            ui.add(egui::Slider::new(&mut p.cooling, 0.002..=0.05).text("cooling"));
+            ui.horizontal(|ui| {
+                restart = ui.button("restart").clicked();
+                if ui.button("defaults").clicked() {
+                    *p = areas::Params::default();
+                }
             });
+        });
         if restart {
             // the force layout starts again from its first picture; the zoom and the pan stay
             self.reset_layout(false);
@@ -3330,28 +3325,24 @@ impl App {
 
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let old = self.settings.clone();
-        egui::CollapsingHeader::new("visual")
-            .id_salt(("visual", self.epoch))
-            .default_open(false)
-            .show(ui, |ui| {
-                self.fit_ui(ui);
-                let s = &mut self.settings;
-                ui.add(
-                    egui::Slider::new(&mut s.level_gap, 20.0..=400.0).text("gap between levels"),
-                );
-                ui.add(egui::Slider::new(&mut s.row_gap, 0.0..=200.0).text("gap in a level"));
-                ui.add(egui::Slider::new(&mut s.card_w, 120.0..=480.0).text("card width"));
-                ui.add(egui::Slider::new(&mut s.card_h, 50.0..=200.0).text("card height"));
-                ui.add(egui::Slider::new(&mut s.title_chars, 10..=160).text("title length"));
-                ui.checkbox(&mut s.wires, "links");
-                ui.checkbox(&mut s.project_areas, "project areas");
-                ui.add(egui::Slider::new(&mut s.corner, 0.0..=40.0).text("link corner"));
-                ui.add(egui::Slider::new(&mut s.stroke, 0.3..=4.0).text("link width"));
-                ui.add(egui::Slider::new(&mut s.head, 2.0..=24.0).text("arrowhead"));
-                if ui.button("defaults").clicked() {
-                    *s = Settings::default();
-                }
-            });
+        let key = format!("visual tree {}", self.epoch);
+        memory::fold(ui, &key, "visual", false, |ui| {
+            self.fit_ui(ui);
+            let s = &mut self.settings;
+            ui.add(egui::Slider::new(&mut s.level_gap, 20.0..=400.0).text("gap between levels"));
+            ui.add(egui::Slider::new(&mut s.row_gap, 0.0..=200.0).text("gap in a level"));
+            ui.add(egui::Slider::new(&mut s.card_w, 120.0..=480.0).text("card width"));
+            ui.add(egui::Slider::new(&mut s.card_h, 50.0..=200.0).text("card height"));
+            ui.add(egui::Slider::new(&mut s.title_chars, 10..=160).text("title length"));
+            ui.checkbox(&mut s.wires, "links");
+            ui.checkbox(&mut s.project_areas, "project areas");
+            ui.add(egui::Slider::new(&mut s.corner, 0.0..=40.0).text("link corner"));
+            ui.add(egui::Slider::new(&mut s.stroke, 0.3..=4.0).text("link width"));
+            ui.add(egui::Slider::new(&mut s.head, 2.0..=24.0).text("arrowhead"));
+            if ui.button("defaults").clicked() {
+                *s = Settings::default();
+            }
+        });
         if self.settings != old {
             card::set_size(self.settings.card_w, self.settings.card_h);
             self.wires_for = None;
@@ -4133,70 +4124,66 @@ impl App {
         let of = self.input.nodes.iter().filter(|t| cards.contains(&t.id));
         let tasks: Vec<model::Task> = of.cloned().collect();
         if s.ended.is_none() && model::end_question(&self.input, s.id).is_some() {
-            egui::ScrollArea::vertical()
-                .id_salt(("session end", s.id))
+            let area = egui::ScrollArea::vertical()
                 .max_height(ui.available_height() * 0.5)
-                .auto_shrink([false, true])
-                .show(ui, |ui| self.end_ui(ui, s.id, "summary"));
+                .auto_shrink([false, true]);
+            let key = format!("end {}", s.id);
+            memory::scroll(ui, &key, area, |ui| self.end_ui(ui, s.id, "summary"));
             ui.separator();
         }
         let mut click = None;
-        egui::ScrollArea::vertical()
-            .id_salt(("session view", s.id))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                self.title_ui(ui, s);
-                if let Some(started) = &s.agent {
-                    self.started_ui(ui, started);
-                }
-                Self::model_ui(ui, s);
-                click = self.progress_ui(ui, &progress::of_session(s, now_secs()));
-                self.goal_ui(ui, s);
-                ui.label(RichText::new(&s.root).small().monospace().color(muted));
-                self.session_id_ui(ui, &s.claude, &s.resume);
-                self.commits_ui(ui, &s.commits);
-                self.next_ui(ui, s, "summary", None);
-                Self::stats_ui(ui, s);
-                ui.add_space(6.0);
-                let count = |of: &dyn Fn(&&model::Task) -> bool| tasks.iter().filter(of).count();
-                let awaits = count(&|t| {
-                    let of = t.plan.as_ref();
-                    of.is_some_and(|p| p.awaits != model::Awaits::No)
-                });
-                let real = count(&|t| t.plan.is_none());
-                let mut line = format!("{real} tasks");
-                if real < tasks.len() {
-                    line.push_str(&format!(", {} of the plan", tasks.len() - real));
-                }
-                if awaits > 0 {
-                    line.push_str(&format!(", {awaits} await your answer"));
-                }
-                ui.label(line);
-                ui.add_space(6.0);
-                for t in &tasks {
-                    let mark = if t.progress.is_empty() { "· " } else { "" };
-                    let text = RichText::new(format!("{mark}{}", t.title)).color(t.color());
-                    ui.horizontal(|ui| {
-                        progress::signs(ui, t);
-                        if self.task_link(ui, text, t.id, false).clicked() {
-                            click = Some(progress::Click::Task(t.id));
-                        }
-                    });
-                }
-                if !s.plan.is_empty() {
-                    ui.separator();
-                    // the approval folds it: before and after it are two headers
-                    let waits = s.mode == Some(model::Mode::Ready) || s.saved.is_some();
-                    egui::CollapsingHeader::new(RichText::new("plan").strong())
-                        .id_salt(("session plan", s.id, waits))
-                        .default_open(waits)
-                        .show(ui, |ui| {
-                            CommonMarkViewer::new().show(ui, &mut self.markdown, &s.plan);
-                        });
-                }
-                self.hooks_ui(ui, s);
-                self.log_ui(ui, s.id);
+        let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        memory::scroll(ui, &format!("session {}", s.id), area, |ui| {
+            self.title_ui(ui, s);
+            if let Some(started) = &s.agent {
+                self.started_ui(ui, started);
+            }
+            Self::model_ui(ui, s);
+            click = self.progress_ui(ui, &progress::of_session(s, now_secs()));
+            self.goal_ui(ui, s);
+            ui.label(RichText::new(&s.root).small().monospace().color(muted));
+            self.session_id_ui(ui, &s.claude, &s.resume);
+            self.commits_ui(ui, &s.commits);
+            self.next_ui(ui, s, "summary", None);
+            Self::stats_ui(ui, s);
+            ui.add_space(6.0);
+            let count = |of: &dyn Fn(&&model::Task) -> bool| tasks.iter().filter(of).count();
+            let awaits = count(&|t| {
+                let of = t.plan.as_ref();
+                of.is_some_and(|p| p.awaits != model::Awaits::No)
             });
+            let real = count(&|t| t.plan.is_none());
+            let mut line = format!("{real} tasks");
+            if real < tasks.len() {
+                line.push_str(&format!(", {} of the plan", tasks.len() - real));
+            }
+            if awaits > 0 {
+                line.push_str(&format!(", {awaits} await your answer"));
+            }
+            ui.label(line);
+            ui.add_space(6.0);
+            for t in &tasks {
+                let mark = if t.progress.is_empty() { "· " } else { "" };
+                let text = RichText::new(format!("{mark}{}", t.title)).color(t.color());
+                ui.horizontal(|ui| {
+                    progress::signs(ui, t);
+                    if self.task_link(ui, text, t.id, false).clicked() {
+                        click = Some(progress::Click::Task(t.id));
+                    }
+                });
+            }
+            if !s.plan.is_empty() {
+                ui.separator();
+                // the approval folds it: before and after it are two headers
+                let waits = s.mode == Some(model::Mode::Ready) || s.saved.is_some();
+                let key = format!("plan {} {waits}", s.id);
+                memory::fold(ui, &key, RichText::new("plan").strong(), waits, |ui| {
+                    CommonMarkViewer::new().show(ui, &mut self.markdown, &s.plan);
+                });
+            }
+            self.hooks_ui(ui, s);
+            self.log_ui(ui, s.id);
+        });
         self.progress_click(ui, click);
     }
 
@@ -4213,16 +4200,22 @@ impl App {
     /// What the session hooks said last, each folded under its name; a call that failed is a small
     /// line that is always there.
     fn hooks_ui(&mut self, ui: &mut egui::Ui, s: &model::Session) {
-        for h in &s.hooks {
+        let says = |h: &&model::HookText| !h.text.is_empty() || !h.failed.is_empty();
+        for h in s.hooks.iter().filter(says) {
             ui.separator();
             if !h.text.is_empty() {
-                egui::CollapsingHeader::new(RichText::new(format!("hook {}", h.name)).strong())
-                    .id_salt(("session hook", s.id, &h.name))
-                    .show(ui, |ui| {
+                let title = RichText::new(format!("hook {}", h.name)).strong();
+                memory::fold(
+                    ui,
+                    &format!("hook {} {}", s.id, h.name),
+                    title,
+                    false,
+                    |ui| {
                         let at = RichText::new(clock(h.at, now_secs())).small();
                         ui.label(at.color(colors().muted));
                         CommonMarkViewer::new().show(ui, &mut self.markdown, &h.text);
-                    });
+                    },
+                );
             }
             if !h.failed.is_empty() {
                 let text = format!("the hook {} failed: {}", h.name, h.failed);
@@ -4241,53 +4234,108 @@ impl App {
         }
         let [plan, work] = s.stats.clone().unwrap_or_default();
         ui.add_space(6.0);
-        let grid = egui::Grid::new(("session stats", s.id)).num_columns(6);
-        grid.spacing([14.0, 2.0]).show(ui, |ui| {
-            let heads = [
-                ("", ""),
-                (
-                    "time",
-                    "how long the agent worked; the time it waited for you is not counted. \
+        let all = model::sum(plan.iter().chain(&work).chain(&s.service));
+        let (tokens, cost) = (model::short_count(all.tokens()), model::short_cost(all));
+        let title = format!("stats · {tokens} tokens · {cost}");
+        memory::fold(ui, &format!("stats {}", s.id), title, false, |ui| {
+            let grid = egui::Grid::new(("session stats", s.id)).num_columns(6);
+            grid.spacing([14.0, 2.0]).show(ui, |ui| {
+                let heads = [
+                    ("", ""),
+                    (
+                        "time",
+                        "how long the agent worked; the time it waited for you is not counted. \
                      Subagents work beside it and have no time of their own",
-                ),
-                ("new in", "input tokens the model read for the first time"),
-                (
-                    "cached",
-                    "input tokens that came from the cache, the cheapest ones",
-                ),
-                ("out", "tokens the model wrote"),
-                ("cost", COST_HINT),
-            ];
-            for (name, hint) in heads {
-                let head = ui.label(RichText::new(name).small().color(colors().muted));
-                if !hint.is_empty() {
-                    head.on_hover_text(hint);
+                    ),
+                    ("new in", "input tokens the model read for the first time"),
+                    (
+                        "cached",
+                        "input tokens that came from the cache, the cheapest ones",
+                    ),
+                    ("out", "tokens the model wrote"),
+                    ("cost", COST_HINT),
+                ];
+                for (name, hint) in heads {
+                    let head = ui.label(RichText::new(name).small().color(colors().muted));
+                    if !hint.is_empty() {
+                        head.on_hover_text(hint);
+                    }
                 }
+                ui.end_row();
+                let all = model::by_model(&[&plan, &work, &s.service]);
+                let mut blocks = vec![
+                    ("total", &all),
+                    ("planning", &plan),
+                    ("implementation", &work),
+                ];
+                blocks.extend((!s.service.is_empty()).then_some(("service", &s.service)));
+                for (name, models) in blocks {
+                    Self::used_ui(ui, name, model::sum(models), None);
+                    // an answer Claude Code wrote by itself has no tokens: its time is in the sum only
+                    for m in models.iter().filter(|m| m.used.tokens() > 0) {
+                        let name = match m.model.as_str() {
+                            "" => "unknown model",
+                            name => name,
+                        };
+                        Self::used_ui(ui, &format!("   {name}"), m.used, Some(colors().muted));
+                    }
+                }
+                // under the models: what was done while each skill was the one that was loaded last
+                if !s.skills.is_empty() {
+                    let head = ui.label(RichText::new("skills").small().strong());
+                    head.on_hover_text(SKILLS_HINT);
+                    ui.end_row();
+                }
+                for k in &s.skills {
+                    Self::skill_ui(ui, k);
+                }
+            });
+        });
+    }
+
+    /// The row of a skill: its name, how often it was used, a badge for a custom one, and the numbers.
+    fn skill_ui(ui: &mut egui::Ui, k: &model::Skill) {
+        let name = match k.name.as_str() {
+            "" => "no skill",
+            name => name,
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add_space(8.0);
+            ui.label(RichText::new(name).small());
+            if k.uses > 0 {
+                let uses = RichText::new(format!("×{}", k.uses)).small();
+                let uses = ui.label(uses.color(colors().muted));
+                uses.on_hover_text("how often it was called, typed or read");
             }
-            ui.end_row();
-            let all = model::by_model(&[&plan, &work, &s.service]);
-            let mut blocks = vec![
-                ("total", &all),
-                ("planning", &plan),
-                ("implementation", &work),
-            ];
-            blocks.extend((!s.service.is_empty()).then_some(("service", &s.service)));
-            for (name, models) in blocks {
-                Self::used_ui(ui, name, model::sum(models), None);
-                // an answer Claude Code wrote by itself has no tokens: its time is in the sum only
-                for m in models.iter().filter(|m| m.used.tokens() > 0) {
-                    let name = match m.model.as_str() {
-                        "" => "unknown model",
-                        name => name,
-                    };
-                    Self::used_ui(ui, &format!("   {name}"), m.used, Some(colors().muted));
-                }
+            if k.custom {
+                let badge = ui.add(chip("custom", colors().teal));
+                badge.on_hover_text("a custom skill of yours, in `.claude/skills` beside a `.tf`");
             }
         });
+        if k.used == model::Used::default() {
+            // only its file was read: no answer is marked with it
+            for _ in 0..5 {
+                ui.label(RichText::new("–").small().color(colors().muted));
+            }
+            ui.end_row();
+            return;
+        }
+        Self::cells_ui(ui, k.used, None);
     }
 
     /// A row of the table of a session, of a model in the colour `color`.
     fn used_ui(ui: &mut egui::Ui, name: &str, u: model::Used, color: Option<Color32>) {
+        let name = RichText::new(name).small();
+        ui.label(match color {
+            Some(color) => name.color(color),
+            None => name,
+        });
+        Self::cells_ui(ui, u, color);
+    }
+
+    /// The numbers of a row of that table, and its end.
+    fn cells_ui(ui: &mut egui::Ui, u: model::Used, color: Option<Color32>) {
         let cell = |ui: &mut egui::Ui, text: RichText| {
             let text = text.small();
             ui.label(match color {
@@ -4299,7 +4347,6 @@ impl App {
             0 => "–".to_string(),
             secs => model::short_time(secs),
         };
-        cell(ui, RichText::new(name));
         cell(ui, RichText::new(time).monospace());
         for n in [u.fresh, u.cached, u.out] {
             cell(ui, RichText::new(model::short_count(n)).monospace());
@@ -4309,7 +4356,7 @@ impl App {
     }
 
     /// The log of the session `goal`, the oldest entry first; it stays at the newest one until the
-    /// owner scrolls up. A plan is folded. The whole log folds too, for every session at once.
+    /// owner scrolls up. A plan is folded. The whole log folds too.
     fn log_ui(&mut self, ui: &mut egui::Ui, goal: u64) {
         let Some((_, log)) = self
             .log
@@ -4322,28 +4369,24 @@ impl App {
         ui.separator();
         // asked before the header, which clips what is under it while it opens
         let height = (ui.clip_rect().height() * 0.7).max(200.0);
-        let header = egui::CollapsingHeader::new(RichText::new("log").strong())
-            // the id of a header is the one of its session too, so it is told whether it is open
-            .open(Some(self.log_open));
-        let header = header.show_unindented(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt(("session log", goal))
+        let title = RichText::new("log").strong();
+        memory::fold_wide(ui, &format!("log {goal}"), title, true, |ui| {
+            let area = egui::ScrollArea::vertical()
                 .max_height(height)
                 // inside another scroll area only what is left of the screen is available, which is
                 // nothing under a long plan: the height is asked for
                 .min_scrolled_height(height)
-                .auto_shrink([false, true])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for e in log {
-                        let (who, color) = match e.kind {
-                            model::Said::Owner => ("you", colors().blue),
-                            model::Said::Agent => ("agent", muted),
-                            model::Said::Answer => ("your answer", colors().blue),
-                            model::Said::Plan => ("plan", model::State::Planning.color()),
-                            model::Said::Tf => ("tf", colors().teal),
-                        };
-                        ui.push_id(e.pos, |ui| {
+                .auto_shrink([false, true]);
+            memory::scroll_end(ui, &format!("log {goal}"), area, |ui| {
+                for e in log {
+                    let (who, color) = match e.kind {
+                        model::Said::Owner => ("you", colors().blue),
+                        model::Said::Agent => ("agent", muted),
+                        model::Said::Answer => ("your answer", colors().blue),
+                        model::Said::Plan => ("plan", model::State::Planning.color()),
+                        model::Said::Tf => ("tf", colors().teal),
+                    };
+                    ui.push_id(e.pos, |ui| {
                             ui.add_space(6.0);
                             // the calls of tf say what they do
                             let who = match (e.kind, &e.tf) {
@@ -4374,7 +4417,8 @@ impl App {
                                         false => format!("output ({size} chars)"),
                                     };
                                     let title = RichText::new(title).small();
-                                    egui::CollapsingHeader::new(title).show(ui, |ui| {
+                                    let key = format!("output {goal} {}", e.pos);
+                                    memory::fold(ui, &key, title, false, |ui| {
                                         for text in [&calls.lines(), &e.text] {
                                             if !text.trim().is_empty() {
                                                 let text = model::code_block(text);
@@ -4392,7 +4436,8 @@ impl App {
                                 }
                                 model::Said::Plan if e.text.is_empty() => {}
                                 model::Said::Plan => {
-                                    egui::CollapsingHeader::new("the plan").show(ui, |ui| {
+                                    let key = format!("said plan {goal} {}", e.pos);
+                                    memory::fold(ui, &key, "the plan", false, |ui| {
                                         CommonMarkViewer::new().show(ui, cache, &e.text);
                                     });
                                 }
@@ -4405,12 +4450,9 @@ impl App {
                                 }
                             }
                         });
-                    }
-                });
+                }
+            });
         });
-        if header.header_response.clicked() {
-            self.log_open = !self.log_open;
-        }
     }
 
     /// An agent the live started in the background: its name, its model and what went wrong.
@@ -4728,9 +4770,9 @@ impl App {
         };
         if let Some(card) = task.plan.clone() {
             let task = task.clone();
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| self.plan_card_ui(ui, &task, &card));
+            let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+            let key = format!("task {}", task.id);
+            memory::scroll(ui, &key, area, |ui| self.plan_card_ui(ui, &task, &card));
             return;
         }
         let (reworked, new_tags) = (task.reworked, task.new_tags.clone());
@@ -4749,157 +4791,154 @@ impl App {
         let way = progress::of_task(&self.input, task);
         let mut click = None;
         let (mut jump, mut go, mut by_tag, mut by_project) = (None, None, None, None);
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(&title).heading().strong()).wrap());
-                ui.add_space(4.0);
-                let skipped = self.play_button(ui, &[id]);
-                Self::no_play_ui(ui, &skipped);
-                if self.form_asked.take() == Some(id) {
-                    let form = Form::new(state == model::State::Todo, &title, &body);
-                    self.forms.insert(id, form);
+        let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        memory::scroll(ui, &format!("task {id}"), area, |ui| {
+            ui.add(egui::Label::new(RichText::new(&title).heading().strong()).wrap());
+            ui.add_space(4.0);
+            let skipped = self.play_button(ui, &[id]);
+            Self::no_play_ui(ui, &skipped);
+            if self.form_asked.take() == Some(id) {
+                let form = Form::new(state == model::State::Todo, &title, &body);
+                self.forms.insert(id, form);
+            }
+            if let Some(form) = self.forms.get_mut(&id) {
+                if form.ui(ui, id, &self.input.models) {
+                    self.forms.remove(&id);
                 }
-                if let Some(form) = self.forms.get_mut(&id) {
-                    if form.ui(ui, id, &self.input.models) {
-                        self.forms.remove(&id);
-                    }
+            }
+            self.session_id_ui(ui, &task_session.0, &task_session.1);
+            self.commits_ui(ui, &task_commits);
+            click = self.progress_ui(ui, &way);
+            // the session it is attached to: a click focuses it, and its next step is here too
+            let session = attached.and_then(|goal| self.session(goal));
+            if let Some(s) = session {
+                let name = match s.title.is_empty() {
+                    true => self.session_title(s),
+                    false => s.title.clone(),
+                };
+                let hint = "the session of this task: a click focuses it";
+                let text = RichText::new(format!("session · {name}")).small();
+                // the stages above name it already
+                let named = way.iter().filter_map(|l| l.session.as_ref());
+                let named = named.map(|x| x.0).any(|x| x == s.id);
+                if !named && ui.link(text).on_hover_text(hint).clicked() {
+                    go = Some(s.id);
                 }
-                self.session_id_ui(ui, &task_session.0, &task_session.1);
-                self.commits_ui(ui, &task_commits);
-                click = self.progress_ui(ui, &way);
-                // the session it is attached to: a click focuses it, and its next step is here too
-                let session = attached.and_then(|goal| self.session(goal));
-                if let Some(s) = session {
-                    let name = match s.title.is_empty() {
-                        true => self.session_title(s),
-                        false => s.title.clone(),
-                    };
-                    let hint = "the session of this task: a click focuses it";
-                    let text = RichText::new(format!("session · {name}")).small();
-                    // the stages above name it already
-                    let named = way.iter().filter_map(|l| l.session.as_ref());
-                    let named = named.map(|x| x.0).any(|x| x == s.id);
-                    if !named && ui.link(text).on_hover_text(hint).clicked() {
-                        go = Some(s.id);
-                    }
-                    if let Some(started) = s.agent.as_ref().filter(|_| s.ended.is_none()) {
-                        self.started_ui(ui, started);
-                    }
-                    // a task that names a session itself has its row already
-                    if task_session.0.is_empty() {
-                        self.session_id_ui(ui, &s.claude, &s.resume);
-                    }
-                    self.next_ui(ui, s, "task", Some(id));
+                if let Some(started) = s.agent.as_ref().filter(|_| s.ended.is_none()) {
+                    self.started_ui(ui, started);
                 }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    let text = |t: String, c: Color32| RichText::new(t).color(c).monospace();
-                    let status = if own { "" } else { status };
-                    ui.label(text(format!("{id}  {status}"), color));
-                    if let Some(badge) = kind_badge(kind) {
-                        ui.add_space(if own { 0.0 } else { 8.0 });
-                        ui.add(badge);
-                    }
-                    if let Some(p) = priority {
-                        ui.add_space(8.0);
-                        let chip = chip(p.name(), p.color()).sense(egui::Sense::hover());
-                        ui.add(chip).on_hover_text("the priority");
-                    }
-                });
-                if reworked {
-                    let groomed = session.is_some_and(|s| !s.groomings.is_empty());
-                    let text = match groomed {
-                        true => "as it was groomed: `tf.md` gets it when you accept it",
-                        false => "a draft as the plan reworks it: `tf.md` gets it at the approval",
-                    };
-                    ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
+                // a task that names a session itself has its row already
+                if task_session.0.is_empty() {
+                    self.session_id_ui(ui, &s.claude, &s.resume);
                 }
-                // the tags and the paths are chips, as on the card: a click on one makes it the
-                // only tag, or the only project, of the search
-                if !tags.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for tag in &tags {
-                            let mean = model::tag_hint(&self.input.tags, tag);
-                            let hint = format!("{mean}\n\nsearch by this tag only");
-                            let hint = hint.trim_start();
-                            let chip = match new_tags.contains(tag) {
-                                true => new_chip(ui, tag, theme::tag(tag)),
-                                false => ui.add(chip(tag, theme::tag(tag))),
-                            };
-                            if chip.on_hover_text(hint).clicked() {
-                                by_tag = Some(tag.clone());
-                            }
-                        }
-                    });
+                self.next_ui(ui, s, "task", Some(id));
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let text = |t: String, c: Color32| RichText::new(t).color(c).monospace();
+                let status = if own { "" } else { status };
+                ui.label(text(format!("{id}  {status}"), color));
+                if let Some(badge) = kind_badge(kind) {
+                    ui.add_space(if own { 0.0 } else { 8.0 });
+                    ui.add(badge);
                 }
-                if !projects.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for project in &projects {
-                            let hint = "search by this project only";
-                            let chip = chip(project, theme::project(project));
-                            if ui.add(chip).on_hover_text(hint).clicked() {
-                                by_project = Some(project.clone());
-                            }
-                        }
-                    });
-                }
-                let (edges, causes) = (&self.input.edges, &self.input.causes);
-                for (heading, links, from_to, always) in [
-                    ("blocked by", edges, false, true),
-                    ("blocks", edges, true, true),
-                    ("caused by", causes, false, false),
-                    ("caused", causes, true, false),
-                ] {
-                    let ids: Vec<u64> = links
-                        .iter()
-                        .filter_map(|(a, b)| {
-                            if from_to {
-                                (*a == id).then_some(*b)
-                            } else {
-                                (*b == id).then_some(*a)
-                            }
-                        })
-                        .collect();
-                    if ids.is_empty() && !always {
-                        continue;
-                    }
+                if let Some(p) = priority {
                     ui.add_space(8.0);
-                    ui.label(RichText::new(heading).strong());
-                    if ids.is_empty() {
-                        ui.label("none");
-                    }
-                    for other in ids {
-                        if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
-                            let text = RichText::new(format!("{}  {}", t.name(), t.title))
-                                .color(t.color());
-                            if self.task_link(ui, text, other, false).clicked() {
-                                jump = Some(other);
-                            }
-                        }
-                    }
-                }
-                // the text of the task comes after the links
-                ui.add_space(8.0);
-                ui.separator();
-                let (text, images) = model::images(&body);
-                CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
-                images_ui(ui, id, &images);
-                for (i, n) in notes.iter().enumerate() {
-                    let who = if n.k == "C" { "C  owner" } else { "A  agent" };
-                    let first = n.text.lines().next().unwrap_or("");
-                    let first: String = first.chars().take(48).collect();
-                    ui.add_space(4.0);
-                    egui::CollapsingHeader::new(format!("{who}: {first}"))
-                        .id_salt((id, i))
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            let (text, images) = model::images(&n.text);
-                            CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
-                            images_ui(ui, id, &images);
-                        });
+                    let chip = chip(p.name(), p.color()).sense(egui::Sense::hover());
+                    ui.add(chip).on_hover_text("the priority");
                 }
             });
+            if reworked {
+                let groomed = session.is_some_and(|s| !s.groomings.is_empty());
+                let text = match groomed {
+                    true => "as it was groomed: `tf.md` gets it when you accept it",
+                    false => "a draft as the plan reworks it: `tf.md` gets it at the approval",
+                };
+                ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
+            }
+            // the tags and the paths are chips, as on the card: a click on one makes it the
+            // only tag, or the only project, of the search
+            if !tags.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for tag in &tags {
+                        let mean = model::tag_hint(&self.input.tags, tag);
+                        let hint = format!("{mean}\n\nsearch by this tag only");
+                        let hint = hint.trim_start();
+                        let chip = match new_tags.contains(tag) {
+                            true => new_chip(ui, tag, theme::tag(tag)),
+                            false => ui.add(chip(tag, theme::tag(tag))),
+                        };
+                        if chip.on_hover_text(hint).clicked() {
+                            by_tag = Some(tag.clone());
+                        }
+                    }
+                });
+            }
+            if !projects.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for project in &projects {
+                        let hint = "search by this project only";
+                        let chip = chip(project, theme::project(project));
+                        if ui.add(chip).on_hover_text(hint).clicked() {
+                            by_project = Some(project.clone());
+                        }
+                    }
+                });
+            }
+            let (edges, causes) = (&self.input.edges, &self.input.causes);
+            for (heading, links, from_to, always) in [
+                ("blocked by", edges, false, true),
+                ("blocks", edges, true, true),
+                ("caused by", causes, false, false),
+                ("caused", causes, true, false),
+            ] {
+                let ids: Vec<u64> = links
+                    .iter()
+                    .filter_map(|(a, b)| {
+                        if from_to {
+                            (*a == id).then_some(*b)
+                        } else {
+                            (*b == id).then_some(*a)
+                        }
+                    })
+                    .collect();
+                if ids.is_empty() && !always {
+                    continue;
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new(heading).strong());
+                if ids.is_empty() {
+                    ui.label("none");
+                }
+                for other in ids {
+                    if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
+                        let text =
+                            RichText::new(format!("{}  {}", t.name(), t.title)).color(t.color());
+                        if self.task_link(ui, text, other, false).clicked() {
+                            jump = Some(other);
+                        }
+                    }
+                }
+            }
+            // the text of the task comes after the links
+            ui.add_space(8.0);
+            ui.separator();
+            let (text, images) = model::images(&body);
+            CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+            images_ui(ui, id, &images);
+            for (i, n) in notes.iter().enumerate() {
+                let who = if n.k == "C" { "C  owner" } else { "A  agent" };
+                let first = n.text.lines().next().unwrap_or("");
+                let first: String = first.chars().take(48).collect();
+                ui.add_space(4.0);
+                let key = format!("note {id} {i}");
+                memory::fold(ui, &key, format!("{who}: {first}"), false, |ui| {
+                    let (text, images) = model::images(&n.text);
+                    CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+                    images_ui(ui, id, &images);
+                });
+            }
+        });
         self.progress_click(ui, click);
         // a click on a task it is linked to focuses it
         if let Some(id) = jump {
@@ -5483,16 +5522,15 @@ impl App {
         Self::no_play_ui(ui, &skipped);
         ui.add_space(8.0);
         let mut jump = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for t in self.input.nodes.iter().filter(|t| ids.contains(&t.id)) {
-                    let text = RichText::new(format!("{}  {}", t.name(), t.title)).color(t.color());
-                    if self.task_link(ui, text, t.id, false).clicked() {
-                        jump = Some(t.id);
-                    }
+        let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        memory::scroll(ui, "picked", area, |ui| {
+            for t in self.input.nodes.iter().filter(|t| ids.contains(&t.id)) {
+                let text = RichText::new(format!("{}  {}", t.name(), t.title)).color(t.color());
+                if self.task_link(ui, text, t.id, false).clicked() {
+                    jump = Some(t.id);
                 }
-            });
+            }
+        });
         // a click on a picked task focuses it, which ends the multiselect
         if let Some(id) = jump {
             self.focus_on(id, ui.input(|i| i.time));
@@ -5632,21 +5670,20 @@ impl App {
             ui.label("click a tag to see what it means");
             return;
         };
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(&tag.name).heading().strong()).wrap());
-                ui.add_space(4.0);
-                let color = theme::tag(&tag.name);
-                ui.label(RichText::new(tag.tasks()).color(color).monospace());
-                ui.label(RichText::new(&tag.root).color(theme::project(&tag.root)));
-                ui.add_space(8.0);
-                ui.separator();
-                match model::meaning(&self.input.tags, &tag.root, &tag.name) {
-                    Some(text) => ui.add(egui::Label::new(text).wrap()),
-                    None => ui.label(RichText::new("no description").weak()),
-                };
-            });
+        let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        memory::scroll(ui, &format!("tag {} {}", tag.root, tag.name), area, |ui| {
+            ui.add(egui::Label::new(RichText::new(&tag.name).heading().strong()).wrap());
+            ui.add_space(4.0);
+            let color = theme::tag(&tag.name);
+            ui.label(RichText::new(tag.tasks()).color(color).monospace());
+            ui.label(RichText::new(&tag.root).color(theme::project(&tag.root)));
+            ui.add_space(8.0);
+            ui.separator();
+            match model::meaning(&self.input.tags, &tag.root, &tag.name) {
+                Some(text) => ui.add(egui::Label::new(text).wrap()),
+                None => ui.label(RichText::new("no description").weak()),
+            };
+        });
     }
 }
 
@@ -5673,7 +5710,8 @@ impl eframe::App for App {
         }
         let left = self.left_open.then(|| {
             Self::sessions_bar(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.sessions_ui(ui));
+                let area = egui::ScrollArea::vertical();
+                memory::scroll(ui, "sessions", area, |ui| self.sessions_ui(ui));
             })
         });
         let right = self
@@ -5946,6 +5984,10 @@ fn show_graph(ui: &mut egui::Ui, graph: &mut TaskGraph) -> GraphViewResponse {
 }
 
 /// What the cost of a session is.
+const SKILLS_HINT: &str =
+    "Claude Code marks each answer with the skill that was loaded last: a row is what was done under \
+     that mark, and not what the skill itself costs. `no skill` is the rest";
+
 const COST_HINT: &str =
     "what the session added so far: its tokens at the public prices of the Claude \
                          API. On a subscription it is an equivalent, not a bill. A `?` stands for \
@@ -8095,6 +8137,7 @@ mod tests {
         let mut app = app(TWO);
         let json = r#"{"id":1,"stats":[[["opus-5-6",60,1000,2000,30,4000000,0]],
             [["haiku-5-5",0,200,0,20,120000,0],["opus-5-6",3600,300,0,50,0,1]]],"log":1,
+            "skills":[["tf-dev-mr",60,900,2000,30,4000000,0,2,true],["tf",0,0,0,0,0,0,1,false],["",3600,300,0,50,0,1,0,false]],
             "service":[["haiku-5-5",9,100,0,10,10000,0]],"tasks":[{"id":1,"status":"working"}]}"#;
         let s: model::Session = serde_json::from_str(json).unwrap();
         app.input.sessions = vec![s.clone()];
@@ -8110,9 +8153,25 @@ mod tests {
         for _ in 0..3 {
             session_view(&mut app, &ctx, 0.0);
         }
+        // the table is folded at first, and its title has the sums
+        let seen = session_view(&mut app, &ctx, 0.0);
+        let mut names = seen.iter().map(|(s, _)| s.as_str());
+        assert!(
+            names.any(|s| s == "stats · 3.7k tokens · +$4.13?"),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|(s, _)| s == "total"));
+        memory::set(&ctx, "stats 1", true);
+        for _ in 0..60 {
+            session_view(&mut app, &ctx, 0.0);
+        }
         let seen = session_view(&mut app, &ctx, 0.0);
         let text: String = seen.iter().map(|(s, _)| format!("{s}\n")).collect();
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
+        // the skills stand under the models; one that was only read has uses and no numbers
+        assert!(at("service") < at("skills") && at("skills") < at("tf-dev-mr\n×2\n"));
+        assert!(text.contains("\ntf\n×1\nno skill\n"), "{text}");
+        assert!(text.contains("custom\n"));
         assert!(at("total") < at("planning") && at("planning") < at("implementation"));
         assert!(text.contains("1.6k") && text.contains("2.0k"));
         // the models stand under each row, the sum over both modes under the total
@@ -8899,7 +8958,7 @@ mod tests {
                 seen = session_view(&mut app, &ctx, 0.0);
             }
             assert_eq!(!entries(&seen).is_empty(), open, "{seen:?}");
-            // the view of another session has it the same way
+            // the view of another session has its own
             let mut other = |id: u64| {
                 app.input.sessions[0].id = id;
                 app.log.as_mut().unwrap().0 = id;
@@ -8909,7 +8968,7 @@ mod tests {
                 }
                 !entries(&seen).is_empty()
             };
-            assert_eq!((other(2), other(1)), (open, open));
+            assert_eq!((other(2), other(1)), (true, open));
         }
         for _ in 0..200 {
             seen = session_view(&mut app, &ctx, -200.0);

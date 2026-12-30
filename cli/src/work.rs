@@ -124,7 +124,7 @@ fn plan(task: &Task, id: u64, repositories: &[PathBuf], home: &Path) -> String {
     let Some(session) = &task.session else {
         return "no session is written on the task".into();
     };
-    let (said, _) = Reader::new(home).read(session, None);
+    let (said, ..) = Reader::new(home).read(session, None);
     if said.is_empty() {
         return format!("the session {session} has no transcript on this machine");
     }
