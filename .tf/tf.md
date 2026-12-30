@@ -417,7 +417,8 @@ A: Original wording: make sure that is task is draft and we pressed plan insted 
 
 A: A draft that is planned is groomed by the hook `groom` while its agent starts.
 
-   * The card says `grooming · the draft first`, and the result is drawn in the plan as it is written.
+   * The card says `grooming · the draft first`, and the result is drawn in the plan as it is
+     written.
    * The agent reads it with `tf plan groomed <goal>`, corrects it and asks what is open. A rework it
      sent first stands.
    * With the hook off, or when the call fails, the agent reworks the draft by itself.
