@@ -30,6 +30,7 @@ use crate::plan::{self, Plan};
 use crate::resume::{self, Handed};
 use crate::service::{self, Said as HookSaid};
 use crate::session_hook::{self, Hook, Input, Point};
+use crate::skills;
 use crate::store::{self, Spent, Store};
 use crate::tags;
 use crate::task::{bare_title, check_tag, is_flag};
@@ -4085,7 +4086,10 @@ impl State {
         let again = old.is_some();
         let session = old.unwrap_or_else(claude::new_session);
         let tf = std::env::current_exe().unwrap_or_else(|_| "tf".into());
-        let line = claude::start_line(work, model, &session, again, &tf);
+        let home = self.home.as_deref();
+        let entries = home.map(index::read).unwrap_or_default();
+        let dirs = skills::beyond(&folder, home, &entries);
+        let line = claude::start_line(work, model, &session, again, &tf, &dirs);
         let spawned = std::fs::create_dir_all(&logs)
             .and_then(|_| std::fs::File::create(&log))
             .and_then(|out| {

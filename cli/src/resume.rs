@@ -6,7 +6,7 @@
 use crate::index;
 use crate::session::{self, Request};
 use crate::tfmd::parser::is_session_id;
-use crate::transcript;
+use crate::{skills, transcript};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -113,9 +113,11 @@ fn has_terminal(pid: u64) -> bool {
     })
 }
 
-/// What Claude Code is started with to go on with the session.
-fn arguments(session: &str, cut: Option<&str>) -> Vec<String> {
-    let mut args = vec!["--resume".to_string(), session.to_string()];
+/// What Claude Code is started with to go on with the session; `dirs` as in `claude::start_line`.
+fn arguments(session: &str, cut: Option<&str>, dirs: &[PathBuf]) -> Vec<String> {
+    let dirs = dirs.iter().map(|d| d.to_string_lossy().into_owned());
+    let mut args: Vec<String> = dirs.flat_map(|d| ["--add-dir".to_string(), d]).collect();
+    args.extend(["--resume".to_string(), session.to_string()]);
     if let Some(mode) = cut {
         args.extend(["--permission-mode", mode, "continue"].map(String::from));
     }
@@ -186,8 +188,9 @@ fn open(session: &str) -> Result<(), String> {
     let folder = transcript::folder(&home, session)
         .or_else(|| Some(handed.root.clone()).filter(|r| r.is_dir()))
         .ok_or("Claude Code has no transcript of this session on this machine")?;
+    let dirs = skills::beyond(&folder, Some(&home), &index::read(&home));
     let mut cmd = Command::new("claude");
-    cmd.args(arguments(session, handed.mode.as_deref()))
+    cmd.args(arguments(session, handed.mode.as_deref(), &dirs))
         .current_dir(folder)
         .env_remove("TF_AGENT")
         .env_remove("TF_AGENT_RUN");
@@ -240,9 +243,11 @@ mod tests {
 
     #[test]
     fn work_that_was_cut_goes_on_in_its_mode_and_an_ended_session_just_opens() {
-        assert_eq!(arguments(ID, None), ["--resume", ID]);
-        let cut = arguments(ID, Some("plan"));
+        assert_eq!(arguments(ID, None, &[]), ["--resume", ID]);
+        let cut = arguments(ID, Some("plan"), &[]);
         assert_eq!(cut[2..], ["--permission-mode", "plan", "continue"]);
+        let with = arguments(ID, None, &["/w".into()]);
+        assert_eq!(with, ["--add-dir", "/w", "--resume", ID]);
     }
 
     #[test]

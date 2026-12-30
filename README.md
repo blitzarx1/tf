@@ -49,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 
 `$HOME/.tf` holds the service files of tf (skills, the cli in `bin/`, `.worktrees`).
 Tasks live in the `tf.md` of the `.tf` of their project: `<project>/.tf/tf.md` (a project `.tf`
-holds `skill/` too, if you add custom skills); the agent works the nearest `.tf`, the registered one
+has your custom skills beside it, in `.claude/skills`); the agent works the nearest `.tf`, the registered one
 that holds the folder it was started in (`~/.tf/projects` is the index of them all), and
 `$HOME/.tf/tf.md` holds the tasks of no project in particular. The installer asks nothing:
 - clones the repository into a temporary folder, builds the cli from `cli/` and installs it as
@@ -235,7 +235,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   per skill, nearest `.tf` first: its name, the path of its `SKILL.md` and its description
   (`shadowed by <path>` ends the line of a skill that a nearer one replaces). The agent runs it
   before it plans, in every command, so a skill of a `.tf` above the project is never missed. It
-  reads files and changes nothing.
+  changes nothing; `tf skills new <name> -d <description>` makes one.
 * `tf plan add|prepare|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
   agent plans it proposes the tasks it derives; they show on the live page, in
   the session, with the questions of the plan, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
@@ -790,15 +790,16 @@ for it).
 Three ways to make the agent work your way, for different things.
 
 **Custom skills**, for a procedure at a step of the tf flow (how a task is written, how a branch or a
-merge request is made, how a job runs). Put a skill in any `.tf`, in the layout of the shipped ones:
+merge request is made, how a job runs). It is an ordinary skill of Claude Code, named
+`tf-<project>-<name>`, beside any `.tf`. `tf skills new jira-tasks -d "<when to use it>"` in `~/dev/work` makes
 
 ```
-~/dev/work/.tf/skill/work-jira-tasks/SKILL.md
+~/dev/work/.claude/skills/tf-work-jira-tasks/SKILL.md
 ```
 
 ```markdown
 ---
-name: work-jira-tasks
+name: tf-work-jira-tasks
 description: Use when creating a task in a tf.md under ~/dev/work: tie it to a Jira ticket.
 ---
 
@@ -807,13 +808,16 @@ skill, or ask the owner for the key. Put the key in the branch name too.
 ```
 
 * no link and no install step: `tf skills` takes from the index the registered `.tf` that hold the
-  current folder, reads the `name` and the `description` of every `.tf/skill/*/SKILL.md` of theirs
-  (up to `~`, whose `.tf/skill` is the shipped set), and the agent says which it found and loads
-  those whose description fits the step it is on; it does it in every command, before plan mode;
+  current folder, up to `~`, and lists the skills `.claude/skills/tf-<project>-*` beside them; the agent says which it
+  found and loads those whose description fits the step it is on; it does it in every command, before plan mode;
+* Claude Code looks for skills up to the root of the repository only. So for a `.tf` above its repositories
+  (`~/dev/work` with a repository in `~/dev/work/api`) the live and `tf resume` start it with `--add-dir ~/dev/work`.
+  **That also lets the agent read and edit files in all of that folder.** In a `claude` you start by hand the
+  agent reads such a skill as a file: it works, but the statistics of the session have no tokens for it;
 * a `.tf` serves its file tree: a skill in `~/dev/work/.tf` works for every project below it, as
   the shipped skills of `~/.tf` work everywhere;
 * the priority: the nearest `.tf`, then the ones above, then the shipped skills. A custom skill
-  extends, flavors or patches the shipped behavior; named like a shipped skill it replaces it;
+  extends, flavors or patches the shipped behavior; one whose own `<name>` is a shipped skill (`tf-work-tf-job`) replaces it;
 * it cannot override the owner's approval before a `tf.md` edit, plan mode
   and the owner's choice before a push to the default branch, nor the format of `tf.md`.
 

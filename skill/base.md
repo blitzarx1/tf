@@ -383,7 +383,7 @@ Steps:
 A `.tf` is a folder `.tf` with a `tf.md` in it. Its `home folder` is the folder that contains
 it, and it serves the file tree of that folder: a project has its own `.tf` (`<project>/.tf`), and
 `$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds `tf.md`,
-`tags.md` (`## tags`), `images/` (`## task body`) and, if the owner wants, `skill/` (`## custom skills`).
+`tags.md` (`## tags`) and `images/` (`## task body`); the custom skills of the owner stand beside it (`## custom skills`).
 The service files of tf (`skill/`, `bin/`), the index and the worktrees live in `$HOME/.tf`
 only.
 
@@ -453,17 +453,22 @@ does not exist stays in `$HOME/.tf`.
 
 ## custom skills
 
-The owner flavors tf with skills of their own, in any `.tf`: `<.tf>/skill/<name>/SKILL.md`, the
-layout and the frontmatter (`name`, `description`) of the shipped skills. No link or install step: the
-agent finds them through the index (rule 11 of `tf`).
+The owner flavors tf with skills of their own. A custom skill is a skill of Claude Code, in the home folder
+of any `.tf`: `.claude/skills/tf-<project>-<name>/SKILL.md`, with that folder name as the `name` of its
+frontmatter and a `description`. `<project>` is the name of the home folder, lowercase, with `-` for
+anything but letters and digits. `tf skills new <name> -d <description>` makes one.
 
+* Claude Code finds it by itself in a session started in that folder or below it, up to the root of the
+  repository. For a `.tf` above its repositories the live and `tf resume` start Claude Code with
+  `--add-dir <home folder>`, which also lets it read and edit files there; a `claude` started by hand reads
+  the file that `tf skills` names;
 * `tf skills` lists them: it takes from the index every registered `.tf` whose home folder holds the
   current folder, up to (not including) `$HOME`, so the same index always gives the same answer; the
   agent runs it before plan mode, in every command (rule 11 of `tf`);
 * a `.tf` serves its file tree, so its custom skills apply to every `.tf` below it, as the shipped
   skills of `$HOME/.tf` apply to all;
 * the priority: the nearest `.tf`, then the farther ones up to `$HOME/.tf`, then the shipped skills;
-  a custom skill named like a shipped one replaces it;
+  one whose own `<name>` is the one of a shipped skill replaces it;
 * the `description` says when the skill applies (the step of the flow); the agent loads it only then;
 * a custom skill may extend, flavor or patch the behavior of the shipped skills; it cannot override
   rules 2, 3 and 10 of `tf` or the format of this file.

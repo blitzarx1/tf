@@ -19,7 +19,7 @@ use crate::models::Model;
 use crate::{host, live};
 use serde_json::json;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -36,8 +36,16 @@ pub enum Work<'a> {
 
 /// The shell line that starts Claude Code for `work` with the model `model`, as the session `session`; it
 /// is run in the home folder of the project. `tf` is the program that answers for the owner (`tf host`).
-/// With `again` the session is there already, and the agent goes on in it with all it knows.
-pub fn start_line(work: Work, model: &Model, session: &str, again: bool, tf: &Path) -> String {
+/// With `again` the session is there already, and the agent goes on in it with all it knows. `dirs` are the
+/// folders whose skills it would not find by itself (`skills::beyond`).
+pub fn start_line(
+    work: Work,
+    model: &Model,
+    session: &str,
+    again: bool,
+    tf: &Path,
+    dirs: &[PathBuf],
+) -> String {
     let host = json!({"mcpServers": {"tf": {
         "command": tf.to_string_lossy(),
         "args": ["host", session],
@@ -51,8 +59,10 @@ pub fn start_line(work: Work, model: &Model, session: &str, again: bool, tf: &Pa
         Work::Implement(goal) => (format!("-p {goal}"), "auto"),
     };
     let how = if again { "--resume" } else { "--session-id" };
+    let dirs = dirs.iter().map(|d| quote(&d.to_string_lossy()));
+    let dirs: String = dirs.map(|d| format!(" --add-dir {d}")).collect();
     format!(
-        "claude -p \"/tf {command}\" --model {} --permission-mode {mode} {how} {session} --mcp-config {} --permission-prompt-tool {}",
+        "claude -p \"/tf {command}\" --model {} --permission-mode {mode} {how} {session}{dirs} --mcp-config {} --permission-prompt-tool {}",
         model.id,
         quote(&host.to_string()),
         host::TOOL,
@@ -197,13 +207,21 @@ mod tests {
     #[test]
     fn the_start_line_names_the_model_also_when_the_session_goes_on() {
         for m in &crate::models::ALL {
-            let new = start_line(Work::Plan(&[1, 2]), m, "s", false, Path::new("/tf"));
+            let new = start_line(Work::Plan(&[1, 2]), m, "s", false, Path::new("/tf"), &[]);
             let start = format!(
                 "claude -p \"/tf -t 1 2\" --model {} --permission-mode plan --session-id s ",
                 m.id
             );
             assert!(new.starts_with(&start), "{new}");
-            let on = start_line(Work::Implement(1), m, "s", true, Path::new("/tf"));
+            let on = start_line(
+                Work::Implement(1),
+                m,
+                "s",
+                true,
+                Path::new("/tf"),
+                &["/my work".into()],
+            );
+            assert!(on.contains(" --add-dir '/my work' --mcp-config "), "{on}");
             assert!(on.contains(&format!("--model {} ", m.id)) && on.contains("--resume s "));
         }
     }

@@ -38,7 +38,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 (rule 11) may refine any step below, except as rule 11 says.
 
 1. The service files of tf (skills, `base.md`, `bin/tf`, `.worktrees`) are always in `$HOME/.tf`;
-   the custom skills of the owner are in the `.tf` folders (rule 11). The task file is the `tf.md`
+   the custom skills of the owner are in `.claude/skills` beside a `.tf` (rule 11). The task file is the `tf.md`
    of the nearest `.tf`: of the `.tf` folders registered in the index (`$HOME/.tf/projects`,
    `base.md`, `## projects`), the one whose home folder holds the current directory with the longest
    path (a project's own `.tf`, or `$HOME/.tf` for a folder with none above it); outside `$HOME`,
@@ -200,25 +200,29 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     names the branch and is marked (`[warning] ... merge into main and push`). An approved plan or an earlier choice of "push"
     is not that choice. Never force-push the default branch.
 
-11. Custom skills: the owner flavors tf with skills of their own in `<.tf>/skill/<name>/SKILL.md`
-    (`base.md`, `## custom skills`). Discovery is a required step of every command but `update`: it
+11. Custom skills: the owner flavors tf with skills of their own. Each is a skill of Claude Code in the home
+    folder of a `.tf`, `.claude/skills/tf-<project>-<name>/SKILL.md` (`base.md`, `## custom skills`).
+    Discovery is a required step of every command but `update`: it
     comes right after rule 1 and before plan mode (rule 3), in every command and in the first
-    message of a session that works an item, even when the nearest `.tf` has no `skill` folder: the
+    message of a session that works an item, also when the current project has none: the
     skills are often in a `.tf` above it. Run `tf skills`: it takes from the index every registered
     `.tf` whose home folder holds the current folder, up to `$HOME` (not including it), the same
     way every time, and prints
     `<name>`, the path of `SKILL.md` and the description, nearest `.tf` first (a line ending in
     `shadowed by <path>` is replaced by the nearer skill: do not load it). `$HOME/.tf/skill` is the
     shipped set, not custom. Without `tf` on the `PATH`, do by hand what the command does: every
-    `skill/*/SKILL.md` in the nearest `.tf` and in each registered `.tf` above it (the lines of
+    `.claude/skills/tf-*/SKILL.md` in the home folder of the nearest `.tf` and of each registered `.tf` above it (the lines of
     `$HOME/.tf/projects` that hold the current folder), one by one, up to `$HOME`.
-    Read their frontmatter (`name`, `description`) from disk, tell the owner which ones you found
+    Tell the owner which ones you found
     and where (or that none was found, with the command that said so), and load the ones whose
     description fits the step you are on (the plan, writing a task, a branch, the merge request,
-    the close). The plan names the custom skills it applies and what each changes. Reading these
+    the close). Load one with the Skill tool, by its `<name>`; read its file only when Claude Code does not
+    know that name (a `claude` that was started below a repository does not see a skill above it). When the owner
+    wants a new one, `tf skills new <name> -d <description>` makes it, and you write its text.
+    The plan names the custom skills it applies and what each changes. Reading these
     files changes nothing, so plan mode does not stop it. They have priority
     over the shipped skills: on a conflict the custom skill wins, the nearest `.tf` over the
-    farther ones, and a custom skill named like a shipped one replaces it. Exception: rules 2, 3
+    farther ones, and a custom skill whose own `<name>` is the one of a shipped skill (`tf-app-tf-job`) replaces it. Exception: rules 2, 3
     and 10 (the owner's approval before a `tf.md` edit, plan mode, the
     owner's choice before a push to the default branch) cannot be overridden by a custom skill. A custom skill never changes
     the format of `base.md`.

@@ -1,9 +1,9 @@
 ---
-name: tf-core-values
+name: tf-tf-core-values
 description: Use when planning a task of the tf repository, proposing a feature, a job, a script, a custom skill or a cli extension, or when what the owner asks may contradict the core values of tf (deterministic, approachable, local) in `AGENTS.md`.
 ---
 
-# tf-core-values
+# tf-tf-core-values
 
 Custom skill of this repository (rule 11 of `tf`), for developing tf itself. It is not shipped:
 users of tf have their own values. The values and their order are in `## core values` of
