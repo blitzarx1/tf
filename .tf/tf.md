@@ -23,6 +23,63 @@ can be done after instruct tf about its extendability and architecture.
 ## [draft] possibility to move status by statuses in ui
 `1798551062`
 
+## [todo] drag and drop of images onto the new task modal window to attach them
+`1798620611` `wizard` `live`
+
+The new task modal window should accept images by drag and drop, so that an image can be attached
+while the task is being created.
+
+- Dropping an image onto the modal attaches it to the new task.
+- This is only for the new task modal, not for existing tasks.
+
+* Where should an attached image be stored? Copied into the project folder next to `tf.md`, with the
+  task linking to the file
+* Which image formats should be accepted? Common web formats only: PNG, JPEG, GIF, WebP
+
+<details><summary>A</summary>
+
+A: Original wording: drag and drop support for attaching images to new task modal window
+
+</details>
+
+## [draft] workspaces: sessions, tasks
+`1798621179` `workspaces`
+
+The middle area with graph should have tabs:
+1. tasks
+2. sessions
+
+For now lets have the sessions which are now in the left sidebar of the new tasks tab, all be
+located in the sessions tab halfscreen - second half is detailed choses/focused session description.
+
+tasks tab show what it is showing now.
+
+## [todo] remove what hands a play to a terminal or to an existing session, with the command tf session wait
+`1798621197` `live` `cli` `skill`\
+`<1798620753`
+
+Every plan starts a new session in the background, so no play goes to a terminal or to a session
+that exists. What served it has no use any more:
+
+* the command `tf session wait`, and `GET /play` with the listeners and the queue of plays in the
+  server;
+* `to=<terminal>` and `to=goal:<id>` of `POST /play`, with the state `waits for the terminal`;
+* the rules about it in the skill `tf` (rule 12, `### tf`) and in the README.
+
+A saved plan may still be implemented in a session that exists: that stays.
+
+## [draft] native app as default for command `tf live`
+`1798621476` `cli` `live`
+
+0. lets rename live to ui. all cli commands and tags and readme and docs
+1. by default calling the `tf ui` should open the native app
+2. `tf ui --web` opens current view in the browser.
+4. native and browser options are able to coexist, they share the same cache, but are holding 2
+   different connections to their sessions
+
+## [draft] focus works across tabs
+`1798621693` `workspaces`
+
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -154,6 +211,147 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] planning a task always starts a new background session, with no session choice
+`1798620753` `session` `live`\
+`<1798453063` `<1798546033` `<1798620480` `<1798621198` `<1798621199`\
+`3e70f567-e1b4-4772-b22d-4406486db9a1` `@3cf41bf`
+
+Remove the session choice when planning the task.
+
+By default, planning should start a new background session each time.
+
+* Should the session choice be removed entirely, or kept with a new background session as the
+  default? Remove the choice entirely: every plan starts a new background session
+
+<details><summary>A · A</summary>
+
+A: Original wording: session enum choice is not neede when selecting where to plan the task
+
+   remove the session choice for plan the task. by default it should be new background session each
+   time
+
+A: Done in 3cf41bf. The list of `plan` has only the models, and a click on one starts a new session
+   in the background, one in each project.
+
+   * `plan <n> selected here` is gone from the session cards, as the owner chose.
+   * `plan again` of a saved plan starts a new session too.
+   * A saved plan may still be implemented in a session that exists.
+
+   Note: `tf session wait` gets no play from the page any more; 1798621197 removes it.
+
+   The owner chose: close, commit, push, merge into `main` and deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/choose-the-grooming-model?expand=1
+
+</details>
+
+## [done] let the owner choose the model that does the grooming
+`1798620480` `live` `session`\
+`<1798551116` `<1798555856` `<1798551078` `<1798621200` `<1798621201`\
+`3e70f567-e1b4-4772-b22d-4406486db9a1` `@6f081cf`
+
+Grooming currently runs on the default service model. The owner should be able to choose the model
+for the grooming step themselves.
+
+* Should the chosen grooming model be remembered for later grooming, or picked again each time? Pick
+  it again each time the groom button is pressed
+
+<details><summary>A · A</summary>
+
+A: Original wording: grooming step should also be possible to select model
+
+   Right now the grooming is done by default service model. Let user decide the model itself.
+
+A: Done in 6f081cf. A click on `groom` opens the list of the models, and a click on one starts.
+
+   * `default` is the model of the hook `groom` (Haiku). The pick is not kept for the next time.
+   * `groom again` and `create and groom` have the same choice; the card names the picked model.
+   * A grooming may take 5 minutes, not 2, for the larger models.
+
+   The owner chose: close, commit, push, merge into `main` and deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/choose-the-grooming-model?expand=1
+
+</details>
+
+## [done] how should you pick the model after a click on `groom`?
+`1798621201` `!question` `live` `session`\
+`^1798562922`
+
+Task 1798620480: how should you pick the model after a click on `groom`? Today that click starts the
+grooming at once with the model of the hook `groom` (Haiku). (from ^1798562922)
+
+* A list opens, a start button in it (Recommended): As `plan` does: the click opens a row of models
+  with the default selected, and `start grooming` below starts it. Two clicks with the default,
+  three with another model. You see the model before anything runs.
+* A list opens, a click on a model starts: The click opens the row of models, and a click on one
+  starts the grooming with it. Always two clicks, but it works differently from the row of `plan`,
+  where a click only selects.
+* `groom` starts at once, a small arrow picks: `groom` keeps starting with the default in one click;
+  an arrow beside it opens the models. Fastest for the default, but the choice is less visible.
+
+<details><summary>C</summary>
+
+C: A list opens, a click on a model starts
+
+</details>
+
+## [done] where else should the model of a grooming be selectable, beside the `groom` button?
+`1798621200` `!question` `live` `session`\
+`^1798551116`
+
+Task 1798620480: where else should the model of a grooming be selectable, beside the `groom` button?
+(from ^1798551116)
+
+* `groom again` on the card (Recommended): A result that is not good enough can be done again with a
+  stronger model. The model it ran with stays selected on that card until you pick another.
+* `create and groom` in the window of a new task: The window gets the same row of models for the
+  grooming it starts. Without this it uses the default model.
+
+<details><summary>C</summary>
+
+C: `groom again` on the card (Recommended), `create and groom` in the window of a new task
+
+</details>
+
+## [done] what happens to it?
+`1798621199` `!question` `session` `live`\
+`^1798546882`
+
+Task 1798620753: every plan starts a new background session. A second way to plan in an existing
+session is the button `▶ plan <n> selected here` on the session cards, which you asked for earlier.
+What happens to it? Choosing a session for the implementation of a saved plan is not planning, and
+stays in every case. (from ^1798546882)
+
+* Keep the button on the card (Recommended): Only the list of `▶ plan` loses the terminals and the
+  old sessions. The card stays the one deliberate way to go on with a session or a waiting terminal,
+  so nothing on the server is lost.
+* Remove it too: No plan ever goes to an existing session or to a terminal from the page. Then `tf
+  session wait` in terminals has no use any more, and I would propose its removal as a task of its
+  own.
+
+<details><summary>C</summary>
+
+C: Remove it too
+
+</details>
+
+## [done] how does the planning start there?
+`1798621198` `!question` `session` `live`\
+`^1798555856`
+
+Task 1798620753: without the sessions, the list of `▶ plan` has only the models, with the
+recommendation. How does the planning start there? (from ^1798555856)
+
+* A click on a model starts (Recommended): The same as you chose for `groom`: two clicks, and both
+  buttons work alike. The recommended model is marked, and the default is the first one.
+* Select a model, then a start button: As today: Opus 5.6 is selected, and `new session in the
+  background` starts the planning. It works differently from `groom`.
+
+<details><summary>C</summary>
+
+C: A click on a model starts (Recommended)
+
+</details>
 
 ## [done] a wizard that guides the owner step by step through creating a task
 `1798551078` `live`\
