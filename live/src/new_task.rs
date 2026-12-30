@@ -2,7 +2,8 @@
 //! title, the description, the tags, the links and the images that are dropped on the page while it is open. It is opened with ctrl+n or by the link in the right bar, and the server has
 //! `tf new` write what it sends. While the description is typed the server has a small model propose the title, the
 //! tags and the links (`propose`): the title is filled in until the owner types one, the others are offered. The project is there from the start: the one whose area takes the most of
-//! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
+//! the canvas (`largest`). A window that closes with a text in it hands it to the server, which keeps the last five
+//! such unfinished tasks; the next window opens empty and offers them.
 
 use crate::app::{
     chip, fit, flat_input, flat_text, groom_model_row, hover, new_chip, plain_chip, send, Msg,
@@ -23,6 +24,91 @@ pub enum Stage {
     Open,
     /// The server writes the task.
     Sent,
+    /// It is closed, and waits for images that are still read before what was typed is kept.
+    Leaving,
+}
+
+/// What the page asks the server about the unfinished tasks, in this order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    /// The list of them.
+    List,
+    /// The bytes of the images of one.
+    Images(u64),
+    /// To put this one on the top: the body of `POST /drafts`.
+    Keep(Vec<u8>),
+}
+
+/// An unfinished task the server keeps.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Kept {
+    key: u64,
+    root: String,
+    kind: Kind,
+    title: String,
+    desc: String,
+    tags: Vec<String>,
+    links: Vec<(Link, u64)>,
+    model: String,
+    /// The names and the sizes of its images.
+    images: Vec<(String, usize)>,
+}
+
+impl Kept {
+    fn parse(v: &serde_json::Value) -> Option<Kept> {
+        let text = |name: &str| v[name].as_str().unwrap_or_default().to_string();
+        let list = |name: &str| v[name].as_array().cloned().unwrap_or_default();
+        let links = |link: Link, name: &str| {
+            let ids = list(name).into_iter().filter_map(|x| x.as_u64());
+            ids.map(|id| (link, id)).collect::<Vec<_>>()
+        };
+        let kind = text("type");
+        let tags = list("tags").into_iter();
+        let image = |i: &serde_json::Value| {
+            let size = usize::try_from(i["size"].as_u64()?).ok()?;
+            Some((i["name"].as_str()?.to_string(), size))
+        };
+        Some(Kept {
+            key: v["draft"].as_u64()?,
+            root: text("root"),
+            kind: Kind::ALL.into_iter().find(|k| k.name() == kind)?,
+            title: text("title"),
+            desc: text("desc"),
+            tags: tags.filter_map(|t| t.as_str().map(String::from)).collect(),
+            links: [
+                links(Link::After, "after"),
+                links(Link::Before, "before"),
+                links(Link::Cause, "cause"),
+            ]
+            .concat(),
+            model: text("model"),
+            images: list("images").iter().map(image).collect::<Option<_>>()?,
+        })
+    }
+
+    /// What names it: its title, else the beginning of its description, else its project.
+    fn name(&self) -> String {
+        let line = |s: &str| s.lines().map(str::trim).find(|l| !l.is_empty()).map(cut);
+        let name = line(&self.title).or_else(|| line(&self.desc));
+        name.unwrap_or_else(|| self.root.clone())
+    }
+
+    /// What it holds, for the hover.
+    fn says(&self) -> String {
+        let mut out = format!("{} · {}", self.root, self.kind.name());
+        match self.images.len() {
+            0 => {}
+            1 => out += " · 1 image",
+            n => out += &format!(" · {n} images"),
+        }
+        for part in [&self.title, &self.desc] {
+            if !part.trim().is_empty() {
+                let start: String = part.trim().chars().take(400).collect();
+                out += &format!("\n\n{start}");
+            }
+        }
+        out
+    }
 }
 
 /// The fields that offer names while they are used.
@@ -68,13 +154,18 @@ struct Proposed {
 /// What the proposals were asked for: the project, the type and the description.
 type About = (String, Kind, String);
 
-/// The id and the beginning of the title of a task, for a chip.
-fn short(id: u64, title: &str) -> String {
+/// The beginning of a title, for a chip.
+fn cut(title: &str) -> String {
     let mut start: String = title.chars().take(40).collect();
     if start.len() < title.len() {
         start.push('…');
     }
-    format!("{id} {start}")
+    start
+}
+
+/// The id and the beginning of the title of a task, for a chip.
+fn short(id: u64, title: &str) -> String {
+    format!("{id} {}", cut(title))
 }
 
 /// The most bytes of one image, and of all of them: the limits of the server (`images` of the cli).
@@ -164,6 +255,17 @@ pub struct NewTask {
     proposing: bool,
     /// Why there is no proposal.
     unproposed: String,
+    /// The unfinished tasks the server keeps, the last one first, and why it does not give or keep them.
+    kept: Vec<Kept>,
+    unkept: String,
+    /// The key of the one that is typed on; 0 for a new one.
+    draft: u64,
+    /// The largest key this page gave.
+    last_key: u64,
+    /// The names and the sizes of the images of the picked one, until the server gave their bytes.
+    fetching: Option<Vec<(String, usize)>>,
+    /// What the page has to ask the server.
+    pub asks: Vec<Ask>,
 }
 
 /// The ids of the inputs.
@@ -209,8 +311,153 @@ impl NewTask {
 
     /// Asks for the window; it stays as it is when it is there.
     pub fn ask(&mut self) {
-        if !self.is_open() {
-            self.stage = Stage::Asked;
+        match self.stage {
+            Stage::Closed => self.stage = Stage::Asked,
+            // it waits for its images: it is there again
+            Stage::Leaving => self.stage = Stage::Open,
+            _ => {}
+        }
+    }
+
+    /// Nothing worth keeping is typed.
+    fn is_empty(&self) -> bool {
+        let text = self.title.trim().is_empty() && self.desc.trim().is_empty();
+        text && self.tags.is_empty() && self.links.is_empty() && self.images.is_empty()
+    }
+
+    /// Asks the server to keep what is typed, on the top of the unfinished ones; an empty window is not kept.
+    fn keep(&mut self, now_ms: u64) {
+        if self.is_empty() {
+            return;
+        }
+        if self.draft == 0 {
+            self.last_key = now_ms.max(self.last_key + 1);
+            self.draft = self.last_key;
+        }
+        self.asks.push(Ask::Keep(self.body(false)));
+    }
+
+    /// An empty window, closed; what comes late for this one does not reach it.
+    fn clear(&mut self) {
+        *self = NewTask {
+            round: self.round + 1,
+            kept: std::mem::take(&mut self.kept),
+            unkept: std::mem::take(&mut self.unkept),
+            last_key: self.last_key,
+            asks: std::mem::take(&mut self.asks),
+            ..NewTask::default()
+        };
+    }
+
+    /// Closes the window and keeps what is typed, once its images are there.
+    fn close(&mut self, now_ms: u64) {
+        self.stage = Stage::Leaving;
+        if self.reading == 0 && self.fetching.is_none() {
+            self.keep(now_ms);
+            self.clear();
+        }
+    }
+
+    /// Goes on with the unfinished task `key`; what was typed before is kept.
+    fn pick(&mut self, key: u64, roots: &[String], now_ms: u64) {
+        let Some(k) = self.kept.iter().find(|k| k.key == key).cloned() else {
+            return;
+        };
+        // before the other one is kept, which may push this one out
+        if !k.images.is_empty() {
+            self.asks.push(Ask::Images(key));
+        }
+        self.keep(now_ms);
+        let root = match roots.contains(&k.root) {
+            true => k.root,
+            false => std::mem::take(&mut self.root),
+        };
+        self.clear();
+        self.stage = Stage::Open;
+        self.next = Some("title");
+        (self.draft, self.root, self.kind) = (key, root, k.kind);
+        (self.title, self.desc, self.groom_model) = (k.title, k.desc, k.model);
+        (self.tags, self.links) = (k.tags, k.links);
+        self.fetching = Some(k.images).filter(|i| !i.is_empty());
+    }
+
+    /// The server said which unfinished tasks it keeps, or why it does not.
+    pub fn keeps(&mut self, said: Result<String, String>) {
+        let list = said.and_then(|s| {
+            serde_json::from_str::<Vec<serde_json::Value>>(&s).map_err(|_| "no answer".into())
+        });
+        match list {
+            Ok(all) => {
+                self.kept = all.iter().filter_map(Kept::parse).collect();
+                self.unkept.clear();
+            }
+            Err(why) => self.unkept = why.trim().to_string(),
+        }
+    }
+
+    /// The bytes of the images of the unfinished task `key` came, or why they do not.
+    pub fn fetched(&mut self, key: u64, bytes: Result<Vec<u8>, String>, now_ms: u64) {
+        if key != self.draft {
+            return;
+        }
+        let Some(list) = self.fetching.take() else {
+            return;
+        };
+        let cut = bytes.and_then(|bytes| {
+            let (mut out, mut rest) = (Vec::new(), &bytes[..]);
+            for (name, size) in list {
+                let (own, left) = rest.split_at_checked(size).ok_or("they are not complete")?;
+                let bytes = own.to_vec();
+                out.push(Image { name, bytes });
+                rest = left;
+            }
+            Ok(out)
+        });
+        match cut {
+            Ok(images) => {
+                // the ones that were dropped meanwhile come after
+                self.images.splice(0..0, images);
+            }
+            Err(why) => {
+                // the kept one has them still: this is another one from now on
+                self.draft = 0;
+                self.why = format!("its images are not there: {}", why.trim());
+            }
+        }
+        if self.stage == Stage::Leaving {
+            self.close(now_ms);
+        }
+    }
+
+    /// The unfinished tasks as chips, the last one first: a click goes on with one.
+    fn kept_ui(&mut self, ui: &mut egui::Ui, input: &Input, now_ms: u64) {
+        let others = self.kept.iter().filter(|k| k.key != self.draft);
+        let others: Vec<_> = others.map(|k| (k.key, k.name(), k.says())).collect();
+        let quiet = |text: &str| RichText::new(text).small().color(colors().muted);
+        if !self.unkept.is_empty() {
+            let why = format!("unfinished tasks are not kept: {}", self.unkept);
+            ui.add(egui::Label::new(quiet(&why)).wrap());
+        }
+        if others.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        ui.label(quiet("unfinished"));
+        // files that are read now are for this one
+        let free = self.stage == Stage::Open && self.reading == 0 && self.fetching.is_none();
+        let mut picked = None;
+        ui.add_enabled_ui(free, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (key, name, says) in &others {
+                    if hover(ui.add(plain_chip(name)), says).clicked() {
+                        picked = Some(*key);
+                    }
+                }
+            });
+        });
+        if let Some(key) = picked {
+            self.pick(key, &input.roots, now_ms);
+            ui.ctx().request_repaint();
         }
     }
 
@@ -223,6 +470,7 @@ impl NewTask {
         (self.field, self.at) = (None, None);
         (self.stage, self.next) = (Stage::Open, Some("title"));
         self.why.clear();
+        self.asks.push(Ask::List);
     }
 
     /// What the model is asked at the time `now`, in seconds, once the description is long enough and rests: the
@@ -663,7 +911,13 @@ impl NewTask {
     }
 
     /// A file that was dropped for the task `round` is read: an image is attached, any other one is refused.
-    pub fn dropped(&mut self, round: u64, name: String, bytes: Result<Vec<u8>, String>) {
+    pub fn dropped(
+        &mut self,
+        round: u64,
+        name: String,
+        bytes: Result<Vec<u8>, String>,
+        now_ms: u64,
+    ) {
         if round != self.round {
             return;
         }
@@ -682,6 +936,9 @@ impl NewTask {
                 self.why += &format!("{gap}`{name}` is not attached: {why}");
             }
         }
+        if self.stage == Stage::Leaving {
+            self.close(now_ms);
+        }
     }
 
     /// The images as chips, where a click takes one out, and where to drop one.
@@ -696,7 +953,8 @@ impl NewTask {
                     out = Some(i);
                 }
             }
-            let (text, color) = match (over, self.reading) {
+            let reading = self.reading + usize::from(self.fetching.is_some());
+            let (text, color) = match (over, reading) {
                 (true, _) => ("drop images here", colors().gold),
                 (_, 0) => ("drop PNG, JPEG, GIF or WebP files here", colors().muted),
                 _ => ("reading …", colors().muted),
@@ -716,6 +974,7 @@ impl NewTask {
             of.map(|l| l.1).collect()
         };
         let head = serde_json::json!({
+            "draft": (self.draft != 0).then_some(self.draft),
             "root": self.root,
             "type": self.kind.name(),
             "title": self.title.trim(),
@@ -738,14 +997,14 @@ impl NewTask {
 
     /// Draws the window while it is open. Returns the request when the owner creates the task. No key gets
     /// past it to the page.
-    pub fn ui(&mut self, ctx: &egui::Context, input: &Input) -> Option<Vec<u8>> {
+    pub fn ui(&mut self, ctx: &egui::Context, input: &Input, now_ms: u64) -> Option<Vec<u8>> {
         self.drops(ctx);
         if !matches!(self.stage, Stage::Open | Stage::Sent) {
             return None;
         }
         let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
         if key(egui::Modifiers::NONE, Key::Escape) && self.stage == Stage::Open {
-            self.stage = Stage::Closed;
+            self.close(now_ms);
             keep_keys(ctx);
             ctx.request_repaint();
             return None;
@@ -774,6 +1033,7 @@ impl NewTask {
         modal.show(ctx, |ui| {
             ui.set_width(width);
             ui.label(RichText::new("new task").strong());
+            self.kept_ui(ui, input, now_ms);
             let most = (page.height() - 160.0).max(80.0);
             let scroll = egui::ScrollArea::vertical().max_height(most);
             scroll.show(ui, |ui| {
@@ -864,7 +1124,7 @@ impl NewTask {
             ctx.request_repaint();
         }
         if cancel {
-            self.stage = Stage::Closed;
+            self.close(now_ms);
             ctx.request_repaint();
             return None;
         }
@@ -876,15 +1136,15 @@ impl NewTask {
 
     fn ready(&self) -> bool {
         let typed = !self.title.trim().is_empty() && !self.root.is_empty();
-        self.stage == Stage::Open && typed && self.reading == 0
+        let there = self.reading == 0 && self.fetching.is_none();
+        self.stage == Stage::Open && typed && there
     }
 
     /// The task is written: the window closes and is empty the next time.
     pub fn created(&mut self) {
-        *self = NewTask {
-            round: self.round + 1,
-            ..NewTask::default()
-        };
+        let key = self.draft;
+        self.kept.retain(|k| k.key != key);
+        self.clear();
     }
 
     /// The task is not written: the window stays, with all that was typed.
@@ -938,11 +1198,11 @@ mod tests {
         let png = |n: usize| [b"\x89PNG\r\n\x1a\n".to_vec(), vec![0; n]].concat();
         let mut w = NewTask::default();
         (w.stage, w.title, w.root, w.reading) = (Stage::Open, "x".into(), "a".into(), 4);
-        w.dropped(0, "a.png".into(), Ok(png(1)));
+        w.dropped(0, "a.png".into(), Ok(png(1)), 0);
         assert!(!w.ready(), "it waits for the files that are read");
-        w.dropped(0, "b.txt".into(), Ok(b"text".to_vec()));
-        w.dropped(0, "c.png".into(), Ok(png(MOST)));
-        w.dropped(0, "d.png".into(), Err("gone".into()));
+        w.dropped(0, "b.txt".into(), Ok(b"text".to_vec()), 0);
+        w.dropped(0, "c.png".into(), Ok(png(MOST)), 0);
+        w.dropped(0, "d.png".into(), Err("gone".into()), 0);
         assert!(w.ready() && w.images.len() == 1);
         for part in ["`b.txt` is not attached: it is no PNG", "10 MB", "gone"] {
             assert!(w.why.contains(part), "{}", w.why);
@@ -958,10 +1218,10 @@ mod tests {
         assert_eq!(body[at + 1..], png(1));
         // a file for a task that is created already is not for the next one
         w.created();
-        w.dropped(0, "late.png".into(), Ok(png(1)));
+        w.dropped(0, "late.png".into(), Ok(png(1)), 0);
         assert!(w.images.is_empty());
         for _ in 0..4 {
-            w.dropped(1, "e.png".into(), Ok(png(MOST - 8)));
+            w.dropped(1, "e.png".into(), Ok(png(MOST - 8)), 0);
         }
         assert_eq!(w.images.len(), 3);
         assert!(w.why.contains("30 MB"));
@@ -1052,6 +1312,89 @@ mod tests {
         w.created();
         w.proposes(0, said("late"));
         assert!(w.proposed.title.is_empty());
+    }
+
+    /// What the server lists after it kept the bodies `asks` hold, the last one first.
+    fn listed(asks: &[Ask]) -> String {
+        let heads = asks.iter().rev().filter_map(|a| match a {
+            Ask::Keep(body) => {
+                let line = body.split(|b| *b == b'\n').next()?;
+                serde_json::from_slice(line).ok()
+            }
+            _ => None,
+        });
+        serde_json::Value::Array(heads.collect()).to_string()
+    }
+
+    #[test]
+    fn a_closed_window_is_kept_and_a_picked_one_comes_back_whole() {
+        let png = |n: u8| [b"\x89PNG\r\n\x1a\n".to_vec(), vec![n]].concat();
+        let roots = ["a", "b"].map(String::from);
+        let mut w = NewTask::default();
+        w.open("a".into());
+        assert_eq!(std::mem::take(&mut w.asks), [Ask::List]);
+        // nothing is typed: nothing is kept
+        w.close(5);
+        assert!(w.asks.is_empty() && !w.is_open());
+        w.open("a".into());
+        w.asks.clear();
+        (w.title, w.desc, w.kind) = ("one".into(), "why".into(), Kind::Bug);
+        (w.tags, w.links) = (vec!["ui".into()], vec![(Link::Before, 4)]);
+        w.images = [1, 2]
+            .map(|n| Image {
+                name: format!("{n}.png"),
+                bytes: png(n),
+            })
+            .into();
+        // a file is still read: it is kept with it
+        let round = w.round;
+        w.reading = 1;
+        w.close(7);
+        assert!(w.asks.is_empty() && w.stage == Stage::Leaving);
+        w.dropped(round, "3.png".into(), Ok(png(3)), 7);
+        assert!(!w.is_open() && w.title.is_empty());
+        let one = std::mem::take(&mut w.asks);
+        w.keeps(Ok(listed(&one)));
+        assert_eq!(w.kept[0].images.len(), 3);
+        // another one is typed, and the first is picked: its images are asked for before the other is kept
+        w.open("b".into());
+        w.asks.clear();
+        w.desc = "\ntwo\nmore".into();
+        w.pick(7, &roots, 7);
+        let asks = std::mem::take(&mut w.asks);
+        assert!(matches!(&asks[..], [Ask::Images(7), Ask::Keep(_)]));
+        w.keeps(Ok(listed(&[one[0].clone(), asks[1].clone()])));
+        assert_eq!(w.kept[0].name(), "two");
+        assert_eq!(w.kept[0].key, 8, "a key is given once");
+        assert_eq!((w.root.as_str(), w.title.as_str()), ("a", "one"));
+        assert_eq!((w.desc.as_str(), w.kind), ("why", Kind::Bug));
+        assert_eq!(
+            (&w.tags[..], &w.links[..]),
+            (&["ui".into()][..], &[(Link::Before, 4)][..])
+        );
+        assert!(!w.ready(), "its images are not there");
+        w.fetched(7, Ok([png(1), png(2), png(3)].concat()), 9);
+        assert!(w.ready() && w.images[2].bytes == png(3) && w.images[2].name == "3.png");
+        // it keeps its key, and its task takes it out of the list
+        w.close(9);
+        assert_eq!(listed(&w.asks), listed(&one));
+        w.pick(7, &roots, 9);
+        w.created();
+        assert!(w.kept.iter().all(|k| k.key != 7));
+    }
+
+    #[test]
+    fn a_picked_task_whose_images_or_project_are_gone_does_not_replace_the_kept_one() {
+        let mut w = NewTask::default();
+        let kept = r#"[{"draft":3,"root":"gone","type":"task","title":"x","images":[{"name":"i.png","size":9}]}]"#;
+        w.keeps(Ok(kept.into()));
+        w.open("a".into());
+        w.pick(3, &["a".to_string()], 1);
+        assert_eq!(w.root, "a");
+        w.fetched(3, Err("gone".into()), 1);
+        assert!(w.why.contains("gone") && w.draft == 0 && w.ready());
+        w.keeps(Err("no store".into()));
+        assert_eq!((w.unkept.as_str(), w.kept.len()), ("no store", 1));
     }
 
     #[test]

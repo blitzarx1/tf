@@ -1,8 +1,8 @@
 //! The store of the live view: `$HOME/.tf/.tf.db`, a SQLite file. It holds the state of the live
 //! view only, which no `tf.md` has: the sessions and the agents the server started for them, the logs
-//! of the sessions (`transcript`), the plans the owner saved, and the layout the owner made on the
-//! page. It holds nothing about a task: the tasks of a saved plan are in `tf.md`, and the store has
-//! the text of the plan and a mark of each. So deleting it loses the saved plans and no task. The
+//! of the sessions (`transcript`), the plans the owner saved, the layout the owner made on the
+//! page, and the last tasks that were typed on it and not created. It holds nothing about a task: the tasks of a saved plan are in `tf.md`, and the store has
+//! the text of the plan and a mark of each. So deleting it loses the saved plans, these unfinished texts and no task. The
 //! live server is its only writer.
 //!
 //! The layout goes in and out as lines of text, applied in order (the page has the same format in
@@ -120,6 +120,17 @@ CREATE TABLE IF NOT EXISTS theme (
     one  INTEGER PRIMARY KEY CHECK (one = 1), -- the page has one theme
     name TEXT NOT NULL          -- dark, light
 );
+CREATE TABLE IF NOT EXISTS new_draft (
+    key  INTEGER PRIMARY KEY,   -- a task that was typed in the window of the page and is not created
+    pos  INTEGER NOT NULL,      -- the place in the stack, the largest is the top
+    head TEXT NOT NULL          -- what was typed, as the JSON of the page
+);
+CREATE TABLE IF NOT EXISTS new_draft_image (
+    draft INTEGER NOT NULL,
+    pos   INTEGER NOT NULL,
+    bytes BLOB NOT NULL,        -- its name and its size are in the head
+    PRIMARY KEY (draft, pos)
+);
 CREATE TABLE IF NOT EXISTS log (
     claude TEXT NOT NULL,       -- the Claude Code session
     pos    INTEGER NOT NULL,    -- the place in its transcript
@@ -189,6 +200,9 @@ fn change(line: &str) -> Result<Change<'_>, String> {
 pub fn file(home: &Path) -> PathBuf {
     home.join(".tf").join(".tf.db")
 }
+
+/// How many unfinished new tasks are kept.
+pub const DRAFTS: usize = 5;
 
 /// The end of every log: the biggest place the file can hold.
 pub const END: u64 = i64::MAX as u64;
@@ -621,6 +635,75 @@ impl Store {
         Ok(())
     }
 
+    /// The unfinished new tasks, the last one first: the key and the JSON of each, without the bytes of its images.
+    pub fn drafts(&self) -> Result<Vec<(u64, String)>, String> {
+        let read = || {
+            let sql = "SELECT key, head FROM new_draft ORDER BY pos DESC";
+            let mut rows = self.db.prepare(sql)?;
+            let rows = rows.query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()
+        };
+        read().map_err(|e: rusqlite::Error| format!("the store: {e}"))
+    }
+
+    /// Puts an unfinished task on the top; the one of the same key is replaced, and only the last `DRAFTS` stay.
+    pub fn keep_draft(&mut self, key: u64, head: &str, images: &[&[u8]]) -> Result<(), String> {
+        let mut write = || {
+            let tx = self.db.transaction()?;
+            tx.execute(
+                "INSERT OR REPLACE INTO new_draft (key, pos, head)
+                 VALUES (?1, (SELECT COALESCE(MAX(pos), 0) + 1 FROM new_draft), ?2)",
+                params![key as i64, head],
+            )?;
+            tx.execute("DELETE FROM new_draft_image WHERE draft = ?1", [key as i64])?;
+            for (pos, bytes) in images.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO new_draft_image (draft, pos, bytes) VALUES (?1, ?2, ?3)",
+                    params![key as i64, pos as i64, bytes],
+                )?;
+            }
+            tx.execute(
+                "DELETE FROM new_draft WHERE key NOT IN
+                 (SELECT key FROM new_draft ORDER BY pos DESC LIMIT ?1)",
+                [DRAFTS as i64],
+            )?;
+            tx.execute(
+                "DELETE FROM new_draft_image WHERE draft NOT IN (SELECT key FROM new_draft)",
+                [],
+            )?;
+            tx.commit()
+        };
+        write().map_err(|e: rusqlite::Error| format!("the store: {e}"))
+    }
+
+    /// The bytes of the images of an unfinished task, one after the other; None when it is gone.
+    pub fn draft_images(&self, key: u64) -> Result<Option<Vec<u8>>, String> {
+        let read = || {
+            let sql = "SELECT 1 FROM new_draft WHERE key = ?1";
+            if !self.db.prepare(sql)?.exists([key as i64])? {
+                return Ok(None);
+            }
+            let sql = "SELECT bytes FROM new_draft_image WHERE draft = ?1 ORDER BY pos";
+            let mut rows = self.db.prepare(sql)?;
+            let rows = rows.query_map([key as i64], |r| r.get::<_, Vec<u8>>(0))?;
+            let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(Some(all.concat()))
+        };
+        read().map_err(|e: rusqlite::Error| format!("the store: {e}"))
+    }
+
+    /// Forgets an unfinished task: it was created.
+    pub fn drop_draft(&mut self, key: u64) -> Result<(), String> {
+        let mut write = || {
+            let tx = self.db.transaction()?;
+            let key = [key as i64];
+            tx.execute("DELETE FROM new_draft WHERE key = ?1", key)?;
+            tx.execute("DELETE FROM new_draft_image WHERE draft = ?1", key)?;
+            tx.commit()
+        };
+        write().map_err(|e: rusqlite::Error| format!("the store: {e}"))
+    }
+
     /// The stored layout as lines: the theme when one was chosen, the views by name, then the cards by view and task.
     pub fn layout(&self) -> Result<String, String> {
         self.read_layout().map_err(|e| format!("the store: {e}"))
@@ -798,6 +881,38 @@ mod tests {
         // a save replaces what was there
         store.save_sessions(&sessions[1..], &[]).unwrap();
         assert_eq!(store.sessions().unwrap(), (sessions[1..].to_vec(), vec![]));
+    }
+
+    #[test]
+    fn the_last_five_unfinished_tasks_are_a_stack_with_their_images() {
+        let file = TempDb::new("drafts");
+        let mut store = Store::open(&file.0).unwrap();
+        let keys = |s: &Store| -> Vec<u64> { s.drafts().unwrap().iter().map(|d| d.0).collect() };
+        store.keep_draft(9, "nine", &[b"ab", b"\0c"]).unwrap();
+        for key in 1..=4 {
+            store.keep_draft(key, "x", &[]).unwrap();
+        }
+        assert_eq!(keys(&store), [4, 3, 2, 1, 9]);
+        assert_eq!(store.draft_images(9).unwrap().unwrap(), b"ab\0c");
+        assert_eq!(store.draft_images(4).unwrap(), Some(vec![]));
+        // the same one goes up and is not doubled; its images are the new ones
+        store.keep_draft(9, "again", &[b"z"]).unwrap();
+        drop(store);
+        let mut store = Store::open(&file.0).unwrap();
+        assert_eq!(keys(&store), [9, 4, 3, 2, 1]);
+        assert_eq!(store.drafts().unwrap()[0].1, "again");
+        assert_eq!(store.draft_images(9).unwrap().unwrap(), b"z");
+        // a sixth pushes the oldest out, and with it its images
+        for key in 5..=9 {
+            store.keep_draft(key + 10, "y", &[]).unwrap();
+        }
+        assert_eq!(keys(&store), [19, 18, 17, 16, 15]);
+        assert_eq!(store.draft_images(9).unwrap(), None);
+        let left = "SELECT COUNT(*) FROM new_draft_image";
+        let left: i64 = store.db.query_row(left, [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+        store.drop_draft(17).unwrap();
+        assert_eq!(keys(&store), [19, 18, 16, 15]);
     }
 
     #[test]

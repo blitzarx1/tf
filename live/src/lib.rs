@@ -107,6 +107,49 @@ mod web {
         crate::app::take_new().unwrap_or_default()
     }
 
+    /// The next request about the unfinished tasks: `list`, `images <key>`, `keep` with the body in `draft_body`, or
+    /// an empty string.
+    #[wasm_bindgen]
+    pub fn take_draft() -> String {
+        use crate::new_task::Ask;
+        match crate::app::take_draft() {
+            None => String::new(),
+            Some(Ask::List) => "list".into(),
+            Some(Ask::Images(key)) => format!("images {key}"),
+            Some(Ask::Keep(body)) => {
+                BODY.with(|b| *b.borrow_mut() = body);
+                "keep".into()
+            }
+        }
+    }
+
+    thread_local! {
+        static BODY: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The body of the `keep` that `take_draft` said last.
+    #[wasm_bindgen]
+    pub fn draft_body() -> Vec<u8> {
+        BODY.with(|b| b.take())
+    }
+
+    /// The unfinished tasks the server keeps, as JSON, or with `ok` false why there are none.
+    #[wasm_bindgen]
+    pub fn set_drafts(ok: bool, said: &str) {
+        let said = said.to_string();
+        send(Msg::Drafts(if ok { Ok(said) } else { Err(said) }));
+    }
+
+    /// The images of the unfinished task `key`, or with `why` that they do not come.
+    #[wasm_bindgen]
+    pub fn set_draft_images(key: f64, bytes: Vec<u8>, why: &str) {
+        let bytes = match why {
+            "" => Ok(bytes),
+            why => Err(why.to_string()),
+        };
+        send(Msg::DraftImages(key as u64, bytes));
+    }
+
     /// What a model is to be asked about the task that is typed, as JSON `[number, body]`, else `null`.
     #[wasm_bindgen]
     pub fn take_propose() -> String {

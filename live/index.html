@@ -18,7 +18,7 @@
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_propose, proposed, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -132,6 +132,30 @@
         } catch {
           created(false, "the live does not answer: look whether the task is there before you create it again");
         }
+      }, 100);
+      // the tasks that were typed and not created: one request at a time and in order, for one that is kept may
+      // push another one out. What a server that is away did not get waits for it
+      let asking = false;
+      setInterval(async () => {
+        if (asking) return;
+        asking = true;
+        for (let ask = take_draft(); ask; ask = take_draft()) {
+          const [what, key] = ask.split(" ");
+          const url = what === "images" ? `drafts/${key}/images` : "drafts";
+          const how = what === "keep" ? { method: "POST", body: draft_body() } : {};
+          for (let done = false; !done; ) {
+            try {
+              const said = await fetch(url, how);
+              if (what !== "images") set_drafts(said.ok, await said.text());
+              else if (said.ok) set_draft_images(Number(key), new Uint8Array(await said.arrayBuffer()), "");
+              else set_draft_images(Number(key), new Uint8Array(), (await said.text()) || `${said.status}`);
+              done = true;
+            } catch {
+              await pause(1000);
+            }
+          }
+        }
+        asking = false;
       }, 100);
       // while its description is typed a model proposes the title, the tags and the links
       setInterval(async () => {

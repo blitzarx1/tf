@@ -24,7 +24,8 @@ before you plan, naming the value; the owner decides. A higher value wins over a
    layout of the page) is not in `tf.md`: it lives in `$HOME/.tf/.tf.db`, written by the live server only; it
    holds nothing about a task, and deleting it loses no task. A plan the owner saved for later is there
    too: its text only, for its tasks are written to `tf.md` when it is saved, so deleting the file loses
-   the saved plans and no task.
+   the saved plans and no task. So are the last five texts of the window `new task` that were closed and not created:
+   they are no tasks yet, and deleting the file loses them.
 
 ## before 1.0.0
 

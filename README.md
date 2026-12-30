@@ -425,8 +425,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   view goes to it; `create and groom` starts its grooming too, with the model picked over the buttons. A job is open at
   once, and is not groomed. PNG, JPEG, GIF and WebP files dropped on the page while the window is open are attached (10 MB each,
   30 MB together): the server copies them to `images/` beside that `tf.md`, and the description links to them. The view of
-  a task shows them as links: a click opens the image in a new tab, and the pointer on one previews it. Esc closes the window and keeps what you
-  typed for the next time. On macOS the key is control, not cmd; on Windows and Linux most browsers keep
+  a task shows them as links: a click opens the image in a new tab, and the pointer on one previews it. Esc or `cancel` closes the window, and what you
+  typed is kept with its images. The next window opens empty and offers the last five of these under `unfinished`, the
+  last one first: a click goes on with one, and what you typed before the click is kept too. One goes when its
+  task is created or when five newer ones are there; they are in `~/.tf/.tf.db`, so they survive a reload and a restart. A text is
+  kept when the window closes, not while you type: a browser tab you close with the window open loses it. On macOS the key is control, not cmd; on Windows and Linux most browsers keep
   ctrl+n for a new window, so use the link there.
   The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the
   sessions; so does the link `search` of the bar. It searches the text; `:p` at its start switches it to the

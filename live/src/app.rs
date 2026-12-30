@@ -34,7 +34,7 @@ use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::lift::{self, Motion, Spot};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
-use crate::new_task::{self, NewTask, Stage};
+use crate::new_task::{self, Ask, NewTask, Stage};
 use crate::route;
 use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
@@ -67,6 +67,10 @@ pub enum Msg {
     Created(Result<String, String>),
     /// What is in a file that was dropped on the window of a new task: the number of the task and the name.
     Dropped(u64, String, Result<Vec<u8>, String>),
+    /// The unfinished tasks the server keeps, as JSON, or why there are none.
+    Drafts(Result<String, String>),
+    /// The images of one of them by its key, or why they do not come.
+    DraftImages(u64, Result<Vec<u8>, String>),
     /// What a model proposes for the task that is typed, by its number: JSON, or why there is nothing.
     Proposed(u64, Result<String, String>),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
@@ -87,6 +91,8 @@ thread_local! {
     static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
     /// The task typed in the window, as the body of a request; the page sends it to the server.
     static NEW: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    /// What the server is to be asked about the unfinished tasks, in order.
+    static DRAFTS: RefCell<Vec<Ask>> = const { RefCell::new(Vec::new()) };
     /// What a model is asked about the task that is typed: its number and the body of a request.
     static PROPOSE: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
     /// The image whose link the pointer is on, its url and the pointer: the page shows it there.
@@ -160,6 +166,14 @@ pub fn take_play() -> Option<(Vec<u64>, String)> {
 /// The task the owner created in the window, if any since the last call: the body of `POST /new`.
 pub fn take_new() -> Option<Vec<u8>> {
     NEW.with(|n| n.borrow_mut().take())
+}
+
+/// The next thing to ask the server about the unfinished tasks, if there is one.
+pub fn take_draft() -> Option<Ask> {
+    DRAFTS.with(|d| {
+        let mut d = d.borrow_mut();
+        (!d.is_empty()).then(|| d.remove(0))
+    })
 }
 
 /// The number of the task that is typed and the body of `POST /propose`, if a model is to be asked since the last
@@ -845,7 +859,11 @@ impl App {
                     None => self.groom_refused = Some((id, why)).filter(|r| !r.1.is_empty()),
                 },
                 Msg::Created(said) => self.created(said),
-                Msg::Dropped(n, name, bytes) => self.new_task.dropped(n, name, bytes),
+                Msg::Dropped(n, name, bytes) => {
+                    self.new_task.dropped(n, name, bytes, now_ms() as u64)
+                }
+                Msg::Drafts(said) => self.new_task.keeps(said),
+                Msg::DraftImages(key, bytes) => self.new_task.fetched(key, bytes, now_ms() as u64),
                 Msg::Proposed(n, said) => self.new_task.proposes(n, said),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
@@ -951,9 +969,10 @@ impl App {
             self.new_task.ask();
             ctx.request_repaint();
         }
-        if let Some(body) = self.new_task.ui(ctx, &self.input) {
+        if let Some(body) = self.new_task.ui(ctx, &self.input, now_ms() as u64) {
             NEW.with(|n| *n.borrow_mut() = Some(body));
         }
+        DRAFTS.with(|d| d.borrow_mut().append(&mut self.new_task.asks));
         let now = ctx.input(|i| i.time);
         if let Some(asks) = self.new_task.propose(ctx, now) {
             PROPOSE.with(|p| *p.borrow_mut() = Some(asks));
@@ -7116,6 +7135,25 @@ mod tests {
         }
     }
 
+    /// Draws a frame and says where the middle of the text `text` is.
+    fn text_at(app: &mut App, ctx: &egui::Context, text: &str) -> Option<egui::Pos2> {
+        let size = egui::vec2(1600.0, 900.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
+        });
+        out.textures_delta.clear();
+        out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == text => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+    }
+
     fn focused(ctx: &egui::Context, name: &str) -> bool {
         ctx.memory(|m| m.has_focus(new_task::input_id(name)))
     }
@@ -7190,17 +7228,29 @@ mod tests {
         assert_eq!(app.new_task.links.len(), 2);
         hit(&mut app, &ctx, egui::Key::Backspace);
         assert_eq!(app.new_task.links.len(), 1);
-        // esc keeps what was typed
+        // esc has the server keep what was typed, and the next window is empty and offers it
+        assert_eq!(take_draft(), Some(Ask::List));
         hit(&mut app, &ctx, egui::Key::Escape);
         assert_eq!(app.new_task.stage, Stage::Closed);
-        assert_eq!(app.new_task.title, "[r/ x");
+        let Some(Ask::Keep(body)) = take_draft() else {
+            panic!("it is not kept");
+        };
+        let kept = String::from_utf8(body).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        let key = v["draft"].as_u64().unwrap();
         ctrl_n(&mut app, &ctx);
-        app.new_task.root = "dev/a".into();
+        assert_eq!(app.new_task.title, "");
+        app.new_task.keeps(Ok(format!("[{kept}]")));
+        frame(&mut app, &ctx, vec![]);
+        let chip = text_at(&mut app, &ctx, "[r/ x").expect("the chip of the kept one");
+        click_at(&mut app, &ctx, chip);
+        assert_eq!(app.new_task.title, "[r/ x");
+        frame(&mut app, &ctx, vec![]);
         assert_eq!(app.new_task.kind, model::Kind::Task);
         app.new_task.kind = model::Kind::Bug;
         frame(&mut app, &ctx, vec![create()]);
         let body: serde_json::Value = serde_json::from_slice(&take_new().unwrap()).unwrap();
-        let want = serde_json::json!({"root": "dev/a", "type": "bug", "title": "[r/ x", "desc": "why",
+        let want = serde_json::json!({"draft": key, "root": "dev/a", "type": "bug", "title": "[r/ x", "desc": "why",
             "tags": ["docs"], "after": [2], "before": [], "cause": [], "groom": false, "model": "", "images": []});
         assert_eq!(body, want);
         // it is sent once
@@ -7335,9 +7385,14 @@ mod tests {
             .map(|i| i.name.as_str())
             .collect();
         assert_eq!(names, ["shot.gif"]);
-        // esc keeps it
+        // esc has the server keep it, with its bytes
+        assert_eq!(take_draft(), Some(Ask::List));
         hit(&mut app, &ctx, egui::Key::Escape);
-        assert_eq!(app.new_task.images.len(), 1);
+        assert!(app.new_task.images.is_empty());
+        let Some(Ask::Keep(body)) = take_draft() else {
+            panic!("it is not kept");
+        };
+        assert!(body.ends_with(b"\nGIF89a"));
     }
 
     #[test]

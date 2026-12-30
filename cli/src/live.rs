@@ -4364,6 +4364,8 @@ struct Typed {
     model: String,
     /// The names and the sizes of the images.
     images: Vec<(String, usize)>,
+    /// The key it has among the unfinished ones (`Store::drafts`), if it has one.
+    draft: Option<u64>,
 }
 
 impl Typed {
@@ -4381,6 +4383,7 @@ impl Typed {
             Some((i["name"].as_str()?.to_string(), size))
         };
         Some(Typed {
+            draft: v["draft"].as_u64(),
             images: images.map(image).collect::<Option<_>>()?,
             root: text("root")?,
             title: text("title")?,
@@ -4481,6 +4484,12 @@ fn new_task(shared: &Shared, body: &[u8]) -> Result<String, String> {
         .and_then(|i| i.trim().parse().ok())
         .ok_or("`tf new` did not say the id of the task")?;
     let mut st = shared.state.lock().unwrap();
+    if let (Some(key), Some(store)) = (t.draft, st.store.as_mut()) {
+        // the task is there: a text that stays in the stack is no reason to say that it is not
+        if let Err(e) = store.drop_draft(key) {
+            eprintln!("tf live: the unfinished tasks: {e}");
+        }
+    }
     st.refresh();
     let mut out = format!("task {id}\n");
     if t.groom {
@@ -4491,6 +4500,84 @@ fn new_task(shared: &Shared, body: &[u8]) -> Result<String, String> {
     }
     st.render_and_tell(shared);
     Ok(out)
+}
+
+/// The unfinished new tasks of the page: `GET /drafts` (a JSON array, the last one first), `POST /drafts` (the body
+/// of `POST /new` with the key `draft`, put on the top; says the array) and `GET /drafts/<key>/images` (the bytes of
+/// its images, one after the other). They are kept in the store only.
+fn drafts(
+    s: &mut TcpStream,
+    shared: &Shared,
+    method: &str,
+    path: &str,
+    body: &[u8],
+) -> std::io::Result<()> {
+    let list = |store: &Store| -> Result<Vec<u8>, String> {
+        let all = store.drafts()?.into_iter().filter_map(|(key, head)| {
+            let mut v: serde_json::Value = serde_json::from_str(&head).ok()?;
+            v["draft"] = key.into();
+            Some(v)
+        });
+        Ok(serde_json::Value::Array(all.collect())
+            .to_string()
+            .into_bytes())
+    };
+    let line = body.iter().position(|b| *b == b'\n').unwrap_or(body.len());
+    let (head, rest) = body.split_at(line);
+    let head = String::from_utf8_lossy(head);
+    let bad = "400 Bad Request";
+    let kept = match method {
+        "POST" if path == "/drafts" => {
+            let typed = Typed::parse(&head).ok_or("the body is no task".to_string());
+            let kept = typed.and_then(|t| {
+                let key = t.draft.filter(|k| i64::try_from(*k).is_ok());
+                let images = images::split(t.images, rest.get(1..).unwrap_or_default())?;
+                Ok((key.ok_or("the task has no key")?, images))
+            });
+            match kept {
+                Ok(kept) => Some(kept),
+                Err(e) => return respond(s, bad, "text/plain", e.as_bytes()),
+            }
+        }
+        "GET" => None,
+        _ => return respond(s, "405 Method Not Allowed", "text/plain", b"GET or POST"),
+    };
+    let key = match path.strip_prefix("/drafts/") {
+        None => None,
+        Some(of) => match of.strip_suffix("/images").and_then(|k| k.parse().ok()) {
+            Some(key) => Some(key),
+            None => return respond(s, "404 Not Found", "text/plain", b"not found"),
+        },
+    };
+    let mut st = shared.state.lock().unwrap();
+    let Some(store) = st.store.as_mut() else {
+        drop(st);
+        return match (kept, key) {
+            (None, None) => respond(s, "200 OK", "application/json", b"[]"),
+            _ => respond(s, "503 Service Unavailable", "text/plain", b"no store"),
+        };
+    };
+    let done = match (kept, key) {
+        (Some((key, images)), _) => {
+            let bytes: Vec<&[u8]> = images.iter().map(|i| i.bytes).collect();
+            let done = store.keep_draft(key, &head, &bytes);
+            done.and_then(|()| list(store)).map(Some)
+        }
+        (None, Some(key)) => store.draft_images(key),
+        (None, None) => list(store).map(Some),
+    };
+    drop(st);
+    match done {
+        Ok(Some(bytes)) if key.is_some() => {
+            respond(s, "200 OK", "application/octet-stream", &bytes)
+        }
+        Ok(Some(json)) => respond(s, "200 OK", "application/json", &json),
+        Ok(None) => respond(s, "404 Not Found", "text/plain", b"it is not kept any more"),
+        Err(e) => {
+            eprintln!("tf live: the unfinished tasks: {e}");
+            respond(s, "500 Internal Server Error", "text/plain", e.as_bytes())
+        }
+    }
 }
 
 /// `POST /propose`: has the hook `propose` say the title, the tags and the links of the task the owner types, the
@@ -5427,7 +5514,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let posts = [
         "/play", "/groom", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
-        "/update", "/new", "/propose",
+        "/update", "/new", "/propose", "/drafts",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -5436,12 +5523,13 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         || path.starts_with("/grooming/")
         || path.starts_with("/task/")
         || path.starts_with("/update/")
+        || path.starts_with("/drafts/")
         || path == "/changes"
     {
         // a hook carries the text of a plan
         let most = match path {
             "/layout" | "/hook" | "/host" => MAX_LAYOUT,
-            "/new" => MAX_NEW,
+            "/new" | "/drafts" => MAX_NEW,
             _ => MAX_BODY,
         };
         if length > most {
@@ -5450,7 +5538,8 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         let mut bytes = vec![0; length];
         reader.read_exact(&mut bytes)?;
         // the images of a new task are no text
-        let text = if path == "/new" { &[][..] } else { &bytes };
+        let raw = path == "/new" || path == "/drafts";
+        let text = if raw { &[][..] } else { &bytes };
         let body = String::from_utf8_lossy(text);
         return match path {
             "/play" => play(&mut s, shared, method, query, &body),
@@ -5489,6 +5578,9 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                     Ok(text) => respond(&mut s, "200 OK", "text/plain", text.as_bytes()),
                     Err(e) => respond(&mut s, "409 Conflict", "text/plain", e.as_bytes()),
                 }
+            }
+            p if p == "/drafts" || p.starts_with("/drafts/") => {
+                drafts(&mut s, shared, method, p, &bytes)
             }
             "/propose" => {
                 let said = match method {
@@ -8328,6 +8420,54 @@ mod tests {
         std::fs::write(home.join(".tf/hook/propose.md"), off).unwrap();
         let said = ask(typed);
         assert!(said.starts_with("HTTP/1.1 409") && said.ends_with("is switched off"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_unfinished_task_is_kept_with_its_images_until_it_is_created() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, port) = groomer("drafts");
+        let body = |said: String| said.split_once("\r\n\r\n").unwrap().1.to_string();
+        let gif = "GIF89a-1";
+        let keep = |key: u64, title: &str| {
+            let head = serde_json::json!({"draft": key, "root": "dev/a", "title": title, "desc": "why",
+                "type": "bug", "images": [{"name": "a.gif", "size": gif.len()}]});
+            call(port, "POST", "/drafts", &format!("{head}\n{gif}"))
+        };
+        assert_eq!(body(get(port, "/drafts")), "[]");
+        // a title is not needed yet
+        assert!(keep(7, "").starts_with("HTTP/1.1 200"));
+        let list: serde_json::Value = serde_json::from_str(&body(keep(8, "x"))).unwrap();
+        let keys = |v: &serde_json::Value| -> Vec<u64> {
+            let all = v.as_array().unwrap().iter();
+            all.map(|d| d["draft"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(keys(&list), [8, 7]);
+        assert_eq!(list[1]["images"][0]["name"], "a.gif");
+        assert_eq!(body(get(port, "/drafts/7/images")), gif);
+        assert!(get(port, "/drafts/9/images").starts_with("HTTP/1.1 404"));
+        assert!(get(port, "/drafts/x").starts_with("HTTP/1.1 404"));
+        for bad in [
+            "no json",
+            r#"{"root":"dev/a","title":"no key"}"#,
+            "{\"draft\":1,\"root\":\"a\",\"title\":\"\",\"images\":[{\"name\":\"t\",\"size\":4}]}\ntext",
+        ] {
+            assert!(call(port, "POST", "/drafts", bad).starts_with("HTTP/1.1 400"));
+        }
+        assert!(call(port, "DELETE", "/drafts", "").starts_with("HTTP/1.1 405"));
+        // it goes when `tf new` wrote the task, and not before
+        let writes = "#!/bin/sh\ncat > /dev/null\n[ -f ../broken ] && { echo 'no room' >&2; exit 1; }\nprintf '\\n## [draft] typed\\n`60`\\n' >> .tf/tf.md\necho 'created 60'\n";
+        std::fs::write(home.join("tf"), writes).unwrap();
+        let exec = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(home.join("tf"), exec).unwrap();
+        let task = serde_json::json!({"draft": 7, "root": "dev/a", "title": "x"}).to_string();
+        let left = || keys(&serde_json::from_str(&body(get(port, "/drafts"))).unwrap());
+        std::fs::write(home.join("dev/broken"), "").unwrap();
+        assert!(call(port, "POST", "/new", &task).starts_with("HTTP/1.1 409"));
+        assert_eq!(left(), [8, 7]);
+        std::fs::remove_file(home.join("dev/broken")).unwrap();
+        assert!(call(port, "POST", "/new", &task).starts_with("HTTP/1.1 200"));
+        assert_eq!(left(), [8]);
         std::fs::remove_dir_all(home).unwrap();
     }
 
