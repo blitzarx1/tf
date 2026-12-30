@@ -61,7 +61,7 @@ stays through every status: a bug that is done is still a bug.
 * `!job` a job (`## jobs`): its status is `[todo]` from the moment it is created, and never another. It
   is none of the open tasks: what this document and the skills say of open tasks leaves jobs out.
 
-`tf new` and `tf prepare` write the type (`--bug`, `-q`; a job with `tf new --job` only), and `tf type task|bug|question <id>` sets
+`tf new` and `tf prepare` write the type (`--bug`, `-q`, and `--task` of `tf prepare` for a plain task; a job with `tf new --job` only), and `tf type task|bug|question <id>` sets
 it on a task in any status. A `!bug` or a `!question` may be a `[draft]` too.
 
 ## priority

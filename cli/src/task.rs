@@ -64,7 +64,8 @@ pub struct NewTask {
     /// The tasks the new one came from (`^id` chips).
     pub cause: Vec<u64>,
     pub pic: Pic,
-    pub kind: Kind,
+    /// The type; None: a plain task for `new_task`, and for `prepare` the one the task has.
+    pub kind: Option<Kind>,
     pub priority: Option<Priority>,
     /// Put it before the first task of its priority in its group (`--first`), not after the last one.
     pub first: bool,
@@ -79,7 +80,7 @@ impl Default for NewTask {
             before: vec![],
             cause: vec![],
             pic: Pic::Todo,
-            kind: Kind::Task,
+            kind: None,
             priority: None,
             first: false,
         }
@@ -164,7 +165,7 @@ pub fn new_task(
     if !matches!(n.pic, Pic::Draft | Pic::Todo | Pic::Backlog) {
         return Err("a new task is a draft, open or in the backlog".into());
     }
-    if n.kind == Kind::Job && (n.pic != Pic::Todo || n.priority.is_some()) {
+    if n.kind == Some(Kind::Job) && (n.pic != Pic::Todo || n.priority.is_some()) {
         return Err("a job is open from the start and has no priority".into());
     }
     n.tags.iter().try_for_each(|t| check_tag(t))?;
@@ -175,7 +176,7 @@ pub fn new_task(
     }
     let header = header_lines(
         id,
-        n.kind,
+        n.kind.unwrap_or_default(),
         n.priority,
         &n.tags,
         &[],
@@ -276,8 +277,8 @@ fn not_here(id: u64, others: &Others) -> String {
 
 /// Prepares the draft or the task of the backlog `id`: writes the title and the description the agent made of the words of the
 /// owner, and keeps those words in an `A:` note. `n` has the tags and the links to add, the
-/// description (empty: the one of the draft stays), the status and the type the draft gets (a plain
-/// task: the type of the draft stays). What stays as it
+/// description (empty: the one of the draft stays), the status and the type the draft gets (None: the
+/// type of the draft stays). What stays as it
 /// was is not in the note. The id, the tags,
 /// the projects, the links, the notes and the place in the file stay. Changes `doc` only when all
 /// is right.
@@ -310,13 +311,9 @@ pub fn prepare(
         }
         out
     }
-    let kind = match n.kind {
-        Kind::Task => old.kind,
-        kind => kind,
-    };
     let header = header_lines(
         id,
-        kind,
+        n.kind.unwrap_or(old.kind),
         old.priority,
         &joined(&old.tags, &n.tags),
         &old.projects,
@@ -423,7 +420,7 @@ pub fn new_answered(
     let n = NewTask {
         tags: tags.unwrap_or_default(),
         desc: desc.into(),
-        kind: Kind::Question,
+        kind: Some(Kind::Question),
         cause: causes,
         ..NewTask::default()
     };
@@ -795,20 +792,20 @@ fn parse_new(
             "--priority" => cur = In::Priority,
             // a word of its own, as `--agent`: the title may come before or after it
             "--bug" | "--job" => {
-                if n.kind != Kind::Task {
+                if n.kind.is_some() {
                     return Err(ONE_KIND.into());
                 }
-                n.kind = match a.as_str() {
+                n.kind = Some(match a.as_str() {
                     "--bug" => Kind::Bug,
                     _ => Kind::Job,
-                };
+                });
             }
             "-b" => (n.pic, cur) = (Pic::Backlog, In::Nothing),
             "-q" => {
-                if n.kind != Kind::Task {
+                if n.kind.is_some() {
                     return Err(ONE_KIND.into());
                 }
-                (n.kind, cur) = (Kind::Question, In::Nothing);
+                (n.kind, cur) = (Some(Kind::Question), In::Nothing);
             }
             s if is_flag(s) => return Err(format!("unknown option `{s}`")),
             s => match cur {
@@ -843,11 +840,11 @@ fn parse_new(
     if batch && !desc.is_empty() {
         return Err("--batch takes no description".into());
     }
-    if n.kind == Kind::Job && (n.pic == Pic::Backlog || n.priority.is_some()) {
+    if n.kind == Some(Kind::Job) && (n.pic == Pic::Backlog || n.priority.is_some()) {
         return Err("--job takes no -b and no --priority".into());
     }
     // a job is never a draft
-    if !agent && n.pic == Pic::Todo && n.kind != Kind::Job {
+    if !agent && n.pic == Pic::Todo && n.kind != Some(Kind::Job) {
         n.pic = Pic::Draft;
     }
     n.desc = if desc == ["-"] {
@@ -887,7 +884,7 @@ pub fn run_new(args: &[String]) -> ExitCode {
     code
 }
 
-pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q] [--to todo|backlog|rip] [--why <text>]
+pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task] [--to todo|backlog|rip] [--why <text>]
   Prepares a draft ([draft]) or brings a task of the backlog ([backlog]) up to date: its title and
   description are written anew, and the cli keeps the original ones in an `A:` note of the task. A
   draft becomes an open task ([todo]) and keeps its place in the file. A task of the backlog stays
@@ -901,7 +898,8 @@ pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d
             came from, as in `tf new`
   --bug     its type is bug (`!bug`)
   -q        its type is question (`!question`)
-            without either the task keeps the type it has
+  --task    it is a plain task, whatever type it had
+            without any of the three the task keeps the type it has
   --to      where a task of the backlog goes: todo, backlog (it stays, as without --to) or rip
             (cancelled); a draft takes todo only
   --why     why it is cancelled, for a note; with `--to rip` only";
@@ -937,6 +935,10 @@ fn parse_prepare(
     if !why.is_empty() && to != Some(State::Rip) {
         return Err("--why goes with `--to rip`".into());
     }
+    let plain = args.iter().position(|a| a == "--task");
+    if let Some(at) = plain {
+        args.remove(at);
+    }
     let (first, rest) = args.split_first().ok_or("the task id is missing")?;
     let id = first
         .parse::<u64>()
@@ -965,7 +967,10 @@ fn parse_prepare(
     }
     new.push("--agent".into());
     new.extend(options);
-    let (titles, n) = parse_new(&new, stdin)?;
+    let (titles, mut n) = parse_new(&new, stdin)?;
+    if plain.is_some() && n.kind.replace(Kind::Task).is_some() {
+        return Err("-q, --bug and --task do not combine".into());
+    }
     Ok((id, titles.join(" "), n, to, why))
 }
 
@@ -1109,7 +1114,7 @@ mod tests {
         };
         for words in ["x --job", "x --job --agent"] {
             let (titles, n) = a(words).unwrap();
-            assert_eq!((n.kind, n.pic), (Kind::Job, Pic::Todo));
+            assert_eq!((n.kind, n.pic), (Some(Kind::Job), Pic::Todo));
             let mut d = Document::parse(DOC);
             let id = new_task(&mut d, &titles[0], &n, 100, &Others::default()).unwrap();
             assert_eq!(order(&d), [1, 2, 3, 4, 5, id]);
@@ -1436,7 +1441,7 @@ mod tests {
             ..NewTask::default()
         };
         let q = NewTask {
-            kind: Kind::Question,
+            kind: Some(Kind::Question),
             ..NewTask::default()
         };
         let (bid, qid) = (
@@ -1495,7 +1500,7 @@ mod tests {
             ("t -b --bug", Pic::Backlog, Kind::Bug),
         ] {
             let n = parse_new(&args(line), none).unwrap().1;
-            assert_eq!((n.pic, n.kind), (pic, kind), "{line}");
+            assert_eq!((n.pic, n.kind.unwrap_or_default()), (pic, kind), "{line}");
         }
         let mut d = Document::parse(DOC);
         let id = new_task(
@@ -1612,7 +1617,7 @@ mod tests {
     fn the_type_outlives_every_status() {
         let mut d = Document::parse(DOC);
         let bug = NewTask {
-            kind: Kind::Bug,
+            kind: Some(Kind::Bug),
             tags: vec!["cli".into()],
             ..first()
         };
@@ -1719,7 +1724,7 @@ mod tests {
         assert!(Document::parse(&d.render()).diagnostics.is_empty());
         // without a new description the one of the draft stays, and the note has the title only
         let bug = NewTask {
-            kind: Kind::Bug,
+            kind: Some(Kind::Bug),
             ..NewTask::default()
         };
         let mut d = Document::parse("## [draft] x\n`1`\n\nBody.\n");
@@ -1732,8 +1737,9 @@ mod tests {
         // a draft that has a type keeps it, unless the plan says another
         let src = "## [draft] x\n`1` `!bug` `cli`\n";
         for (kind, line) in [
-            (Kind::Task, "`1` `!bug` `cli`"),
-            (Kind::Question, "`1` `!question` `cli`"),
+            (None, "`1` `!bug` `cli`"),
+            (Some(Kind::Task), "`1` `cli`"),
+            (Some(Kind::Question), "`1` `!question` `cli`"),
         ] {
             let mut d = Document::parse(src);
             let n = NewTask {
@@ -1900,7 +1906,10 @@ mod tests {
             none,
         )
         .unwrap();
-        assert_eq!((id, title.as_str(), n.kind), (7, "new words", Kind::Bug));
+        assert_eq!(
+            (id, title.as_str(), n.kind),
+            (7, "new words", Some(Kind::Bug))
+        );
         assert_eq!(n.cause, [4, 5]);
         assert_eq!(
             (n.tags, n.after),
@@ -1925,6 +1934,9 @@ mod tests {
         ] {
             assert!(parse_prepare(&args(bad), none).is_err(), "{bad}");
         }
+        let plain = parse_prepare(&args("7 --task --title x -t cli"), none).unwrap();
+        assert_eq!((plain.1.as_str(), plain.2.kind), ("x", Some(Kind::Task)));
+        assert!(parse_prepare(&args("7 --title x --task --bug"), none).is_err());
         let all: Vec<String> = ["7", "--to", "rip", "--why", "it is gone", "--title", "t"]
             .map(String::from)
             .into();

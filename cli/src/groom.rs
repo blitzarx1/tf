@@ -217,6 +217,8 @@ pub const GROOM: &str = "groom";
 #[derive(Debug, Default)]
 pub struct Task {
     pub task: Card,
+    /// The type it has now.
+    pub kind: Kind,
     /// Its last answer, and what the owner said to it.
     pub last: String,
     pub words: String,
@@ -264,8 +266,9 @@ impl Task {
             ),
         ];
         format!(
-            "point: grooming\nstate: {}\n{}",
+            "point: grooming\nstate: {}\ntype: {}\n{}",
             self.task.state,
+            self.kind.name(),
             parts_text(&parts)
         )
     }
@@ -284,7 +287,8 @@ pub struct Groomed {
     pub links: Guess,
     pub title: String,
     pub desc: String,
-    pub kind: Kind,
+    /// The type that fits it, a proposal only; None when the answer names none.
+    pub kind: Option<Kind>,
     /// Where a task of the backlog should go: `keep`, `todo` or `rip`; empty when it does not say.
     pub verdict: String,
     pub why: String,
@@ -329,9 +333,10 @@ impl Groomed {
             title: title.trim_start_matches(['#', ' ', '-']).replace("```", ""),
             desc: safe(v["description"].as_str().unwrap_or("")),
             kind: match v["type"].as_str() {
-                Some("bug") => Kind::Bug,
-                Some("question") => Kind::Question,
-                _ => Kind::Task,
+                Some("task") => Some(Kind::Task),
+                Some("bug") => Some(Kind::Bug),
+                Some("question") => Some(Kind::Question),
+                _ => None,
             },
             verdict: match verdict {
                 "keep" | "todo" | "rip" => verdict.into(),
@@ -357,8 +362,9 @@ impl Groomed {
         }
     }
 
-    /// The rework of the task as a plan has it. The title it has now, `was`, stands until there is a new one.
-    pub fn rework(&self, was: &str) -> Rework {
+    /// The rework of the task as a plan has it. The title it has now, `was`, stands until there is a new one, and
+    /// its type is `kind`, whatever the answer proposes: the owner changes it.
+    pub fn rework(&self, was: &str, kind: Kind) -> Rework {
         let names = |ids: &[u64]| ids.iter().map(u64::to_string).collect::<Vec<_>>();
         let title = match self.title.is_empty() {
             true => was,
@@ -372,7 +378,7 @@ impl Groomed {
             before: names(&self.links.before),
             cause: names(&self.links.cause),
             desc: self.desc.clone(),
-            kind: self.kind,
+            kind,
         }
     }
 }
@@ -687,7 +693,7 @@ mod tests {
         );
         assert_eq!(all.title, "the \"login\" page");
         assert_eq!(all.desc, "Why.\n\n\n**[todo] not a task**\n\n\n* a {b}");
-        assert_eq!((all.kind, all.verdict.as_str()), (Kind::Bug, "rip"));
+        assert_eq!((all.kind, all.verdict.as_str()), (Some(Kind::Bug), "rip"));
         let open: Vec<(&str, usize)> = all
             .open
             .iter()
@@ -729,7 +735,10 @@ mod tests {
         assert_eq!(complete(r#"{"after":[3, 17"#), Some(json!({"after": [3]})));
         assert_eq!(complete(r#"{"a":1,"b"#), Some(json!({"a": 1})));
         assert_eq!(complete("no"), None);
-        let rework = seen[1].rework("old");
+        // the proposed type is not the one of the rework
+        assert_eq!(seen[1].kind, None);
+        assert_eq!(whole.rework("old", Kind::Question).kind, Kind::Question);
+        let rework = seen[1].rework("old", Kind::Task);
         assert_eq!((rework.title.as_str(), rework.id), ("old", 7));
     }
 
@@ -747,9 +756,10 @@ mod tests {
             ..Task::default()
         };
         t.task.state = "draft".into();
+        t.kind = Kind::Bug;
         let text = t.text();
         assert!(
-            text.starts_with("point: grooming\nstate: draft\n\n# The task\n"),
+            text.starts_with("point: grooming\nstate: draft\ntype: bug\n\n# The task\n"),
             "{text}"
         );
         assert!(text.contains("## 3 [done] the login form\n\na form\n\nDone with a field."));

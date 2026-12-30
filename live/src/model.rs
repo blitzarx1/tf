@@ -232,6 +232,9 @@ pub struct Grooming {
     pub verdict: String,
     #[serde(default)]
     pub why: String,
+    /// The type the model says fits the task, when it has another.
+    #[serde(default)]
+    pub fits: Option<Kind>,
     /// What the owner has to decide before the work can be planned.
     #[serde(default)]
     pub open: Vec<Open>,
@@ -1033,7 +1036,8 @@ pub fn with_plans(mut input: Input) -> Input {
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     let mut nodes = Vec::new();
     let (mut edges, mut came): (Vec<(u64, u64)>, Vec<(u64, u64)>) = Default::default();
-    let mut reworks: Vec<Rework> = Vec::new();
+    // each with whether it is the one of a grooming, which names the type also when it is a plain task
+    let mut reworks: Vec<(Rework, bool)> = Vec::new();
     let mut links: Vec<(u64, u64)> = Vec::new();
     for plan in &input.plans {
         let session = input.sessions.iter().find(|s| s.id == plan.goal);
@@ -1092,7 +1096,8 @@ pub fn with_plans(mut input: Input) -> Input {
             links.extend(causes.iter().filter(|c| !input.causes.contains(c)));
             edges.extend(blocks);
             came.extend(causes);
-            reworks.push(d.clone());
+            let groomed = session.is_some_and(|s| s.grooming.is_some());
+            reworks.push((d.clone(), groomed));
         }
         for q in plan.questions.iter().filter(|q| !q.ends) {
             // the title of a card is one line; the bar has the text as it was asked
@@ -1115,12 +1120,12 @@ pub fn with_plans(mut input: Input) -> Input {
             came.extend(from.into_iter().map(|c| (c, q.card)));
         }
     }
-    for d in reworks {
+    for (d, groomed) in reworks {
         let Some(t) = input.nodes.iter_mut().find(|t| t.id == d.id) else {
             continue;
         };
         t.reworked = true;
-        if d.kind != Kind::Task {
+        if groomed || d.kind != Kind::Task {
             t.kind = d.kind;
         }
         let was = std::mem::replace(&mut t.title, d.title);

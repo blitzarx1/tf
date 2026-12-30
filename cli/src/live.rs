@@ -928,6 +928,10 @@ pub(crate) struct Grooming {
     words: String,
     verdict: String,
     why: String,
+    /// The type that is written: the one of the task until the owner picks another.
+    kind: Kind,
+    /// The type the model says fits it.
+    fits: Option<Kind>,
     open: Vec<groom::Open>,
     /// What went wrong: the call, or the writing of the result.
     failed: String,
@@ -946,7 +950,8 @@ impl Grooming {
         let open = self.open.iter();
         let open = open.map(|o| serde_json::json!({"question": o.question, "options": o.options}));
         let open: Vec<serde_json::Value> = open.collect();
-        serde_json::json!({"state": state, "n": self.n, "backlog": self.backlog, "model": self.model, "verdict": self.verdict,
+        let fits = self.fits.filter(|k| *k != self.kind).map(Kind::name);
+        serde_json::json!({"state": state, "fits": fits, "n": self.n, "backlog": self.backlog, "model": self.model, "verdict": self.verdict,
             "why": self.why, "open": open, "failed": self.failed})
     }
 }
@@ -2097,6 +2102,8 @@ impl State {
                     words: String::new(),
                     verdict: String::new(),
                     why: String::new(),
+                    kind,
+                    fits: None,
                     open: Vec::new(),
                     failed: String::new(),
                     before,
@@ -2160,6 +2167,7 @@ impl State {
         let others = others.filter(|t| t.id != Some(s.id));
         Some(groom::Task {
             task: card(task),
+            kind: g.kind,
             last: g.last.clone(),
             words: g.words.clone(),
             blockers: linked(&task.blocked_by, &|t| &t.blocking),
@@ -2200,7 +2208,8 @@ impl State {
     /// Makes what the hook said so far of the task `goal` its rework; true when that changed something.
     fn show_groomed(&mut self, goal: u64, all: &Groomed) -> bool {
         let was = self.task(goal).map(|t| bare_title(&t.title).to_string());
-        let new = all.rework(&was.unwrap_or_default());
+        let kind = self.grooming(goal).map(|g| g.kind).unwrap_or_default();
+        let new = all.rework(&was.unwrap_or_default(), kind);
         // nothing is said yet
         let bare = all.links.is_empty() && all.title.is_empty() && all.desc.is_empty();
         if bare || self.rework(goal) == Some(&new) {
@@ -2240,7 +2249,7 @@ impl State {
                 String::new()
             };
             (g.state, g.n, g.verdict) = (GroomState::Ready, n, verdict);
-            (g.why, g.open) = (all.why, all.open);
+            (g.why, g.open, g.fits) = (all.why, all.open, all.kind);
             g.failed.clear();
         }
     }
@@ -2260,8 +2269,12 @@ impl State {
         }
         d.tags.iter().try_for_each(|t| check_tag(t))?;
         let desc = groom::safe(&d.desc);
+        let kind = d.kind;
         let e = plan::Event::Prepare(plan::Rework { desc, ..d });
         self.plan_event(goal, e)?;
+        if let Some(g) = self.grooming(goal) {
+            g.kind = kind;
+        }
         Ok(())
     }
 
@@ -2270,9 +2283,10 @@ impl State {
     fn groom_again(&mut self, goal: u64, words: &str, model: &str) -> Result<(), String> {
         self.refresh();
         let mark = self.task(goal).map(Task::mark).ok_or(NO_TASK)?;
+        let fits = self.grooming(goal).and_then(|g| g.fits);
         let last = self.rework(goal).map(|d| {
             serde_json::json!({"tags": d.tags, "after": d.after, "before": d.before, "cause": d.cause,
-                "title": d.title, "description": d.desc, "type": d.kind.name()})
+                "title": d.title, "description": d.desc, "type": fits.unwrap_or(d.kind).name()})
             .to_string()
         });
         let g = self.grooming(goal).ok_or("no such grooming")?;
@@ -2284,6 +2298,7 @@ impl State {
         g.model = model.into();
         (g.verdict, g.why) = (String::new(), String::new());
         g.open.clear();
+        g.fits = None;
         g.failed.clear();
         self.plans.retain(|(x, _)| *x != goal);
         // it is a start again, also when the last one failed before anybody looked
@@ -2352,11 +2367,11 @@ impl State {
                 args.extend(all);
             }
         }
-        match d.kind {
-            Kind::Bug => args.push("--bug".into()),
-            Kind::Question => args.push("-q".into()),
-            _ => {}
-        }
+        args.push(match d.kind {
+            Kind::Bug => "--bug".into(),
+            Kind::Question => "-q".into(),
+            _ => "--task".into(),
+        });
         if !d.desc.is_empty() {
             args.extend(["-d", "-"].map(String::from));
         }
@@ -7995,7 +8010,10 @@ mod tests {
             let said = edit(&format!("{head}{bad}"));
             assert!(said.starts_with("HTTP/1.1 409"), "{bad}: {said}");
         }
-        let good = edit(&format!("{head}title: my title\ntag: ui\n\n## mine"));
+        // the type the model says fits is proposed, and is not the one of the task
+        assert!(json.contains("\"fits\":\"bug\""), "{json}");
+        assert!(!json.contains("\"type\":\"bug\""), "{json}");
+        let good = edit("task: 30\ntype: question\ntitle: my title\ntag: ui\n\n## mine");
         assert!(good.starts_with("HTTP/1.1 200"), "{good}");
         until(port, "my title");
         // a draft becomes a todo only; what `tf` says is on the card and the result stays
@@ -8011,7 +8029,7 @@ mod tests {
         let said = call(port, "POST", "/grooming/30/accept", "todo");
         assert!(said.starts_with("HTTP/1.1 200"), "{said}");
         let args = std::fs::read_to_string(home.join("dev/args")).unwrap();
-        let want = "prepare\n30\n--to\ntodo\n--title\nmy title\n-t\nui\n-d\n-\n";
+        let want = "prepare\n30\n--to\ntodo\n--title\nmy title\n-t\nui\n-q\n-d\n-\n";
         assert_eq!(args, want);
         let desc = std::fs::read_to_string(home.join("dev/desc")).unwrap();
         assert_eq!(desc, "**mine**");
@@ -8075,10 +8093,22 @@ mod tests {
             let args = std::fs::read_to_string(home.join("dev/args")).unwrap();
             assert!(args.starts_with(&format!("prepare\n40\n--to\n{to}\n")));
             assert_eq!(args.contains("--why\n3 is done\n"), to == "rip", "{args}");
-            assert!(args.contains("--bug") && args.contains("--after\n3\n30\n"));
+            // the proposed type is not written by itself
+            assert!(args.contains("--task\n") && !args.contains("--bug"));
+            assert!(args.contains("--after\n3\n30\n"));
             // it has the tag already
             assert!(!args.contains("-t\n"), "{args}");
         }
+        // the owner takes the proposal: it is written, also after one more try
+        let edit = "task: 40\ntype: bug\ntitle: x\n\ny";
+        assert!(call(port, "POST", "/grooming/40/edit", edit).starts_with("HTTP/1.1 200"));
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains("\"fits\":null") && json.contains("\"type\":\"bug\""));
+        call(port, "POST", "/grooming/40/again", "");
+        until(port, "\"state\":\"ready\"");
+        call(port, "POST", "/grooming/40/accept", "todo");
+        let args = std::fs::read_to_string(home.join("dev/args")).unwrap();
+        assert!(args.contains("--bug\n") && !args.contains("--task"));
         std::fs::remove_dir_all(home).unwrap();
     }
 

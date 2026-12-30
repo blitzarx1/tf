@@ -3,7 +3,7 @@
 //! `tf new` write what it sends. The project is there from the start: the one whose area takes the most of
 //! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
 
-use crate::app::{chip, fit, flat_input, groom_model_row, hover, NAMES};
+use crate::app::{chip, fit, flat_input, groom_model_row, hover, plain_chip, NAMES};
 use crate::model::{self, Input, Kind, Tag};
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
@@ -295,9 +295,7 @@ impl NewTask {
             for kind in Kind::ALL {
                 let b = match self.kind == kind {
                     true => chip(kind.name(), kind.color().unwrap_or(colors().green)),
-                    false => egui::Button::new(RichText::new(kind.name()).size(12.0))
-                        .corner_radius(10)
-                        .small(),
+                    false => plain_chip(kind.name()),
                 };
                 let says = match kind {
                     Kind::Task => "a plain task",

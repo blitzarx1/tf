@@ -192,7 +192,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    they are written right after `tf plan commit`. Rule 2 still holds: ask before running
    them on `tf.md`. A draft is reworked in the plan (rule 13) and written by `tf plan
    commit`, or with no live view by `tf prepare <id> --title <title> [-d -] [-t <tag>...]
-   [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q]` (`tf-task`, `## Draft`).
+   [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task]` (`tf-task`, `## Draft`).
 
 10. Pushes: the work goes on the session branch (`## projects`, Branches) and is pushed there. A
     push or a merge to the default branch of a repository (`main`, `master`, or what `origin/HEAD`

@@ -800,7 +800,7 @@ pub fn write(
             before: vec![],
             cause: vec![],
             pic: Pic::Todo,
-            kind: Kind::Task,
+            kind: None,
             priority: None,
             first: false,
         };
@@ -839,7 +839,7 @@ pub fn write(
             before: links(&d.before)?,
             cause: links(&d.cause)?,
             pic: Pic::Todo,
-            kind: d.kind,
+            kind: Some(d.kind).filter(|k| *k != Kind::Task),
             priority: None,
             first: false,
         };

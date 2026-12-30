@@ -4732,13 +4732,16 @@ impl App {
                 (now.title, now.desc) = (title, desc);
                 left = a.lost_focus() || b.lost_focus();
             }
-            if now.kind != model::Kind::Task {
+            if ready {
+                Self::groomed_kind(ui, &mut now, g.fits);
+            } else if now.kind != model::Kind::Task {
                 let color = now.kind.color().unwrap_or(muted);
                 small(ui, &format!("type: {}", now.kind.name()), color);
             }
+            let turned = now.kind != d.kind;
             let dropped = self.groomed_links(ui, &mut now, ready);
             let edited = now.body() != d.body();
-            if dropped || left && edited {
+            if dropped || turned || left && edited {
                 say("edit", now.body());
             }
             if ready {
@@ -4834,6 +4837,34 @@ impl App {
             }
         });
         ui.add_space(4.0);
+    }
+
+    /// The type a groomed task gets: the one it has, until a click takes another. The one the model says fits,
+    /// `fits`, is only named and dashed.
+    fn groomed_kind(ui: &mut egui::Ui, d: &mut model::Rework, fits: Option<model::Kind>) {
+        let fits = fits.filter(|k| *k != d.kind);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("type").small().color(colors().muted));
+            let now = d.kind;
+            for kind in [model::Kind::Task, model::Kind::Bug, model::Kind::Question] {
+                let color = kind.color().unwrap_or(colors().green);
+                let r = if kind == now {
+                    ui.add(chip(kind.name(), color))
+                } else if fits == Some(kind) {
+                    new_chip(ui, kind.name(), color)
+                } else {
+                    ui.add(plain_chip(kind.name()))
+                };
+                let hint = "the type it is written with: a click changes it";
+                if r.on_hover_text(hint).clicked() {
+                    d.kind = kind;
+                }
+            }
+            if let Some(kind) = fits {
+                let text = format!("suggested: {}", kind.name());
+                ui.label(RichText::new(text).small().color(colors().orange));
+            }
+        });
     }
 
     /// The tags and the links a grooming adds, as dashed chips; a click on one drops it from `d` when
@@ -6178,6 +6209,13 @@ pub(crate) fn chip(text: &str, color: Color32) -> egui::Button<'static> {
     .small()
 }
 
+/// A chip that may be chosen and is not.
+pub(crate) fn plain_chip(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text.to_string()).size(12.0))
+        .corner_radius(10)
+        .small()
+}
+
 /// A chip of what `tf.md` does not have yet: a dashed outline in its colour, with no fill.
 fn new_chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
     let text = RichText::new(text).color(colors().text).size(12.0);
@@ -7074,7 +7112,7 @@ mod tests {
         for part in [
             "clear",
             "text",
-            "type: bug",
+            "type\ntask\nbug\nquestion\n",
             "live ×",
             "3 c ×",
             "3 did a part",
@@ -7131,6 +7169,21 @@ mod tests {
             requests(),
             [("grooming/1/edit".to_string(), body.to_string())]
         );
+        // another type is sent at once too, and a proposed one is written only then
+        click_text("question", &mut draw);
+        let other = body
+            .replace("bug", "question")
+            .replace("tag: live", "tag: old\ntag: live");
+        assert_eq!(requests(), [("grooming/1/edit".to_string(), other)]);
+        let suggests = groomed("ready", r#","fits":"question""#);
+        let suggests = &suggests.input.sessions[0];
+        let text = drawn_text(|ui| app.session_block(ui, suggests, &mut None, &mut None));
+        assert!(text.contains("suggested: question"), "{text}");
+        assert!(!drawn_text(&mut draw).contains("suggested"));
+        click_text("accept", |ui| {
+            app.session_block(ui, suggests, &mut None, &mut None)
+        });
+        assert_eq!(requests(), std::slice::from_ref(&accept));
         // a title that was typed
         let typed = |ui: &mut egui::Ui| {
             let id = egui::Id::unique(("groomed", 1u64, s.at, 1u64)).with("title");
