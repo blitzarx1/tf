@@ -103,13 +103,6 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [draft] the end of a session is decided in planning
-`1798647610` `dynamic-plan-mode` `session`\
-`<1798642701` `<1798630442` `<1798191988` `<1798204223` `<1798195587`
-
-finalization opption should be decided in planning, to not interrupt implementation queue by asking
-user to choose the finalization option at the end of implementation
-
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -241,6 +234,65 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] decide how a session ends in planning
+`1798647610` `dynamic-plan-mode` `session` `skill` `live` `cli`\
+`<1798642701` `<1798630442` `<1798191988` `<1798204223` `<1798195587` `<1798663740` `<1798663741`\
+`31ca8ad3-142f-476f-8eae-8a1d9c7c4d78` `@92eb1ed`
+
+The finalization option should be decided in planning, so that the implementation queue is not
+interrupted by asking the owner to choose it at the end of implementation.
+
+<details><summary>A</summary>
+
+A: Original wording: the end of a session is decided in planning
+
+   finalization opption should be decided in planning, to not interrupt implementation queue by
+   asking user to choose the finalization option at the end of implementation
+
+</details>
+
+## [done] where is the end of a session decided?
+`1798663741` `!question` `dynamic-plan-mode` `session` `skill` `live` `cli`\
+`^1798642701`
+
+Task 1798647610: where is the end of a session decided? Today it is asked after the implementation,
+and the next plan of the queue waits for your answer. (from ^1798642701)
+
+* Asked in every planning (Recommended): One more question before the plan is ready, with the same
+  options as today (close, commit, push, merge, deploy). The answer is written in the plan, so a
+  queued plan carries it. The settings of the project still limit the options.
+* A setting of the project: A new key of tf config names the end once for all sessions of the
+  project, and no planning asks. Merge and deploy would then happen without a choice for each plan,
+  which rule 10 of tf forbids today.
+* Both: the setting, else asked: The planning asks only when the project has no such setting. Fewest
+  questions, more to build, and the same conflict with rule 10.
+
+<details><summary>C</summary>
+
+C: project setting decides options, not choosing the default, it should be asked in every planning
+
+</details>
+
+## [done] what should the agent do when the chosen end no…
+`1798663740` `!question` `dynamic-plan-mode` `session` `skill` `live` `cli`\
+`^1798650748`
+
+Task 1798647610: what should the agent do when the chosen end no longer fits, for example the
+verification fails, the merge has a conflict, or the work differs from the plan? (from ^1798650748)
+
+* Stop and ask (Recommended): The agent asks how the session ends, as today, and the queue waits for
+  you. It happens only when something went wrong, and nothing half-done is under the next plan. It
+  matches your choice that the queue pauses at a failure.
+* Commit on the branch and go on: The agent commits what there is on the session branch, leaves the
+  task open with a note, and ends the session. The queue never waits, but the next plan starts
+  without this work.
+
+<details><summary>C</summary>
+
+C: Stop and ask (Recommended)
+
+</details>
 
 ## [done] configure an existing project from the page
 `1798630500` `live` `cli`\
