@@ -418,8 +418,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   moment, else the one of the selected task, else the one with the most tasks. It and the tags are found as you
   type: enter takes the first name, `↑` and `↓` choose another, a click takes one, and a tag the project does not
   have yet is offered as `new tag`. A link is `blocked by`, `blocks` or `caused by`: choose the kind and find the task by words
-  or by its id, in any project. With nothing typed the tasks you had selected on the page are offered first, then the newest open ones;
-  nothing is linked until you take it. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
+  or by its id, in any project. While you type the description, a small model (the hook `propose`, Haiku)
+  proposes the rest once you pause: the title is filled in as long as you have not typed one, and tags and links are offered as dashed chips
+  that a click takes; nothing else is written. What you typed goes to Claude for that, before the task is created: a
+  `propose.md` with an empty `on:` switches it off. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
   view goes to it; `create and groom` starts its grooming too, with the model picked over the buttons. A job is open at
   once, and is not groomed. PNG, JPEG, GIF and WebP files dropped on the page while the window is open are attached (10 MB each,
   30 MB together): the server copies them to `images/` beside that `tf.md`, and the description links to them. The view of
@@ -806,8 +808,8 @@ skill, or ask the owner for the key. Put the key in the branch name too.
 * it cannot override the owner's approval before a `tf.md` edit, plan mode
   and the owner's choice before a push to the default branch, nor the format of `tf.md`.
 
-**Session hooks**, for a small agent call the live makes by itself at a fixed point of a session: when
-you open the list of `plan` for tasks, before there is a session (`groom`), when a task is groomed (`grooming`) and when the
+**Session hooks**, for a small agent call the live makes by itself at a fixed point of a session: while you type a
+new task (`typing`), when you open the list of `plan` for tasks, before there is a session (`groom`), when a task is groomed (`grooming`) and when the
 result is ready (`groomed`), when its planning starts (`planning`), when its plan is ready (`planned`) and when its implementation is over
 (`implemented`). A hook is one file in any `.tf`, `.tf/hook/<name>.md`:
 
@@ -845,6 +847,9 @@ instructions. Name the three biggest risks of the plan, one short line each.
   your own rules of a good task; with an empty `on:` nothing is groomed, and the card (for a planning: `tf plan groomed`) says so. Its answer is `{"tags": [], "after": [],
   "before": [], "cause": [], "title": "...", "description": "...", "type": "task|bug|question", "verdict": "keep|todo|rip",
   "why": "...", "open": [{"question": "...", "options": []}]}`, in this order (the `type` is a proposal), for the page shows each part when it is written; a tag or a task that does not exist is dropped;
+* tf ships the hook `propose` (`on: typing`) for the window `new task`. It reads the project and what is typed so far: the type, the title, the
+  description and the tags, with the tags of the project and the 20 closest tasks. A `propose.md` of yours takes its place. Its answer is `{"title": "...", "tags": [],
+  "after": [], "before": [], "cause": []}`; a tag or a task that does not exist is dropped. No session has it, so no statistics count it;
 * tf ships the hook `models` too (`on: groom, groomed, planned`), which makes the recommendation. A `models.md` of yours takes
   its place, for rules of your own on which model does what; with an empty `on:` nothing is recommended and no
   call is made. Its answer is `{"size": "small|medium|large", "model": "<id>", "why": "...", "tasks": [{"id": 1, "tags":

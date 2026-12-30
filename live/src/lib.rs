@@ -107,6 +107,22 @@ mod web {
         crate::app::take_new().unwrap_or_default()
     }
 
+    /// What a model is to be asked about the task that is typed, as JSON `[number, body]`, else `null`.
+    #[wasm_bindgen]
+    pub fn take_propose() -> String {
+        serde_json::to_string(&crate::app::take_propose()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// What the server said to it: the proposals, or with `ok` false why there are none.
+    #[wasm_bindgen]
+    pub fn proposed(number: f64, ok: bool, said: &str) {
+        let said = said.to_string();
+        send(Msg::Proposed(
+            number as u64,
+            if ok { Ok(said) } else { Err(said) },
+        ));
+    }
+
     /// The image to show beside the pointer as JSON `[url, x, y]`, else `null`.
     #[wasm_bindgen]
     pub fn wants_preview() -> String {

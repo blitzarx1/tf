@@ -1142,9 +1142,11 @@ impl Session {
             },
             groom::MODELS => {
                 let what = match point {
-                    Point::Groom | Point::Grooming | Point::Groomed | Point::Planning => {
-                        For::Planning
-                    }
+                    Point::Typing
+                    | Point::Groom
+                    | Point::Grooming
+                    | Point::Groomed
+                    | Point::Planning => For::Planning,
                     Point::Planned | Point::Implemented => For::Implementation,
                 };
                 let advice = Advice::read(&said.text);
@@ -2187,22 +2189,7 @@ impl State {
 
     /// What the call that grooms the task `id` of the type `kind` reads.
     fn grooming_input(&self, id: u64, kind: Kind) -> Option<groom::Task> {
-        let card = |t: &Task| {
-            let letter = match t.kind {
-                Kind::Question => 'C',
-                _ => 'A',
-            };
-            let mut notes = t.notes();
-            notes.retain(|n| n.0 == letter);
-            groom::Card {
-                id: t.id.unwrap_or(0),
-                title: bare_title(&t.title).to_string(),
-                state: t.pic.map_or("", Pic::name).into(),
-                tags: t.tags.clone(),
-                text: t.description(),
-                note: notes.pop().map_or(String::new(), |n| n.1),
-            }
-        };
+        let card = groom_card;
         let all = || self.sources.iter().flat_map(|s| &s.doc.tasks);
         let task = self.task(id)?;
         let root = self.owner(id)?;
@@ -4195,6 +4182,24 @@ fn run_hooks(shared: &Arc<Shared>) {
     }
 }
 
+/// The task `t` as a call reads it.
+fn groom_card(t: &Task) -> groom::Card {
+    let letter = match t.kind {
+        Kind::Question => 'C',
+        _ => 'A',
+    };
+    let mut notes = t.notes();
+    notes.retain(|n| n.0 == letter);
+    groom::Card {
+        id: t.id.unwrap_or(0),
+        title: bare_title(&t.title).to_string(),
+        state: t.pic.map_or("", Pic::name).into(),
+        tags: t.tags.clone(),
+        text: t.description(),
+        note: notes.pop().map_or(String::new(), |n| n.1),
+    }
+}
+
 /// Why a task is not groomed when no hook does it.
 const NO_GROOM: &str = "the hook `groom` is switched off: `tf session hooks` lists the hooks";
 
@@ -4486,6 +4491,54 @@ fn new_task(shared: &Shared, body: &[u8]) -> Result<String, String> {
     }
     st.render_and_tell(shared);
     Ok(out)
+}
+
+/// `POST /propose`: has the hook `propose` say the title, the tags and the links of the task the owner types, the
+/// body as the one of `POST /new`. Says them as JSON; nothing is kept. The state is not locked while Claude Code
+/// answers.
+fn propose(shared: &Shared, body: &str) -> Result<String, String> {
+    let t = Typed::parse(body).ok_or("the body is no task")?;
+    let st = shared.state.lock().unwrap();
+    let home = st.home.as_deref();
+    let mut sources = st.sources.iter();
+    let source = sources.find(|s| index::label(&s.root, home) == t.root);
+    let source = source.ok_or_else(|| format!("no registered project `{}`", t.root))?;
+    let root = source.root.clone();
+    let entries = home.map(index::read).unwrap_or_default();
+    let (hooks, _) = session_hook::find(&root, home, &entries);
+    let mut hooks = hooks.into_iter().filter(|h| h.1.is_none());
+    let hook = hooks.find(|(h, _)| h.name == groom::PROPOSE && h.on.contains(&Point::Typing));
+    let (hook, _) = hook
+        .filter(|_| st.starter.hooks)
+        .ok_or("the hook `propose` is switched off")?;
+    let input = groom::Task {
+        task: groom::Card {
+            title: t.title.trim().into(),
+            state: Pic::Draft.name().into(),
+            tags: t.tags.clone(),
+            text: t.desc.clone(),
+            ..groom::Card::default()
+        },
+        kind: t.kind,
+        tags: st.tags_of(&root),
+        others: source.doc.tasks.iter().map(groom_card).collect(),
+        ..groom::Task::default()
+    };
+    let path = st.starter.path.clone();
+    drop(st);
+    let prompt = (hook.prompt.as_str(), hook.model.as_str());
+    let text = input.text_at(Point::Typing.name());
+    let said = service::call(prompt, text, &root, path.as_deref(), service::LIMIT)?;
+    let st = shared.state.lock().unwrap();
+    let tag = |x: &str| input.tags.contains_key(x) && !t.tags.iter().any(|t| t == x);
+    let all = Groomed::proposed(&said.text, tag, |id| st.known(id));
+    let all = all.ok_or("the answer of the model has no title")?;
+    let links = all.links;
+    Ok(
+        serde_json::json!({"title": all.title, "tags": links.tags, "after": links.after,
+        "before": links.before, "cause": links.cause})
+        .to_string(),
+    )
 }
 
 /// Runs `tf` with `args` in `root` and `desc` as its input. Returns what it said; an error is what it said
@@ -5374,7 +5427,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let posts = [
         "/play", "/groom", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
-        "/update", "/new",
+        "/update", "/new", "/propose",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -5434,6 +5487,16 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 };
                 match said {
                     Ok(text) => respond(&mut s, "200 OK", "text/plain", text.as_bytes()),
+                    Err(e) => respond(&mut s, "409 Conflict", "text/plain", e.as_bytes()),
+                }
+            }
+            "/propose" => {
+                let said = match method {
+                    "POST" => propose(shared, &body),
+                    _ => Err("POST only".into()),
+                };
+                match said {
+                    Ok(json) => respond(&mut s, "200 OK", "application/json", json.as_bytes()),
                     Err(e) => respond(&mut s, "409 Conflict", "text/plain", e.as_bytes()),
                 }
             }
@@ -8230,6 +8293,42 @@ mod tests {
             },
         );
         (home, port)
+    }
+
+    #[test]
+    fn a_task_that_is_typed_gets_a_title_tags_and_links_that_exist() {
+        let (home, port) = groomer("propose");
+        let ask = |body: serde_json::Value| call(port, "POST", "/propose", &body.to_string());
+        let typed = serde_json::json!({"root": "dev/a", "type": "bug", "title": "", "desc": "the page of three is slow"});
+        let answer = |words: &str| {
+            let words = serde_json::json!(words).to_string();
+            std::fs::write(home.join("dev/look"), SAID.replace("\"WORDS\"", &words)).unwrap();
+        };
+        // the fake answers any point but `grooming` with the file `look`
+        answer(
+            r#"{"title":"three is slow","tags":["ui","nope"],"after":[3,99],"before":[3,10],"cause":[10,7]}"#,
+        );
+        let said = ask(typed.clone());
+        let json: serde_json::Value =
+            serde_json::from_str(&said[said.find('{').unwrap()..]).unwrap();
+        let want = serde_json::json!({"title": "three is slow", "tags": ["ui"], "after": [3], "before": [10], "cause": [7]});
+        assert_eq!(json, want);
+        // a tag it has is none to propose
+        let mut tagged = typed.clone();
+        tagged["tags"] = serde_json::json!(["ui"]);
+        assert!(ask(tagged).contains("\"tags\":[]"));
+        // nothing is a session, or written
+        assert!(get(port, "/graph?all=1").contains("\"sessions\":[]"));
+        let mut other = typed.clone();
+        other["root"] = "dev/x".into();
+        assert!(ask(other).ends_with("no registered project `dev/x`"));
+        answer("no json");
+        assert!(ask(typed.clone()).ends_with("has no title"));
+        let off = "---\nname: propose\non:\n---\n";
+        std::fs::write(home.join(".tf/hook/propose.md"), off).unwrap();
+        let said = ask(typed);
+        assert!(said.starts_with("HTTP/1.1 409") && said.ends_with("is switched off"));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

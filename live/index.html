@@ -18,7 +18,7 @@
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_propose, proposed, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -131,6 +131,18 @@
           created(said.ok, await said.text());
         } catch {
           created(false, "the live does not answer: look whether the task is there before you create it again");
+        }
+      }, 100);
+      // while its description is typed a model proposes the title, the tags and the links
+      setInterval(async () => {
+        const asks = JSON.parse(take_propose());
+        if (!asks) return;
+        const [number, body] = asks;
+        try {
+          const said = await fetch("propose", { method: "POST", body });
+          proposed(number, said.ok, await said.text());
+        } catch {
+          proposed(number, false, "the live does not answer");
         }
       }, 100);
       // the image whose link the pointer is on, beside the pointer: on the side that has more room

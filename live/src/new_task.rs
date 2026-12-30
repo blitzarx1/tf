@@ -1,12 +1,14 @@
 //! The window that creates a task: one modal in the middle of the page with the project, the type, the
 //! title, the description, the tags, the links and the images that are dropped on the page while it is open. It is opened with ctrl+n or by the link in the right bar, and the server has
-//! `tf new` write what it sends. The project is there from the start: the one whose area takes the most of
+//! `tf new` write what it sends. While the description is typed the server has a small model propose the title, the
+//! tags and the links (`propose`): the title is filled in until the owner types one, the others are offered. The project is there from the start: the one whose area takes the most of
 //! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
 
 use crate::app::{
-    chip, fit, flat_input, flat_text, groom_model_row, hover, plain_chip, send, Msg, NAMES,
+    chip, fit, flat_input, flat_text, groom_model_row, hover, new_chip, plain_chip, send, Msg,
+    NAMES,
 };
-use crate::model::{self, Input, Kind, State, Tag};
+use crate::model::{self, Input, Kind, Tag};
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,6 +52,21 @@ impl Link {
         }
     }
 }
+
+/// The fewest characters of a description a model is asked about, and how long it rests before that, in seconds.
+const ENOUGH: usize = 20;
+const REST: f64 = 1.5;
+
+/// What the model proposes for the task that is typed.
+#[derive(Debug, Default)]
+struct Proposed {
+    title: String,
+    tags: Vec<String>,
+    links: Vec<(Link, u64)>,
+}
+
+/// What the proposals were asked for: the project, the type and the description.
+type About = (String, Kind, String);
 
 /// The id and the beginning of the title of a task, for a chip.
 fn short(id: u64, title: &str) -> String {
@@ -117,8 +134,6 @@ pub struct NewTask {
     /// The kind of the next link.
     link_as: Link,
     link_query: String,
-    /// The tasks that were selected on the page when the window opened: they are offered first.
-    picked: Vec<u64>,
     /// The input of the links offers tasks; then `field` is None.
     linking: bool,
     pub images: Vec<Image>,
@@ -139,6 +154,16 @@ pub struct NewTask {
     next: Option<&'static str>,
     /// Why the server did not create the task.
     pub why: String,
+    proposed: Proposed,
+    /// The title that was filled in from a proposal: another one is of the owner, and stays.
+    filled: String,
+    /// What is typed now and since when, and what the model was asked about last.
+    typed: (About, f64),
+    asked: About,
+    /// The model is asked now.
+    proposing: bool,
+    /// Why there is no proposal.
+    unproposed: String,
 }
 
 /// The ids of the inputs.
@@ -189,15 +214,127 @@ impl NewTask {
         }
     }
 
-    /// Opens the asked window for the project `root`, with the tasks `picked` on the page.
-    pub fn open(&mut self, root: String, picked: Vec<u64>) {
-        (self.root, self.picked) = (root, picked);
+    /// Opens the asked window for the project `root`.
+    pub fn open(&mut self, root: String) {
+        self.root = root;
         self.link_query.clear();
         self.linking = false;
         self.root_query.clear();
         (self.field, self.at) = (None, None);
         (self.stage, self.next) = (Stage::Open, Some("title"));
         self.why.clear();
+    }
+
+    /// What the model is asked at the time `now`, in seconds, once the description is long enough and rests: the
+    /// number of the task and the body of `POST /propose`. One question at a time, and none twice.
+    pub fn propose(&mut self, ctx: &egui::Context, now: f64) -> Option<(u64, String)> {
+        let about = (self.root.clone(), self.kind, self.desc.trim().to_string());
+        if about != self.typed.0 {
+            self.typed = (about, now);
+        }
+        let (about, since) = &self.typed;
+        let enough = about.2.chars().count() >= ENOUGH && !about.0.is_empty();
+        if self.stage != Stage::Open || self.proposing || !enough || *about == self.asked {
+            return None;
+        }
+        let left = REST - (now - since);
+        if left > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            return None;
+        }
+        self.asked = about.clone();
+        (self.proposing, self.unproposed) = (true, String::new());
+        let body = serde_json::json!({
+            "root": self.root,
+            "type": self.kind.name(),
+            "title": if self.title == self.filled { "" } else { self.title.trim() },
+            "desc": self.desc,
+            "tags": self.tags,
+        });
+        Some((self.round, body.to_string()))
+    }
+
+    /// The model answered about the task `round`: the JSON of its proposals, or why there are none. The ones for
+    /// another task or another project are dropped.
+    pub fn proposes(&mut self, round: u64, said: Result<String, String>) {
+        if round != self.round {
+            return;
+        }
+        self.proposing = false;
+        let said = said.and_then(|s| {
+            serde_json::from_str::<serde_json::Value>(&s).map_err(|_| "no answer".to_string())
+        });
+        let v = match said {
+            _ if self.asked.0 != self.root => return,
+            Ok(v) => v,
+            Err(why) => {
+                self.unproposed = why.trim().to_string();
+                return;
+            }
+        };
+        let list = |name: &str| v[name].as_array().cloned().unwrap_or_default();
+        let ids = |link: Link, name: &str| {
+            let ids = list(name).into_iter().filter_map(|x| x.as_u64());
+            ids.map(|id| (link, id)).collect::<Vec<_>>()
+        };
+        let tags = list("tags").into_iter();
+        self.proposed = Proposed {
+            title: v["title"].as_str().unwrap_or("").to_string(),
+            tags: tags.filter_map(|t| t.as_str().map(String::from)).collect(),
+            links: [
+                ids(Link::After, "after"),
+                ids(Link::Before, "before"),
+                ids(Link::Cause, "cause"),
+            ]
+            .concat(),
+        };
+    }
+
+    /// Fills the proposed title in while the owner has typed none.
+    fn fill_title(&mut self) {
+        let own = !self.title.trim().is_empty() && self.title != self.filled;
+        if !own && !self.proposed.title.is_empty() {
+            self.title.clone_from(&self.proposed.title);
+            self.filled.clone_from(&self.proposed.title);
+        }
+    }
+
+    /// The proposed tags that are not chosen, as dashed chips: a click takes one.
+    fn proposed_tags_ui(&mut self, ui: &mut egui::Ui, input: &Input) {
+        let free = |t: &&String| !self.tags.contains(t);
+        let free: Vec<String> = self.proposed.tags.iter().filter(free).cloned().collect();
+        if free.is_empty() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for t in free {
+                let says = model::meaning(&input.tags, &self.root, &t).unwrap_or_default();
+                let c = new_chip(ui, &format!("+ {t}"), theme::tag(&t));
+                if hover(c, says).clicked() {
+                    self.tags.push(t);
+                }
+            }
+        });
+    }
+
+    /// The proposed links to tasks that are not linked yet, as dashed chips: a click takes one.
+    fn proposed_links_ui(&mut self, ui: &mut egui::Ui, input: &Input) {
+        let free = |l: &&(Link, u64)| !self.links.iter().any(|x| x.1 == l.1);
+        let free: Vec<(Link, u64)> = self.proposed.links.iter().filter(free).copied().collect();
+        if free.is_empty() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (link, other) in free {
+                let task = input.nodes.iter().find(|t| t.id == other);
+                let title = task.map_or("", |t| t.title.as_str());
+                let text = format!("+ {} {}", link.name(), short(other, title));
+                let color = task.map_or(colors().muted, model::Task::color);
+                if hover(new_chip(ui, &text, color), title).clicked() {
+                    self.links.push((link, other));
+                }
+            }
+        });
     }
 
     /// The names a field offers for what is typed in it, the closest first.
@@ -250,6 +387,10 @@ impl NewTask {
     fn take(&mut self, field: Field, name: String) {
         match field {
             Field::Project => {
+                // what was proposed is of the other project
+                if self.root != name {
+                    self.proposed = Proposed::default();
+                }
                 self.root = name;
                 self.root_query.clear();
             }
@@ -381,31 +522,20 @@ impl NewTask {
         }
     }
 
-    /// The tasks the input of the links offers. With a text the ones it finds, the closest first; with none the
-    /// ones that were selected on the page, then the newest open ones of the project. A task that is linked
-    /// already is none of them, nor is a card of a plan.
+    /// The tasks the input of the links finds for its text, the closest first; none with no text. A task that is
+    /// linked already is none of them, nor is a card of a plan.
     fn link_offers<'a>(&self, input: &'a Input) -> Vec<&'a model::Task> {
         let query = self.link_query.trim();
-        let free = |t: &&model::Task| t.plan.is_none() && !self.links.iter().any(|l| l.1 == t.id);
-        let newest = |t: &model::Task| std::cmp::Reverse(t.id);
-        let all = input.nodes.iter().filter(free);
-        if !query.is_empty() {
-            let mut found: Vec<_> = all
-                .filter_map(|t| Some((tf_search::task(query, &t.name(), &t.title, &t.body)?, t)))
-                .collect();
-            found.sort_by_key(|(fits, t)| (*fits, newest(t)));
-            return found.into_iter().map(|(_, t)| t).take(NAMES).collect();
+        if query.is_empty() {
+            return Vec::new();
         }
-        let picked = |t: &model::Task| self.picked.contains(&t.id);
-        let open = |t: &model::Task| {
-            !matches!(t.state, State::Done | State::Rip)
-                && t.kind != Kind::Job
-                && t.root == self.root
-        };
-        let mut some: Vec<_> = all.filter(|t| picked(t) || open(t)).collect();
-        some.sort_by_key(|t| (!picked(t), newest(t)));
-        some.truncate(NAMES);
-        some
+        let free = |t: &&model::Task| t.plan.is_none() && !self.links.iter().any(|l| l.1 == t.id);
+        let all = input.nodes.iter().filter(free);
+        let mut found: Vec<_> = all
+            .filter_map(|t| Some((tf_search::task(query, &t.name(), &t.title, &t.body)?, t)))
+            .collect();
+        found.sort_by_key(|(fits, t)| (*fits, std::cmp::Reverse(t.id)));
+        found.into_iter().map(|(_, t)| t).take(NAMES).collect()
     }
 
     /// The links: the chosen ones, where a click takes one out, the kind of the next one, and the input that finds
@@ -486,8 +616,7 @@ impl NewTask {
                 ui.weak("no such task");
             }
         });
-        // with nothing typed enter takes only what the arrow keys chose
-        if enter && (self.at.is_some() || !self.link_query.trim().is_empty()) {
+        if enter {
             taken = offers.get(self.at.unwrap_or(0)).map(|t| t.id);
         }
         if let Some(other) = taken {
@@ -658,7 +787,11 @@ impl NewTask {
                     // taken before the inputs: the description would get it as a new line
                     let enter = ui.memory(|m| m.has_focus(id))
                         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
-                    let title = flat_input(ui, &mut self.title, "one sentence", id);
+                    if !ui.memory(|m| m.has_focus(id)) {
+                        self.fill_title();
+                    }
+                    let hint = "one sentence; a description alone gets one proposed";
+                    let title = flat_input(ui, &mut self.title, hint, id);
                     if enter {
                         self.next = Some("description");
                     }
@@ -668,9 +801,20 @@ impl NewTask {
                     if title.has_focus() || desc.has_focus() {
                         (self.field, self.linking) = (None, false);
                     }
+                    let says = match self.proposing {
+                        true => "proposing a title, tags and links …".to_string(),
+                        false if self.unproposed.is_empty() => String::new(),
+                        false => format!("no proposal: {}", self.unproposed),
+                    };
+                    if !says.is_empty() {
+                        let says = RichText::new(says).small().color(colors().muted);
+                        ui.add(egui::Label::new(says).wrap());
+                    }
                     label(ui, "tags");
+                    self.proposed_tags_ui(ui, input);
                     self.pick_ui(ui, Field::Tags, input);
                     label(ui, "links");
+                    self.proposed_links_ui(ui, input);
                     self.links_ui(ui, input);
                     label(ui, "images");
                     self.images_ui(ui);
@@ -824,7 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn the_links_offer_the_selected_tasks_then_the_newest_open_ones() {
+    fn the_links_find_a_task_by_its_words_or_its_id_and_offer_nothing_before() {
         let input: Input = serde_json::from_str(
             r#"{"nodes":[{"id":11,"title":"the login page","state":"todo","root":"a"},
             {"id":12,"title":"a login","state":"done","root":"a"},
@@ -836,8 +980,8 @@ mod tests {
         let ids =
             |w: &NewTask| -> Vec<u64> { w.link_offers(&input).iter().map(|t| t.id).collect() };
         let mut w = NewTask::default();
-        w.open("a".into(), vec![12, 14]);
-        assert_eq!(ids(&w), [14, 12, 13, 11]);
+        w.open("a".into());
+        assert!(ids(&w).is_empty());
         // a text finds a task of any project and any status, by its words or its id
         w.link_query = "login".into();
         assert_eq!(ids(&w), [12, 11]);
@@ -853,6 +997,61 @@ mod tests {
             (of("after"), of("before"), of("cause")),
             (Some(11), Some(14), Some(12))
         );
+    }
+
+    #[test]
+    fn a_description_that_rests_is_asked_about_once_and_an_answer_for_another_task_is_dropped() {
+        let ctx = egui::Context::default();
+        let mut w = NewTask::default();
+        w.open("a".into());
+        w.desc = "too short".into();
+        assert_eq!((w.propose(&ctx, 0.0), w.propose(&ctx, 9.0)), (None, None));
+        w.desc = "the login page is slow".into();
+        assert_eq!(w.propose(&ctx, 10.0), None);
+        // a key starts the rest again
+        w.desc.push('!');
+        assert_eq!(w.propose(&ctx, 11.0), None);
+        assert_eq!(w.propose(&ctx, 12.0), None);
+        let (round, body) = w.propose(&ctx, 12.5).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let want = serde_json::json!({"root": "a", "type": "task", "title": "", "desc": "the login page is slow!", "tags": []});
+        assert_eq!((round, body), (0, want));
+        // one at a time; what was typed meanwhile is asked about after the answer
+        w.desc.push('?');
+        assert_eq!((w.propose(&ctx, 13.0), w.propose(&ctx, 20.0)), (None, None));
+        let said = |title: &str| {
+            Ok(format!(
+                r#"{{"title":"{title}","tags":["ui"],"after":[3],"before":[4],"cause":[]}}"#
+            ))
+        };
+        w.proposes(0, said("one"));
+        assert_eq!(w.proposed.links, [(Link::After, 3), (Link::Before, 4)]);
+        assert!(w.tags.is_empty() && w.links.is_empty());
+        assert!(w.propose(&ctx, 21.0).is_some());
+        // the title follows the proposals until the owner types one
+        w.fill_title();
+        assert_eq!(w.title, "one");
+        w.proposes(0, said("two"));
+        w.fill_title();
+        assert_eq!(w.title, "two");
+        w.title = "mine".into();
+        w.proposes(0, said("three"));
+        w.fill_title();
+        assert_eq!(w.title, "mine");
+        // a failure says why, and is not asked again for the same text
+        w.proposes(0, Err("the hook is off\n".into()));
+        assert_eq!(w.unproposed, "the hook is off");
+        assert_eq!(w.propose(&ctx, 99.0), None);
+        // another project asks anew, and has nothing of the first one
+        w.take(Field::Project, "b".into());
+        assert!(w.proposed.tags.is_empty());
+        w.proposes(0, said("late"));
+        assert!(w.proposed.tags.is_empty());
+        assert_eq!(w.propose(&ctx, 100.0), None);
+        assert!(w.propose(&ctx, 102.0).is_some());
+        w.created();
+        w.proposes(0, said("late"));
+        assert!(w.proposed.title.is_empty());
     }
 
     #[test]

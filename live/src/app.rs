@@ -67,6 +67,8 @@ pub enum Msg {
     Created(Result<String, String>),
     /// What is in a file that was dropped on the window of a new task: the number of the task and the name.
     Dropped(u64, String, Result<Vec<u8>, String>),
+    /// What a model proposes for the task that is typed, by its number: JSON, or why there is nothing.
+    Proposed(u64, Result<String, String>),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -85,6 +87,8 @@ thread_local! {
     static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
     /// The task typed in the window, as the body of a request; the page sends it to the server.
     static NEW: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    /// What a model is asked about the task that is typed: its number and the body of a request.
+    static PROPOSE: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
     /// The image whose link the pointer is on, its url and the pointer: the page shows it there.
     static PREVIEW: RefCell<Option<(String, f32, f32)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
@@ -156,6 +160,12 @@ pub fn take_play() -> Option<(Vec<u64>, String)> {
 /// The task the owner created in the window, if any since the last call: the body of `POST /new`.
 pub fn take_new() -> Option<Vec<u8>> {
     NEW.with(|n| n.borrow_mut().take())
+}
+
+/// The number of the task that is typed and the body of `POST /propose`, if a model is to be asked since the last
+/// call.
+pub fn take_propose() -> Option<(u64, String)> {
+    PROPOSE.with(|p| p.borrow_mut().take())
 }
 
 /// The image the page shows beside the pointer now: its url, and the pointer in points of the browser.
@@ -762,6 +772,7 @@ impl App {
                 },
                 Msg::Created(said) => self.created(said),
                 Msg::Dropped(n, name, bytes) => self.new_task.dropped(n, name, bytes),
+                Msg::Proposed(n, said) => self.new_task.proposes(n, said),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -841,8 +852,7 @@ impl App {
     fn open_new_task(&mut self, ui: &egui::Ui, area: egui::Rect) {
         if self.new_task.stage == Stage::Asked {
             let root = self.main_project(ui, area);
-            let picked = self.picks().into_iter().collect();
-            self.new_task.open(root, picked);
+            self.new_task.open(root);
             ui.ctx().request_repaint();
         }
     }
@@ -869,6 +879,12 @@ impl App {
         }
         if let Some(body) = self.new_task.ui(ctx, &self.input) {
             NEW.with(|n| *n.borrow_mut() = Some(body));
+        }
+        let now = ctx.input(|i| i.time);
+        if let Some(asks) = self.new_task.propose(ctx, now) {
+            PROPOSE.with(|p| *p.borrow_mut() = Some(asks));
+            // the line that says so
+            ctx.request_repaint();
         }
     }
 
@@ -6414,7 +6430,7 @@ pub(crate) fn plain_chip(text: &str) -> egui::Button<'static> {
 }
 
 /// A chip of what `tf.md` does not have yet: a dashed outline in its colour, with no fill.
-fn new_chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+pub fn new_chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
     let text = RichText::new(text).color(colors().text).size(12.0);
     let chip = egui::Button::new(text)
         .fill(Color32::TRANSPARENT)
@@ -6977,8 +6993,12 @@ mod tests {
         assert_eq!(app.new_task.links, [(new_task::Link::After, 2)]);
         assert!(focused(&ctx, "links"));
         hit(&mut app, &ctx, egui::Key::Enter);
-        assert_eq!(app.new_task.links.len(), 1, "nothing is linked by itself");
-        hit(&mut app, &ctx, egui::Key::ArrowDown);
+        assert_eq!(
+            app.new_task.links.len(),
+            1,
+            "nothing is offered before a text"
+        );
+        type_in(&mut app, &ctx, "links", "1");
         hit(&mut app, &ctx, egui::Key::Enter);
         assert_eq!(app.new_task.links.len(), 2);
         hit(&mut app, &ctx, egui::Key::Backspace);
@@ -7018,6 +7038,76 @@ mod tests {
         app.apply(serde_json::from_str(&more).unwrap());
         frame(&mut app, &ctx, vec![]);
         assert_eq!(app.selected, Some(9));
+    }
+
+    #[test]
+    fn the_proposals_fill_the_title_and_offer_tags_and_links_that_a_click_takes() {
+        let ctx = egui::Context::default();
+        let mut app = app(ROOTS);
+        frame(&mut app, &ctx, vec![]);
+        ctrl_n(&mut app, &ctx);
+        app.new_task.root = "dev/a".into();
+        type_in(
+            &mut app,
+            &ctx,
+            "description",
+            "the login page is slow today",
+        );
+        assert_eq!(take_propose(), None, "it does not rest yet");
+        // the time of a frame is the one of the window
+        let texts = |app: &mut App, time: f64, events: Vec<egui::Event>| {
+            let size = egui::vec2(1600.0, 900.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
+            });
+            out.textures_delta.clear();
+            let all = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.visual_bounding_rect()))
+                }
+                _ => None,
+            });
+            all.collect::<Vec<_>>()
+        };
+        texts(&mut app, 100.0, vec![]);
+        texts(&mut app, 102.0, vec![]);
+        let (round, body) = take_propose().unwrap();
+        assert!(body.contains("the login page is slow today"));
+        let has = |all: &[(String, egui::Rect)], text: &str| all.iter().any(|t| t.0.contains(text));
+        assert!(has(&texts(&mut app, 102.1, vec![]), "proposing a title"));
+        let said = r#"{"title":"the login page is slow","tags":["cli"],"after":[2],"before":[],"cause":[]}"#;
+        send(Msg::Proposed(round, Ok(said.into())));
+        let all = texts(&mut app, 102.2, vec![]);
+        assert_eq!(app.new_task.title, "the login page is slow");
+        assert!(app.new_task.tags.is_empty() && app.new_task.links.is_empty());
+        assert!(!has(&all, "proposing a title"));
+        let mut time = 103.0;
+        for chip in ["+ cli", "+ blocked by 2"] {
+            let all = texts(&mut app, time, vec![]);
+            let at = all.iter().find(|t| t.0.starts_with(chip)).unwrap().1;
+            let pos = at.center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            for event in [egui::Event::PointerMoved(pos), button(true), button(false)] {
+                time += 0.05;
+                texts(&mut app, time, vec![event]);
+            }
+            time += 1.0;
+            assert!(!has(&texts(&mut app, time, vec![]), chip), "{chip}");
+        }
+        assert_eq!(app.new_task.tags, ["cli"]);
+        assert_eq!(app.new_task.links, [(new_task::Link::After, 2)]);
+        assert_eq!(take_propose(), None, "the text is the same");
     }
 
     #[test]

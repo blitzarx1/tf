@@ -28,7 +28,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * A session that ended **runs again** when the owner starts a saved plan in it on the page: the same card
   and the same goal, with the old and the new tasks, and the same agent session.
 * A **session hook** is a small agent call the live makes at a point of a session: `grooming`, `groomed`,
-  `planning`, `planned` or `implemented`, and `groom` before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
+  `planning`, `planned` or `implemented`, and `groom` and `typing` (a new task in the window of the page) before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
   and `tf session hooks` lists them. The title and the summary come from the hook `title`.
 * A **grooming** is a session with no agent: the hook `groom` puts a draft or a task of the backlog in
   order when the owner asks for it on the page, or an open task again, with what they say to change, and `tf prepare` writes the result once the owner accepts it.

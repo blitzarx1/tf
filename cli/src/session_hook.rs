@@ -18,10 +18,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The hooks that are part of tf.
-const SHIPPED: [&str; 3] = [
+const SHIPPED: [&str; 4] = [
     include_str!("../../hook/title.md"),
     include_str!("../../hook/models.md"),
     include_str!("../../hook/groom.md"),
+    include_str!("../../hook/propose.md"),
 ];
 
 /// The most characters a call reads.
@@ -34,6 +35,8 @@ const MOST_FIRST: usize = 3_000;
 /// A point of a session at which hooks run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
+    /// The owner types a new task in the window of the page: there is no task yet (`POST /propose`).
+    Typing,
     /// The owner is about to have the tasks planned: there is no session and no agent yet (`groom`).
     Groom,
     /// The grooming of a task starts, or starts again: a session of its own, with no agent.
@@ -49,7 +52,8 @@ pub enum Point {
 }
 
 impl Point {
-    const ALL: [Point; 6] = [
+    const ALL: [Point; 7] = [
+        Point::Typing,
         Point::Groom,
         Point::Grooming,
         Point::Groomed,
@@ -60,6 +64,7 @@ impl Point {
 
     pub fn name(self) -> &'static str {
         match self {
+            Point::Typing => "typing",
             Point::Groom => "groom",
             Point::Grooming => "grooming",
             Point::Groomed => "groomed",
@@ -96,7 +101,7 @@ impl Hook {
             let mut all = Point::ALL.into_iter();
             let known = all.find(|p| p.name() == name);
             known.ok_or(format!(
-                "`{name}` is no point: groom, grooming, groomed, planning, planned, implemented"
+                "`{name}` is no point: typing, groom, grooming, groomed, planning, planned, implemented"
             ))
         };
         let on = points.filter(|p| !p.is_empty()).map(point);
@@ -314,10 +319,11 @@ mod tests {
         };
         // the one of tf, in every folder
         let (all, broken) = first(&near);
-        assert_eq!((all.len(), broken.len()), (3, 0));
+        assert_eq!((all.len(), broken.len()), (4, 0));
         let on: Vec<&[Point]> = all[1..].iter().map(|h| h.on.as_slice()).collect();
         assert!(on.contains(&[Point::Groom, Point::Groomed, Point::Planned].as_slice()));
         assert!(on.contains(&[Point::Grooming].as_slice()));
+        assert!(on.contains(&[Point::Typing].as_slice()));
         assert_eq!((all[0].on.len(), all[0].model.as_str()), (3, "haiku"));
         assert_eq!(all[0].path, None);
         // `$HOME/.tf` replaces it, also with no `tf.md` there; a nearer one replaces that
@@ -332,7 +338,7 @@ mod tests {
         assert!(first(&near).0[0].on.is_empty());
         assert_eq!(first(&far).0[0].prompt, "of dev");
         let (all, _) = find(&near, Some(&home), &entries);
-        assert_eq!(all.len(), 6);
+        assert_eq!(all.len(), 7);
         let by = |x: &(Hook, Option<String>)| x.1.clone().unwrap_or_default();
         let ends = |p: String| p.ends_with("app/.tf/hook/title.md");
         assert!(all.iter().any(|x| ends(by(x))));

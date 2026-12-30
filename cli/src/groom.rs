@@ -232,8 +232,13 @@ pub struct Task {
 }
 
 impl Task {
-    /// The text of the call.
+    /// The text of the call that grooms it.
     pub fn text(&self) -> String {
+        self.text_at("grooming")
+    }
+
+    /// The text of a call at `point`.
+    pub fn text_at(&self, point: &str) -> String {
         let mine = std::slice::from_ref(&self.task);
         let row = |c: &Card| format!("* {}\n", c.head());
         let short = |all: &[Card]| all.iter().map(Card::short).collect::<String>();
@@ -266,7 +271,7 @@ impl Task {
             ),
         ];
         format!(
-            "point: grooming\nstate: {}\ntype: {}\n{}",
+            "point: {point}\nstate: {}\ntype: {}\n{}",
             self.task.state,
             self.kind.name(),
             parts_text(&parts)
@@ -295,6 +300,9 @@ pub struct Groomed {
     pub open: Vec<Open>,
 }
 
+/// The hook that proposes the title, the tags and the links of a task that is typed.
+pub const PROPOSE: &str = "propose";
+
 /// Why the answer of a grooming is not used.
 pub const NOT_GROOMED: &str = "its answer has no title and description";
 
@@ -308,6 +316,21 @@ impl Groomed {
     ) -> Option<Groomed> {
         let all = Groomed::of(&object(answer)?, id, tag, task);
         (!all.title.is_empty() && !all.desc.is_empty()).then_some(all)
+    }
+
+    /// What the hook `propose` says of a task that is not written yet; None when there is no title.
+    pub fn proposed(
+        answer: &str,
+        tag: impl Fn(&str) -> bool,
+        task: impl Fn(u64) -> bool,
+    ) -> Option<Groomed> {
+        let mut all = Groomed::of(&object(answer)?, 0, tag, task);
+        // a task has one link with another one
+        let links = &mut all.links;
+        links.before.retain(|x| !links.after.contains(x));
+        let linked = |x: &u64| links.after.contains(x) || links.before.contains(x);
+        links.cause.retain(|x| !linked(x));
+        (!all.title.is_empty()).then_some(all)
     }
 
     /// What is complete of an answer that is still written.
