@@ -4,10 +4,13 @@
 //! tags and the links (`propose`): the title is filled in until the owner types one, the others are offered. The project is there from the start: the one whose area takes the most of
 //! the canvas (`largest`). A window that closes with a text in it hands it to the server, which keeps the last five
 //! such unfinished tasks; the next window opens empty and offers them.
+//!
+//! The window has one size, and every part of it one place, whatever comes in: a row with nothing in it says what
+//! comes there, a row with too much scrolls, and the names an input offers lie over the window.
 
 use crate::app::{
-    chip, fit, flat_input, flat_text, groom_model_row, hover, new_chip, plain_chip, send, Msg,
-    NAMES,
+    chip, fit, flat_input, flat_text, groom_model_row, hover, new_chip, plain_chip, send,
+    title_count, Msg, NAMES,
 };
 use crate::model::{self, Input, Kind, Tag};
 use crate::refs;
@@ -149,7 +152,59 @@ const REST: f64 = 1.5;
 struct Proposed {
     title: String,
     tags: Vec<String>,
-    links: Vec<(Link, u64)>,
+    /// The surest first, with how sure the model is, in percent.
+    links: Vec<(Link, u64, u8)>,
+}
+
+/// The rows for the links the model advises: the server sends no more.
+const ADVISED: usize = 5;
+
+/// The width and the height of the window; a low or narrow page has a smaller one.
+const WIDTH: f32 = 560.0;
+const HEIGHT: f32 = 800.0;
+
+/// A row of the height `height` over the whole width, which keeps its place whatever is in it: what does not fit
+/// scrolls sideways.
+fn row<R>(ui: &mut egui::Ui, id: &str, height: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let size = egui::vec2(ui.available_width(), height);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let part = egui::UiBuilder::new().id_salt(("row", id)).max_rect(rect);
+    let mut part = ui.new_child(part);
+    part.set_clip_rect(rect.intersect(ui.clip_rect()));
+    part.style_mut().always_scroll_the_only_direction = true;
+    let bar = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
+    let area = egui::ScrollArea::horizontal()
+        .id_salt(("scroll", id))
+        .auto_shrink([false, false])
+        .scroll_bar_visibility(bar);
+    let shown = area.show(&mut part, |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            content(ui)
+        })
+        .inner
+    });
+    shown.inner
+}
+
+/// Small and quiet: the name of a part, or what comes in an empty one.
+fn quiet(text: &str) -> RichText {
+    RichText::new(text).small().color(colors().muted)
+}
+
+/// The names an input offers, over the window and under the input `r`, while `open`.
+fn over<R>(
+    r: &egui::Response,
+    open: bool,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<egui::InnerResponse<R>> {
+    egui::Popup::from_response(r)
+        .id(r.id.with("offers"))
+        .open(open)
+        .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
+        .align(egui::RectAlign::BOTTOM_START)
+        .width(r.rect.width())
+        .show(content)
 }
 
 /// What the proposals were asked for: the project, the type and the description.
@@ -434,21 +489,18 @@ impl NewTask {
     fn kept_ui(&mut self, ui: &mut egui::Ui, input: &Input, now_ms: u64) {
         let others = self.kept.iter().filter(|k| k.key != self.draft);
         let others: Vec<_> = others.map(|k| (k.key, k.name(), k.says())).collect();
-        let quiet = |text: &str| RichText::new(text).small().color(colors().muted);
-        if !self.unkept.is_empty() {
-            let why = format!("unfinished tasks are not kept: {}", self.unkept);
-            ui.add(egui::Label::new(quiet(&why)).wrap());
-        }
-        if others.is_empty() {
-            return;
-        }
-        ui.add_space(6.0);
-        ui.label(quiet("unfinished"));
         // files that are read now are for this one
         let free = self.stage == Stage::Open && self.reading == 0 && self.fetching.is_none();
         let mut picked = None;
-        ui.add_enabled_ui(free, |ui| {
-            ui.horizontal_wrapped(|ui| {
+        let height = ui.spacing().interact_size.y;
+        row(ui, "unfinished", height, |ui| {
+            ui.label(quiet("unfinished"));
+            if !self.unkept.is_empty() {
+                ui.label(quiet(&format!("they are not kept: {}", self.unkept)));
+            } else if others.is_empty() {
+                ui.label(quiet("a window you close with a text in it waits here").weak());
+            }
+            ui.add_enabled_ui(free, |ui| {
                 for (key, name, says) in &others {
                     if hover(ui.add(plain_chip(name)), says).clicked() {
                         picked = Some(*key);
@@ -522,20 +574,21 @@ impl NewTask {
             }
         };
         let list = |name: &str| v[name].as_array().cloned().unwrap_or_default();
-        let ids = |link: Link, name: &str| {
-            let ids = list(name).into_iter().filter_map(|x| x.as_u64());
-            ids.map(|id| (link, id)).collect::<Vec<_>>()
+        let link = |v: &serde_json::Value| {
+            let link = match v["as"].as_str()? {
+                "after" => Link::After,
+                "before" => Link::Before,
+                "cause" => Link::Cause,
+                _ => return None,
+            };
+            let sure = u8::try_from(v["sure"].as_u64()?).ok()?;
+            Some((link, v["id"].as_u64()?, sure))
         };
         let tags = list("tags").into_iter();
         self.proposed = Proposed {
             title: v["title"].as_str().unwrap_or("").to_string(),
             tags: tags.filter_map(|t| t.as_str().map(String::from)).collect(),
-            links: [
-                ids(Link::After, "after"),
-                ids(Link::Before, "before"),
-                ids(Link::Cause, "cause"),
-            ]
-            .concat(),
+            links: list("links").iter().filter_map(link).collect(),
         };
     }
 
@@ -548,44 +601,81 @@ impl NewTask {
         }
     }
 
-    /// The proposed tags that are not chosen, as dashed chips: a click takes one.
+    /// The proposed tags as chips in a row of their own: a click takes a dashed one, which stays where it is, and a
+    /// second click gives it back.
     fn proposed_tags_ui(&mut self, ui: &mut egui::Ui, input: &Input) {
-        let free = |t: &&String| !self.tags.contains(t);
-        let free: Vec<String> = self.proposed.tags.iter().filter(free).cloned().collect();
-        if free.is_empty() {
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            for t in free {
-                let says = model::meaning(&input.tags, &self.root, &t).unwrap_or_default();
-                let c = new_chip(ui, &format!("+ {t}"), theme::tag(&t));
+        let height = ui.spacing().interact_size.y;
+        let mut clicked = None;
+        row(ui, "advised tags", height, |ui| {
+            ui.label(quiet("advised"));
+            if self.proposed.tags.is_empty() {
+                ui.label(quiet("the tags that fit the description").weak());
+            }
+            for t in &self.proposed.tags {
+                let says = model::meaning(&input.tags, &self.root, t).unwrap_or_default();
+                let c = match self.tags.contains(t) {
+                    // with no border, as the dashed one: a pixel would move it
+                    true => ui.add(chip(t, theme::tag(t)).stroke(egui::Stroke::NONE)),
+                    false => new_chip(ui, t, theme::tag(t)),
+                };
                 if hover(c, says).clicked() {
-                    self.tags.push(t);
+                    clicked = Some(t.clone());
                 }
             }
         });
+        if let Some(t) = clicked {
+            match self.tags.iter().position(|x| *x == t) {
+                Some(at) => drop(self.tags.remove(at)),
+                None => self.tags.push(t),
+            }
+        }
     }
 
-    /// The proposed links to tasks that are not linked yet, as dashed chips: a click takes one.
+    /// The proposed links, a row for each, the surest first: a click takes a dashed one, which stays where it is, and
+    /// a second click gives it back.
     fn proposed_links_ui(&mut self, ui: &mut egui::Ui, input: &Input) {
-        let free = |l: &&(Link, u64)| !self.links.iter().any(|x| x.1 == l.1);
-        let free: Vec<(Link, u64)> = self.proposed.links.iter().filter(free).copied().collect();
-        if free.is_empty() {
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            for (link, other) in free {
+        let height = ui.spacing().interact_size.y;
+        let mut clicked = None;
+        for i in 0..ADVISED {
+            row(ui, &format!("advised link {i}"), height, |ui| {
+                let Some((link, other, sure)) = self.proposed.links.get(i).copied() else {
+                    if i == 0 {
+                        ui.label(quiet("advised"));
+                        let text = "up to five tasks this one may be tied to, the surest first";
+                        ui.label(quiet(text).weak());
+                    }
+                    return;
+                };
+                let size = egui::vec2(34.0, height);
+                let (at, percent) = ui.allocate_exact_size(size, egui::Sense::hover());
+                ui.painter().text(
+                    at.right_center(),
+                    egui::Align2::RIGHT_CENTER,
+                    format!("{sure}%"),
+                    egui::TextStyle::Small.resolve(ui.style()),
+                    colors().muted,
+                );
+                percent.on_hover_text("how sure the model is");
                 let task = input.nodes.iter().find(|t| t.id == other);
                 let title = task.map_or("", |t| t.title.as_str());
-                let text = format!("+ {} {}", link.name(), short(other, title));
+                let text = format!("{} {}", link.name(), short(other, title));
                 let color = task.map_or(colors().muted, model::Task::color);
-                let c = new_chip(ui, &text, color);
+                let c = match self.links.iter().any(|x| x.1 == other) {
+                    true => ui.add(chip(&text, color).stroke(egui::Stroke::NONE)),
+                    false => new_chip(ui, &text, color),
+                };
                 refs::hover_card(&c, input, other);
                 if c.clicked() {
-                    self.links.push((link, other));
+                    clicked = Some((link, other));
                 }
+            });
+        }
+        if let Some((link, other)) = clicked {
+            match self.links.iter().position(|x| x.1 == other) {
+                Some(at) => drop(self.links.remove(at)),
+                None => self.links.push((link, other)),
             }
-        });
+        }
     }
 
     /// The names a field offers for what is typed in it, the closest first.
@@ -680,17 +770,23 @@ impl NewTask {
         // the input loses the keyboard with enter: it is taken here, so that it stays
         let enter = key(Key::Enter);
         let (down, up) = (key(Key::ArrowDown), key(Key::ArrowUp));
-        let chips = match field {
-            Field::Project => !self.root.is_empty(),
-            Field::Tags => !self.tags.is_empty(),
+        let mut out = None;
+        let height = ui.spacing().interact_size.y;
+        let name = match field {
+            Field::Project => "project",
+            Field::Tags => "tags",
         };
-        if chips {
-            let mut out = None;
-            ui.horizontal_wrapped(|ui| match field {
+        row(ui, name, height, |ui| {
+            ui.label(quiet(name));
+            match field {
+                Field::Project if self.root.is_empty() => {}
                 Field::Project => {
                     let sense = egui::Sense::hover();
                     ui.add(chip(&self.root, color(&self.root)).sense(sense))
                         .on_hover_text("the task goes to the `tf.md` of this project");
+                }
+                Field::Tags if self.tags.is_empty() => {
+                    ui.label(quiet("none yet: find one below, or take an advised one").weak());
                 }
                 Field::Tags => {
                     for (i, t) in self.tags.iter().enumerate() {
@@ -701,16 +797,17 @@ impl NewTask {
                         }
                     }
                 }
-            });
-            if let Some(i) = out {
-                self.tags.remove(i);
             }
+        });
+        if let Some(i) = out {
+            self.tags.remove(i);
         }
         let query = match field {
             Field::Project => &mut self.root_query,
             Field::Tags => &mut self.tag_query,
         };
-        if flat_input(ui, query, hint, id).changed() {
+        let typed = flat_input(ui, query, hint, id);
+        if typed.changed() {
             self.at = None;
         }
         if self.field != Some(field) {
@@ -732,28 +829,35 @@ impl NewTask {
             self.at = self.at.and_then(|at| at.checked_sub(1));
         }
         let mut taken = None;
-        ui.horizontal_wrapped(|ui| {
-            for (i, (name, new)) in offers.iter().enumerate() {
-                let text = match new {
-                    true => format!("new tag {name}"),
-                    false => name.clone(),
-                };
-                let mut c = chip(&text, color(name));
-                if self.at == Some(i) {
-                    c = c.stroke(egui::Stroke::new(2.0, colors().gold));
+        let some = !offers.is_empty() || field == Field::Project;
+        let shown = over(&typed, some, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (i, (name, new)) in offers.iter().enumerate() {
+                    let text = match new {
+                        true => format!("new tag {name}"),
+                        false => name.clone(),
+                    };
+                    let mut c = chip(&text, color(name));
+                    if self.at == Some(i) {
+                        c = c.stroke(egui::Stroke::new(2.0, colors().gold));
+                    }
+                    let says = match field {
+                        Field::Project => None,
+                        Field::Tags => model::meaning(&input.tags, &self.root, name),
+                    };
+                    if hover(ui.add(c), says.unwrap_or_default()).clicked() {
+                        taken = Some(name.clone());
+                    }
                 }
-                let says = match field {
-                    Field::Project => None,
-                    Field::Tags => model::meaning(&input.tags, &self.root, name),
-                };
-                if hover(ui.add(c), says.unwrap_or_default()).clicked() {
-                    taken = Some(name.clone());
+                if offers.is_empty() && field == Field::Project {
+                    ui.weak("no such project");
                 }
-            }
-            if offers.is_empty() && field == Field::Project {
-                ui.weak("no such project");
-            }
+            });
         });
+        // a click beside the names and the input closes them
+        if !has && shown.is_none_or(|s| s.response.clicked_elsewhere()) {
+            self.field = None;
+        }
         let empty = match field {
             Field::Project => self.root_query.trim().is_empty(),
             Field::Tags => self.tag_query.trim().is_empty(),
@@ -804,25 +908,28 @@ impl NewTask {
         let enter = key(Key::Enter);
         let (down, up) = (key(Key::ArrowDown), key(Key::ArrowUp));
         let mut out = None;
-        if !self.links.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                for (i, (link, other)) in self.links.iter().enumerate() {
-                    let task = input.nodes.iter().find(|t| t.id == *other);
-                    let title = task.map_or("", |t| t.title.as_str());
-                    let text = format!("{} {} ×", link.name(), short(*other, title));
-                    let color = task.map_or(colors().muted, model::Task::color);
-                    let c = ui.add(chip(&text, color));
-                    refs::hover_card(&c, input, *other);
-                    if c.clicked() {
-                        out = Some(i);
-                    }
+        let height = ui.spacing().interact_size.y;
+        row(ui, "links", height, |ui| {
+            ui.label(quiet("links"));
+            if self.links.is_empty() {
+                ui.label(quiet("none yet: find a task below, or take an advised one").weak());
+            }
+            for (i, (link, other)) in self.links.iter().enumerate() {
+                let task = input.nodes.iter().find(|t| t.id == *other);
+                let title = task.map_or("", |t| t.title.as_str());
+                let text = format!("{} {} ×", link.name(), short(*other, title));
+                let color = task.map_or(colors().muted, model::Task::color);
+                let c = ui.add(chip(&text, color));
+                refs::hover_card(&c, input, *other);
+                if c.clicked() {
+                    out = Some(i);
                 }
-            });
-        }
+            }
+        });
         if let Some(i) = out {
             self.links.remove(i);
         }
-        ui.horizontal_wrapped(|ui| {
+        row(ui, "kinds", height, |ui| {
             for link in Link::ALL {
                 let b = match self.link_as == link {
                     true => chip(link.name(), colors().green),
@@ -839,7 +946,8 @@ impl NewTask {
                 }
             }
         });
-        if flat_input(ui, &mut self.link_query, "find a task by words or id", id).changed() {
+        let typed = flat_input(ui, &mut self.link_query, "find a task by words or id", id);
+        if typed.changed() {
             self.at = None;
         }
         if !self.linking {
@@ -854,22 +962,28 @@ impl NewTask {
             self.at = self.at.and_then(|at| at.checked_sub(1));
         }
         let mut taken = None;
-        ui.horizontal_wrapped(|ui| {
-            for (i, t) in offers.iter().enumerate() {
-                let mut c = chip(&short(t.id, &t.title), t.color());
-                if self.at == Some(i) {
-                    c = c.stroke(egui::Stroke::new(2.0, colors().gold));
+        let some = !self.link_query.trim().is_empty();
+        let shown = over(&typed, some, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (i, t) in offers.iter().enumerate() {
+                    let mut c = chip(&short(t.id, &t.title), t.color());
+                    if self.at == Some(i) {
+                        c = c.stroke(egui::Stroke::new(2.0, colors().gold));
+                    }
+                    let c = ui.add(c);
+                    refs::hover_card(&c, input, t.id);
+                    if c.clicked() {
+                        taken = Some(t.id);
+                    }
                 }
-                let c = ui.add(c);
-                refs::hover_card(&c, input, t.id);
-                if c.clicked() {
-                    taken = Some(t.id);
+                if offers.is_empty() {
+                    ui.weak("no such task");
                 }
-            }
-            if offers.is_empty() && !self.link_query.trim().is_empty() {
-                ui.weak("no such task");
-            }
+            });
         });
+        if !has && shown.is_none_or(|s| s.response.clicked_elsewhere()) {
+            self.linking = false;
+        }
         if enter {
             taken = offers.get(self.at.unwrap_or(0)).map(|t| t.id);
         }
@@ -884,7 +998,9 @@ impl NewTask {
 
     /// The types, of which one is always on: it has its colour, and a click on another one takes it.
     fn kind_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
+        let height = ui.spacing().interact_size.y;
+        row(ui, "type", height, |ui| {
+            ui.label(quiet("type"));
             for kind in Kind::ALL {
                 let b = match self.kind == kind {
                     true => chip(kind.name(), kind.color().unwrap_or(colors().green)),
@@ -951,7 +1067,9 @@ impl NewTask {
     fn images_ui(&mut self, ui: &mut egui::Ui) {
         let over = ui.input(|i| !i.raw.hovered_files.is_empty());
         let mut out = None;
-        ui.horizontal_wrapped(|ui| {
+        let height = ui.spacing().interact_size.y;
+        row(ui, "images", height, |ui| {
+            ui.label(quiet("images"));
             for (i, image) in self.images.iter().enumerate() {
                 let c = chip(&format!("{} ×", image.name), colors().teal);
                 let size = image.bytes.len().div_ceil(1024);
@@ -1028,39 +1146,60 @@ impl NewTask {
             key(egui::Modifiers::CTRL, Key::Enter) || key(egui::Modifiers::COMMAND, Key::Enter);
         let mut create = all.then_some(false);
         let page = ctx.content_rect();
-        let width = (page.width() - 48.0).clamp(200.0, 560.0);
-        let label = |ui: &mut egui::Ui, text: &str| {
-            ui.add_space(6.0);
-            ui.label(RichText::new(text).small().color(colors().muted));
-        };
+        let width = (page.width() - 48.0).clamp(200.0, WIDTH);
         let mut cancel = false;
         let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(14.0);
         let modal = egui::Modal::new(egui::Id::unique("new-task")).frame(frame);
         modal.show(ctx, |ui| {
             ui.set_width(width);
+            let height = ui.spacing().interact_size.y;
+            let top = ui.cursor().top();
             ui.label(RichText::new("new task").strong());
             self.kept_ui(ui, input, now_ms);
-            let most = (page.height() - 160.0).max(80.0);
-            let scroll = egui::ScrollArea::vertical().max_height(most);
+            ui.separator();
+            let head = ui.cursor().top() - top;
+            // what stands under the fields: the error, the models and the buttons, with their gaps
+            let foot = 5.0 * height + 40.0;
+            let most = ((page.height() - 76.0).min(HEIGHT) - head - foot).max(80.0);
+            let scroll = egui::ScrollArea::vertical()
+                .max_height(most)
+                .min_scrolled_height(most)
+                .auto_shrink([false, false]);
             scroll.show(ui, |ui| {
                 ui.add_enabled_ui(self.stage == Stage::Open, |ui| {
-                    label(ui, "project");
                     self.pick_ui(ui, Field::Project, input);
-                    label(ui, "type");
+                    ui.add_space(4.0);
                     self.kind_ui(ui);
-                    label(ui, "description");
+                    ui.add_space(4.0);
+                    ui.label(quiet("description"));
                     let hint = "what is wanted and why, in markdown";
-                    let desc = flat_text(ui, &mut self.desc, hint, input_id("description"), 6);
+                    let rows = 6;
+                    // a longer text scrolls in it
+                    let line = ui.text_style_height(&egui::TextStyle::Body);
+                    let room = egui::vec2(ui.available_width(), rows as f32 * line + 16.0);
+                    let desc = ui.allocate_ui(room, |ui| {
+                        ui.set_min_size(room);
+                        let area = egui::ScrollArea::vertical()
+                            .id_salt("description")
+                            .max_height(room.y)
+                            .auto_shrink([false, false]);
+                        let desc = &mut self.desc;
+                        let of = area.show(ui, |ui| {
+                            flat_text(ui, desc, hint, input_id("description"), rows)
+                        });
+                        of.inner
+                    });
+                    let desc = desc.inner;
                     let says = match self.proposing {
                         true => "proposing a title, tags and links …".to_string(),
-                        false if self.unproposed.is_empty() => String::new(),
-                        false => format!("no proposal: {}", self.unproposed),
+                        false if !self.unproposed.is_empty() => {
+                            format!("no proposal: {}", self.unproposed)
+                        }
+                        false => {
+                            "a small model advises a title, tags and links once you pause".into()
+                        }
                     };
-                    if !says.is_empty() {
-                        let says = RichText::new(says).small().color(colors().muted);
-                        ui.add(egui::Label::new(says).wrap());
-                    }
-                    label(ui, "title");
+                    row(ui, "model", height, |ui| ui.label(quiet(&says)));
                     let id = input_id("title");
                     // taken before the inputs, for the tags would get it too
                     let enter = ui.memory(|m| m.has_focus(id))
@@ -1068,7 +1207,8 @@ impl NewTask {
                     if !ui.memory(|m| m.has_focus(id)) {
                         self.fill_title();
                     }
-                    let hint = "one sentence; a description alone gets one proposed";
+                    title_count(ui, "title", &self.title);
+                    let hint = "what is wanted, as the title of a commit";
                     let title = flat_input(ui, &mut self.title, hint, id);
                     if enter {
                         self.next = Some("tags");
@@ -1076,27 +1216,34 @@ impl NewTask {
                     if title.has_focus() || desc.has_focus() {
                         (self.field, self.linking) = (None, false);
                     }
-                    label(ui, "tags");
-                    self.proposed_tags_ui(ui, input);
+                    ui.add_space(4.0);
                     self.pick_ui(ui, Field::Tags, input);
-                    label(ui, "links");
-                    self.proposed_links_ui(ui, input);
+                    self.proposed_tags_ui(ui, input);
+                    ui.add_space(4.0);
                     self.links_ui(ui, input);
-                    label(ui, "images");
+                    self.proposed_links_ui(ui, input);
+                    ui.add_space(4.0);
                     self.images_ui(ui);
                 });
             });
-            if !self.why.is_empty() {
-                ui.add_space(6.0);
+            let size = egui::vec2(ui.available_width(), 2.0 * height);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let mut part = ui.new_child(egui::UiBuilder::new().id_salt("why").max_rect(rect));
+            let area = egui::ScrollArea::vertical()
+                .id_salt("why")
+                .max_height(size.y);
+            area.show(&mut part, |ui| {
                 let why = RichText::new(&self.why).color(colors().orange);
                 ui.add(egui::Label::new(why).wrap());
-            }
-            label(ui, "for the grooming");
-            ui.add_enabled_ui(self.stage == Stage::Open, |ui| {
-                groom_model_row(ui, &input.models, &mut self.groom_model);
             });
-            ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(self.stage == Stage::Open, |ui| {
+                row(ui, "grooming", height, |ui| {
+                    ui.label(quiet("for the grooming:"));
+                    groom_model_row(ui, &input.models, &mut self.groom_model);
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
                 let ready = self.ready();
                 ui.add_enabled_ui(ready, |ui| {
                     let text = RichText::new("create").color(colors().ink).strong();
@@ -1118,10 +1265,11 @@ impl NewTask {
                         create = Some(true);
                     }
                 });
-                if self.stage == Stage::Sent {
+                let open = self.stage != Stage::Sent;
+                let b = ui.add_enabled(open, egui::Button::new("cancel"));
+                cancel = b.on_hover_text("esc").clicked();
+                if !open {
                     ui.weak("is written …");
-                } else {
-                    cancel = ui.button("cancel").on_hover_text("esc").clicked();
                 }
             });
         });
@@ -1287,11 +1435,14 @@ mod tests {
         assert_eq!((w.propose(&ctx, 13.0), w.propose(&ctx, 20.0)), (None, None));
         let said = |title: &str| {
             Ok(format!(
-                r#"{{"title":"{title}","tags":["ui"],"after":[3],"before":[4],"cause":[]}}"#
+                r#"{{"title":"{title}","tags":["ui"],"links":[{{"id":3,"as":"after","sure":90}},{{"id":4,"as":"before","sure":20}}]}}"#
             ))
         };
         w.proposes(0, said("one"));
-        assert_eq!(w.proposed.links, [(Link::After, 3), (Link::Before, 4)]);
+        assert_eq!(
+            w.proposed.links,
+            [(Link::After, 3, 90), (Link::Before, 4, 20)]
+        );
         assert!(w.tags.is_empty() && w.links.is_empty());
         assert!(w.propose(&ctx, 21.0).is_some());
         // the title follows the proposals until the owner types one

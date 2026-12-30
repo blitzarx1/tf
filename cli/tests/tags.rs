@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, process::Command};
 
 const TEN: &str = "one two three four five six seven eight nine ten";
@@ -8,7 +9,10 @@ struct Home(PathBuf);
 
 impl Home {
     fn new() -> Home {
-        let root = std::env::temp_dir().join(format!("tf-tags-{}", std::process::id()));
+        // the tests of this file run side by side
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("tf-tags-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join(".tf")).unwrap();
         fs::create_dir_all(root.join("app/.tf")).unwrap();
@@ -41,6 +45,20 @@ impl Drop for Home {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn a_long_title_is_for_the_owner_only() {
+    let h = Home::new();
+    let file = h.0.join("app/.tf/tf.md");
+    let (fits, long) = ("a".repeat(50), "b".repeat(51));
+    let (code, _, err) = h.tf(&["new", "--agent", &long]);
+    assert!(code != 0 && err.contains("51 characters"), "{err}");
+    assert!(!fs::read_to_string(&file).unwrap().contains(&long));
+    assert_eq!(h.tf(&["new", "--agent", &fits]).0, 0);
+    assert_eq!(h.tf(&["new", &long]).0, 0);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains(&fits) && text.contains(&long));
 }
 
 #[test]

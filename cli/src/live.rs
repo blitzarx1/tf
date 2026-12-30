@@ -35,7 +35,7 @@ use crate::session_hook::{self, Hook, Input, Point};
 use crate::skills;
 use crate::store::{self, Skilled, Spent, Store};
 use crate::tags;
-use crate::task::{bare_title, check_tag, is_flag};
+use crate::task::{bare_title, check_tag, is_flag, TITLE};
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
 use crate::transcript::{self, Entry, SkillUse, Usage};
@@ -3549,6 +3549,10 @@ impl State {
         if to == "rip" && !g.why.is_empty() {
             args.extend(["--why".to_string(), g.why.clone()]);
         }
+        // what the model says is never longer: the owner typed it, or it is the title the task has
+        if d.title.chars().count() > TITLE {
+            args.push("--long".into());
+        }
         args.extend(["--title".to_string(), d.title]);
         for (name, all) in [
             ("-t", d.tags),
@@ -6094,13 +6098,10 @@ fn propose(shared: &Shared, body: &str) -> Result<String, String> {
     let st = shared.state.lock().unwrap();
     let tag = |x: &str| input.tags.contains_key(x) && !t.tags.iter().any(|t| t == x);
     let all = Groomed::proposed(&said.text, tag, |id| st.known(id));
-    let all = all.ok_or("the answer of the model has no title")?;
-    let links = all.links;
-    Ok(
-        serde_json::json!({"title": all.title, "tags": links.tags, "after": links.after,
-        "before": links.before, "cause": links.cause})
-        .to_string(),
-    )
+    let (all, links) = all.ok_or("the answer of the model has no title")?;
+    let one = |l: &groom::Tie| serde_json::json!({"id": l.id, "as": l.link, "sure": l.sure});
+    let links: Vec<serde_json::Value> = links.iter().map(one).collect();
+    Ok(serde_json::json!({"title": all.title, "tags": all.links.tags, "links": links}).to_string())
 }
 
 /// Runs `tf` with `args` in `root` and `desc` as its input. Returns what it said; an error is what it said
@@ -10109,12 +10110,13 @@ mod tests {
         };
         // the fake answers any point but `grooming` with the file `look`
         answer(
-            r#"{"title":"three is slow","tags":["ui","nope"],"after":[3,99],"before":[3,10],"cause":[10,7]}"#,
+            r#"{"title":"three is slow","tags":["ui","nope"],"links":[{"id":3,"as":"after","sure":40},{"id":99,"as":"after","sure":99},{"id":3,"as":"before","sure":9},{"id":10,"as":"before","sure":70},{"id":7,"as":"cause","sure":170}]}"#,
         );
         let said = ask(typed.clone());
         let json: serde_json::Value =
             serde_json::from_str(&said[said.find('{').unwrap()..]).unwrap();
-        let want = serde_json::json!({"title": "three is slow", "tags": ["ui"], "after": [3], "before": [10], "cause": [7]});
+        let want = serde_json::json!({"title": "three is slow", "tags": ["ui"], "links": [
+            {"id": 7, "as": "cause", "sure": 100}, {"id": 10, "as": "before", "sure": 70}, {"id": 3, "as": "after", "sure": 40}]});
         assert_eq!(json, want);
         // a tag it has is none to propose
         let mut tagged = typed.clone();
@@ -11870,7 +11872,7 @@ mod tests {
     #[test]
     fn the_owner_logs_in_and_out_of_claude_on_the_page() {
         // the login waits for the file `code`; `account` is who is logged in
-        let script = r#"cd "$(dirname "$0")/../dev"; echo "$*" >> auth
+        let script = r#"cd "$(dirname "$0")/../dev" || exit 1; echo "$*" >> auth
 case "$2" in
 status) cat account; grep -q true account ;;
 login) echo "visit https://claude.example/oauth?x=1 now"; while [ ! -f code ]; do sleep 0.02; done; exit "$(cat code)" ;;

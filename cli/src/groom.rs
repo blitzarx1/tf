@@ -13,6 +13,7 @@ use crate::models::{self, Model};
 use crate::plan::Rework;
 use crate::service::{cut, Said};
 use crate::session_hook::MOST;
+use crate::task::fit_title;
 use crate::tfmd::parser::Kind;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -313,6 +314,17 @@ pub struct Groomed {
 /// The hook that proposes the title, the tags and the links of a task that is typed.
 pub const PROPOSE: &str = "propose";
 
+/// A link that `propose` advises: the option of `tf new` that writes it, and how sure the model is, in percent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tie {
+    pub id: u64,
+    pub link: &'static str,
+    pub sure: u8,
+}
+
+/// The most links that `propose` advises.
+const TIES: usize = 5;
+
 /// Why the answer of a grooming is not used.
 pub const NOT_GROOMED: &str = "its answer has no title and description";
 
@@ -328,19 +340,31 @@ impl Groomed {
         (!all.title.is_empty() && !all.desc.is_empty()).then_some(all)
     }
 
-    /// What the hook `propose` says of a task that is not written yet; None when there is no title.
+    /// What the hook `propose` says of a task that is not written yet, with its links, the surest first; None when
+    /// there is no title.
     pub fn proposed(
         answer: &str,
         tag: impl Fn(&str) -> bool,
         task: impl Fn(u64) -> bool,
-    ) -> Option<Groomed> {
-        let mut all = Groomed::of(&object(answer)?, 0, tag, task);
-        // a task has one link with another one
-        let links = &mut all.links;
-        links.before.retain(|x| !links.after.contains(x));
-        let linked = |x: &u64| links.after.contains(x) || links.before.contains(x);
-        links.cause.retain(|x| !linked(x));
-        (!all.title.is_empty()).then_some(all)
+    ) -> Option<(Groomed, Vec<Tie>)> {
+        let v = object(answer)?;
+        let mut links: Vec<Tie> = Vec::new();
+        for l in v["links"].as_array().into_iter().flatten() {
+            let link = ["after", "before", "cause"].into_iter();
+            let link = link.into_iter().find(|x| l["as"] == *x);
+            // a task has one link with another one
+            let id = number(&l["id"]).filter(|x| task(*x) && !links.iter().any(|t| t.id == *x));
+            if let (Some(id), Some(link)) = (id, link) {
+                let sure = l["sure"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0);
+                let sure = sure.round() as u8;
+                links.push(Tie { id, link, sure });
+            }
+        }
+        // equal ones stay in the order they were said
+        links.sort_by_key(|l| std::cmp::Reverse(l.sure));
+        links.truncate(TIES);
+        let all = Groomed::of(&v, 0, tag, task);
+        (!all.title.is_empty()).then_some((all, links))
     }
 
     /// What is complete of an answer that is still written.
@@ -363,7 +387,10 @@ impl Groomed {
         let open = v["open"].as_array().into_iter().flatten();
         Groomed {
             links: Guess::of(v, id, &tag, &task),
-            title: title.trim_start_matches(['#', ' ', '-']).replace("```", ""),
+            title: fit_title(
+                &title.trim_start_matches(['#', ' ', '-']).replace("```", ""),
+                "",
+            ),
             desc: safe(v["description"].as_str().unwrap_or("")),
             kind: match v["type"].as_str() {
                 Some("task") => Some(Kind::Task),
@@ -654,6 +681,26 @@ pub const NO_ADVICE: &str = "its answer names no size, reason and model of the l
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_advised_links_are_the_five_surest_and_a_title_is_cut_at_a_word() {
+        let link = |id: u64, link: &str, sure: i64| json!({"id": id, "as": link, "sure": sure});
+        let answer = json!({"title": "a title that says far more than the title of a commit may", "links": [
+            link(1, "after", 10), link(2, "cause", 60), link(3, "before", 60), link(4, "after", -5), link(5, "after", 90),
+            link(6, "nope", 99), link(7, "after", 30), link(5, "cause", 95), link(8, "after", 20)]});
+        let (all, links) = Groomed::proposed(&answer.to_string(), |_| true, |_| true).unwrap();
+        let got: Vec<_> = links.iter().map(|l| (l.id, l.link, l.sure)).collect();
+        let want = [
+            (5, "after", 90),
+            (2, "cause", 60),
+            (3, "before", 60),
+            (7, "after", 30),
+            (8, "after", 20),
+        ];
+        assert_eq!(got, want);
+        assert_eq!(all.title, "a title that says far more than the title of a");
+        assert!(Groomed::proposed("{\"links\":[]}", |_| true, |_| true).is_none());
+    }
 
     const ANSWER: &str = r#"Here: {"size":"Small","model":"claude-sonnet-5-6","why":"one  place","tasks":[
         {"id":7,"tags":["live","magic","live"],"after":[3,99,7],"before":["5"],"cause":[]},

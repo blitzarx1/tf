@@ -123,7 +123,8 @@ last ends with `\`, so that a preview keeps them on separate lines. A links line
 columns continues on the next line, with no `\` between its parts. A task without a project is about
 the home folder itself.
 
-The title is one sentence that starts with a lowercase letter, with no triple backticks.
+The title is one sentence that starts with a lowercase letter, with no triple backticks. It has at most 50 characters:
+it is also the title of the commit. The cli refuses a longer one of an agent; what does not fit goes into the description.
 
 ## links
 

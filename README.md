@@ -93,7 +93,8 @@ lands in another file in silence. The agent uses them so that every agent does t
 * `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug|--job]`
   writes a task with a fresh id (`[todo]` with `--agent`, which the agent always passes; without it a `[draft]`
   draft, a task of the owner that is not prepared: the agent proposes its title, its description
-  and its tags in its plan, and they are written at the approval; `-t`
+  and its tags in its plan, and they are written at the approval; a title of an agent has at most 50 characters, for
+  it is the title of the commit, and yours may be longer; `-t`
   writes the tags it is given, the cli never chooses one) and prints the id. The task goes to the
   end of its priority in its group, as in a queue: after the last open task that is as important or more
   (of the backlog with `-b`); `--first` puts it before the first task of its priority instead, and
@@ -105,8 +106,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   the start, stands last in the file and takes no `-b` and no `--priority`;
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
   same options and no description, the first title first of them;
-* `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task] [--to todo|backlog|rip [--why <text>]]`
-  turns a draft into an open task: the agent gives a reworked title (required) and description
+* `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task] [--to todo|backlog|rip [--why <text>]] [--long]`
+  turns a draft into an open task: the agent gives a reworked title (required, at most 50 characters; `--long` lets a title you typed be longer) and description
   (each made from the other when the draft has only one of them), the first tags and the first links both ways (what blocks it, what
   it blocks), and the cli keeps your original words in an `A:` note. The plan may change or extend that mapping later. The id, the projects, the
   notes and the place in the file stay. It brings a task of the backlog up to date in the same way: that one stays in the backlog, or
@@ -476,8 +477,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   type: enter takes the first name, `↑` and `↓` choose another, a click takes one, and a tag the project does not
   have yet is offered as `new tag`. A link is `blocked by`, `blocks` or `caused by`: choose the kind and find the task by words
   or by its id, in any project. While you type the description, a small model (the hook `propose`, Haiku)
-  proposes the rest once you pause: the title is filled in as long as you have not typed one, and tags and links are offered as dashed chips
-  that a click takes; nothing else is written. What you typed goes to Claude for that, before the task is created: a
+  proposes the rest once you pause: the title is filled in as long as you have not typed one, tags are offered as dashed chips,
+  and up to five links as rows, the surest first, each with how sure the model is (`82%`) and its kind (`blocked by`, `blocks`, `caused by`).
+  A click takes one, and a second click gives it back; nothing else is written. The window keeps its size and its rows keep
+  their places, whatever comes. The counter beside the title (`43/50`) turns orange over 50 characters, the length of a commit title:
+  you may go on, and the grooming shortens it. What you typed goes to Claude for that, before the task is created: a
   `propose.md` with an empty `on:` switches it off. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
   view goes to it; `create and groom` starts its grooming too, with the model picked over the buttons. A job is open at
   once, and is not groomed. PNG, JPEG, GIF and WebP files dropped on the page while the window is open are attached (10 MB each,
@@ -512,7 +516,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   focus some tasks, and a search looks only in their trees. The base is every task. Each open level is a layer
   with a border over the shaded ones under it, and the view flies to it. The tasks that a filter found are not selected: no
   agent gets them as picks, and they have no golden border. New tasks join the levels they belong to.
-  The chips, the tags and the projects you pick are a preview, which only fades the other tasks, until you press `apply` or enter:
+  The chips, the tags and the projects you pick are a preview, which only fades the other tasks, until you press `apply` (it does nothing while there is no pick) or enter:
   all that is picked becomes one level, so `bug` and `question` together show both. A slider of the time opens its
   level when it rests for 0.3 seconds, and a click on a tag or a project in the details opens one at once. The bar shows
   the values of the open levels with your picks. A click on a value of a level, or on another chip of its row (a task has one status,
@@ -774,7 +778,7 @@ the next ones are the projects (`/path`, relative to the folder that holds `.tf`
 A done task has a last line with the session: the UUID of the Claude Code session that closed it,
 which `tf done` writes by itself (`tf resume <uuid>` opens it), and the commits of the work after
 it (`@5fb9daf`), which `tf done <id> --commit <ref>` writes when git knows them.
-Lines that have nothing to say are left out. A title is one sentence that starts in lowercase. The
+Lines that have nothing to say are left out. A title is one sentence that starts in lowercase, of at most 50 characters when an agent writes it. The
 full format is in `skill/base.md`.
 
 ## Links
@@ -936,7 +940,7 @@ instructions. Name the three biggest risks of the plan, one short line each.
   "why": "...", "open": [{"question": "...", "options": []}]}`, in this order (the `type` is a proposal), for the page shows each part when it is written; a tag or a task that does not exist is dropped;
 * tf ships the hook `propose` (`on: typing`) for the window `new task`. It reads the project and what is typed so far: the type, the title, the
   description and the tags, with the tags of the project and the 20 closest tasks. A `propose.md` of yours takes its place. Its answer is `{"title": "...", "tags": [],
-  "after": [], "before": [], "cause": []}`; a tag or a task that does not exist is dropped. No session has it, so no statistics count it;
+  "links": [{"id": 1, "as": "after|before|cause", "sure": 80}]}`, with `sure` in percent: the five surest links are offered, and a tag or a task that does not exist is dropped. No session has it, so no statistics count it;
 * tf ships the hook `models` too (`on: groom, groomed, planned`), which makes the recommendation. A `models.md` of yours takes
   its place, for rules of your own on which model does what; with an empty `on:` nothing is recommended and no
   call is made. Its answer is `{"size": "small|medium|large", "model": "<id>", "why": "...", "tasks": [{"id": 1, "tags":

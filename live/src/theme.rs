@@ -310,6 +310,8 @@ fn visuals(of: Theme) -> egui::Visuals {
     if of == Theme::Light {
         v.widgets.noninteractive.fg_stroke.color = c.text;
     }
+    // egui gives a button a border on the hover only, and one with a border of its own (a chip) then moves by a pixel
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::TRANSPARENT);
     v
 }
 

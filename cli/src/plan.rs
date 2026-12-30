@@ -143,7 +143,7 @@ impl Question {
     }
 
     /// The title of its task: the sentence that asks, without the task it names in front
-    /// (`Task 12:`, `p1:`), with a lowercase start.
+    /// (`Task 12:`, `p1:`), with a lowercase start, cut to the length of a title: its description has all of it.
     fn title(&self) -> String {
         let text = without_causes(&self.text);
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -168,12 +168,13 @@ impl Question {
         let title = asks.or(sentences.first()).copied().unwrap_or(text);
         // a word in capitals keeps them (`API`)
         let mut chars = title.chars();
-        match (chars.next(), chars.next()) {
+        let title = match (chars.next(), chars.next()) {
             (Some(a), Some(b)) if a.is_uppercase() && !b.is_uppercase() => {
                 a.to_lowercase().collect::<String>() + &title[a.len_utf8()..]
             }
             _ => title.to_string(),
-        }
+        };
+        task::fit_title(&title, "…")
     }
 
     /// The description of its task: the question as it was asked, and its options.
@@ -653,6 +654,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
                 }
             }
             let title = title.ok_or("no title")?;
+            task::check_title(&title)?;
             Ok(Cmd::Send(
                 "POST",
                 format!("/plan/{g}/add"),
@@ -699,6 +701,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
             if d.title.is_empty() {
                 return Err("--title is missing".into());
             }
+            task::check_title(&d.title)?;
             Ok(Cmd::Send(
                 "POST",
                 format!("/plan/{g}/prepare"),
@@ -1532,6 +1535,10 @@ mod tests {
         assert_eq!(c(&["show", "5"]).unwrap(), Cmd::Show(5));
         assert_eq!(c(&["guess", "-"]).unwrap(), Cmd::Guess("-".into()));
         assert_eq!(c(&["groomed", "7"]).unwrap(), Cmd::Groomed("7".into()));
+        let fits = "a".repeat(crate::task::TITLE);
+        let long = format!("{fits}a");
+        assert!(c(&["add", "5", &fits]).is_ok());
+        assert!(c(&["prepare", "5", "7", "--title", &fits]).is_ok());
         for bad in [
             &["add"][..],
             &["add", "x", "t"],
@@ -1540,6 +1547,8 @@ mod tests {
             &["prepare", "5", "7"],
             &["prepare", "5", "x", "--title", "t"],
             &["prepare", "5", "7", "--title", "t", "--first"],
+            &["add", "5", &long],
+            &["prepare", "5", "7", "--title", &long],
             &["go"],
             &[],
         ] {

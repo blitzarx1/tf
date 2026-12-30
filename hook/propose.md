@@ -13,15 +13,20 @@ type it has.
 
 Answer with one JSON object and nothing else, with no code fence:
 
-{"title": "...", "tags": [], "after": [], "before": [], "cause": []}
+{"title": "...", "tags": [], "links": [{"id": 5, "as": "after", "sure": 80}]}
 
-* title: one short sentence that starts with a lowercase letter, with no full stop. It names what is wanted, for a bug
-  what is wrong, for a question what is asked. Add nothing the text does not say.
+* title: one short sentence of at most 50 characters that starts with a lowercase letter, with no full stop, as the title
+  of a commit. It names what is wanted, for a bug what is wrong, for a question what is asked. Add nothing the text does
+  not say.
 * tags: one to three, only from `# The tags`, by what they mean, and none the task has.
-* after, before, cause: links to the tasks under `# The tasks that are close to it`. Go through every row there and ask
-  whether the new task changes, extends or needs what that row makes. If it does, its id goes in `after`, also when
-  that row is done. If that row needs the new task first, its id goes in `before`. For a bug, the row whose work broke
-  it goes in `cause` and not in `after`. Sharing a tag or a word is no reason. Take ids only from there, each one once.
-  When no row passes, the lists are empty.
+* links: the tasks under `# The tasks that are close to it` that the new one is tied to, at most five, the surest first.
+  Go through every row there. Any `as` may go with any type of the new task:
+  * `after`: the new task changes, extends or needs what that row makes, also when that row is done;
+  * `before`: that row needs the new task first;
+  * `cause`: the new task came from that row: its work broke something, left it open or gave the idea, and nothing of it
+    has to be done first.
+  `sure` is how sure you are of the link, from 0 to 100: over 80 when the text names what the row makes, under 40 when it
+  is a guess. Sharing a tag or a word is no reason. Take ids only from there, each one once. When no row passes, the list
+  is empty.
 
 Write in the language of the description.

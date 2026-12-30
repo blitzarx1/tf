@@ -190,7 +190,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    task is open. `--bug` writes a bug (`!bug`) `-q` a question (`!question`) and `--job` a job (`!job`, `tf-job`); `tf type` sets the type of
    a task that exists, in any status. The type is no status: a state command never changes it, and a
    closed bug stays a bug (`base.md`, `## task type`). An agent always passes `--agent`: without it
-   the cli writes a `[draft]` draft, which is what a task typed by the owner is. `-t` writes the tags it is
+   the cli writes a `[draft]` draft, which is what a task typed by the owner is. A title of an agent has at most 50 characters, for it is
+   the title of the commit: the cli refuses a longer one. `-t` writes the tags it is
    given and nothing else: the cli never chooses a tag, the agent does (`base.md`, `## tags`), and an
    owner who knows what they are doing may pass `-t` too. With `-t` the commands print what each tag
    means: compare the task with it every time, give a task that does not match another tag, and

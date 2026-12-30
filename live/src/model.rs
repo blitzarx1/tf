@@ -1614,6 +1614,9 @@ pub struct Payload(pub u64);
 
 pub type TaskGraph = Graph<Payload, (), Directed, DefaultIx, Card, NoEdge>;
 
+/// The most characters of the title of a task, as `TITLE` of the cli: an agent may not write more.
+pub const TITLE: usize = 50;
+
 /// The default number of characters of a title on a card.
 pub const TITLE_CHARS: usize = 64;
 

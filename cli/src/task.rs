@@ -52,6 +52,41 @@ fn insert_at(doc: &Document, group: u8, level: Priority, top: bool) -> usize {
     }
 }
 
+/// The most characters of a title: it is the title of the commit too. It binds what an agent and a model write; an
+/// owner may type a longer one, which the grooming shortens.
+pub const TITLE: usize = 50;
+
+/// Refuses the title of an agent that is longer than `TITLE`.
+pub fn check_title(title: &str) -> Result<(), String> {
+    match title.trim().chars().count() {
+        n if n > TITLE => Err(format!(
+            "the title has {n} characters, at most {TITLE}: it is the title of the commit"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The words of `title` that fit in `TITLE` with `end` after them when some do not.
+pub fn fit_title(title: &str, end: &str) -> String {
+    if title.chars().count() <= TITLE {
+        return title.to_string();
+    }
+    let most = TITLE - end.chars().count();
+    // one character more: a word may end just there
+    let start: String = title.chars().take(most + 1).collect();
+    let words = start.rfind(char::is_whitespace).map(|at| &start[..at]);
+    let cut = match words.map(str::trim_end).filter(|w| !w.is_empty()) {
+        Some(words) => words.to_string(),
+        None => title.chars().take(most).collect(),
+    };
+    // a pair of backticks that is cut in two would take the text after it
+    let cut = match cut.matches('`').count() % 2 {
+        0 => cut,
+        _ => cut.replacen('`', "", cut.matches('`').count()),
+    };
+    format!("{}{end}", cut.trim_end_matches([',', ';', ':', ' ']))
+}
+
 /// What `tf new` writes besides the title.
 #[derive(Debug, Clone)]
 pub struct NewTask {
@@ -934,6 +969,14 @@ pub fn run_new(args: &[String]) -> ExitCode {
         Ok(x) => x,
         Err(e) => return fail(&format!("tf new: {e}\n{NEW_USAGE}")),
     };
+    let agent = args.iter().any(|a| a == "--agent");
+    if let Some(e) = titles
+        .iter()
+        .filter(|_| agent)
+        .find_map(|t| check_title(t).err())
+    {
+        return fail(&format!("tf new: {e}"));
+    }
     let mut made = String::new();
     let code = edit_file("new", |doc, others| {
         let ids = new_tasks(doc, &titles, &n, unix_now(), others)?;
@@ -953,13 +996,14 @@ pub fn run_new(args: &[String]) -> ExitCode {
     code
 }
 
-pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task] [--to todo|backlog|rip] [--why <text>]
+pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task] [--to todo|backlog|rip] [--why <text>] [--long]
   Prepares a draft ([draft]), brings a task of the backlog ([backlog]) up to date or reworks an open
   task ([todo]): its title and description are written anew, and the cli keeps the original ones in an `A:` note of the task. A
   draft becomes an open task ([todo]) and keeps its place in the file. A task of the backlog stays
   there, or goes where --to says; an open task stays open, in its place. The id, the priority, the projects, the tags, the links and the
   notes stay. Any other task is refused.
-  --title   the new title, one line; required
+  --title   the new title, one line of at most 50 characters; required
+  --long    the title is one the owner typed: it may be longer; an agent never passes it
   -d        the new description (markdown); `-d -` reads it from stdin; without it the one of the
             draft stays
   -t, --after, --before, --cause
@@ -1004,6 +1048,10 @@ fn parse_prepare(
     if !why.is_empty() && to != Some(State::Rip) {
         return Err("--why goes with `--to rip`".into());
     }
+    let long = args.iter().position(|a| a == "--long");
+    if let Some(at) = long {
+        args.remove(at);
+    }
     let plain = args.iter().position(|a| a == "--task");
     if let Some(at) = plain {
         args.remove(at);
@@ -1037,6 +1085,9 @@ fn parse_prepare(
     new.push("--agent".into());
     new.extend(options);
     let (titles, mut n) = parse_new(&new, stdin)?;
+    if long.is_none() {
+        titles.iter().try_for_each(|t| check_title(t))?;
+    }
     if plain.is_some() && n.kind.replace(Kind::Task).is_some() {
         return Err("-q, --bug and --task do not combine".into());
     }
@@ -1252,6 +1303,44 @@ mod tests {
         }
         let args: Vec<String> = ["1", "--title", "a", "--job"].map(String::from).into();
         assert!(parse_prepare(&args, || Ok(String::new())).is_err());
+    }
+
+    #[test]
+    fn the_title_of_an_agent_has_fifty_characters_at_most() {
+        let fits = "é".repeat(TITLE);
+        let long = format!("{fits}x");
+        assert!(check_title(&fits).is_ok());
+        assert!(check_title(&long).unwrap_err().contains("51 characters"));
+        let args = |title: &str, more: &[&str]| -> Vec<String> {
+            let all = ["1", "--title", title]
+                .into_iter()
+                .chain(more.iter().copied());
+            all.map(String::from).collect()
+        };
+        let no = || Ok(String::new());
+        assert!(parse_prepare(&args(&fits, &[]), no).is_ok());
+        assert!(parse_prepare(&args(&long, &[]), no).is_err());
+        // the owner typed it on the page
+        assert_eq!(
+            parse_prepare(&args(&long, &["--long"]), no).unwrap().1,
+            long
+        );
+        for (title, end, cut) in [
+            (fits.as_str(), "", fits.as_str()),
+            (long.as_str(), "", fits.as_str()),
+            (
+                "what should happen to the next queued plans of a project when it fails?",
+                "…",
+                "what should happen to the next queued plans of a…",
+            ),
+            (
+                "the page of a session draws the title of `tf live --serve` wrong",
+                "",
+                "the page of a session draws the title of tf live",
+            ),
+        ] {
+            assert_eq!(fit_title(title, end), cut);
+        }
     }
 
     #[test]

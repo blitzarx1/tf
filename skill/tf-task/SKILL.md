@@ -54,7 +54,7 @@ they are in the plan. Check them by the points below, send only what you change,
 draft that was not groomed:
 
 * the title and the description, reworked: a draft is typed in a hurry, so the plan shows a clear
-  title (one sentence, lowercase start) and a description that says what is wanted and why, in
+  title (one sentence, lowercase start, at most 50 characters) and a description that says what is wanted and why, in
   full. They say what the owner said, better: nothing is added that the owner did not ask for, and
   what is unclear is a question of the plan, not a guess. The lines of its images
   (`![<name>](images/<file>)`) stay as they are; open the files, they are a part of what the owner said. A draft often has only one of the two: a

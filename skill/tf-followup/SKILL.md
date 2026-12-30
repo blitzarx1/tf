@@ -19,7 +19,7 @@ session (`tf skills`); if not, do it before the report.
    and name in the report the tasks that the close unblocks (`## deps` of `tf`).
 
    Only after the answer (an option or the owner's own words), commit the work when that is
-   chosen, then turn the pic of the task to `[done]` (with `tf done <id> --commit <ref>` when the cli is there, run in the repository of the commit, with a `--commit` for each commit of the task and none when nothing was committed: it also writes the id of this session as the session chip of the task, and the commits beside it; a task is
+   chosen (one commit for each task: its title is the title of the task, and its description is the seed of the message), then turn the pic of the task to `[done]` (with `tf done <id> --commit <ref>` when the cli is there, run in the repository of the commit, with a `--commit` for each commit of the task and none when nothing was committed: it also writes the id of this session as the session chip of the task, and the commits beside it; a task is
    closed only when all its `<` tasks are `[done]`), add a short `A:` summary (commit hash if any, and
    which option the owner chose) inside the fold, and move the task to the top of the `[done]` group,
    then commit the `tf.md`, push and merge as chosen (rule 10). Right after every push give

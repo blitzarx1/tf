@@ -27,9 +27,10 @@ Answer with one JSON object and nothing else, with no code fence, with the keys 
   done. If that row needs this task first, its id goes in `before`. For a bug, the row whose work broke it goes in
   `cause` and not in `after`. Sharing a tag or a word is no reason. Take ids only from the input, each one once, and
   none the task is linked with. When no row passes, the lists are empty and `why` says so.
-* title: one short sentence that starts with a lowercase letter, with no full stop. It names what is wanted.
-  A task of the backlog keeps its title word for word, unless it is wrong about what is still wanted. With the verdict
-  `rip` it always keeps it: the title says what was wanted, never what replaced it.
+* title: one short sentence of at most 50 characters that starts with a lowercase letter, with no full stop. It names
+  what is wanted, as the title of a commit does; what does not fit goes in the description.
+  A task of the backlog keeps its title word for word, unless it is too long or wrong about what is still wanted. With the
+  verdict `rip` it says what was wanted, never what replaced it.
 * description: what is wanted and why, in full, in markdown: short paragraphs and lists, no headings. Say what the
   owner said, better: keep every wish, condition, name and number of theirs, and add nothing they did not ask for.
   Keep the text of a backlog task where it is still true, and change what is not.
