@@ -5512,7 +5512,7 @@ impl App {
 }
 
 impl App {
-    /// The play button (`▶ plan`): asks the agent of the project of the tasks to pick them and plan them (a
+    /// The play button (`plan`): asks the agent of the project of the tasks to pick them and plan them (a
     /// click over several projects goes to the agent of each). It plays the tasks the live lets a
     /// play take: the open ones that no agent has. Of a multiselect it plays those and says how
     /// many. When it can play none there is no button. Returns the lines of the tasks it does not take, each with the
@@ -5530,9 +5530,9 @@ impl App {
             return play.skipped;
         }
         let text = match (ids.len(), play.ids.len()) {
-            (1, _) => "▶ plan".to_string(),
-            (all, taken) if taken == all => format!("▶ plan {all} tasks"),
-            (all, taken) => format!("▶ plan {taken} of {all} tasks"),
+            (1, _) => "plan".to_string(),
+            (all, taken) if taken == all => format!("plan {all} tasks"),
+            (all, taken) => format!("plan {taken} of {all} tasks"),
         };
         // the hint says what the click does: who plans it, in each project, and what it leaves
         let hint = [play.lines.clone(), play.skipped.clone()]
@@ -8442,17 +8442,17 @@ mod tests {
         for (id, why) in [(3, "done: only"), (2, "locked: a task")] {
             app.selected = Some(id);
             let text = drawn_text(|ui| app.panel(ui));
-            assert!(!text.contains("▶ plan"), "{text}");
+            assert!(!text.contains("\nplan\n"), "{text}");
             assert!(text.contains(why), "{text}");
         }
         // a multiselect: none of them, then one of two
         app.multi = BTreeSet::from([2, 3]);
         let text = drawn_text(|ui| app.panel(ui));
-        assert!(!text.contains("▶ plan") && text.contains("2 tasks picked"));
+        assert!(!text.contains("\nplan\n") && text.contains("2 tasks picked"));
         assert!(text.contains("done: only") && text.contains("locked: a task"));
         app.multi = BTreeSet::from([1, 3]);
         let text = drawn_text(|ui| app.panel(ui));
-        assert!(text.contains("▶ plan 1 of 2 tasks"), "{text}");
+        assert!(text.contains("plan 1 of 2 tasks"), "{text}");
     }
 
     /// The draft 1 with a tag of its own and the task 2 of the backlog, both groomed, and the ready task 3.
@@ -8500,11 +8500,14 @@ mod tests {
         // beside the plan button, and without it
         let both = text(&[4]);
         assert!(
-            both.contains("▶ plan") && both.contains("groom\n"),
+            both.contains("\nplan\n") && both.contains("groom\n"),
             "{both}"
         );
         let one = text(&[2]);
-        assert!(!one.contains("▶ plan") && one.contains("groom\n"), "{one}");
+        assert!(
+            !one.contains("\nplan\n") && one.contains("groom\n"),
+            "{one}"
+        );
         assert!(text(&[2, 4]).contains("groom 2 tasks"));
         assert!(text(&[1, 2, 4]).contains("groom 2 of 3 tasks"));
         // the click opens the list of the models, and a click on one starts
@@ -8526,7 +8529,7 @@ mod tests {
         let has = |all: Vec<(String, egui::Rect)>| all.iter().any(|(t, _)| t == list);
         assert!(has(click_all(&["groom"], |ui| app.panel(ui))));
         assert!(!has(click_all(&["groom", "groom"], |ui| app.panel(ui))));
-        assert!(!has(click_all(&["groom", "▶ plan"], |ui| app.panel(ui))));
+        assert!(!has(click_all(&["groom", "plan"], |ui| app.panel(ui))));
     }
 
     #[test]
@@ -8895,13 +8898,13 @@ mod tests {
             (take_play(), seen)
         };
         // the free ones: a new session in each project, and no conversation to go on in
-        let (_, seen) = sent(&[3], &["▶ plan"]);
+        let (_, seen) = sent(&[3], &["plan"]);
         assert!(seen.contains("plan in a new session with\n") && seen.contains("Big 5\n"));
         assert!(!seen.contains("goes on"), "{seen}");
-        let (_, seen) = sent(&[3, 4], &["▶ plan 2 tasks"]);
+        let (_, seen) = sent(&[3, 4], &["plan 2 tasks"]);
         assert!(seen.contains("plan in 2 new sessions, one in each project, with\n"));
         // one that a session has: a new session with it, or that one with all that is open there
-        let button = "▶ plan";
+        let button = "plan";
         let (_, seen) = sent(&[1], &[button]);
         assert!(seen.contains("plan in a new session with\n"), "{seen}");
         let to = |on: bool| Some((vec![1], "m-big".to_string(), on));
@@ -8914,7 +8917,7 @@ mod tests {
             "{seen}"
         );
         // no one session has both
-        let (_, seen) = sent(&[1, 3], &["▶ plan 2 tasks"]);
+        let (_, seen) = sent(&[1, 3], &["plan 2 tasks"]);
         assert!(seen.contains("plan in a new session with\n") && !seen.contains("goes on"));
         // the session stands apart from the history, with the same step and its end
         let bar = drawn_text(|ui| {
@@ -8922,7 +8925,7 @@ mod tests {
             app.session_block(ui, s, &mut None, &mut None)
         });
         assert!(
-            bar.contains("▶ plan 2 tasks\n") && bar.contains("end\n"),
+            bar.contains("plan 2 tasks\n") && bar.contains("end\n"),
             "{bar}"
         );
     }
@@ -8998,10 +9001,10 @@ mod tests {
             take_play()
         };
         // the button only opens the list: nothing starts before a model is clicked
-        assert_eq!(sent(&["▶ plan"]), None);
+        assert_eq!(sent(&["plan"]), None);
         let to = |model: &str| Some((vec![1], model.to_string(), false));
-        assert_eq!(sent(&["▶ plan", "Big 5"]), to("m-big"));
-        assert_eq!(sent(&["▶ plan", "Small 5"]), to("m-small"));
+        assert_eq!(sent(&["plan", "Big 5"]), to("m-big"));
+        assert_eq!(sent(&["plan", "Small 5"]), to("m-small"));
     }
 
     #[test]
@@ -9011,7 +9014,7 @@ mod tests {
         app.input.nodes[0].root = "dev/a".into();
         // the list asks for a look when it is opened, and only then
         let _ = take_groom();
-        click_all(&["▶ plan"], |ui| {
+        click_all(&["plan"], |ui| {
             app.play_button(ui, &[1]);
         });
         assert_eq!((take_groom(), take_groom()), (Some(vec![1]), None));
@@ -9196,7 +9199,7 @@ mod tests {
         app.selected = Some(1);
         // the list is closed until the button is clicked
         let text = drawn_text(|ui| app.panel(ui));
-        assert!(text.contains("▶ plan") && !text.contains("recommended"));
+        assert!(text.contains("\nplan\n") && !text.contains("recommended"));
         // the server refused: the reason is under the button of those tasks, and nothing is focused
         app.played("a session has that task\n");
         assert!(drawn_text(|ui| app.panel(ui)).contains("a session has that task"));
@@ -9223,8 +9226,8 @@ mod tests {
         let text = drawn_text(|ui| app.panel(ui));
         assert!(text.contains("1  todo\nhigh\n"), "{text}");
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
-        assert!(at("the title") < at("▶ plan"));
-        assert!(at("▶ plan") < at("1  todo"));
+        assert!(at("the title") < at("\nplan\n"));
+        assert!(at("\nplan\n") < at("1  todo"));
         assert!(at("1  todo") < at("the body"));
         assert_eq!(text.matches("the title").count(), 1);
         assert!(!text.contains("play"), "{text}");
@@ -9334,7 +9337,7 @@ mod tests {
         assert_eq!(lines.collect::<Vec<_>>().join(" "), names);
         let (_, history) = text.split_once("\nhistory\n").unwrap();
         assert!(history.contains("a later session has the tasks of this plan"));
-        for step in ["▶", "end\n", "plan again", "discard"] {
+        for step in ["▶", "\nplan\n", "end\n", "plan again", "discard"] {
             assert!(!history.contains(step), "`{step}` in {history}");
         }
     }

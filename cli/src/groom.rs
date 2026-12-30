@@ -1,4 +1,4 @@
-//! The look at tasks before anybody plans them (`Point::Groom`): the owner opened the list of `▶ plan`,
+//! The look at tasks before anybody plans them (`Point::Groom`): the owner opened the list of `plan`,
 //! and the session hooks of this point run on the tasks. There is no session yet, so what they say waits
 //! here, by the tasks as they are written now, and goes to the session of the play that follows.
 //!

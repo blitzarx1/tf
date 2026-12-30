@@ -327,7 +327,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   follows the server by itself: when the connection is lost it says `connection lost, reconnecting`, and
   then shows what it missed, so an answer given in the terminal is on the page too. Every `tf session` command from Claude Code carries the id of that session (`CLAUDE_CODE_SESSION_ID`), so every session block has its row, whoever started it, and a click on it copies `claude --resume <id>`. `tf session picked` prints the tasks of its project
   the owner picked on the page (ctrl, cmd or shift click: a multiselect, the union of their cones is
-  highlighted), one id per line, for the plan. The `▶ plan` button in the details of a task, or of a
+  highlighted), one id per line, for the plan. The `plan` button in the details of a task, or of a
   multiselect, has it planned: a click opens the list of the models, and a click on one starts the planning in the
   background with it. The session is on the page at once, and focused.
 * A task goes through several sessions, one after another: it may be groomed in one, planned in another, groomed again and implemented in
@@ -365,7 +365,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   conversation works another session or is not on this machine; one that is open in a terminal is refused at the click, with the reason. A multiselect over several projects starts a session in each. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session is locked (`· locked` on its card). There is no
   button where it can plan nothing, only the reason, and of
-  a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
+  a multiselect it plays the tasks it can (`plan 3 of 5 tasks`); the server applies the same rule
   to every `POST /play`. The lock ends with the session; one that
   no agent works has an `end` button on its block, which puts it into the history, and the page ends no other. The
   hint of the button names the projects in which a session starts. The page shows a block
