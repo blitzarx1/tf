@@ -25,7 +25,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   the same agent session, when one conversation works them one after another.
 * A session has a **title** and a **summary**, which tf keeps true by itself: the agent does not
   write them.
-* A session that ended **runs again** when the owner sends it new tasks on the page: the same card
+* A session that ended **runs again** when the owner starts a saved plan in it on the page: the same card
   and the same goal, with the old and the new tasks, and the same agent session.
 * A **session hook** is a small agent call the live makes at a point of a session: `grooming`, `groomed`,
   `planning`, `planned` or `implemented`, and `groom` before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,

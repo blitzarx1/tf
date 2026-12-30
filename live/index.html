@@ -113,8 +113,8 @@
         if (looked) fetch("groom", { method: "POST", body: looked.join(" ") });
         const play = JSON.parse(take_play());
         if (!play) return;
-        const [ids, to, model] = play;
-        const url = `play?to=${to}&model=${model}`;
+        const [ids, model] = play;
+        const url = `play?model=${model}`;
         const said = await fetch(url, { method: "POST", body: ids.join(" ") });
         // what the server did, or why it did nothing
         played(await said.text());

@@ -267,9 +267,6 @@ pub struct Session {
     /// The owner chose how it ends, and the agent does that now.
     #[serde(default)]
     pub finalizing: bool,
-    /// The owner sent it to a terminal whose agent has not said a word of it yet.
-    #[serde(default)]
-    pub sent: bool,
     /// The Claude Code session the agent works in (a UUID); empty when the live does not know it.
     #[serde(default)]
     pub claude: String,
@@ -322,10 +319,9 @@ pub struct Session {
     /// changes.
     #[serde(default)]
     pub log: usize,
-    /// Who works new tasks for it, when the owner sends some: `terminal`, its terminal that listens, or
-    /// `background`, an agent of the live that goes on with its conversation. Empty when nobody does.
+    /// An agent in the background may go on with its conversation, to implement a saved plan.
     #[serde(default)]
-    pub takes: String,
+    pub takes: bool,
     /// How long its conversation is, in tokens: what goes on with it reads all of them. 0 when it is not
     /// known.
     #[serde(default)]
@@ -662,7 +658,7 @@ pub struct Task {
     #[serde(default)]
     pub tags: Vec<String>,
     /// The home folder of the `.tf` that holds the task, relative to `~` (`~` for the home itself):
-    /// a play of the task goes to an agent that listens there.
+    /// a play of the task starts an agent there.
     #[serde(default)]
     pub root: String,
     /// The projects of the task: its project chips as paths relative to `~`, or its `root` when it
@@ -684,7 +680,7 @@ pub struct Task {
     /// Why a play does not take it, as the live says it; empty when it does.
     #[serde(default)]
     pub noplay: String,
-    /// An agent has it: it is in a running session, or in a play that waits to be taken.
+    /// An agent has it: it is in a running session.
     #[serde(default)]
     pub locked: bool,
     /// The Claude Code session of the task: the one that closed it (the chip of a done task) or
@@ -1532,7 +1528,7 @@ const OFFERED: usize = 5;
 /// last one first.
 pub fn sessions_of(input: &Input, root: &str) -> Vec<u64> {
     let all = input.sessions.iter().chain(&input.history);
-    let of = all.filter(|s| s.takes == "background" && s.root == root);
+    let of = all.filter(|s| s.takes && s.root == root);
     of.map(|s| s.id).take(OFFERED).collect()
 }
 
@@ -2757,8 +2753,7 @@ mod tests {
             r#"{"nodes":[],"sessions":[
                 {"id":1,"root":"dev/a","claude":"u-1","resume":"tf resume u-1","tasks":[],"agent":{"name":"claude","state":"plan ready",
                  "log":"~/.tf/.agents/5.log","note":""}},
-                {"id":2,"tasks":[]}],
-              "waiting":["dev/a"]}"#,
+                {"id":2,"tasks":[]}]}"#,
         )
         .unwrap();
         let started = i.sessions[0].agent.as_ref().unwrap();

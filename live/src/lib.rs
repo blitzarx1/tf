@@ -95,8 +95,7 @@ mod web {
         send(Msg::GroomRefused(goal as u64, why.to_string()));
     }
 
-    /// A click on the play button as JSON `[tasks, to, model]`, else `null`; `to` is
-    /// always `new`, a new session.
+    /// A click on the play button as JSON `[tasks, model]`, else `null`.
     #[wasm_bindgen]
     pub fn take_play() -> String {
         serde_json::to_string(&crate::app::take_play()).unwrap_or_else(|_| "null".into())

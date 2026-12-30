@@ -1,4 +1,4 @@
-//! The agent the live orchestrator starts for a play that no agent listens for: Claude Code. It is
+//! The agent the live orchestrator starts for a play: Claude Code. It is
 //! started in the background in plan mode. Its questions and its plan wait on the page (`tf host`,
 //! its permission host), and after `start implementation` it goes on with the work, in the auto mode
 //! of Claude Code. For a plan the owner saved it is started in that mode at once, with nothing but

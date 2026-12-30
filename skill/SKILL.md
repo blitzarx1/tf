@@ -1,6 +1,6 @@
 ---
 name: tf
-description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt or a play on the live page), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the job (`!job`) with that id or description), "tf -p <goal>" (implements the plan the owner saved for that goal, with no planning), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
+description: Work the task file of the nearest .tf (the registered one that holds the current directory, else $HOME/.tf). Use when the owner types "tf" (open the live view and wait for the prompt), "tf <n>" (plan and work the first n open tasks together, with the tasks they are blocked by; `tf 1` is the first), "tf -t <ref>" (works the open task with that id or description), "tf -j <ref>" (runs the job (`!job`) with that id or description), "tf -p <goal>" (implements the plan the owner saved for that goal, with no planning), "tf <description>" (create a new task from the words and work it in one go) or "tf update".
 ---
 
 # tf
@@ -74,7 +74,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    only when the reasons matter and the description, the notes and the `!question` tasks around it do not
    say them. A diff and a plan are of their day: read a file as it is now before you change it. Never load
    the transcript of an old session, and never resume or fork one for its context: to go on with an old
-   session is the choice of the owner, who sends it new tasks on the page (rule 12).
+   session is the choice of the owner, who starts a saved plan in it on the page (rule 12).
 
    * For `tf <n>` use `tf list --limit <n>` (`tf 1`: `--limit 1`). These are goals
      in file order. `tf list --next` gives the first work item, which may be a prerequisite.
@@ -229,9 +229,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is one live view for the whole machine, with the tasks of every registered `.tf` and the
     sessions of every agent; `tf live` starts its server when none runs, opens the tab `tf live`
     when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
-    a play goes to an agent that waits in the project while no session runs there, else it starts
-    Claude Code in the background, in plan mode; so many plans go on at once. Never stop or restart it (`tf live stop`,
-    `tf live restart`) unless the owner asks: the agents of other sessions talk to it and wait on it
+    a play always starts a new Claude Code in the background, in plan mode; so many plans go on at once. Never stop or restart it (`tf live stop`,
+    `tf live restart`) unless the owner asks: the agents of other sessions talk to it, and their questions wait on it
     (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). An option
     with a deploy that restarts it, chosen by the owner at the end of a session, is such an ask. A
     bare `tf` stops there (`### tf`). The next
@@ -248,22 +247,12 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     The owner may pick more tasks on the live page (multiselect): before the plan is final run `tf
     session picked` (the picked tasks of your project, one id per line, nothing when none or with no
     live view); the picked tasks are tasks of the plan, one line each, and are added after the
-    approval. The owner may also press play on the page for one task or a multiselect: right after
-    the start run `tf session wait` as a background command, one per session: it exits when a play of
-    a task of your project comes, printing the ids on one line, and then you run it again at once,
-    so that your terminal stays in the list of the page. The owner chooses there who gets a play: a
-    terminal that waits, the last used first, or a new agent in the background. A terminal whose session
-    runs is busy and gets no play until you end that session. When the live stops
-    it connects again by itself. A live that is down is no news: never tell the
-    owner about it, and never check or start it yourself before the next command of `tf`. The tasks
-    of a play are worked
-    as `tf -t <id>`, or as `tf <n>` for several, in the same session. The page shows
-    them in your session already; say that you took them at
-    once, before plan mode and before anything else: `tf session start <id>...`. A task of a running session is locked
-    on the page: it has no play, so nobody plays it a second time while you plan. Then plan mode
-    (rule 3), the plan in `tf deps` order, and `--add` after the approval for the tasks the plan
-    grows by. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no session has; a play you
-    get holds no other. While you work send `tf session update
+    approval. A live that is down is no news: never tell the
+    owner about it, and never check or start it yourself before the next command of `tf`. A task of a
+    running session is locked on the page: it has no play, so nobody plays it a second time while you
+    plan. Then plan mode (rule 3), the plan in `tf deps` order, and `--add` after the approval for the
+    tasks the plan grows by. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no
+    session has. While you work send `tf session update
     <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session
     update <goal> --add <id>` for a task the plan grows by. An agent has one running
     session: a later `tf session start` that shares a task with it takes its place, whatever its first
@@ -282,18 +271,16 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     the order of the plan: it takes the place of the one the live registered for the play, whatever
     its goal), implement, and ask how the session ends (`tf-followup`, the header `End session`).
     You are in the auto mode then: an action that would still need a permission is denied, so go on
-    without it or ask the owner with `AskUserQuestion`. `tf session wait` returns at once for you:
-    another play starts another agent. When a tool says that the owner goes on in a terminal, end
+    without it or ask the owner with `AskUserQuestion`. When a tool says that the owner goes on in a terminal, end
     the turn: they resume this session with the line of the page. `tf resume` sets `TF_AGENT_RUN`
     (never unset or change it), by which the live knows the resumed session as the agent it started;
-    from then on you work as any session does, `tf session wait` included.
+    from then on you work as any session does.
 
-    The live may resume your conversation for new tasks: the owner sent them, or a saved plan, to a
-    session that had ended, and it runs again on its old card, with its old tasks and the new ones. The
-    message is the same `/tf -t <ids>` or `/tf -p <goal>`: work these tasks from the start, as rule 12
-    says, and leave the ones that are done. `tf session start` prints the goal of the session
+    The live may resume your conversation for a saved plan: the owner chose for it a session that had
+    ended, and it runs again on its old card, with its old tasks and the new ones. The
+    message is `/tf -p <goal>`: work the tasks of that plan, and leave the ones that are done. `tf session start` prints the goal of the session
     (`started <goal>`), which is the old one: use it in every later `tf session` command. What you
-    remember is of the day you stopped: read `tf.md` and the code again before you plan or change
+    remember is of the day you stopped: read `tf.md` and the code again before you change
     anything. The branch is the one `base.md` says (`## projects`, Branches).
 
 13. Plan-time channel: while you are in plan mode nothing is written to a `tf.md` (rules 2 and 3);
@@ -401,12 +388,10 @@ Open the live view and wait for the owner. It is the entry of the tf session mod
 task is picked, nothing is planned.
 
 1. Rule 12: run `tf live` (one view for every project, the tab is
-   named `tf live`), then `tf session wait` as a background command. Tell the owner which `tf.md` and the url of the view, and that you wait for a
-   message here or for a play on the live page (a task of this project, or a multiselect). Without
-   `tf` on the `PATH` say so and wait for the message only.
-2. A message of the owner is judged as rule 7 says. A play (the ids `tf session wait` printed) is
-   worked as `tf -t <id>`, or as `tf <n>` for several, in the same session (rule 12). After a
-   play run `tf session wait` again while the session mode lasts; after a message it still waits.
+   named `tf live`). Tell the owner which `tf.md` and the url of the view, and that you wait for a
+   message here; a play on the live page starts an agent of its own. Without `tf` on the `PATH` say
+   so and wait for the message.
+2. A message of the owner is judged as rule 7 says.
 
 ### `tf -t <ref>` and `tf -j <ref>`
 

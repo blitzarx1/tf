@@ -80,7 +80,7 @@ thread_local! {
     static GROOM: RefCell<Option<Vec<u64>>> = const { RefCell::new(None) };
     /// The requests about groomings, the path and the body; the page sends each to the server, in order.
     static GROOMING: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
-    static PLAY: RefCell<Option<(Vec<u64>, String, String)>> = const { RefCell::new(None) };
+    static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
     /// The task typed in the window, as the body of a request; the page sends it to the server.
     static NEW: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
@@ -143,9 +143,9 @@ pub fn take_grooming() -> Vec<(String, String)> {
     GROOMING.with(|g| std::mem::take(&mut *g.borrow_mut()))
 }
 
-/// The tasks the owner sent with the play button, to whom, and the model of the agent, if any since the
+/// The tasks the owner sent with the play button and the model of the agent, if any since the
 /// last call.
-pub fn take_play() -> Option<(Vec<u64>, String, String)> {
+pub fn take_play() -> Option<(Vec<u64>, String)> {
     PLAY.with(|p| p.borrow_mut().take())
 }
 
@@ -3278,10 +3278,6 @@ impl App {
             if let Some(started) = &s.agent {
                 self.started_ui(ui, started, s.finalizing);
             }
-            if s.sent {
-                let text = RichText::new("waits for the terminal").color(colors().blue);
-                ui.label(text.strong());
-            }
             Self::mode_ui(ui, s);
             self.session_id_ui(ui, &s.claude, &s.resume);
             self.commits_ui(ui, &s.commits);
@@ -4637,8 +4633,7 @@ impl App {
         }
         if shown {
             if let Some(model) = self.play_list_ui(ui, &play) {
-                let new = "new".to_string();
-                PLAY.with(|p| *p.borrow_mut() = Some((play.ids.clone(), new, model)));
+                PLAY.with(|p| *p.borrow_mut() = Some((play.ids.clone(), model)));
                 shown = false;
             }
         }
@@ -7315,7 +7310,7 @@ mod tests {
         app.selected = Some(1);
         let one = |id: u64, root: &str| {
             format!(
-                r#"{{"id":{id},"root":"{root}","ended":5,"title":"the login","takes":"background","tasks":[]}}"#
+                r#"{{"id":{id},"root":"{root}","ended":5,"title":"the login","takes":true,"tasks":[]}}"#
             )
         };
         let all = [one(5, "dev/a"), one(6, "dev/b")];
@@ -7398,7 +7393,7 @@ mod tests {
         };
         // the button only opens the list: nothing starts before a model is clicked
         assert_eq!(sent(&["▶ plan"]), None);
-        let to = |model: &str| Some((vec![1], "new".to_string(), model.to_string()));
+        let to = |model: &str| Some((vec![1], model.to_string()));
         assert_eq!(sent(&["▶ plan", "Big 5"]), to("m-big"));
         assert_eq!(sent(&["▶ plan", "Small 5"]), to("m-small"));
     }
@@ -7491,7 +7486,8 @@ mod tests {
         assert_eq!(take_plan(), [(1, "implement", "m-small".to_string())]);
         let text = drawn_text(|ui| app.saved_ui(ui, &s));
         assert!(text.contains("another one runs") && !text.contains("this terminal"));
-        let done = r#"{"id":2,"root":"dev/a","ended":5,"title":"the login","takes":"background","tasks":[]}"#;
+        let done =
+            r#"{"id":2,"root":"dev/a","ended":5,"title":"the login","takes":true,"tasks":[]}"#;
         app.input.history = vec![serde_json::from_str(done).unwrap()];
         click_all(&[start, "the login"], |ui| app.saved_ui(ui, &s));
         assert_eq!(take_plan(), [(1, "implement", "2 m-big".to_string())]);
@@ -7503,7 +7499,8 @@ mod tests {
         let plan = r#"{"id":1,"root":"dev/a","ended":5,"saved":{"changed":[]},"tasks":[{"id":1}]}"#;
         let s: model::Session = serde_json::from_str(plan).unwrap();
         app.input.planned = vec![s.clone()];
-        let done = r#"{"id":2,"root":"dev/a","ended":5,"title":"the login","takes":"background","tasks":[]}"#;
+        let done =
+            r#"{"id":2,"root":"dev/a","ended":5,"title":"the login","takes":true,"tasks":[]}"#;
         app.input.history = vec![serde_json::from_str(done).unwrap()];
         let ctx = egui::Context::default();
         let click = |app: &App, on: &str| {

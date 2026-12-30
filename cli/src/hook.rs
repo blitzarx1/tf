@@ -314,13 +314,10 @@ fn decision(input: &Value, reply: &Reply) -> Option<Value> {
 /// What the model is told when it ends its turn in plan mode.
 const ASK_FOR_IT: &str = "The turn ends in plan mode, and nothing waits for the owner's answer. If the plan is ready, call ExitPlanMode now: it gives the owner the plan with the option to start the implementation, and text in the chat does not. If you need an answer of the owner, ask with AskUserQuestion, with options. If you only answered the owner, or work in the background goes on and the plan waits for it, end the turn again.";
 
-/// The background command that waits for a play as long as a session lasts: no work of the plan.
-const WAITS_FOR_A_PLAY: &str = "tf session wait";
-
 /// Whether something the model started in the background works on after its turn.
 fn works_on(v: &Value) -> bool {
-    let mut tasks = v["background_tasks"].as_array().into_iter().flatten();
-    tasks.any(|t| !text(t, "command").contains(WAITS_FOR_A_PLAY))
+    let tasks = v["background_tasks"].as_array();
+    tasks.is_some_and(|t| !t.is_empty())
 }
 
 /// Whether the end of the turn is sent back to the model: in plan mode, once a turn, and not while
@@ -580,23 +577,19 @@ mod tests {
         assert!(!sent_back(&with("permission_mode", "auto".into())));
         assert!(!sent_back(&with("stop_hook_active", true.into())));
         assert!(!sent_back(&with("hook_event_name", "SessionEnd".into())));
-        // work in the background holds the plan; the wait for a play does not
+        // work in the background holds the plan
         let task = |command: &str| json!([{"type": "shell", "command": command}]);
         assert!(!sent_back(&with("background_tasks", task("make test"))));
         assert!(!sent_back(&with(
             "background_tasks",
             json!([{"type": "subagent"}])
         )));
-        assert!(sent_back(&with(
-            "background_tasks",
-            task("tf session wait")
-        )));
     }
 
     #[test]
     fn a_turn_that_ends_in_plan_mode_is_a_rest() {
         let stop = json!({"hook_event_name": "Stop", "permission_mode": "plan",
-            "stop_hook_active": true, "background_tasks": [{"type": "shell", "command": "tf session wait"}]});
+            "stop_hook_active": true, "background_tasks": []});
         assert_eq!(Event::read(&stop), Some(Event::Rest));
         // the live reads it from what it gets
         assert_eq!(Event::read(&sent(&stop)), Some(Event::Rest));

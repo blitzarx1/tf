@@ -310,8 +310,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   the owner picked on the page (ctrl, cmd or shift click: a multiselect, the union of their cones is
   highlighted), one id per line, for the plan. The `▶ plan` button in the details of a task, or of a
   multiselect, has it planned: a click opens the list of the models, and a click on one starts a new session in the
-  background with it, every time. The session is on the page at once, and focused. An agent in a terminal still
-  runs `tf session wait [--timeout <secs>]`, which waits for a play and prints its ids (exit 3 on a timeout), but the page sends none there.
+  background with it, every time. The session is on the page at once, and focused.
   The `groom` button beside it, for a draft and for a task of the backlog (or `groom 2 of 5 tasks` of a multiselect), has a model put
   the task in order with no planning: a clear title and description, its tags and its links. A click opens the list of the models, and
   a click on one starts it, with a session for each task: `default` is the one the hook `groom` names (Haiku), and the pick is not
@@ -325,9 +324,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   conversation is (`142.0k tokens`, all of which its agent reads again). The session runs again on
   the same card, with its old tasks, the new ones and one log, and its agent goes on with the same
   conversation in the background. The list leaves out a session whose agent works, whose conversation works another
-  session or is open in a terminal, or is not on this machine. A multiselect over several projects starts a session in each. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
-  `tf -t` takes, and not one that an agent has already: a task of a running session, or of a play
-  that waits to be taken, is locked (`· locked` on its card). There is no
+  session or is not on this machine; one that is open in a terminal is refused at the click, with the reason. A multiselect over several projects starts a session in each. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
+  `tf -t` takes, and not one that an agent has already: a task of a running session is locked (`· locked` on its card). There is no
   button where it can plan nothing, only the reason, and of
   a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
   to every `POST /play`. The lock ends with the session; a session whose plan is ready and that
@@ -614,7 +612,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 
 | You type | The agent |
 |---|---|
-| `tf` | opens the live view (`tf live`, one for every project, the browser tab is named `tf live`) and waits: for a message in the agent, or for a play on the live page (a task or a multiselect). It picks nothing by itself: this is the entry of the tf session mode. |
+| `tf` | opens the live view (`tf live`, one for every project, the browser tab is named `tf live`) and waits for a message in the agent. A play on the live page starts an agent of its own. It picks nothing by itself: this is the entry of the tf session mode. |
 | `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (`[todo]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the live page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf -p <goal>` | implements the plan you saved for that goal, with no planning; the live runs it when you start a saved plan. |
