@@ -3,6 +3,11 @@
 The commands of the `tf` binary: their arguments, output and errors, and the code behind them that
 reads and writes `tf.md`.
 
+## `codegraph`
+
+The optional codegraph index of the code of a project: making it, asking it with tf code, and the
+statistics of how agents use it.
+
 ## `context`
 
 What an agent loads before it works, and how tf keeps that small: the levels of context and the

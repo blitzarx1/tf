@@ -52,34 +52,6 @@ tasks tab show what it is showing now.
 ## [draft] focus works across tabs
 `1798621693` `workspaces`
 
-## [draft] optional codegraph usage
-`1798626722` `context` `codegraph`
-
-in cli tf init should accept --codegraph param and if passed also init codegraph index in the .tf.
-making sure agent know how to use codegraph if it is present in the .tf.
-
-there should be also statistics and logs on codegraph usage by the agent.
-
-if there is no codegraph agent works without it.
-
-## [draft] tf init from the ui
-`1798626961`
-`<1798626722` `>1798551030`
-
-there should be possibility to init tf in some new loc. there should be some initial setup with sane
-defaults displayed with possibility to configure
-
-1. git or no git (infered from the folder)
-2. add tf to gitignore or not
-3. finalize session options configuration. deploy meaning, should merge to main be proposed at all,
-   work in new branch or not. worktrees, etc
-4. some custom instructions, hooks (automatically generate skills and custom agents.md etc)
-
-this config and some more on your choice, should create custom agent.md and skills if needed for the
-local .tf to be configured according to users choice.,
-
-the process of initing new .tf should be called `seeding` as we seed the .tf and later grow and customize it along with project development.
-
 ## [draft] web access to a live tf through a proxy
 `1798635088` `live` `wizard` `web` `mobile`\
 `<1798621476` `<1798534042`
@@ -102,6 +74,31 @@ successfull grooming is decomposition to draft tasks.
 
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
+
+## [todo] send notification when action is needed
+`1798667242` `live` `session` `dynamic-plan-mode`
+
+Send the owner a notification when an action of theirs is needed, so that they learn about it
+without having to look for it.
+
+Action is needed every time a session waits for the owner:
+
+- a question to answer;
+- a plan to approve;
+- a result to accept.
+
+How it is delivered:
+
+- It is a browser notification from the live page.
+- It comes only when the page is not in focus. While the owner is looking at the live page, no
+  notification is sent.
+- A click on the notification brings the live page to the front and opens the session that waits.
+
+<details><summary>A</summary>
+
+A: Original wording: send notification when action is needed
+
+</details>
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -234,6 +231,262 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [backlog] each session may work in a git worktree
+`1798666464` `git` `skill` `live`\
+`<1798626961`
+
+A setting of the project, beside `branch: session` and `current`: a session works in a git worktree
+of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
+project is seeded and in `project settings`. It is worth it only when the live also lets two
+sessions implement in one repository at once: today they wait for each other.
+
+## [done] seed a new .tf from the page with defaults
+`1798626961` `cli` `live` `skill`\
+`<1798626722` `<1798630442` `<1797258750` `<1797245528` `<1798666465` `<1798666467` `<1798666468`
+`<1798666469` `<1798666470` `>1798551030`\
+`a4534373-5568-4114-b1cb-b0b71cc1752d` `@9809c6e`
+
+There should be a way to init tf in a new location from the live page. The process is called
+`seeding`: we seed the `.tf`, and later grow and customize it along with the development of the
+project.
+
+The form shows an initial setup with sane defaults, and each of them can be configured:
+
+1. git or no git, inferred from the folder;
+2. add tf to `.gitignore` or not;
+3. the session options: whether a merge into main is proposed at all, what a deploy means, whether
+   the work goes into a new branch or not;
+4. custom instructions and hooks: skills and `AGENTS.md` are made automatically as needed.
+
+From these choices the seeding writes the `AGENTS.md` and the skills the project needs, so that its
+`.tf` is configured as the owner chose.
+
+<details><summary>A · A</summary>
+
+A: Original wording: tf init from the ui
+
+   there should be possibility to init tf in some new loc. there should be some initial setup with
+   sane defaults displayed with possibility to configure
+
+   1. git or no git (infered from the folder)
+   2. add tf to gitignore or not
+   3. finalize session options configuration. deploy meaning, should merge to main be proposed at
+      all, work in new branch or not. worktrees, etc
+   4. some custom instructions, hooks (automatically generate skills and custom agents.md etc)
+
+   this config and some more on your choice, should create custom agent.md and skills if needed for
+   the local .tf to be configured according to users choice.,
+
+   the process of initing new .tf should be called `seeding` as we seed the .tf and later grow and
+   customize it along with project development.
+
+A: The link `seed a project` beside `project settings` opens a window that seeds a `.tf`: in a found
+   repository or a typed folder below `$HOME`, with the choices for git, `.gitignore`, the end of a
+   session, `AGENTS.md`, the draft `grow the seed` and the codegraph index. `tf init` has the same
+   choices as flags, but the settings, which are in `tf config`. No existing file is overwritten.
+
+   Committed in 9809c6e on the branch `an-optional-codegraph-index`. Closed by the option
+   `[danger] close, commit, push, merge into main and push, deploy`:
+   https://github.com/blitzarx1/tf/compare/an-optional-codegraph-index?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: a worktree for each session is a task of its own, `1798666464`, in the backlog.
+
+</details>
+
+## [done] a session shows its use of codegraph
+`1798666463` `live` `cli` `session` `codegraph`\
+`<1798626722` `<1798465390` `<1798453733`\
+`a4534373-5568-4114-b1cb-b0b71cc1752d` `@42c27c9`
+
+The statistics and the logs of the codegraph usage by the agent (1798626722), on the live page:
+
+* each call is in the log of its session, with the goal of the agent and the output it got;
+* the statistics of the session say how many calls there were, by command, how long they took and
+  how much output the agent read.
+
+<details><summary>A</summary>
+
+A: The statistics of a session have a part `code index`: for each command how many calls, how long
+   and how much output. The log says in plain words what each `tf code` call asked.
+
+   Committed in 42c27c9 on the branch `an-optional-codegraph-index`. Closed by the option
+   `[danger] close, commit, push, merge into main and push, deploy`:
+   https://github.com/blitzarx1/tf/compare/an-optional-codegraph-index?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: the time holds the sync and a wait for a permission; calls of subagents are not counted.
+
+</details>
+
+## [done] an optional codegraph index of a project
+`1798626722` `context` `codegraph` `cli` `skill`\
+`<1798666466`\
+`a4534373-5568-4114-b1cb-b0b71cc1752d` `@ccaabd8`
+
+`tf init` accepts `--codegraph`: it then also makes the codegraph index of the project.
+
+* When a project has the index, the agent knows how to use it: it asks the index instead of reading
+  and searching the code.
+* Without codegraph the agent works as it does now.
+* There are statistics and logs of how the agent uses codegraph.
+
+<details><summary>A · A</summary>
+
+A: Original wording: optional codegraph usage
+
+   in cli tf init should accept --codegraph param and if passed also init codegraph index in the
+   .tf. making sure agent know how to use codegraph if it is present in the .tf.
+
+   there should be also statistics and logs on codegraph usage by the agent.
+
+   if there is no codegraph agent works without it.
+
+A: `tf init --codegraph` makes the index in `.codegraph/` beside `.tf`, and `tf code <command>` asks
+   it: it brings the index up to date first, then runs the command. In a project with no index, or
+   with no `codegraph` installed, the agent works as before.
+
+   Committed in ccaabd8 on the branch `an-optional-codegraph-index`. Closed by the option
+   `[danger] close, commit, push, merge into main and push, deploy`:
+   https://github.com/blitzarx1/tf/compare/an-optional-codegraph-index?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: tf does not install codegraph: `npm i -g @colbymchenry/codegraph` (Node 20 to 24). The
+   guide for the agent is printed by `tf code` with no arguments and is no skill file, for every
+   folder of `skill/` is linked into all sessions. `tf skills` names it where an index is.
+
+</details>
+
+## [done] what does this session build?
+`1798666470` `!question` `cli` `live` `skill`\
+`^1798656625`
+
+1798626961 is blocked by the draft 1798626722 (codegraph), but nothing in seeding needs it.
+codegraph is also not installed on this machine. What does this session build? (from ^1798656625)
+
+* Only seeding (Recommended): The link to codegraph is turned around: codegraph waits for seeding
+  and later adds its own row to the form. 1798626722 stays an open task for a session of its own.
+* Seeding and codegraph: Also `tf init --codegraph`, the guidance for the agent, and the usage
+  statistics and logs. Much larger, and needs codegraph installed here to verify it.
+* Codegraph's init part only, with seeding: `tf init --codegraph` and a row in the form that is
+  enabled when codegraph is installed. The usage statistics and logs become a task of their own.
+
+<details><summary>C</summary>
+
+C: Seeding and codegraph
+
+</details>
+
+## [done] how do you choose the new location in the form?
+`1798666469` `!question` `cli` `live` `skill`\
+`^1798630500`
+
+1798626961: how do you choose the new location in the form? The browser cannot give the page a real
+folder path, so the server has to help. (from ^1798630500)
+
+* Type a path, with suggestions (Recommended): You type below `~`, and the server offers the
+  matching subfolders, git repositories marked. A folder that does not exist yet is created when its
+  parent is there.
+* Pick from found repositories: The server lists the git repositories below `~` that have no `.tf`,
+  and you pick one. No typing, but no plain or new folder.
+* Both: The found repositories are listed first, and a typed path works for everything else. The
+  walk of `~` costs a moment when the form opens.
+
+<details><summary>C</summary>
+
+C: Both
+
+</details>
+
+## [done] when the folder has no git repository, what does…
+`1798666468` `!question` `cli` `live` `skill`\
+`^1798626961`
+
+1798626961: when the folder has no git repository, what does the form do about it? (from
+^1798626961)
+
+* Offer `git init`, off (Recommended): The form says there is no git and has a switch to run `git
+  init`. It is off by default, so nothing you did not choose is created.
+* Offer `git init`, on: The same switch, on by default: a new project starts as a repository unless
+  you turn it off.
+* Only say so: The form says there is no git, and hides the settings that need it. You run `git
+  init` yourself.
+
+<details><summary>C</summary>
+
+C: Offer `git init`, off (Recommended)
+
+</details>
+
+## [done] what does seeding generate from your choices…
+`1798666467` `!question` `cli` `live` `skill`\
+`^1798630500`
+
+1798626961: what does seeding generate from your choices, beside `tf.md` and the settings skill
+`tf-<project>-settings`? (from ^1798630500)
+
+* Files by rule, plus a first draft task (Recommended): Written by rule: an `AGENTS.md` with your
+  instructions and a `CLAUDE.md` that imports it, if they are missing. Then a draft `grow the seed`:
+  when you play it, an agent reads the project and proposes skills, hooks and a fuller `AGENTS.md`
+  in a plan.
+* Files by rule only: `AGENTS.md`, `CLAUDE.md` and the settings, filled from the form. The same
+  input always gives the same files. Growing it is left to the draft 1798551030 (seed concept).
+* A model writes them during seeding: A model reads the project and drafts skills, hooks and
+  `AGENTS.md`, which you accept in the form. Slower, costs tokens, and is weaker on the value
+  deterministic.
+
+<details><summary>C</summary>
+
+C: Files by rule, plus a first draft task (Recommended)
+
+</details>
+
+## [done] where does the codegraph index live?
+`1798666466` `!question` `context` `codegraph` `cli` `skill`\
+`^1798626722`
+
+1798626722: where does the codegraph index live? You wrote "in the .tf", but codegraph takes only a
+plain folder name in the project root: `.tf/.codegraph` is refused, and `.tf` itself would mix its
+database and its own `.gitignore` with `tf.md`. (from ^1798626722)
+
+* `.codegraph/` beside `.tf` (Recommended): codegraph's own default place, made with `--local-only`,
+  so it ignores itself in git. Any other tool that knows codegraph finds it too, and `tf.md` is
+  never at risk.
+* In `.tf`, through a symlink: The data is in `.tf/.codegraph` and `.codegraph` in the project root
+  links to it. Follows your words, but there is still an entry in the root, git has to ignore the
+  link too, and codegraph's handling of links is not verified yet.
+
+<details><summary>C</summary>
+
+C: `.codegraph/` beside `.tf` (Recommended)
+
+</details>
+
+## [done] what does the form offer?
+`1798666465` `!question` `cli` `live` `skill`\
+`^1798630442`
+
+1798626961: your draft names worktrees among the session options. Today a session works in the
+project folder, and a worktree is used only for work across several repositories. What does the form
+offer? (from ^1798630442)
+
+* Branch rule only, worktrees later (Recommended): The form has what `tf config` has now: branch,
+  push, merge, deploy, commands, instructions. A worktree for each session becomes a task in the
+  backlog, because the live must then also allow two implementations in one repository.
+* Add `branch: worktree` now: A third value: each session works in a git worktree of its own below
+  `~/.tf/.worktrees`. The skills and `tf config` learn it; implementations in one repository still
+  wait for each other.
+* No worktrees at all: The form has what `tf config` has now, and no task is written for worktrees.
+
+<details><summary>C</summary>
+
+C: Branch rule only, worktrees later (Recommended)
+
+</details>
 
 ## [done] decide how a session ends in planning
 `1798647610` `dynamic-plan-mode` `session` `skill` `live` `cli`\
