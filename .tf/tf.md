@@ -224,6 +224,61 @@ A: Original wording: new universal approach for showing progress in task view, i
 
 </details>
 
+## [draft] finalization option should be configurable in project setup as custom skills
+`1798630442`
+
+## [draft] session stats should show stats by skills and used skills and custom skills
+`1798630464`
+
+## [draft] project configuration could be configured for existing project
+`1798630500`
+
+## [draft] search applies only to the focused tasks, with esc going up one interaction level and a click on empty space returning to the base level, limited to 10 levels
+`1798633627` `live` `graph` `filters`
+
+interactions levels:
+
+idea: if something was focused, then u ran a search search should be applied only to the data on the
+current level.
+
+if u want to get to the lower level eventually reaching base level - u press esc.
+
+usecase: u focused some set of tasks, they are displayed with their tree, u ran search - it is
+applied only to the selected/focused trees not to the whole tasks set, and it ascened the view on 1
+level up.
+
+shortcut to get to base level - click on empty space.
+
+current focus already works like it, it just does not know anything about interactions levels, lets
+wrap it in this framework. lets limiti for now the interaction level by 10. it reminds stack
+datatype
+
+## [draft] wizard titles up to 50 chars, five ranked links without type limit, fixed-size form
+`1798634327` `wizard` `live` `git`\
+`<1796929839`
+
+1. service model limitiations in new task wizard: title - 50 chars max, like commit title. it makes
+   the task title to be perfect fit for commit title, and description to be taken as seed for commit
+   msg.
+2. advice max 5 links ordered by confidence level, and show the confidence level.
+3. links selection should not be limited by chosen type, any link type could be adviced.
+4. i dont like jiggling of the form when new links are adviced or deleted. the form should be sane
+   fixed size with some placeholders, and instructional texts in them. This should be applied to any
+   ui we have now. no shaking and jiggling ui, should be miniamlistic with fixed locations of
+   actionable elements.
+
+in this task also refactor existing titles to be 50 chars max
+
+## [draft] web access to a live tf through a proxy, with task dictation from mobile
+`1798635088` `live` `wizard` `web` `mobile`\
+`<1798621476` `<1798534042`
+
+think of web concept as possibility to attach to some live proxy which leaves in the internet, and
+when attached the proxied web ui, sends communicates with the local machine and sessions.
+
+mobile version could have feature for dictating description of new task, for this we will need some
+kind of mcp and hosting with running tf server on which run in proxiy mode etc...
+
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -355,6 +410,181 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] save the draft of a new task when its window closes, and offer the last 5 drafts when it opens
+`1798634001` `wizard` `live`\
+`<1798625804` `<1798551078` `<1798020751` `<1798634575` `<1798634576`\
+`bb8263f7-47d9-411a-996a-59fed66e413f` `@268ed25`
+
+When the new task window is closed, the draft of the task should be saved to the cache.
+
+When the new task window is opened again, the owner should be able to select a draft from the last 5
+drafts.
+
+<details><summary>A · A</summary>
+
+A: Original wording: save the draft of a new task when its window closes, and select from the last 5
+   drafts when it opens
+
+   if the new task window was closed, the draft of the should be saved to cache, and on the next
+   call of new task window there should be possible to select from the last 5 drafts.
+
+A: A window `new task` that closes with a text in it is kept, and the next one opens empty and offers
+   the last five under `unfinished`.
+
+   * They are in `~/.tf/.tf.db` with their images, in `new_draft` and `new_draft_image`.
+   * One goes when its task is created or when five newer ones are there.
+   * What was typed before a click on one is kept too.
+
+   Committed in 268ed25 on the branch `filters-focus-the-matched-tasks`.
+
+   The owner chose: close, commit, push, merge into main and push, deploy.
+   Pull request:
+   https://github.com/blitzarx1/tf/compare/filters-focus-the-matched-tasks?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: a text is kept when the window closes, not while it is typed: a browser tab that is closed
+   with the window open loses it.
+
+</details>
+
+## [done] search and other filters focus the matched tasks, with a sane debounce
+`1798633314` `filters` `live` `graph`\
+`<1798464256` `<1798448138` `<1798561911` `<1798032174` `<1798034365` `<1798020976` `<1798634577`
+`<1798634578` `<1798634579`\
+`bb8263f7-47d9-411a-996a-59fed66e413f` `@35be85a`
+
+When search or any other filter is set, the matched tasks become focused, so the tasks the filter
+keeps stand out.
+
+The focus follows the filter with a sane debounce, so typing in the search does not refocus the
+graph on every key press.
+
+<details><summary>A · A</summary>
+
+A: Original wording: search or any other filters makes matched tasks focused with some sane debounce
+
+A: A filter lifts the tasks it finds into the layer of a focus once it rests for 0.3 seconds, and the
+   view flies to them.
+
+   * They are not selected: no agent gets them as picks.
+   * With the filters as the page opened, or with none, the view goes back to where it was, unless the
+     owner moved it by hand.
+   * A focus of a task or a session goes before them; Esc, `r` or a click beside the cards ends the
+     layer until the next change.
+
+   The code is in `live/src/app.rs`: `Matches`, `settle` and `lifted`.
+
+   Committed in 35be85a on the branch `filters-focus-the-matched-tasks`.
+
+   The owner chose: close, commit, push, merge into main and push, deploy.
+   Pull request:
+   https://github.com/blitzarx1/tf/compare/filters-focus-the-matched-tasks?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: the cards of the layer cannot be dragged. The tab `areas` was not tried in a browser.
+
+</details>
+
+## [done] for 1798633314: what should happen to the matched tasks once the filter rests?
+`1798634579` `!question` `filters` `live` `graph`\
+`^1798034365`
+
+For 1798633314: what should happen to the matched tasks once the filter rests? Today a focus is also
+a selection: it opens the multiselect in the right bar, lights whole cones whatever the filter says,
+and hands the picked tasks to the planning agents. (from ^1798034365)
+
+* Lift them, no selection (Recommended): The matched tasks alone go up into the layer above the
+  shaded graph and the view flies to them. Nothing is selected, so agents get no picks and the right
+  bar stays free.
+* Only fly to them: The view zooms and pans until all matched tasks are on the screen. No layer: the
+  cards stay in the graph and the others are faded, as today.
+* Full focus, as a session: As a click on a session card: the matched tasks are selected, get the
+  golden border and go up with 3 generations of neighbours, also ones the filter leaves out.
+
+<details><summary>C</summary>
+
+C: Lift them, no selection (Recommended)
+
+</details>
+
+## [done] for 1798633314: how long should the filter rest after the last change before the matched tasks are focused?
+`1798634578` `!question` `filters` `live` `graph`\
+`^1798633314`
+
+For 1798633314: how long should the filter rest after the last change before the matched tasks are
+focused? The fading stays immediate. (from ^1798633314)
+
+* 300 ms (Recommended): Longer than the gap between two keys of normal typing, and still feels like
+  an answer to a click on a chip.
+* 500 ms: Calmer for slow typing; a click on a chip visibly waits. The same rest the layout uses
+  before it is saved.
+* 200 ms: Quickest, but slow typing may start a flight between two keys.
+
+<details><summary>C</summary>
+
+C: 300 ms (Recommended)
+
+</details>
+
+## [done] for 1798633314: where should the view go when the last filter is cleared?
+`1798634577` `!question` `filters` `live` `graph`\
+`^1798020976`
+
+For 1798633314: where should the view go when the last filter is cleared? (from ^1798020976)
+
+* Back to where it was (Recommended): The view flies back to the zoom and place it had before the
+  first filter, unless you moved it by hand meanwhile.
+* Stay where it is: The focus ends and the view does not move. You find your earlier place again by
+  hand.
+
+<details><summary>C</summary>
+
+C: Back to where it was (Recommended)
+
+</details>
+
+## [done] for 1798634001: where should the unfinished tasks of the window be kept, and with what?
+`1798634576` `!question` `wizard` `live`\
+`^1798551078`
+
+For 1798634001: where should the unfinished tasks of the window be kept, and with what? The images
+of one task may take up to 30 MB. (from ^1798551078)
+
+* On disk, without images (Recommended): In ~/.tf/.tf.db: project, type, title, description, tags
+  and links. They survive a reload and a restart. The window says which images to drop again.
+* On disk, with images: The same and the images too, so nothing is dropped again. Five drafts may
+  add up to 150 MB to the file of the live.
+* Only in the open page: With images and nothing on disk, but a reload of the page or a deploy loses
+  all drafts.
+
+<details><summary>C</summary>
+
+C: On disk, with images
+
+</details>
+
+## [done] for 1798634001: when should a draft leave the list of the last 5?
+`1798634575` `!question` `wizard` `live`\
+`^1798551078`
+
+For 1798634001: when should a draft leave the list of the last 5? (from ^1798551078)
+
+* When created or removed (Recommended): Creating the task from it takes it out, and each draft has
+  a × to remove it. Otherwise only a sixth, newer draft pushes the oldest out.
+* Only when created: Creating the task takes it out, and there is no ×: an unwanted draft stays
+  until newer ones push it out.
+* Only when pushed out: The list always keeps the last 5, also the ones you created a task from, so
+  you can reuse them as a template.
+
+<details><summary>C</summary>
+
+C: when created or pushed out, no time limit. works like stack with possibility for the user to pick
+   any from it
+
+</details>
 
 ## [done] the service model proposes the title, the tags and the links of a new task from its description
 `1798628750` `wizard` `live`\
