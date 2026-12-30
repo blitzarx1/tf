@@ -366,15 +366,14 @@ lands in another file in silence. The agent uses them so that every agent does t
   selected, its card has a golden border, and it goes up to a layer above the graph with its cones up
   to 3 generations on each side (the slider `focus generations each side` of `visual` changes the 3).
   The layer has a tree layout of its own, so these tasks stand close to each other however many
-  columns are between them in the graph, which lies under it in a shade. The tasks a filter leaves
-  out go up too, lit; with only the `matched` ones drawn, the hidden ones do not. The layer is laid out anew for each focus, and its cards cannot be dragged;
+  columns are between them in the graph, which lies under it in a shade. A focus shows them whatever the
+  chips say, but only what the level below has (see the levels below). The layer is laid out anew for each focus, and its cards cannot be dragged;
   the graph under it keeps its places. The view flies to the layer in two steps: a zoom out until the
   task is on the screen, none when it is there already, and a fit to the whole layer. The cards rise
-  from their places in the graph while the shade comes, and go back down when the focus ends; from one
-  focus to the next the cards that stay move to their new places. A change of tab makes the layer anew. You can pan and
-  zoom in the layer, and space fits it again. Esc and `r` bring the cards back to the graph and leave
-  the task selected; a click beside the cards, another selection and a change of a filter end the
-  focus too. A dashed link says which task another one came from, `^`, in the colour of its type, and
+  from their places in the graph while the shade comes, and go back down when the level closes; from one
+  level to the next the cards that stay move to their new places. A change of tab makes the layers anew. You can pan and
+  zoom in a layer, and space fits it again. A click on another card only selects it, and the level stays.
+  A dashed link says which task another one came from, `^`, in the colour of its type, and
   orders nothing; the solid ones say what blocks what. Both bars hide, with the buttons in the
   corners of the graph or the keys `[` and `]`.
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
@@ -384,7 +383,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
   view flies to them with their cones, and the card of the session has the golden border too while
-  the focus lasts, also when it has no task yet. The session stays focused when its status changes, also when
+  its level is open, also when it has no task yet. The session stays focused when its status changes, also when
   its proposals become tasks. The details then have a summary of the session, with no
   links, and its log (its times are in UTC): your messages, the ones of the agent, the questions with your answers, the
   plans (folded) and each `tf` call of the agent: what it does in plain words, what the agent wanted, and
@@ -425,7 +424,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   The chips under the interval set it at once: `today`, `yesterday`, `last 3d`, `last 7d` and
   `last 30d` (today is one of their days), in days of UTC. Each is a switch of its own: with several on, a task passes
   when it is in any of them, and with none on there is no limit. The page opens with `last 3d` on: the older tasks are
-  faded. To see only `today`, switch `last 3d` off. A slider you move switches the chips off.
+  faded. That is only a look of the base, no level: a pick
+  takes its place, and a click on `last 3d` switches it off. A slider you move switches the chips off.
   `ctrl+n`, or the link `new task` over the search, opens a window that creates a task: the project, the type (task,
   bug, question or job; it opens with task), the title, the description, the tags and the links. The project is filled in: the one whose area takes the most of the screen at that
   moment, else the one of the selected task, else the one with the most tasks. It and the tags are found as you
@@ -447,10 +447,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the
   sessions; so does the link `search` of the bar. It searches the text; `:p` at its start switches it to the
   projects and `:t` to the tags, which a chip in the input says, and backspace in the empty input goes
-  back to the text. A text counts while you type it, and enter keeps it as a value. Of the projects and
+  back to the text. A text is a preview while you type it, and enter opens a level of it; in the search of the sessions
+  enter keeps it as a value. Of the projects and
   the tags it offers five names: enter takes the first, `↑` and `↓` choose another, a click takes one.
   Esc, enter in the empty input or a click beside it closes the search: a text that was not kept goes, and
-  the values stay in the bar as chips, where a click takes one out. The switch at the right of the
+  the values stay in the bar as chips, where a click takes one out. For the tasks enter in the empty input also applies
+  the tags and the projects you took. The switch at the right of the
   input says how the values of its mode go together: `or` (any of them, the default) or `and` (all of
   them). The texts, the projects and the tags narrow each other. A session has the tags of its tasks.
   The searches are fuzzy: the letters of a typed word stand in order inside one word, not next to each
@@ -464,17 +466,30 @@ lands in another file in silence. The agent uses them so that every agent does t
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
   and a focus light the whole cones of their tasks, whatever the filters say, and fade the rest. With only the
   filtered set drawn the hidden tasks of the cones stay hidden.
-  A filter focuses what it finds: once the search, the chips and the time have rested for 0.3 seconds, the tasks they
-  let through go up into the layer of a focus, alone, and the view flies to them. They are not selected: no agent gets
-  them as picks, and they have no golden border. A focus of a task or of a session goes before them, and they come back
-  when it ends. Esc, `r` or a click beside the cards with nothing selected takes the layer away until the next change of a filter;
-  the filter stays. When the filters are as the page opened again, or let every task through, the view flies back to where it was,
-  unless you moved it by hand meanwhile. The filter the page opens with focuses nothing.
+  **Levels.** A focus, a search and a filter each open a level, and a level works only with the tasks of the one below:
+  focus some tasks, and a search looks only in their trees. The base is every task. Each open level is a layer
+  with a border over the shaded ones under it, and the view flies to it. The tasks that a filter found are not selected: no
+  agent gets them as picks, and they have no golden border. New tasks join the levels they belong to.
+  The chips, the tags and the projects you pick are a preview, which only fades the other tasks, until you press `apply` or enter:
+  all that is picked becomes one level, so `bug` and `question` together show both. A slider of the time opens its
+  level when it rests for 0.3 seconds, and a click on a tag or a project in the details opens one at once. The bar shows
+  the values of the open levels with your picks. A click on a value of a level, or on another chip of its row (a task has one status,
+  one type, one priority and one time), takes that level back with the ones above it, and its values are picks again. What finds
+  nothing opens nothing.
+  Esc closes the search, then drops the picks, then goes one level down; `r` and a click on empty space go to the base,
+  and the picks go too. At the base the view flies back to where it was, unless you moved it by hand meanwhile. A branch has at
+  most 10 levels, and the page says so when you want one more. A focus of tasks that are not in the open level starts from
+  the base, in a branch of its own.
+  The branches are listed over the top of the graph, a row each, the one opened last first, at most 3: the next one pushes out
+  the one you did not open for the longest time. A chip is a level, named by its filter or by what is focused; `all` is the base, and the open
+  level has a golden border. A click on a level of the first row opens it and deletes the ones above it; with ctrl (on
+  every system, not cmd) they are kept, and the next level you open starts a new branch. A click in another row opens
+  its top level. The pointer on a chip says what the click will do. A reload forgets the levels.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
-  selection and a focus are transient: a change of any filter (the search, a chip, the time, what is drawn)
-  drops them. In the details of a task its tags and its paths are chips, as on its card: a click
-  on one makes it the only tag, or the only project, of the search, and so closes the details.
+  selection is transient: a change of any filter (the search, a chip, the time, what is drawn)
+  drops it, and closes no level. In the details of a task its tags and its paths are chips, as on its card: a click
+  on one opens a level of it, and so closes the details.
   The tree lays the trees out by project, the projects by name (a tree is of the project most of its
   tasks have), with an area behind the trees of each project (`project areas` of `visual`). The
   trees of a project always stand together, the newest first: a tree is as new as its root, the

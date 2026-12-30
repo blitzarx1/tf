@@ -1948,6 +1948,34 @@ impl Chips {
         }
     }
 
+    /// The names and the colours of the chips that are on, in the order of the bar.
+    pub fn on(&self) -> Vec<(String, Color32)> {
+        let state = |on: bool, s: State| (on, s.name(), s.color());
+        let muted = theme::colors().muted;
+        let kind = |on: bool, k: Kind| (on, k.name(), k.color().unwrap_or(muted));
+        let level = |on: bool, p: Priority| (on, p.name(), p.color());
+        let all = [
+            state(self.draft, State::Draft),
+            state(self.todo, State::Todo),
+            state(self.in_progress, State::InProgress),
+            state(self.planning, State::Planning),
+            state(self.planned, State::Planned),
+            state(self.backlog, State::Backlog),
+            state(self.done, State::Done),
+            state(self.rip, State::Rip),
+            kind(self.task, Kind::Task),
+            kind(self.bug, Kind::Bug),
+            kind(self.question, Kind::Question),
+            kind(self.job, Kind::Job),
+            level(self.high, Priority::High),
+            level(self.medium, Priority::Medium),
+            level(self.low, Priority::Low),
+        ];
+        let on = all.into_iter().filter(|(on, ..)| *on);
+        on.map(|(_, name, color)| (name.to_string(), color))
+            .collect()
+    }
+
     /// These chips with the ones of `row` as `of` has them.
     pub fn with_row(self, row: Facet, of: Chips) -> Chips {
         let others = [Facet::Status, Facet::Kind, Facet::Priority].into_iter();

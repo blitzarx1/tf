@@ -111,6 +111,20 @@ fn tasks(by: &By, input: &Input, below: Option<&HashSet<u64>>, generations: usiz
     }
 }
 
+/// What a click on a level does. The hint of the click and the click itself both go by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Nothing,
+    /// To the top level of another branch.
+    Switch,
+    /// To the level, with nothing above it.
+    Open,
+    /// To the level; so many above it stay, and the next level starts a branch.
+    Split(usize),
+    /// To the level; so many above it are deleted.
+    Cut(usize),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Branch {
     levels: Vec<Level>,
@@ -233,31 +247,97 @@ impl Levels {
         Ok(())
     }
 
-    /// Opens the level `depth` of the current branch, 0 is the base, and deletes the ones above it.
-    fn cut_to(&mut self, depth: usize) {
-        if !self.current {
+    /// The branches, the one opened last first: their levels, and how many of them are open. Only the
+    /// current branch has open ones.
+    pub fn rows(&self) -> impl Iterator<Item = (&[Level], Option<usize>)> {
+        let rows = self.branches.iter().enumerate();
+        rows.map(|(i, b)| (&b.levels[..], (i == 0 && self.current).then_some(b.at)))
+    }
+
+    /// What a click on the level `depth` (0 is the base) of the branch `row` does; with `keep` nothing is
+    /// deleted.
+    fn step(&self, row: usize, depth: usize, keep: bool) -> Step {
+        if row > 0 || !self.current {
+            return Step::Switch;
+        }
+        let b = &self.branches[0];
+        match b.levels.len().saturating_sub(depth) {
+            0 if b.at == depth => Step::Nothing,
+            above if keep && above > 0 && b.at == depth => Step::Nothing,
+            0 => Step::Open,
+            above if keep => Step::Split(above),
+            above => Step::Cut(above),
+        }
+    }
+
+    /// A click on a level: see `step`.
+    pub fn go(&mut self, row: usize, depth: usize, keep: bool) {
+        if row >= self.branches.len() {
             return;
         }
-        let b = &mut self.branches[0];
-        b.levels.truncate(depth);
-        b.at = b.levels.len();
-        if depth == 0 {
-            self.branches.remove(0);
-            self.current = false;
+        match self.step(row, depth, keep) {
+            Step::Nothing => return,
+            Step::Switch => {
+                let mut b = self.branches.remove(row);
+                b.at = b.levels.len();
+                // the levels over a split are whole again in the branch that is left
+                if let Some(left) = self.branches.first_mut() {
+                    left.at = left.levels.len();
+                }
+                self.branches.insert(0, b);
+                self.current = true;
+            }
+            Step::Open | Step::Split(_) => self.branches[0].at = depth,
+            Step::Cut(_) if depth == 0 => {
+                self.branches.remove(0);
+                self.current = false;
+            }
+            Step::Cut(_) => {
+                let b = &mut self.branches[0];
+                b.levels.truncate(depth);
+                b.at = depth;
+            }
         }
         self.changes += 1;
+    }
+
+    /// What `go` would do, in words.
+    pub fn says(&self, row: usize, depth: usize, keep: bool) -> String {
+        let levels = |n: usize| match n {
+            1 => "the level above it".to_string(),
+            n => format!("the {n} levels above it"),
+        };
+        let what = if depth == 0 { "the base" } else { "this level" };
+        match self.step(row, depth, keep) {
+            Step::Nothing => format!("{what} is open"),
+            Step::Switch => "opens the top level of this branch; nothing is deleted".into(),
+            Step::Open => format!("opens {what}"),
+            Step::Split(n) => format!(
+                "opens {what} and keeps {}: the next level starts a new branch",
+                levels(n)
+            ),
+            Step::Cut(n) => {
+                let kept = if n == 1 { "it is" } else { "they are" };
+                format!(
+                    "opens {what} and deletes {}; with ctrl {kept} kept",
+                    levels(n)
+                )
+            }
+        }
     }
 
     /// One level down; the one that was open is deleted. Nothing at the base.
     pub fn down(&mut self) {
         if let Some(depth) = self.shown().len().checked_sub(1) {
-            self.cut_to(depth);
+            self.go(0, depth, false);
         }
     }
 
     /// To the base: the levels of the current branch are deleted.
     pub fn base(&mut self) {
-        self.cut_to(0);
+        if self.current {
+            self.go(0, 0, false);
+        }
     }
 
     /// Takes back the filter of the level `depth`: the level below it is open, and the ones from it on
@@ -267,13 +347,8 @@ impl Levels {
         let Some(By::Filter(cut)) = level.map(|l| l.by.clone()) else {
             return Cut::default();
         };
-        let b = &mut self.branches[0];
-        if b.at < b.levels.len() {
-            b.at = depth - 1;
-            self.changes += 1;
-        } else {
-            self.cut_to(depth - 1);
-        }
+        let split = self.branches[0].at < self.branches[0].levels.len();
+        self.go(0, depth - 1, split);
         cut
     }
 
@@ -457,6 +532,116 @@ mod tests {
         // the branch that was left is there
         l.base();
         assert_eq!((l.branches.len(), data(&l)), (1, None));
+    }
+
+    /// The levels of each branch and how many are open.
+    fn rows(l: &Levels) -> Vec<(usize, Option<usize>)> {
+        l.rows().map(|(all, at)| (all.len(), at)).collect()
+    }
+
+    fn stack(n: usize) -> Levels {
+        let mut l = levels();
+        for _ in 0..n {
+            l.open(text("t"), &input()).unwrap();
+        }
+        l
+    }
+
+    #[test]
+    fn a_split_makes_a_branch_only_with_its_first_new_level() {
+        let mut l = stack(3);
+        l.go(0, 1, true);
+        assert_eq!(rows(&l), [(3, Some(1))]);
+        // back to the top: nothing was split
+        l.go(0, 3, true);
+        assert_eq!(rows(&l), [(3, Some(3))]);
+        l.go(0, 1, true);
+        l.open(By::Filter(bugs()), &input()).unwrap();
+        assert_eq!(rows(&l), [(2, Some(2)), (3, None)]);
+        // from the base too
+        l.go(0, 0, true);
+        assert_eq!((rows(&l), data(&l)), (vec![(2, Some(0)), (3, None)], None));
+        l.open(text("t1"), &input()).unwrap();
+        assert_eq!(rows(&l), [(1, Some(1)), (2, None), (3, None)]);
+        // a split at its tenth level is no limit for the levels under it
+        let mut l = stack(DEPTH);
+        l.go(0, 2, true);
+        assert_eq!(l.open(text("t"), &input()), Ok(()));
+        assert_eq!(rows(&l), [(3, Some(3)), (DEPTH, None)]);
+    }
+
+    #[test]
+    fn a_plain_click_deletes_what_is_above_and_the_base_the_whole_row() {
+        let mut l = stack(3);
+        l.go(0, 1, false);
+        assert_eq!(rows(&l), [(1, Some(1))]);
+        let mut l = stack(3);
+        l.go(0, 2, true);
+        l.go(0, 2, false);
+        assert_eq!(rows(&l), [(2, Some(2))], "also after a split");
+        l.go(0, 1, true);
+        l.open(text("t"), &input()).unwrap();
+        l.go(0, 0, false);
+        assert_eq!((rows(&l), data(&l)), (vec![(2, None)], None));
+        // the next level starts a row, and the other one stays
+        l.open(text("t"), &input()).unwrap();
+        assert_eq!(rows(&l), [(1, Some(1)), (2, None)]);
+    }
+
+    #[test]
+    fn a_click_on_another_row_opens_its_top_and_the_fourth_pushes_out_the_oldest() {
+        for keep in [false, true] {
+            // rows of 1, 2 and 3 levels, the last one opened first
+            let mut l = stack(3);
+            l.go(0, 1, true);
+            l.open(text("t"), &input()).unwrap();
+            l.go(0, 0, true);
+            l.open(text("t"), &input()).unwrap();
+            assert_eq!(rows(&l), [(1, Some(1)), (2, None), (3, None)]);
+            l.go(2, 1, keep);
+            assert_eq!(rows(&l), [(3, Some(3)), (1, None), (2, None)]);
+            // the one of 2 levels was not opened for the longest time
+            l.go(0, 0, true);
+            l.open(text("t"), &input()).unwrap();
+            assert_eq!(rows(&l), [(1, Some(1)), (3, None), (1, None)]);
+            // at the base every row is another one, the first too
+            l.base();
+            l.go(0, 0, keep);
+            assert_eq!(rows(&l), [(3, Some(3)), (1, None)]);
+        }
+    }
+
+    #[test]
+    fn the_hint_says_what_the_click_does() {
+        for split in [None, Some(0), Some(2)] {
+            let mut l = stack(3);
+            l.go(0, 2, true);
+            l.open(text("t"), &input()).unwrap();
+            l.open(text("t"), &input()).unwrap();
+            if let Some(at) = split {
+                l.go(0, at, true);
+            }
+            let was = rows(&l);
+            for (row, depth) in (0..2).flat_map(|r| (0..=was[r].0).map(move |d| (r, d))) {
+                for keep in [false, true] {
+                    let (says, mut next) = (l.says(row, depth, keep), l.clone());
+                    next.go(row, depth, keep);
+                    let count = |l: &Levels| rows(l).iter().map(|r| r.0).sum::<usize>();
+                    let gone = count(&l) - count(&next);
+                    let case = format!("{split:?} {row} {depth} {keep}: {says}");
+                    assert_eq!(says.contains("deletes"), gone > 0, "{case}");
+                    if gone > 1 {
+                        assert!(says.contains(&format!("the {gone} levels")), "{case}");
+                    }
+                    assert_eq!(says.contains("is open"), next == l, "{case}");
+                    assert_eq!(says.contains("branch;"), row > 0, "{case}");
+                    let splits = rows(&next)[..]
+                        .first()
+                        .is_some_and(|r| r.1.unwrap_or(r.0) < r.0);
+                    assert!(!says.contains("starts a new branch") || splits, "{case}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -446,6 +446,21 @@ impl Filters {
 /// How long a slider of the time rests before it opens a level, in seconds.
 const FILTER_REST: f64 = 0.3;
 
+/// The height of a row of the list of the levels.
+const LAYERS_ROW: f32 = 28.0;
+
+/// How much of a title the chip of a level has.
+const LAYER_CHARS: usize = 24;
+
+/// `text`, cut to `chars` characters.
+fn short(text: &str, chars: usize) -> String {
+    if text.chars().count() <= chars {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(chars - 1).collect();
+    format!("{}…", cut.trim_end())
+}
+
 /// How long the page says why no level opened, in seconds.
 const NOTICE_SECS: f64 = 3.0;
 
@@ -1648,10 +1663,21 @@ impl App {
             .map(|(_, card)| *card)
             .reduce(|a, b| a.union(b));
         let Some(b) = bounds else { return };
+        let b = self.under_list(b, rect.size());
         let frame = focus::fit(b, rect.size(), MAX_FIT_ZOOM);
         let mut meta = MetadataFrame::new(None).load(ui);
         (meta.zoom, meta.pan) = (frame.zoom, frame.pan);
         meta.save(ui);
+    }
+
+    /// `bounds` with room over them for the list of the levels, which is over the top of the graph.
+    fn under_list(&self, mut bounds: egui::Rect, size: egui::Vec2) -> egui::Rect {
+        let rows = self.levels.rows().count();
+        if rows > 0 {
+            let zoom = focus::fit(bounds, size, MAX_FIT_ZOOM).zoom;
+            bounds.min.y -= LAYERS_ROW * rows as f32 / zoom;
+        }
+        bounds
     }
 
     /// Focuses the task `id`: it is the selection, its card is the focused one, and the view
@@ -2340,7 +2366,10 @@ impl App {
         };
         let start = flight.start(view);
         let targets = match (home, bounds) {
-            (None, Some((task, close))) => focus::targets(start, task, close, size, MAX_FIT_ZOOM),
+            (None, Some((task, close))) => {
+                let close = self.under_list(close, size);
+                focus::targets(start, task, close, size, MAX_FIT_ZOOM)
+            }
             _ => [start, home.unwrap_or(start)],
         };
         let (frame, over) = flight.step(ui.input(|i| i.time), view, targets, size);
@@ -4833,6 +4862,145 @@ impl App {
         );
     }
 
+    /// The branches of the levels over the top of the graph, a row each, the one opened last first. A chip
+    /// says what opened its level; the first one is the base. The open level has the golden border, and the
+    /// ones above it are dimmed.
+    fn layers_ui(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        if self.levels.is_empty() {
+            return;
+        }
+        let (now, ctrl) = ctx.input(|i| (i.time, i.modifiers.ctrl));
+        let mut go = None;
+        egui::Area::new(egui::Id::unique("layers"))
+            .fixed_pos(rect.left_top() + egui::vec2(8.0, 36.0))
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                ui.set_max_width((rect.width() - 16.0).max(40.0));
+                for (row, (levels, at)) in self.levels.rows().enumerate() {
+                    let line = egui::ScrollArea::horizontal().id_salt(("layers", row));
+                    line.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            for depth in 0..=levels.len() {
+                                let level = depth.checked_sub(1).map(|i| &levels[i]);
+                                let open = at == Some(depth);
+                                let dim = at.is_none_or(|at| depth > at);
+                                let r = self.layer_chip(ui, (row, depth), level, open, dim);
+                                // some browsers on macOS send a click with ctrl as the right button
+                                let right = ctrl && r.secondary_clicked();
+                                let says = self.levels.says(row, depth, ctrl);
+                                if r.on_hover_text(says).clicked() || right {
+                                    go = Some((row, depth));
+                                }
+                            }
+                        });
+                    });
+                }
+            });
+        if let Some((row, depth)) = go {
+            let was = self.levels.changes;
+            self.go(row, depth, ctrl, now);
+            if self.levels.changes != was {
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// A click on a level of the list.
+    fn go(&mut self, row: usize, depth: usize, keep: bool, now: f64) {
+        let (was, base) = (self.levels.changes, self.levels.data().is_none());
+        self.levels.go(row, depth, keep);
+        if self.levels.changes == was {
+            return;
+        }
+        self.session_landed = true;
+        if base && self.levels.data().is_some() {
+            self.opened(Ok(()), base, now);
+        } else {
+            self.left(now);
+        }
+    }
+
+    /// The chip of a level: the values of its filter in the colours they have in the bar, all in one outline,
+    /// or the title of what is focused.
+    fn layer_chip(
+        &self,
+        ui: &mut egui::Ui,
+        id: (usize, usize),
+        level: Option<&levels::Level>,
+        open: bool,
+        dim: bool,
+    ) -> egui::Response {
+        let line = match open {
+            true => egui::Stroke::new(2.0, colors().gold),
+            // as wide, so that a chip does not move when it opens
+            false => egui::Stroke::new(2.0, colors().muted.gamma_multiply(0.35)),
+        };
+        let frame = egui::Frame::new()
+            .fill(colors().panel)
+            .stroke(line)
+            .corner_radius(12.0)
+            .inner_margin(egui::Margin::symmetric(4, 3));
+        let r = ui.scope(|ui| {
+            if dim {
+                ui.multiply_opacity(0.5);
+            }
+            frame.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (text, color) in self.layer_values(level) {
+                    ui.add(chip(&text, color).sense(egui::Sense::hover()));
+                }
+            })
+        });
+        // the whole outline is the button
+        let rect = r.inner.response.rect;
+        ui.interact(
+            rect,
+            ui.scope_id().with(("layer", id)),
+            egui::Sense::click(),
+        )
+    }
+
+    /// The texts and the colours of the chips of a level; None is the base.
+    fn layer_values(&self, level: Option<&levels::Level>) -> Vec<(String, Color32)> {
+        let Some(level) = level else {
+            return vec![("all".into(), colors().grey)];
+        };
+        let cut = match &level.by {
+            levels::By::Filter(cut) => cut,
+            levels::By::Focus { ids, session } => {
+                let session = session.as_ref().and_then(|(id, _)| self.session(*id));
+                let first = self.input.nodes.iter().find(|t| ids.contains(&t.id));
+                let (title, color) = match (session, first) {
+                    (Some(s), _) if !s.title.is_empty() => (s.title.clone(), colors().blue),
+                    (Some(s), _) => (self.session_title(s), colors().blue),
+                    (None, Some(t)) => (t.title.clone(), t.color()),
+                    (None, None) => ("focus".into(), colors().grey),
+                };
+                return vec![(short(&title, LAYER_CHARS), color)];
+            }
+        };
+        let mut out = Vec::new();
+        for (by, of) in [
+            (By::Text, &cut.texts),
+            (By::Projects, &cut.projects),
+            (By::Tags, &cut.tags),
+        ] {
+            for v in of.of() {
+                out.push((short(v, LAYER_CHARS), by.color(v)));
+            }
+        }
+        out.extend(cut.chips.on());
+        let days = model::PRESETS.iter().zip(cut.presets.0);
+        let days = days.filter(|(_, on)| *on);
+        out.extend(days.map(|(p, _)| (p.name.to_string(), colors().grey)));
+        if !cut.presets.any() && cut.uses(Facet::Time) {
+            let end = |at: Option<u64>| at.map(model::utc).unwrap_or_default();
+            let text = format!("{} - {}", end(cut.span.from), end(cut.span.to));
+            out.push((text.trim().to_string(), colors().grey));
+        }
+        out
+    }
+
     /// Why no level opened, over the top of the graph for a moment.
     fn notice_ui(&mut self, ctx: &egui::Context, rect: egui::Rect) {
         let now = ctx.input(|i| i.time);
@@ -5993,6 +6161,7 @@ impl App {
         }
         self.keep_layout(ui, corner);
         self.bar_toggles(ui.ctx(), rect);
+        self.layers_ui(ui.ctx(), rect);
         self.notice_ui(ui.ctx(), rect);
         self.route();
         let meta = MetadataFrame::new(None).load(ui);
@@ -6222,6 +6391,7 @@ impl eframe::App for App {
             self.step_flight(ui, out.response.rect);
             self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
+            self.layers_ui(ui.ctx(), out.response.rect);
             self.notice_ui(ui.ctx(), out.response.rect);
             self.route();
             self.draw_wires(ui, out.response.rect, &drawn);
@@ -10261,6 +10431,117 @@ mod tests {
         click_filter(&mut app, "rip");
         click_filter(&mut app, "nothing matches");
         assert!(app.levels.is_empty() && app.filters.chips.rip);
+    }
+
+    /// Clicks `text` in the list of the levels, with ctrl when `ctrl` is true.
+    fn click_layer(app: &mut App, ctx: &egui::Context, text: &str, ctrl: bool) {
+        // a list that has just come takes a frame to know its size
+        for _ in 0..2 {
+            frame(app, ctx, vec![]);
+        }
+        let pos = text_at(app, ctx, text).unwrap_or_else(|| panic!("no `{text}`"));
+        let modifiers = match ctrl {
+            true => egui::Modifiers::CTRL,
+            false => egui::Modifiers::NONE,
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        let keys = |m| egui::Event::ModifiersChanged(m);
+        frame(
+            app,
+            ctx,
+            vec![keys(modifiers), egui::Event::PointerMoved(pos)],
+        );
+        frame(app, ctx, vec![button(true)]);
+        frame(app, ctx, vec![button(false)]);
+        frame(app, ctx, vec![keys(egui::Modifiers::NONE)]);
+    }
+
+    #[test]
+    fn the_list_goes_to_a_level_and_a_click_with_ctrl_starts_a_branch() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        let level = |app: &mut App, text: &str| {
+            let cut = Cut {
+                texts: Values::texts([text].into_iter(), false),
+                ..Default::default()
+            };
+            assert!(app.open_filter(cut, 1.0));
+        };
+        let rows = |app: &App| -> Vec<(usize, Option<usize>)> {
+            app.levels.rows().map(|(all, at)| (all.len(), at)).collect()
+        };
+        // a closed bar leaves no other chip of the texts on the page
+        app.right_open = false;
+        assert_eq!(text_at(&mut app, &ctx, "all"), None, "no level, no list");
+        app.focus_on(8, 1.0);
+        level(&mut app, "t");
+        level(&mut app, "t6");
+        assert_eq!(rows(&app), [(3, Some(3))]);
+        click_layer(&mut app, &ctx, "t", true);
+        assert_eq!(rows(&app), [(3, Some(2))]);
+        level(&mut app, "t7");
+        assert_eq!(rows(&app), [(3, Some(3)), (3, None)]);
+        // the other row
+        click_layer(&mut app, &ctx, "t6", false);
+        assert_eq!(app.levels.data(), Some(&HashSet::from([6])));
+        assert_eq!(rows(&app), [(3, Some(3)), (3, None)]);
+        // a plain click deletes the levels above, and the base the row
+        click_layer(&mut app, &ctx, "t", false);
+        assert_eq!(rows(&app), [(2, Some(2)), (3, None)]);
+        click_layer(&mut app, &ctx, "all", false);
+        assert_eq!((rows(&app), app.levels.data()), (vec![(3, None)], None));
+        // the tab of the tags has the list too
+        app.set_view(View::Tags);
+        click_layer(&mut app, &ctx, "all", false);
+        assert_eq!(app.levels.data(), Some(&HashSet::from([7])));
+    }
+
+    #[test]
+    fn a_level_has_the_chips_of_what_opened_it() {
+        let app = app(FOUR);
+        let text = |by| {
+            let set = HashSet::new();
+            let values = app.layer_values(Some(&levels::Level { by, set }));
+            values.into_iter().map(|v| v.0).collect::<Vec<_>>()
+        };
+        let cut = Cut {
+            texts: Values::texts(["a text that is longer than a chip"].into_iter(), false),
+            tags: Values::new(BTreeSet::from(["live".into(), "cli".into()]), false),
+            chips: model::Chips {
+                bug: true,
+                done: true,
+                low: true,
+                ..Default::default()
+            },
+            presets: model::Presets::opening(),
+            ..Default::default()
+        };
+        let want = [
+            "a text that is longer t…",
+            "cli",
+            "live",
+            "done",
+            "bug",
+            "low",
+            "last 3d",
+        ];
+        assert_eq!(text(levels::By::Filter(cut)), want);
+        let span = model::Span {
+            from: Some(1792321200),
+            to: None,
+        };
+        let cut = Cut {
+            span,
+            ..Default::default()
+        };
+        assert_eq!(text(levels::By::Filter(cut)), ["2026-10-18 11:00 UTC -"]);
+        let ids = BTreeSet::from([2]);
+        assert_eq!(text(levels::By::Focus { ids, session: None }), ["b"]);
     }
 
     #[test]
