@@ -53,6 +53,11 @@ movement of the view.
 Putting a draft or a backlog task in order before planning: what the model reads and proposes, and
 how the owner corrects and accepts it.
 
+## `ilayer`
+
+The interaction layers of the live page: the stack of levels that a focus, a search or a filter
+opens, its branches, and the list that shows them.
+
 ## `install`
 
 How tf gets on a machine and stays current: the installer, `tf update`, the dependencies and the

@@ -150,72 +150,6 @@ the process of initing new .tf should be called `seeding` as we seed the .tf and
 ## [draft] project configuration could be configured for existing project
 `1798630500`
 
-## [todo] focus, search and filters stack up as interaction levels, with esc going one level back and a click on empty space returning to the base level
-`1798633627` `live` `graph` `filters`
-
-The live page should know about interaction levels. They work like a stack: the base level shows the
-whole set of tasks, and each focus, confirmed search or filter change puts a new level on top that
-works only with the data of the level below it.
-
-The focus already works much like this, but it knows nothing about levels. It should be wrapped in
-this framework.
-
-**How it works**
-
-- Focusing a set of tasks shows them with their trees, as now, and is a level of its own.
-- A search applies only to the data of the current level, not to the whole set of tasks. It becomes
-  a new level only when it is confirmed with `enter`; until then the level is not confirmed and is
-  in a preview state.
-- Every change of the other filters (status, type, tags, time) opens a level too, except switching
-  off or loosening a filter that opened a level.
-- Switching off or loosening such a filter returns the view to the level below the one that filter
-  opened, and the levels above it close.
-- The data available for filtering on the next level is always the data of the current level.
-- `esc` goes one level down, and pressed repeatedly it reaches the base level. While a search is
-  still a preview, `esc` drops the preview and stays on the current level.
-- A click on empty space is the shortcut straight to the base level.
-- For now there are at most 10 interaction levels. When the owner focuses, searches or filters at
-  the 10th level, nothing new opens, and a short message says that the limit is reached.
-
-**Example**
-
-1. The owner focuses some tasks, and they are displayed with their trees.
-2. The owner types a search: it looks only in the focused trees, and the result is a preview.
-3. The owner presses `enter`: the search is confirmed, and the view goes one level up.
-4. `esc` returns to the focused trees, and another `esc` to the base level.
-
-**How it looks**
-
-The levels are visible as layers: each one is an overlay area with visible bounds, and the previous
-layers stay shaded beneath it.
-
-<details><summary>A</summary>
-
-A: Original wording: search applies only to the focused tasks, with esc going up one interaction
-   level and a click on empty space returning to the base level, limited to 10 levels
-
-   interactions levels:
-
-   idea: if something was focused, then u ran a search search should be applied only to the data on
-   the current level.
-
-   if u want to get to the lower level eventually reaching base level - u press esc.
-
-   usecase: u focused some set of tasks, they are displayed with their tree, u ran search - it is
-   applied only to the selected/focused trees not to the whole tasks set, and it ascened the view on
-   1 level up.
-
-   shortcut to get to base level - click on empty space.
-
-   current focus already works like it, it just does not know anything about interactions levels,
-   lets wrap it in this framework. lets limiti for now the interaction level by 10. it reminds stack
-   datatype
-
-   layers should be visible like overlay areas with visible bounds, leaving shaded on the previous
-   layers
-
-</details>
-
 ## [draft] wizard titles up to 50 chars, five ranked links without type limit, fixed-size form
 `1798634327` `wizard` `live` `git`\
 `<1796929839`
@@ -277,65 +211,6 @@ A: Original wording: possibility to continue conversation in ended session, it c
 
 </details>
 
-## [todo] interaction layers shown as an ordered horizontal list of filter chips, where a click goes to a level and deletes all levels above it, and a click with ctrl starts a new branch
-`1798637190` `live` `filters` `graph` `ilayer`\
-`<1798633627` `<1798464256`
-
-The interaction layers of the live page should be visible as an ordered horizontal list. Each item
-of the list is one layer, drawn as the chip of the filter that made it.
-
-**What a click does**
-
-- A click without a modifier key on a layer of the current branch opens the layer: it goes to that
-  level and deletes all the levels above it.
-- A click with ctrl on a layer of the current branch opens the layer too, but by default it splits
-  the branch: the owner can start a new path in the hierarchy from that layer, and nothing is
-  deleted.
-- A click on a chip of another branch only switches to that branch and opens its top level, and
-  nothing is deleted. It does the same with ctrl and without it.
-- The key is ctrl everywhere, on every system.
-- On hover over a layer an info message says what the click will do. It depends on whether the
-  modifier key is pressed or not.
-
-**Branches**
-
-- When a new path starts from a lower layer, the layers that were above it stay as a separate branch
-  the owner can return to.
-- Each branch is a row of chips of its own. A click on a chip in another row switches to that branch
-  and always opens its top level, whichever chip of the row was clicked.
-- The rows are always ordered by when they were last opened, the most recent first. So the owner can
-  see which branch is the last one and would be replaced.
-- There can be at most 3 branches. The next branch pushes out the last one: the one that was not
-  opened for the longest time.
-
-**Not a part of this task: filters that work as "or"**
-
-Their confirmation is a separate task, and this one waits for it. What it has to cover:
-
-- Filters that work as "or" should have some kind of confirmation: the owner picks the values first,
-  then confirms the layer.
-- All the values confirmed together are applied on one level, with the same data as the input for
-  the filtering.
-- Why: if each "or" filter made a level of its own, every next one would work only on the result of
-  the one before. The result would get shorter, while it is expected to widen.
-
-<details><summary>A</summary>
-
-A: Original wording: interaction layers shown as an ordered horizontal list of filter chips, where a
-   click opens a layer, a new path can start, and going to a level deletes all levels above it
-
-   interaction layers should be displayed as ordered horizontal list, each item of which depicts the
-   chip of corresponding filter. clicking an any layer in this list opens it. making possibility to
-   start new path in the layers hierarchy. there should also be possibilityi to go to the level
-   deleting all levels above it
-
-   maybe separate task. filters working as or, should have some kind of confirmation mechanism to
-   confirm the layer so they can be applied on 1 level, using the same data as input for filtration,
-   in other case the consecutive application of or filters would shorten the result, while it is
-   expected to widen
-
-</details>
-
 ## [draft] questions answered in a grooming session are shown like those in a planning session, in the full session view
 `1798637889` `session` `live` `grooming`\
 `<1798551116`
@@ -344,16 +219,38 @@ questions answering mechainc in session which is in grooming stage should be the
 which is in planning stage - meaning they should be displayed in the same style and in the same
 place (in full session view, not is session card)
 
-## [draft] remove matched filter functionality and move title after description in the new task modal
-`1798638085` `filters` `live` `wizard`\
+## [todo] remove the matched control from the filters of the live page
+`1798638085` `filters` `live` `wizard` `ilayer`\
 `<1798637190` `<1798633627`
 
-1. remove matched filter functionality. we can achieve the same result with new our interaction
-   levels.
+Remove the matched filter functionality from the live page. It is not needed any more: the new
+interaction levels give the same result.
 
-2. move title after description in task creation modal, putting it in the area where service model
-   helps filling. when madal is opened the description should be focused and have cursor inside
-   ready to type
+- Only the matched control in the filters goes.
+- Filters and search still focus what they match.
+
+**Split into its own task**
+
+The change of the window that creates a task is not part of this task. It becomes a task of its own
+that waits for nothing, with this text:
+
+- Move the title below the description, into the area where the service model helps with the
+  filling.
+- When the window opens, the description is focused and has the cursor inside, ready to type.
+
+<details><summary>A</summary>
+
+A: Original wording: remove matched filter functionality and move title after description in the new
+   task modal
+
+   1. remove matched filter functionality. we can achieve the same result with new our interaction
+      levels.
+
+   2. move title after description in task creation modal, putting it in the area where service
+      model helps filling. when madal is opened the description should be focused and have cursor
+      inside ready to type
+
+</details>
 
 ## [todo] log in to and out of claude from the live page
 `1798638996` `live` `cli` `session`\
@@ -378,6 +275,111 @@ A: Original wording: possibility to do claude login and logout in the ui
    possibility to do claude login/logout in the ui
 
 </details>
+
+## [todo] remove the play icon from the plan button everywhere
+`1798640930` `live`\
+`<1798202515`
+
+Remove the play icon from every plan button on the live page: the button of the task view and the
+button of a multiselect (`plan 3 of 5 tasks`).
+
+The button was renamed to `plan` in 1798202515, so its label now says what a click does. The icon is
+still there and adds nothing to that.
+
+<details><summary>A</summary>
+
+A: Original wording: remove the play icon on the plan button everywhere
+
+</details>
+
+## [todo] a task reference in any view is a link that shows the task card on hover
+`1798641091` `live` `graph`\
+`<1798195584` `<1798188590`
+
+Wherever a task is referred to, in any view, it shows only its id. It should be a link instead, and
+hovering over the link should show the task card.
+
+A click on the link keeps what it does today.
+
+<details><summary>A</summary>
+
+A: Original wording: a task reference in any view shows only its id; it should be a link that shows
+   the task card on hover
+
+   referring to a task in ANY view now shows only id. i want it to be link and to shouw task card on
+   hover over the link
+
+</details>
+
+## [todo] task shows its lifecycle with the session links of each stage in which it was performed
+`1798641788` `session` `live`\
+`<1798625384` `<1798628144` `<1798625135`
+
+The task should display its lifecycle, with a link to the session in which each corresponding stage
+was performed.
+
+The task is not limited to one session. It can be groomed in one session, planned in another,
+groomed again in a third and implemented in a fourth.
+
+The owner's decided restrictions:
+
+- Only one session works on the task at a time.
+- The next stage starts after the previous session has ended.
+- When a session stops before its stage is finished, the next session takes the task over as soon as
+  the previous one ends.
+
+These restrictions are implemented explicitly, so that a whole class of problems with races and
+similar problems is excluded.
+
+<details><summary>A</summary>
+
+A: Original wording: task should display it lifecycle with session links in which the corresponding
+   stage was performed
+
+   no need to limit task to 1 session. it can be groomed in 1 session, planned in other, regroomed
+   in another, implemented in other...
+
+   think of sane restrictions and lets explicitly implement them if any needed at all, to exlcude
+   class of problems with races and other problems
+
+</details>
+
+## [todo] make the sidebars almost monochrome, with color kept for links
+`1798642395` `live` `filters`\
+`<1798032174` `<1798539524` `<1797430363`
+
+The left and the right sidebar of the live page are too colorful now. Make their look more silent:
+almost everything in both of them becomes monochrome.
+
+* Links keep the link color.
+* Active chips are shown by font weight and a background fill, not by a color of their own.
+* Fading sets apart what is less important or not active.
+* The colors that carry a meaning, like the type badges (`b`, `q`, `j`) and the states of the tasks,
+  become monochrome too. They are told apart by letter, weight and fill.
+* The `tf` mark in the header stays gold (`#ffdd33`), as the one gold accent.
+* Everything else stays almost monochrome.
+
+<details><summary>A</summary>
+
+A: Original wording: make the sidebar ui almost monochrome, keeping links in link color and showing
+   active chips by weight, background and fading
+
+   make the sidebars ui more silent. now it is too colorful. make it almost monochrome, keeping
+   links as link color and using font weight, background filling ffor active chips, and fading. but
+   keeping everything almost monochrome
+
+</details>
+
+## [draft] a per-project queue for implementation of planned tasks, at most 10 long, chosen after planning instead of starting at once
+`1798642701` `dynamic-plan-mode` `live`\
+`<1798225695`
+
+per project queue for implementation:
+
+after task is planned, choose implement now or queue for implementation. this can regulate the
+parallel planning and implementation of tasks in 1 project. makes implementation order transparent.
+queue size id 10 max when queued for implementaiton reuses 'save as plan and implement later
+functionalit'
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -510,6 +512,343 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] interaction layers shown as an ordered horizontal list of filter chips, where a click goes to a level and deletes all levels above it, and a click with ctrl starts a new branch
+`1798637190` `live` `filters` `graph` `ilayer`\
+`<1798633627` `<1798641104` `<1798464256` `<1798641109` `<1798641110` `<1798641111`\
+`16304d5f-f062-4948-9c2d-72ba6f7c22f6` `@8dfd461`
+
+The interaction layers of the live page should be visible as an ordered horizontal list. Each item
+of the list is one layer, drawn as the chip of the filter that made it.
+
+**What a click does**
+
+- A click without a modifier key on a layer of the current branch opens the layer: it goes to that
+  level and deletes all the levels above it.
+- A click with ctrl on a layer of the current branch opens the layer too, but by default it splits
+  the branch: the owner can start a new path in the hierarchy from that layer, and nothing is
+  deleted.
+- A click on a chip of another branch only switches to that branch and opens its top level, and
+  nothing is deleted. It does the same with ctrl and without it.
+- The key is ctrl everywhere, on every system.
+- On hover over a layer an info message says what the click will do. It depends on whether the
+  modifier key is pressed or not.
+
+**Branches**
+
+- When a new path starts from a lower layer, the layers that were above it stay as a separate branch
+  the owner can return to.
+- Each branch is a row of chips of its own. A click on a chip in another row switches to that branch
+  and always opens its top level, whichever chip of the row was clicked.
+- The rows are always ordered by when they were last opened, the most recent first. So the owner can
+  see which branch is the last one and would be replaced.
+- There can be at most 3 branches. The next branch pushes out the last one: the one that was not
+  opened for the longest time.
+
+**Not a part of this task: filters that work as "or"**
+
+Their confirmation is a separate task, and this one waits for it. What it has to cover:
+
+- Filters that work as "or" should have some kind of confirmation: the owner picks the values first,
+  then confirms the layer.
+- All the values confirmed together are applied on one level, with the same data as the input for
+  the filtering.
+- Why: if each "or" filter made a level of its own, every next one would work only on the result of
+  the one before. The result would get shorter, while it is expected to widen.
+
+<details><summary>A · A</summary>
+
+A: Original wording: interaction layers shown as an ordered horizontal list of filter chips, where a
+   click opens a layer, a new path can start, and going to a level deletes all levels above it
+
+   interaction layers should be displayed as ordered horizontal list, each item of which depicts the
+   chip of corresponding filter. clicking an any layer in this list opens it. making possibility to
+   start new path in the layers hierarchy. there should also be possibilityi to go to the level
+   deleting all levels above it
+
+   maybe separate task. filters working as or, should have some kind of confirmation mechanism to
+   confirm the layer so they can be applied on 1 level, using the same data as input for filtration,
+   in other case the consecutive application of or filters would shorten the result, while it is
+   expected to widen
+
+A: The levels are rows of chips over the graph, with at most 3 branches.
+
+   The hint of a click and the click go by the same rule (`Levels::step`). A click on empty space
+   and `r` also drop the picks that were not applied.
+
+   Committed on the branch `interaction-levels`. The owner chose to close, commit, push, merge into
+   `main` and deploy. Merge request: https://github.com/blitzarx1/tf/pull/new/interaction-levels
+
+   Note: a click with ctrl was tried in Chrome with simulated input only, not by hand on macOS.
+
+</details>
+
+## [done] filters that work as "or" are confirmed together and make one interaction level
+`1798641104` `live` `filters` `ilayer`\
+`<1798633627` `<1798641107`\
+`16304d5f-f062-4948-9c2d-72ba6f7c22f6` `@90212b9`
+
+Filters that work as "or" should have some kind of confirmation: the owner picks the values first,
+then confirms the layer.
+
+- All the values confirmed together are applied on one level, with the same data as the input for
+  the filtering.
+- Why: if each "or" filter made a level of its own, every next one would work only on the result of
+  the one before. The result would get shorter, while it is expected to widen.
+
+<details><summary>A</summary>
+
+A: The picks of the filters are a preview until `apply` or enter makes one level of them.
+
+   A slider of the time still opens its level when it rests. A click on a value of a level makes
+   its values picks again.
+
+   Committed on the branch `interaction-levels`. The owner chose to close, commit, push, merge into
+   `main` and deploy. Merge request: https://github.com/blitzarx1/tf/pull/new/interaction-levels
+
+</details>
+
+## [done] focus, search and filters stack up as interaction levels, with esc going one level back and a click on empty space returning to the base level
+`1798633627` `live` `graph` `filters`\
+`<1798464256` `<1798633314` `<1798641105` `<1798641106` `<1798641108` `<1798641112`\
+`16304d5f-f062-4948-9c2d-72ba6f7c22f6` `@53cd8a4`
+
+The live page should know about interaction levels. They work like a stack: the base level shows the
+whole set of tasks, and each focus, confirmed search or filter change puts a new level on top that
+works only with the data of the level below it.
+
+The focus already works much like this, but it knows nothing about levels. It should be wrapped in
+this framework.
+
+**How it works**
+
+- Focusing a set of tasks shows them with their trees, as now, and is a level of its own.
+- A search applies only to the data of the current level, not to the whole set of tasks. It becomes
+  a new level only when it is confirmed with `enter`; until then the level is not confirmed and is
+  in a preview state.
+- Every change of the other filters (status, type, tags, time) opens a level too, except switching
+  off or loosening a filter that opened a level.
+- Switching off or loosening such a filter returns the view to the level below the one that filter
+  opened, and the levels above it close.
+- The data available for filtering on the next level is always the data of the current level.
+- `esc` goes one level down, and pressed repeatedly it reaches the base level. While a search is
+  still a preview, `esc` drops the preview and stays on the current level.
+- A click on empty space is the shortcut straight to the base level.
+- For now there are at most 10 interaction levels. When the owner focuses, searches or filters at
+  the 10th level, nothing new opens, and a short message says that the limit is reached.
+
+**Example**
+
+1. The owner focuses some tasks, and they are displayed with their trees.
+2. The owner types a search: it looks only in the focused trees, and the result is a preview.
+3. The owner presses `enter`: the search is confirmed, and the view goes one level up.
+4. `esc` returns to the focused trees, and another `esc` to the base level.
+
+**How it looks**
+
+The levels are visible as layers: each one is an overlay area with visible bounds, and the previous
+layers stay shaded beneath it.
+
+<details><summary>A · A</summary>
+
+A: Original wording: search applies only to the focused tasks, with esc going up one interaction
+   level and a click on empty space returning to the base level, limited to 10 levels
+
+   interactions levels:
+
+   idea: if something was focused, then u ran a search search should be applied only to the data on
+   the current level.
+
+   if u want to get to the lower level eventually reaching base level - u press esc.
+
+   usecase: u focused some set of tasks, they are displayed with their tree, u ran search - it is
+   applied only to the selected/focused trees not to the whole tasks set, and it ascened the view on
+   1 level up.
+
+   shortcut to get to base level - click on empty space.
+
+   current focus already works like it, it just does not know anything about interactions levels,
+   lets wrap it in this framework. lets limiti for now the interaction level by 10. it reminds stack
+   datatype
+
+   layers should be visible like overlay areas with visible bounds, leaving shaded on the previous
+   layers
+
+A: A focus, a search and a filter each open a level on the tasks of the one below.
+
+   The stack is `live/src/levels.rs`. A level is a recipe, counted again at each update. Older tests
+   that expected a focus to replace another one, or to end with a click on a card, follow the new
+   rule.
+
+   Committed on the branch `interaction-levels`. The owner chose to close, commit, push, merge into
+   `main` and deploy. Merge request: https://github.com/blitzarx1/tf/pull/new/interaction-levels
+
+</details>
+
+## [done] how should 1798637190 be planned?
+`1798641112` `!question` `live` `graph` `filters`\
+`^1798633627`
+
+The interaction levels (1798633627) are not implemented, and that task is attached to a session of
+its own, so this session may not work it. The or-confirmation this task waits for was not written,
+so I proposed it as p1. How should 1798637190 be planned? (from ^1798633627)
+
+* Plan only this task (Recommended): The plan is written against the levels as 1798633627 describes
+  them. You save it, and it is implemented after 1798633627 and p1 are done. If the code of the
+  levels turns out different, the implementing agent adapts or asks.
+* Plan this task and p1: The same, but p1 is planned and implemented here too. Both still wait until
+  1798633627 is done in its own session.
+* Plan all three together: You end the session of 1798633627 on the page, which frees the task. Then
+  this session takes it, and levels, or-confirmation and branches get one design and one
+  implementation.
+
+<details><summary>C</summary>
+
+C: Plan all three together
+
+</details>
+
+## [done] after a click with ctrl on a lower layer in 1798637190, when does the new branch get its row?
+`1798641111` `!question` `live` `filters` `graph` `ilayer`\
+`^1798637190`
+
+After a click with ctrl on a lower layer in 1798637190, when does the new branch get its row? With 3
+branches there, that is also the moment the oldest one is pushed out. (from ^1798637190)
+
+* When its first new level opens (Recommended): The click only shows the lower layer; the layers
+  above it stay in the row, dimmed. The next focus, search or filter makes the new row. Looking at a
+  lower layer never costs you a branch.
+* At once, at the click: A second row with the layers up to the clicked one appears immediately and
+  is the current one. The oldest of 3 branches is pushed out even when you open nothing new.
+
+<details><summary>C</summary>
+
+C: When its first new level opens (Recommended)
+
+</details>
+
+## [done] in 1798637190, what do esc and a click on empty space do to the layers they leave?
+`1798641110` `!question` `live` `filters` `graph` `ilayer`\
+`^1798633627`
+
+In 1798637190, what do esc and a click on empty space do to the layers they leave? 1798633627 says
+only that esc goes one level down and empty space goes to the base. (from ^1798633627)
+
+* Both delete the layers they leave (Recommended): The same as a plain click on a lower chip. At the
+  base the current row is gone, and the other branches stay in the list. Only ctrl keeps layers.
+* Esc deletes, empty space keeps the branch: Esc removes the top layer. A click on empty space shows
+  the base and leaves the whole row in the list, so a stray click loses nothing.
+* Both keep the layers: Esc and empty space only move down; the layers above stay in the row,
+  dimmed, until you delete them with a plain click or push the branch out.
+
+<details><summary>C</summary>
+
+C: Both delete the layers they leave (Recommended)
+
+</details>
+
+## [done] where should the rows of layers of 1798637190 stand on the page?
+`1798641109` `!question` `live` `filters` `graph` `ilayer`\
+`^1798637190`
+
+Where should the rows of layers of 1798637190 stand on the page? (from ^1798637190)
+
+* Over the top of the graph (Recommended): Up to 3 rows float at the top of the canvas, between the
+  two bars, and are there with either bar hidden. They take no space while no layer is open. They
+  cover a strip of the graph.
+* In the right bar, over the filters: Next to the chips that open the layers. The bar is narrow, so
+  a long row wraps, and it is hidden with the bar and while a task shows its details.
+* In a strip of its own above the graph: Covers nothing, but the canvas shrinks when the first layer
+  opens and moves when a row comes or goes.
+
+<details><summary>C</summary>
+
+C: Over the top of the graph (Recommended)
+
+</details>
+
+## [done] did you press `end` (or `discard`) on the card of that session?
+`1798641108` `!question` `live` `graph` `filters`\
+`^1798637190`
+
+1798633627 is still attached to its own session, and the live refuses to give it to this one. Did
+you press `end` (or `discard`) on the card of that session? (from ^1798637190)
+
+* It is ended now (Recommended): I take 1798633627 into this session, and the three tasks are
+  planned and implemented here in order: levels, or-confirmation, list with branches.
+* Leave it there: I plan only p1 and 1798637190, against the levels as 1798633627 describes them;
+  both wait until it is done in its own session.
+
+<details><summary>C</summary>
+
+C: It is ended now (Recommended)
+
+</details>
+
+## [done] for p1: how does the owner confirm the picked values (chips of a row, days of the time, tags, projects)?
+`1798641107` `!question` `live` `filters` `ilayer`\
+`^1798633627`
+
+For p1: how does the owner confirm the picked values (chips of a row, days of the time, tags,
+projects)? Until then they are a preview on the current level. (from ^1798633627)
+
+* Enter, or a button `apply` (Recommended): The button stands under the filters while something is
+  picked and not confirmed, and says how many tasks it finds. Everything picked, over all rows,
+  becomes one level. Esc drops the picks.
+* Only enter: No new button; the hint of the chips says it. Less on the screen, but a mouse alone
+  cannot open a level.
+* By itself, after a rest: The picks become a level when nothing changed for about 2 seconds. No
+  extra step, but a slow choice of a second value comes too late and has to be reopened.
+
+<details><summary>C</summary>
+
+C: Enter, or a button `apply` (Recommended)
+
+</details>
+
+## [done] what is that in the levels of 1798633627, whose base is the whole set of tasks?
+`1798641106` `!question` `live` `graph` `filters`\
+`^1798628750`
+
+The page opens with `last 3d` on, which fades older tasks. What is that in the levels of 1798633627,
+whose base is the whole set of tasks? (from ^1798628750)
+
+* Only a look of the base (Recommended): The base has every task and `last 3d` fades the older ones,
+  as now. The first focus, search or filter works on every task, so a search finds old tasks too.
+  Today it finds only those of the last 3 days.
+* The page opens on a first level: `last 3d` is the first chip of the list, and searches stay inside
+  those days as today. Esc leads to the whole set. The page then opens with a lifted layer over a
+  shaded graph.
+* Open with no time filter: The base is every task, none faded, and the days are a filter like any
+  other.
+
+<details><summary>C</summary>
+
+C: Only a look of the base (Recommended)
+
+</details>
+
+## [done] in 1798633627, what happens when you focus something that is not in the current level, such as a session card or a task link in a bar?
+`1798641105` `!question` `live` `graph` `filters`\
+`^1798633627`
+
+In 1798633627, what happens when you focus something that is not in the current level, such as a
+session card or a task link in a bar? (from ^1798633627)
+
+* A new branch from the base (Recommended): The view goes to the base and the focus opens there as
+  level 1. The branch you were on stays in the list. Clicking through several sessions replaces that
+  new branch's focus and does not fill the 3 places.
+* Back to the base, the levels go: The focus opens as level 1 and the levels of the current branch
+  are deleted, as with a click on empty space.
+* It joins the current level's stack: The focus opens as the next level with its whole cone, though
+  the level below does not have these tasks. This breaks the rule that a level works only with the
+  data below it.
+
+<details><summary>C</summary>
+
+C: A new branch from the base (Recommended)
+
+</details>
 
 ## [done] session stats show the skills a session used, custom ones marked, in a collapsible block
 `1798630464` `session` `skill` `live`\
