@@ -445,7 +445,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   faded. That is only a look of the base, no level: a pick
   takes its place, and a click on `last 3d` switches it off. A slider you move switches the chips off.
   `ctrl+n`, or the link `new task` over the search, opens a window that creates a task: the project, the type (task,
-  bug, question or job; it opens with task), the title, the description, the tags and the links. The project is filled in: the one whose area takes the most of the screen at that
+  bug, question or job; it opens with task), the description, where the cursor is, the title, the tags and the links. The project is filled in: the one whose area takes the most of the screen at that
   moment, else the one of the selected task, else the one with the most tasks. It and the tags are found as you
   type: enter takes the first name, `↑` and `↓` choose another, a click takes one, and a tag the project does not
   have yet is offered as `new tag`. A link is `blocked by`, `blocks` or `caused by`: choose the kind and find the task by words

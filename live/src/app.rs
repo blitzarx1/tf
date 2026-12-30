@@ -7951,7 +7951,7 @@ mod tests {
         ctrl_n(&mut app, &ctx);
         assert_eq!(app.new_task.stage, Stage::Open);
         assert!(app.input.roots.contains(&app.new_task.root));
-        assert!(focused(&ctx, "title"));
+        assert!(focused(&ctx, "description"));
         assert!(typing(), "the page does not load itself again");
         // the keys of the page are text here, and an empty title is not sent
         let left = app.left_open;
@@ -7961,16 +7961,22 @@ mod tests {
         type_in(&mut app, &ctx, "title", "[r/");
         assert_eq!((app.new_task.title.as_str(), app.left_open), ("[r/", left));
         assert_eq!(open(&app), None);
-        // letters and enter in one frame: the description gets none of them
+        // letters and enter in one frame: the tags get none of them
         let enter = key_with(egui::Key::Enter, egui::Modifiers::NONE);
         frame(&mut app, &ctx, vec![typed(" x"), enter]);
         frame(&mut app, &ctx, vec![]);
-        assert!(focused(&ctx, "description"));
+        assert!(focused(&ctx, "tags"));
+        frame(&mut app, &ctx, vec![]);
         assert_eq!(
-            (app.new_task.title.as_str(), app.new_task.desc.as_str()),
-            ("[r/ x", "")
+            (app.new_task.title.as_str(), app.new_task.tags.len()),
+            ("[r/ x", 0)
         );
         type_in(&mut app, &ctx, "description", "why");
+        frame(&mut app, &ctx, vec![]);
+        // the title stands under the description
+        let title = text_at(&mut app, &ctx, "title").unwrap();
+        assert!(text_at(&mut app, &ctx, "description").unwrap().y < title.y);
+        assert!(title.y < text_at(&mut app, &ctx, "images").unwrap().y);
         // a project is replaced, also by one with no task, and is never gone
         type_in(&mut app, &ctx, "project", "c");
         hit(&mut app, &ctx, egui::Key::Enter);

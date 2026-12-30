@@ -374,7 +374,7 @@ impl NewTask {
         };
         self.clear();
         self.stage = Stage::Open;
-        self.next = Some("title");
+        self.next = Some("description");
         (self.draft, self.root, self.kind) = (key, root, k.kind);
         (self.title, self.desc, self.groom_model) = (k.title, k.desc, k.model);
         (self.tags, self.links) = (k.tags, k.links);
@@ -468,7 +468,7 @@ impl NewTask {
         self.linking = false;
         self.root_query.clear();
         (self.field, self.at) = (None, None);
-        (self.stage, self.next) = (Stage::Open, Some("title"));
+        (self.stage, self.next) = (Stage::Open, Some("description"));
         self.why.clear();
         self.asks.push(Ask::List);
     }
@@ -760,7 +760,7 @@ impl NewTask {
                 let at = self.at.unwrap_or(0);
                 taken = offers.into_iter().nth(at).map(|(name, _)| name);
             } else if field == Field::Project {
-                self.next = Some("title");
+                self.next = Some("description");
             }
         }
         if let Some(name) = taken {
@@ -1042,25 +1042,9 @@ impl NewTask {
                     self.pick_ui(ui, Field::Project, input);
                     label(ui, "type");
                     self.kind_ui(ui);
-                    label(ui, "title");
-                    let id = input_id("title");
-                    // taken before the inputs: the description would get it as a new line
-                    let enter = ui.memory(|m| m.has_focus(id))
-                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
-                    if !ui.memory(|m| m.has_focus(id)) {
-                        self.fill_title();
-                    }
-                    let hint = "one sentence; a description alone gets one proposed";
-                    let title = flat_input(ui, &mut self.title, hint, id);
-                    if enter {
-                        self.next = Some("description");
-                    }
                     label(ui, "description");
                     let hint = "what is wanted and why, in markdown";
                     let desc = flat_text(ui, &mut self.desc, hint, input_id("description"), 6);
-                    if title.has_focus() || desc.has_focus() {
-                        (self.field, self.linking) = (None, false);
-                    }
                     let says = match self.proposing {
                         true => "proposing a title, tags and links …".to_string(),
                         false if self.unproposed.is_empty() => String::new(),
@@ -1069,6 +1053,22 @@ impl NewTask {
                     if !says.is_empty() {
                         let says = RichText::new(says).small().color(colors().muted);
                         ui.add(egui::Label::new(says).wrap());
+                    }
+                    label(ui, "title");
+                    let id = input_id("title");
+                    // taken before the inputs, for the tags would get it too
+                    let enter = ui.memory(|m| m.has_focus(id))
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                    if !ui.memory(|m| m.has_focus(id)) {
+                        self.fill_title();
+                    }
+                    let hint = "one sentence; a description alone gets one proposed";
+                    let title = flat_input(ui, &mut self.title, hint, id);
+                    if enter {
+                        self.next = Some("tags");
+                    }
+                    if title.has_focus() || desc.has_focus() {
+                        (self.field, self.linking) = (None, false);
                     }
                     label(ui, "tags");
                     self.proposed_tags_ui(ui, input);
