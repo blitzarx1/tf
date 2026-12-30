@@ -40,6 +40,7 @@ use crate::new_task::{self, Ask, NewTask, Stage};
 use crate::progress;
 use crate::refs::{self, Links, Texts};
 use crate::route;
+use crate::seed::{self, SeedProject};
 use crate::settings::{self, ProjectSettings};
 use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
@@ -79,6 +80,8 @@ pub enum Msg {
     Proposed(u64, Result<String, String>),
     /// What the server said to a request about the settings of a project, by its number: JSON, or why not.
     Configured(u64, Result<String, String>),
+    /// What the server said to a request of the window that seeds a project, by its number.
+    Seeded(u64, Result<String, String>),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -101,6 +104,8 @@ thread_local! {
     static PROPOSE: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
     /// What the server is asked about the settings of a project.
     static CONFIG: RefCell<Option<settings::Request>> = const { RefCell::new(None) };
+    /// What the server is asked by the window that seeds a project, in order.
+    static SEED: RefCell<Vec<seed::Request>> = const { RefCell::new(Vec::new()) };
     /// The image whose link the pointer is on, its url and the pointer: the page shows it there.
     static PREVIEW: RefCell<Option<(String, f32, f32)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
@@ -197,6 +202,14 @@ pub fn take_propose() -> Option<(u64, String)> {
 /// The request about the settings of a project since the last call: its number, the project and its body.
 pub fn take_config() -> Option<settings::Request> {
     CONFIG.with(|c| c.borrow_mut().take())
+}
+
+/// The next request of the window that seeds a project: its number, its url and its body.
+pub fn take_seed() -> Option<seed::Request> {
+    SEED.with(|s| {
+        let mut all = s.borrow_mut();
+        (!all.is_empty()).then(|| all.remove(0))
+    })
 }
 
 /// The image the page shows beside the pointer now: its url, and the pointer in points of the browser.
@@ -629,6 +642,7 @@ pub struct App {
     /// The window that creates a task.
     new_task: NewTask,
     project_settings: ProjectSettings,
+    seed_project: SeedProject,
     /// The task it created last, until the graph has it and the view focuses it.
     new_id: Option<u64>,
     /// The goal of the session the last play made, until the graph has it and the view focuses it.
@@ -842,6 +856,7 @@ impl App {
             published: BTreeSet::new(),
             new_task: NewTask::default(),
             project_settings: ProjectSettings::default(),
+            seed_project: SeedProject::default(),
             new_id: None,
             play_goal: None,
             play_refused: (BTreeSet::new(), String::new()),
@@ -894,6 +909,10 @@ impl App {
                 Msg::DraftImages(key, bytes) => self.new_task.fetched(key, bytes, now_ms() as u64),
                 Msg::Proposed(n, said) => self.new_task.proposes(n, said),
                 Msg::Configured(n, said) => self.project_settings.answered(n, said),
+                // the graph has the new project a moment later: the view goes to its first task then
+                Msg::Seeded(n, said) => {
+                    self.new_id = self.seed_project.answered(n, said).or(self.new_id)
+                }
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -1002,7 +1021,12 @@ impl App {
         if let Some(asks) = self.project_settings.take() {
             CONFIG.with(|c| *c.borrow_mut() = Some(asks));
         }
-        if asked && free && !self.new_task.is_open() && !self.project_settings.is_open() {
+        self.seed_project.ui(ctx);
+        while let Some(asks) = self.seed_project.take() {
+            SEED.with(|s| s.borrow_mut().push(asks));
+        }
+        let window = self.project_settings.is_open() || self.seed_project.is_open();
+        if asked && free && !self.new_task.is_open() && !window {
             self.close_overlay();
             self.new_task.ask();
             ctx.request_repaint();
@@ -5534,6 +5558,12 @@ impl App {
                 self.project_settings.ask();
                 ui.ctx().request_repaint();
             }
+            let link = ui.link("seed a project");
+            let says = "set up tf in a new place: what `tf init` does, with your choices";
+            if link.on_hover_text(says).clicked() {
+                self.seed_project.open();
+                ui.ctx().request_repaint();
+            }
         });
         self.filters_ui(ui);
         ui.separator();
@@ -6550,7 +6580,9 @@ impl eframe::App for App {
         self.link_preview.set(None);
         self.session_hover.set(None);
         PREVIEW.with(|p| p.take());
-        let window = self.new_task.is_open() || self.project_settings.is_open();
+        let window = self.new_task.is_open()
+            || self.project_settings.is_open()
+            || self.seed_project.is_open();
         let writes = ui.ctx().egui_wants_keyboard_input() || window;
         let searches = self.overlay.is_some();
         if let Some(look) = &mut self.look {
@@ -8616,6 +8648,125 @@ mod tests {
         assert!(!text.contains("17-1.png"), "{text}");
         let link = drawn_text(|ui| images_ui(ui, 7, &[("a shot".into(), "17-1.png".into())]));
         assert_eq!(link.trim(), "a shot");
+    }
+
+    #[test]
+    fn a_project_is_seeded_with_the_defaults_or_what_was_changed() {
+        let ctx = egui::Context::default();
+        let mut app = app(ROOTS);
+        frame(&mut app, &ctx, vec![]);
+        let click = |app: &mut App, text: &str| {
+            let pos = text_at(app, &ctx, text).unwrap_or_else(|| panic!("no `{text}`"));
+            frame(app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                };
+                frame(app, &ctx, vec![click]);
+            }
+            frame(app, &ctx, vec![]);
+        };
+        let all = || std::iter::from_fn(take_seed).collect::<Vec<_>>();
+        let place = |more: serde_json::Value| {
+            let mut v = serde_json::json!({"root": "dev/new", "exists": true, "git": false, "tf": false,
+                "registered": false, "agents": false, "claude": false, "ignored": false,
+                "agents_text": "# new\n", "codegraph": false, "indexed": false, "install": "npm i",
+                "set": {"branch": "session", "push": "offer", "merge": "offer", "deploy": "offer",
+                    "deploy-commands": "", "instructions": ""}});
+            for (key, value) in more.as_object().unwrap() {
+                v[key] = value.clone();
+            }
+            Ok(v.to_string())
+        };
+        all();
+        click(&mut app, "seed a project");
+        let [(repos, url, body)] = &all()[..] else {
+            panic!("one request");
+        };
+        assert_eq!((url.as_str(), body.as_str()), ("seed/repos", ""));
+        send(Msg::Seeded(
+            *repos,
+            Ok(r#"[["dev/new","git"],["dev/old","tf"]]"#.into()),
+        ));
+        frame(&mut app, &ctx, vec![]);
+        let stands = |app: &mut App| {
+            ["add .tf to .gitignore", "merge", "cancel"].map(|t| text_at(app, &ctx, t).unwrap().y)
+        };
+        // the first frames only measure
+        for _ in 0..10 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let before = stands(&mut app);
+        // nothing is named: nothing is sent
+        click(&mut app, "seed");
+        assert!(all().is_empty());
+        click(&mut app, "dev/new");
+        let asked = all();
+        let urls: Vec<&str> = asked.iter().map(|a| a.1.as_str()).collect();
+        assert_eq!(urls, ["seed/folders?path=dev/new", "seed?path=dev/new"]);
+        // the answer to an older request is dropped
+        send(Msg::Seeded(asked[1].0 - 2, Err("old".into())));
+        send(Msg::Seeded(asked[1].0, place(serde_json::json!({}))));
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(stands(&mut app), before, "nothing moves");
+        assert!(text_at(&mut app, &ctx, "codegraph index (not installed)").is_some());
+        click(&mut app, "seed");
+        let sent = |all: Vec<seed::Request>| -> (u64, serde_json::Value) {
+            let [(n, url, body)] = &all[..] else {
+                panic!("one request: {all:?}");
+            };
+            assert_eq!(url, "seed");
+            (*n, serde_json::from_str(body).unwrap())
+        };
+        let (n, body) = sent(all());
+        let want = serde_json::json!({"path": "dev/new", "git": false, "ignore": false,
+            "codegraph": false, "agents": "# new\n", "grow": true, "set": {}});
+        assert_eq!(body, want);
+        // a refusal keeps the window and the choices
+        send(Msg::Seeded(n, Err("no room".into())));
+        frame(&mut app, &ctx, vec![]);
+        assert!(text_at(&mut app, &ctx, "no room").is_some());
+        click(&mut app, "start with the draft `grow the seed`");
+        click(&mut app, "the one checked out");
+        click(&mut app, "seed");
+        let (n, body) = sent(all());
+        assert_eq!(body["grow"], false);
+        assert_eq!(body["set"], serde_json::json!({"branch": "current"}));
+        send(Msg::Seeded(
+            n,
+            Ok(r#"{"root":"dev/new","task":77,"why":null}"#.into()),
+        ));
+        frame(&mut app, &ctx, vec![]);
+        assert!(!app.seed_project.is_open());
+        assert_eq!(app.new_id, Some(77));
+        // a project that is there is only registered, or gets the index
+        click(&mut app, "seed a project");
+        send(Msg::Seeded(all()[0].0, Ok("[[\"dev/old\",\"tf\"]]".into())));
+        frame(&mut app, &ctx, vec![]);
+        click(&mut app, "dev/old");
+        let there =
+            serde_json::json!({"root": "dev/old", "git": true, "tf": true, "codegraph": true});
+        send(Msg::Seeded(all()[1].0, place(there)));
+        frame(&mut app, &ctx, vec![]);
+        click(&mut app, "codegraph index");
+        click(&mut app, "register");
+        let (n, body) = sent(all());
+        let want = serde_json::json!({"path": "dev/old", "git": false, "ignore": false,
+            "codegraph": true, "agents": null, "grow": false, "set": {}});
+        assert_eq!(body, want);
+        // the index failed: the window says so, and esc closes it
+        send(Msg::Seeded(
+            n,
+            Ok(r#"{"task":null,"why":"no good"}"#.into()),
+        ));
+        frame(&mut app, &ctx, vec![]);
+        assert!(app.seed_project.is_open());
+        let esc = key_with(egui::Key::Escape, egui::Modifiers::NONE);
+        frame(&mut app, &ctx, vec![esc]);
+        assert!(!app.seed_project.is_open() && all().is_empty());
     }
 
     #[test]

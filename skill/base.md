@@ -396,6 +396,9 @@ it, and it serves the file tree of that folder: a project has its own `.tf` (`<p
 The service files of tf (`skill/`, `bin/`), the index and the worktrees live in `$HOME/.tf`
 only.
 
+Making a `.tf` is called seeding (`tf init`, or `seed a project` on the live page): it starts with defaults and what the owner chose, and
+is customized as the project grows.
+
 `$HOME/.tf` knows every other `.tf`: the index `$HOME/.tf/projects` lists their home folders, one
 absolute path per line, sorted (`$HOME` itself is implicit and comes first). `tf init` registers the
 `.tf` it creates (or one that exists already), `tf sync` walks the file tree of `$HOME` and

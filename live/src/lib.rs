@@ -17,6 +17,7 @@ pub mod new_task;
 pub mod progress;
 pub mod refs;
 pub mod route;
+pub mod seed;
 pub mod settings;
 pub mod tags;
 pub mod theme;
@@ -177,6 +178,23 @@ mod web {
     pub fn configured(number: f64, ok: bool, said: &str) {
         let said = said.to_string();
         send(Msg::Configured(
+            number as u64,
+            if ok { Ok(said) } else { Err(said) },
+        ));
+    }
+
+    /// The next request of the window that seeds a project, as JSON `[number, url, body]`, else `null`: with an
+    /// empty body it is a `GET`.
+    #[wasm_bindgen]
+    pub fn take_seed() -> String {
+        serde_json::to_string(&crate::app::take_seed()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// What the server said to it, or with `ok` false why not.
+    #[wasm_bindgen]
+    pub fn seeded(number: f64, ok: bool, said: &str) {
+        let said = said.to_string();
+        send(Msg::Seeded(
             number as u64,
             if ok { Ok(said) } else { Err(said) },
         ));

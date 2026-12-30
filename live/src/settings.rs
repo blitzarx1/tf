@@ -63,15 +63,57 @@ const OWN: &str = "instructions";
 
 /// The values, by the order of `CHOICES`.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Values {
+pub(crate) struct Values {
     choices: [String; 4],
     commands: String,
     own: String,
 }
 
 impl Values {
+    /// The settings of a JSON object of the server.
+    pub(crate) fn of(v: &serde_json::Value) -> Values {
+        let text = |key: &str| v[key].as_str().unwrap_or_default().to_string();
+        Values {
+            choices: CHOICES.map(|(key, ..)| text(key)),
+            commands: text(COMMANDS),
+            own: text(OWN),
+        }
+    }
+
+    /// The rows of the settings, in the window whose inputs have ids of `window`.
+    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, window: &str) {
+        for ((key, of, hint), now) in CHOICES.iter().zip(&mut self.choices) {
+            ui.horizontal(|ui| {
+                let size = egui::vec2(64.0, ui.spacing().interact_size.y);
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(size, left, |ui| {
+                    ui.set_min_width(size.x);
+                    ui.label(*key).on_hover_text(*hint);
+                });
+                for (value, says) in of {
+                    let b = ui.selectable_label(now == value, *says);
+                    if b.on_hover_text(*hint).clicked() {
+                        *now = value.to_string();
+                    }
+                }
+            });
+        }
+        let hint = "empty: the agent looks in the project how it is deployed";
+        let says = "deploy commands, in their order";
+        text_ui(ui, (window, COMMANDS), says, hint, 4, &mut self.commands);
+        let hint = "how a session of this project works and ends, in your words";
+        text_ui(
+            ui,
+            (window, OWN),
+            "own instructions",
+            hint,
+            6,
+            &mut self.own,
+        );
+    }
+
     /// The settings that are not as in `was`, by their keys.
-    fn changed(&self, was: &Values) -> serde_json::Map<String, serde_json::Value> {
+    pub(crate) fn changed(&self, was: &Values) -> serde_json::Map<String, serde_json::Value> {
         let of = |v: &Values| {
             let keys = CHOICES.iter().map(|(key, ..)| *key);
             let all = keys.zip(v.choices.clone());
@@ -105,9 +147,29 @@ pub struct ProjectSettings {
     asks: Option<Request>,
 }
 
-/// The ids of the inputs.
-fn input_id(name: &str) -> egui::Id {
-    egui::Id::unique(("settings", name))
+/// A text of several lines under its name, with a room that does not grow: a long one scrolls. `id` is the
+/// window and the name of the input.
+pub(crate) fn text_ui(
+    ui: &mut egui::Ui,
+    id: (&str, &str),
+    says: &str,
+    hint: &str,
+    rows: usize,
+    of: &mut String,
+) {
+    ui.add_space(8.0);
+    ui.label(quiet(says));
+    let line = ui.text_style_height(&egui::TextStyle::Body);
+    let height = rows as f32 * line + 16.0;
+    let room = egui::vec2(ui.available_width(), height);
+    ui.allocate_ui(room, |ui| {
+        ui.set_min_size(room);
+        let area = egui::ScrollArea::vertical()
+            .id_salt(id)
+            .max_height(height)
+            .auto_shrink([false, false]);
+        area.show(ui, |ui| flat_text(ui, of, hint, egui::Id::unique(id), rows));
+    });
 }
 
 impl ProjectSettings {
@@ -173,11 +235,7 @@ impl ProjectSettings {
             Ok(_) if self.stage == Stage::Writes => self.close(),
             Ok(v) => {
                 let text = |key: &str| v[key].as_str().unwrap_or_default().to_string();
-                self.was = Values {
-                    choices: CHOICES.map(|(key, ..)| text(key)),
-                    commands: text(COMMANDS),
-                    own: text(OWN),
-                };
+                self.was = Values::of(&v);
                 self.now = self.was.clone();
                 (self.path, self.written) = (text("path"), v["written"] == true);
                 self.stage = Stage::Open;
@@ -239,42 +297,7 @@ impl ProjectSettings {
                 ui.add(egui::Label::new(quiet(says)).truncate());
                 ui.add_space(8.0);
                 ui.add_enabled_ui(self.stage == Stage::Open && self.known(), |ui| {
-                    for ((key, of, hint), now) in CHOICES.iter().zip(&mut self.now.choices) {
-                        ui.horizontal(|ui| {
-                            let size = egui::vec2(64.0, ui.spacing().interact_size.y);
-                            let left = egui::Layout::left_to_right(egui::Align::Center);
-                            ui.allocate_ui_with_layout(size, left, |ui| {
-                                ui.set_min_width(size.x);
-                                ui.label(*key).on_hover_text(*hint);
-                            });
-                            for (value, says) in of {
-                                let b = ui.selectable_label(now == value, *says);
-                                if b.on_hover_text(*hint).clicked() {
-                                    *now = value.to_string();
-                                }
-                            }
-                        });
-                    }
-                    let text = |ui: &mut egui::Ui, name, says, hint, rows: usize, of| {
-                        ui.add_space(8.0);
-                        ui.label(quiet(says));
-                        let height = rows as f32 * line + 16.0;
-                        let room = egui::vec2(ui.available_width(), height);
-                        ui.allocate_ui(room, |ui| {
-                            ui.set_min_size(room);
-                            let area = egui::ScrollArea::vertical()
-                                .id_salt(name)
-                                .max_height(height)
-                                .auto_shrink([false, false]);
-                            area.show(ui, |ui| flat_text(ui, of, hint, input_id(name), rows));
-                        });
-                    };
-                    let hint = "empty: the agent looks in the project how it is deployed";
-                    let says = "deploy commands, in their order";
-                    text(ui, COMMANDS, says, hint, 4, &mut self.now.commands);
-                    let hint = "how a session of this project works and ends, in your words";
-                    let says = "own instructions";
-                    text(ui, OWN, says, hint, 6, &mut self.now.own);
+                    self.now.ui(ui, "settings");
                 });
             });
             ui.add_space(4.0);

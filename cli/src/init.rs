@@ -2,17 +2,23 @@
 //! `$HOME/.tf` (`index`), which is how the other commands find it.
 
 use crate::tfmd::World;
-use crate::{codegraph, index};
+use crate::{index, seed};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{env, fs};
 
-pub const USAGE: &str = "usage: tf init [--codegraph]
-  creates the .tf folder (and its tf.md) of the current project and registers its home folder in
+pub const USAGE: &str = "usage: tf init [--git] [--ignore] [--agents] [--grow] [--codegraph]
+  Seeds the current project: creates its .tf folder (and its tf.md) and registers its home folder in
   the index, $HOME/.tf/projects; a .tf that exists already is only registered. The other commands
-  find a .tf by that index (`tf roots` prints it).
-  --codegraph  also makes the codegraph index of the code, `.codegraph/` beside the `.tf`, for a `.tf`
+  find a .tf by that index (`tf roots` prints it). The live page does the same with a form (`seed a
+  project`). A file that is there is never written over.
+  --git        makes a git repository, when there is none
+  --ignore     adds the .tf to .gitignore, so that its tasks are not in the history
+  --agents     writes a first AGENTS.md, and a CLAUDE.md that imports it, for a project that has none
+  --grow       starts with the draft `grow the seed`: an agent reads the project and proposes its
+               skills, settings and a fuller AGENTS.md
+  --codegraph  also makes the codegraph index of the code, `.codegraph/` beside the .tf, for a .tf
                that exists too; `codegraph` has to be on the PATH, and git does not see the index.
                Agents ask it with `tf code`";
 
@@ -53,7 +59,7 @@ fn template(now: u64) -> String {
     TEMPLATE.replace("{id}", &now.to_string())
 }
 
-fn unix_now() -> u64 {
+pub fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -107,7 +113,7 @@ pub fn init_with(dir: &Path, id: u64) -> std::io::Result<Outcome> {
 
 /// The first id from `now` on that no task of `world` has: an id is unique across the registered
 /// `.tf`, also the one of the task a new `tf.md` starts with.
-fn free_id(world: &World, now: u64) -> u64 {
+pub fn free_id(world: &World, now: u64) -> u64 {
     let taken: std::collections::HashSet<u64> = world
         .files
         .iter()
@@ -117,81 +123,17 @@ fn free_id(world: &World, now: u64) -> u64 {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
-    let graph = match args {
-        [] => false,
-        [one] if one == "--codegraph" => true,
-        _ => {
-            eprintln!("tf init: bad arguments\n\n{USAGE}");
-            return ExitCode::from(2);
-        }
-    };
-    let path = env::var_os("PATH");
-    if graph && codegraph::find(path.as_deref()).is_none() {
-        let how = codegraph::INSTALL;
-        eprintln!(
-            "tf init: `codegraph` is not on the PATH, nothing written: install it with `{how}`"
-        );
-        return ExitCode::FAILURE;
-    }
-    let cwd = match env::current_dir() {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("tf init: cannot read the current folder: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let outcome = match init_with(&cwd, free_id(&World::load("init"), unix_now())) {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("tf init: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let (tf, created) = match &outcome {
-        Outcome::Created(p) => (p, true),
-        Outcome::Exists(p) => (p, false),
-    };
-    if created {
-        println!("created {}", tf.display());
-    }
-    let Some(home) = index::home() else {
-        eprintln!("tf init: $HOME is not set, the `.tf` is not registered");
-        return ExitCode::FAILURE;
-    };
-    let registered = register(tf, &home);
-    if graph && registered.is_ok() {
-        let root = tf.parent().unwrap_or(Path::new("."));
-        if matches!(registered, Ok(true)) {
-            println!("registered {}", tf.display());
-        }
-        return match codegraph::init(root, path.as_deref()) {
-            Ok(made) => {
-                let what = if made { "made" } else { "exists already:" };
-                println!("{what} {}", root.join(".codegraph").display());
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("tf init: {e}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    match registered {
-        Ok(true) => {
-            println!(
-                "registered {} in {}",
-                tf.display(),
-                index::file(&home).display()
-            );
+    match seed::from_cli(args) {
+        Ok(said) => {
+            print!("{said}");
             ExitCode::SUCCESS
         }
-        Ok(false) if created => ExitCode::SUCCESS,
-        Ok(false) => {
-            eprintln!("tf init: {} exists already; nothing written", tf.display());
-            ExitCode::FAILURE
+        Err(e) if e == "bad arguments" => {
+            eprintln!("tf init: {e}\n\n{USAGE}");
+            ExitCode::from(2)
         }
         Err(e) => {
-            eprintln!("tf init: {}: {e}", index::file(&home).display());
+            eprintln!("tf init: {e}");
             ExitCode::FAILURE
         }
     }
@@ -211,6 +153,7 @@ pub fn register(tf: &Path, home: &Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::env;
 
     fn tmp(name: &str) -> PathBuf {
         let d = env::temp_dir().join(format!("tf-init-{}-{name}", std::process::id()));

@@ -20,6 +20,7 @@ mod plan;
 mod price;
 mod progress;
 mod resume;
+mod seed;
 mod service;
 mod session;
 mod session_hook;
@@ -39,7 +40,7 @@ use std::process::ExitCode;
 const USAGE: &str = r#"usage: tf <command>
 
 commands:
-  init    create the .tf folder of the current project and register it in the index of ~/.tf: tf init [--codegraph]
+  init    create the .tf folder of the current project and register it in the index of ~/.tf: tf init [--git] [--ignore] [--agents] [--grow] [--codegraph]
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
   new     create a task, last of its priority in its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug|--job]

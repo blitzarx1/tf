@@ -21,8 +21,8 @@ pub const USAGE: &str = "usage: tf sync
 /// The folders a walk never enters, wherever they are.
 const SKIP: [&str; 2] = ["node_modules", "target"];
 
-/// The folders below `dir` that hold a `.tf/tf.md`, in sorted order; `dir` itself is not one.
-fn walk(dir: &Path, top: bool, found: &mut Vec<PathBuf>) {
+/// The folders below `dir` that `is` takes, in sorted order; `dir` itself is not one.
+pub fn walk(dir: &Path, top: bool, is: &dyn Fn(&Path) -> bool, found: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -39,10 +39,10 @@ fn walk(dir: &Path, top: bool, found: &mut Vec<PathBuf>) {
         .collect();
     subs.sort();
     for s in subs {
-        if index::tf_md(&s).is_file() {
+        if is(&s) {
             found.push(s.clone());
         }
-        walk(&s, false, found);
+        walk(&s, false, is, found);
     }
 }
 
@@ -58,7 +58,7 @@ pub struct Synced {
 pub fn sync(home: &Path) -> std::io::Result<Synced> {
     let old = index::read(home);
     let mut found = Vec::new();
-    walk(home, true, &mut found);
+    walk(home, true, &|d| index::tf_md(d).is_file(), &mut found);
     let (kept, removed): (Vec<PathBuf>, Vec<PathBuf>) =
         old.iter().cloned().partition(|r| index::tf_md(r).is_file());
     let added: Vec<PathBuf> = found.into_iter().filter(|f| !old.contains(f)).collect();

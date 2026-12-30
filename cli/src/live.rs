@@ -20,6 +20,7 @@
 
 use crate::account::{self, Account};
 use crate::claude::{self, Work};
+use crate::codegraph;
 use crate::config;
 use crate::groom::{self, Advice, For, Groom, Groomed, Guess};
 use crate::hook::{self, Event, Reply};
@@ -31,6 +32,7 @@ use crate::models::{self, Model};
 use crate::plan::{self, Plan};
 use crate::progress::{self, Look, Stage, Stay, Step, StepState, ALL};
 use crate::resume::{self, Handed};
+use crate::seed;
 use crate::service::{self, Said as HookSaid};
 use crate::session_hook::{self, Hook, Input, Point};
 use crate::skills;
@@ -6176,12 +6178,18 @@ fn settings_of(body: &str) -> Result<(String, Vec<(String, String)>), String> {
     let v: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let root = v["root"].as_str().ok_or("no `root` in the body")?;
     let set = v["set"].as_object().ok_or("no `set` in the body")?;
+    Ok((root.to_string(), texts_of(set)?))
+}
+
+/// The settings of a JSON object: every value is a text.
+fn texts_of(
+    set: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<(String, String)>, String> {
     let one = |(k, v): (&String, &serde_json::Value)| {
         let v = v.as_str().ok_or_else(|| format!("`{k}` is no text"))?;
         Ok((k.clone(), v.to_string()))
     };
-    let set = set.iter().map(one).collect::<Result<_, String>>()?;
-    Ok((root.to_string(), set))
+    set.iter().map(one).collect()
 }
 
 /// Writes the settings `set` of the registered project `label`, none to only read them. Returns them all as JSON,
@@ -6210,6 +6218,84 @@ fn configure(shared: &Shared, label: &str, set: &[(String, String)]) -> Result<S
     for ((key, _), value) in config::CHOICES.iter().zip(config.choices) {
         json[*key] = value.into();
     }
+    Ok(json.to_string())
+}
+
+/// What the page asks before a folder is seeded: `GET /seed/repos` and `GET /seed/folders?path=` say the folders
+/// it may name, `GET /seed?path=` what is in one of them. The walk of the disk holds nobody up: the state is not
+/// locked meanwhile.
+fn seed_asked(shared: &Shared, path: &str, query: &str) -> Result<String, String> {
+    let st = shared.state.lock().unwrap();
+    let home = st.home.clone().ok_or("$HOME is not set")?;
+    let programs = programs(&st.starter);
+    drop(st);
+    let typed = queried(query, "path");
+    match path {
+        "/seed/repos" => return Ok(serde_json::json!(seed::repos(&home)).to_string()),
+        "/seed/folders" => return Ok(serde_json::json!(seed::folders(&home, &typed)).to_string()),
+        "/seed" => {}
+        _ => return Err("no such request".into()),
+    }
+    let place = seed::look_below(&home, &typed)?;
+    let (config, _) = config::read(&place.root)?;
+    let mut set = serde_json::json!({config::COMMANDS: config.commands, config::OWN: config.own});
+    for ((key, _), value) in config::CHOICES.iter().zip(config.choices) {
+        set[*key] = value.into();
+    }
+    let json = serde_json::json!({
+        "root": index::label(&place.root, Some(&home)),
+        "exists": place.exists,
+        "git": place.git,
+        "tf": place.tf,
+        "registered": place.registered,
+        "agents": place.agents,
+        "claude": place.claude,
+        "ignored": place.ignored,
+        "agents_text": seed::agents_text(&place.root),
+        "codegraph": codegraph::find(programs.as_deref()).is_some(),
+        "indexed": codegraph::has(&place.root),
+        "install": codegraph::INSTALL,
+        "set": set,
+    });
+    Ok(json.to_string())
+}
+
+/// The `PATH` the programs of the owner are looked for in: the one Claude Code gets.
+fn programs(starter: &Starter) -> Option<std::ffi::OsString> {
+    let own = starter.path.clone().map(std::ffi::OsString::from);
+    own.or_else(|| std::env::var_os("PATH"))
+}
+
+/// `POST /seed`: seeds the folder `path` as the body says. The state is not locked while the index is made.
+fn seed_place(shared: &Shared, body: &str) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let typed = v["path"].as_str().ok_or("no `path` in the body")?;
+    let set = v["set"].as_object().ok_or("no `set` in the body")?;
+    let of = seed::Seed {
+        git: v["git"] == true,
+        ignore: v["ignore"] == true,
+        codegraph: v["codegraph"] == true,
+        agents: v["agents"].as_str().map(str::to_string),
+        grow: v["grow"] == true,
+        settings: texts_of(set)?,
+    };
+    let st = shared.state.lock().unwrap();
+    let home = st.home.clone().ok_or("$HOME is not set")?;
+    let programs = programs(&st.starter);
+    drop(st);
+    let place = seed::look_below(&home, typed)?;
+    let dir = if place.exists {
+        &place.root
+    } else {
+        &seed::below(&home, typed)?
+    };
+    let done = seed::seed(dir, &of, Some(&home), programs.as_deref())?;
+    let json = serde_json::json!({
+        "root": index::label(&place.root, Some(&home)),
+        "made": done.made,
+        "task": done.grow,
+        "why": done.no_index,
+    });
     Ok(json.to_string())
 }
 
@@ -7277,7 +7363,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let posts = [
         "/play", "/groom", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
-        "/update", "/new", "/propose", "/drafts", "/config",
+        "/update", "/new", "/propose", "/drafts", "/config", "/seed",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -7288,6 +7374,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         || path.starts_with("/update/")
         || path.starts_with("/account/")
         || path.starts_with("/drafts/")
+        || path.starts_with("/seed/")
         || path == "/changes"
     {
         // a hook carries the text of a plan
@@ -7364,6 +7451,17 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                         false => configure(shared, &root, &set),
                     }),
                     _ => Err("GET or POST only".into()),
+                };
+                match said {
+                    Ok(json) => respond(&mut s, "200 OK", "application/json", json.as_bytes()),
+                    Err(e) => respond(&mut s, "409 Conflict", "text/plain", e.as_bytes()),
+                }
+            }
+            p if p == "/seed" || p.starts_with("/seed/") => {
+                let said = match (method, p) {
+                    ("GET", _) => seed_asked(shared, p, query),
+                    ("POST", "/seed") => seed_place(shared, &body),
+                    _ => Err("GET, or POST /seed".into()),
                 };
                 match said {
                     Ok(json) => respond(&mut s, "200 OK", "application/json", json.as_bytes()),
@@ -10343,6 +10441,52 @@ mod tests {
             },
         );
         (home, port)
+    }
+
+    #[test]
+    fn a_folder_is_seeded_from_the_page_and_drawn() {
+        let (home, port) = groomer("seed");
+        let get = |path: &str| call(port, "GET", path, "");
+        let post = |body: serde_json::Value| call(port, "POST", "/seed", &body.to_string());
+        std::fs::create_dir_all(home.join("dev/new/.git")).unwrap();
+        assert!(get("/seed/repos").ends_with("[[\"dev/new\",\"git\"]]"));
+        std::fs::remove_dir(home.join("dev/new/.git")).unwrap();
+        assert!(get("/seed/folders?path=dev%2Fn").ends_with("[[\"dev/new\",\"\"]]"));
+        let said = get("/seed?path=dev%2Fnew");
+        for part in [
+            "\"exists\":true",
+            "\"git\":false",
+            "\"tf\":false",
+            "\"push\":\"offer\"",
+            "# new\\n",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        for bad in ["..%2Fx", "", "%2Fetc", "dev%2Fno%2Fx"] {
+            let said = get(&format!("/seed?path={bad}"));
+            assert!(said.starts_with("HTTP/1.1 409"), "{said}");
+        }
+        for body in [
+            serde_json::json!({"path": "../x", "set": {}}),
+            serde_json::json!({"path": "dev/new"}),
+            serde_json::json!({"path": "dev/new", "set": {"push": 1}}),
+            serde_json::json!({"path": "dev/new", "set": {"push": "maybe"}}),
+        ] {
+            assert!(post(body).starts_with("HTTP/1.1 409"));
+        }
+        assert!(!home.join("dev/new/.tf").exists());
+        // no page of another site seeds
+        let body = serde_json::json!({"path": "dev/new", "grow": true, "set": {"push": "never"}});
+        let other = "Origin: http://evil.example\r\n";
+        let said = call_as(port, "POST", "/seed", &body.to_string(), other);
+        assert!(said.starts_with("HTTP/1.1 403"), "{said}");
+        let said = post(body);
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        assert!(said.contains("\"root\":\"dev/new\""));
+        until(port, "grow the seed");
+        assert!(home.join("dev/new/.claude/skills/tf-new-settings").is_dir());
+        assert!(get("/seed?path=dev/new").contains("\"registered\":true"));
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

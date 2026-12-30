@@ -76,6 +76,17 @@ of it), outside one in the current folder. It registers the home folder of that 
 `~/.tf/projects` (one absolute path per line, sorted). A `.tf` that exists already is only
 registered; it fails, and writes nothing, when that is done too.
 
+This is called seeding: a `.tf` starts small, and grows and is customized with the project. The same command takes what else you want
+there; nothing that exists is written over, and without a flag nothing more is made:
+
+* `--git` makes a git repository, when there is none;
+* `--ignore` adds the `.tf` to `.gitignore`, so its tasks are not in the history of the project;
+* `--agents` writes a first `AGENTS.md`, and a `CLAUDE.md` that imports it, unless the project has one;
+* `--grow` starts with the draft `grow the seed`: play it, and an agent reads the project and proposes its skills, its settings and
+  a fuller `AGENTS.md` in a plan.
+
+The live page does the same with a form, `seed a project`, which has the settings of the project (`tf config`) too.
+
 `tf init --codegraph` also makes an index of the code with [codegraph](https://github.com/colbymchenry/codegraph), in a project
 that has a `.tf` already too. It is optional, and tf does not install it (`npm i -g @colbymchenry/codegraph`): without it nothing is
 written. The index is the folder `.codegraph/` beside the `.tf`; git does not see it, and you may delete it at any time.
@@ -514,6 +525,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   The link `project settings` beside `new task` opens the settings of a project (`tf config`): the branch of a session, what its end may
   offer, the deploy commands and your own instructions. It starts with the project a new task would have, and another one can be picked. It names
   the file it writes, and `save` sends only what you changed; the sessions that start from then on follow it. `~` has no settings.
+  The link `seed a project` sets up tf in a new place, as `tf init` does. It lists the git repositories below `~` that are no project yet, and
+  takes a folder you type, which is made when only the last part of it is missing. The form shows what is there and starts with defaults: the draft `grow the
+  seed` and an `AGENTS.md` that you can edit are on; `git init` in a folder with no repository, `.gitignore` and the codegraph index are off. What the
+  folder has already is locked. A `.tf` this machine does not know is only registered, and a project gets its index here too. Then the view goes
+  to the new draft. A folder outside `~` is seeded with `tf init` in it.
   The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the
   sessions; so does the link `search` of the bar. It searches the text; `:p` at its start switches it to the
   projects and `:t` to the tags, which a chip in the input says, and backspace in the empty input goes

@@ -238,6 +238,14 @@ pub fn read(root: &Path) -> Result<(Config, bool), String> {
     Ok((config, there))
 }
 
+/// Whether `write` would take the settings: nothing is written.
+pub fn check(root: &Path, set: &[(String, String)]) -> Result<(), String> {
+    let (name, text) = text_of(root)?;
+    let text = text.unwrap_or_else(|| fresh(&name));
+    let one = |text: String, (key, value): &(String, String)| with(&text, &name, key, value);
+    set.iter().try_fold(text, one).map(|_| ())
+}
+
 /// Writes the settings, all or none of them; returns the path of the file.
 pub fn write(root: &Path, set: &[(String, String)]) -> Result<PathBuf, String> {
     // one lock for the files of a `.tf`: the writers queue
