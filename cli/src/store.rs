@@ -15,7 +15,7 @@
 
 use crate::live::{HookText, Part, Queued, Run, RunState, Saved, Session, Status};
 use crate::progress::{Stage, Stay, Step, StepState};
-use crate::transcript::{Entry, Kind, SkillUse, Usage};
+use crate::transcript::{CodeUse, Entry, Kind, SkillUse, Usage};
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -201,6 +201,15 @@ CREATE TABLE IF NOT EXISTS usage_skill (
     skill  TEXT NOT NULL,       -- the skill that was loaded last; empty for none
     PRIMARY KEY (claude, id)
 );
+CREATE TABLE IF NOT EXISTS code_use (
+    claude  TEXT NOT NULL,      -- the Claude Code session
+    id      TEXT NOT NULL,      -- the call of `tf code`
+    pos     INTEGER NOT NULL,   -- the place in the transcript, as in the log
+    command TEXT NOT NULL,
+    secs    INTEGER NOT NULL,
+    size    INTEGER NOT NULL,   -- the characters of its output
+    PRIMARY KEY (claude, id)
+);
 CREATE TABLE IF NOT EXISTS skill_use (
     claude TEXT NOT NULL,       -- the Claude Code session
     id     TEXT NOT NULL,       -- the call that loaded it, or the command of the owner
@@ -321,6 +330,33 @@ pub fn by_skill(rows: impl Iterator<Item = Skilled>) -> Vec<Skilled> {
     }
     let mut all: Vec<Skilled> = all.into_values().collect();
     all.sort_by_key(|s| (s.skill.is_empty(), std::cmp::Reverse(s.spent.cost)));
+    all
+}
+
+/// The questions of a session to the index of the code with one command: how many, their seconds, and the
+/// characters of their output.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Indexed {
+    pub command: String,
+    pub uses: u64,
+    pub secs: u64,
+    pub size: u64,
+}
+
+/// The rows of several runs as one for each command: the one that gave the most to read first.
+pub fn by_command(rows: impl Iterator<Item = Indexed>) -> Vec<Indexed> {
+    let mut all: BTreeMap<String, Indexed> = BTreeMap::new();
+    for r in rows {
+        let of = all.entry(r.command.clone()).or_default();
+        *of = Indexed {
+            uses: of.uses + r.uses,
+            secs: of.secs + r.secs,
+            size: of.size + r.size,
+            command: r.command,
+        };
+    }
+    let mut all: Vec<Indexed> = all.into_values().collect();
+    all.sort_by_key(|a| std::cmp::Reverse(a.size));
     all
 }
 
@@ -724,6 +760,42 @@ impl Store {
         tx.commit().map_err(said)
     }
 
+    /// Keeps the questions of the session `claude` to the index of the code, as `add_skills` does.
+    pub fn add_code(&mut self, claude: &str, used: &[CodeUse]) -> Result<(), String> {
+        let said = |e: rusqlite::Error| format!("the store: {e}");
+        let tx = self.db.transaction().map_err(said)?;
+        for u in used {
+            let n = [u.pos, u.secs, u.size].map(|n| n as i64);
+            tx.execute(
+                "INSERT OR REPLACE INTO code_use (claude, id, pos, command, secs, size) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![claude, u.id, n[0], u.command, n[1], n[2]],
+            )
+            .map_err(said)?;
+        }
+        tx.commit().map_err(said)
+    }
+
+    /// The questions of `claude` to the index of the code in the places `span`, a row for each command.
+    pub fn code(&self, claude: &str, span: &Range<u64>) -> Vec<Indexed> {
+        let read = || -> rusqlite::Result<Vec<Indexed>> {
+            let mut rows = self.db.prepare(
+                "SELECT command, count(*), sum(secs), sum(size) FROM code_use WHERE claude = ?1 AND pos >= ?2 AND pos < ?3 GROUP BY command",
+            )?;
+            let rows =
+                rows.query_map(params![claude, span.start as i64, span.end as i64], |r| {
+                    let n = |i| r.get::<_, i64>(i).map(|n| n as u64);
+                    Ok(Indexed {
+                        command: r.get(0)?,
+                        uses: n(1)?,
+                        secs: n(2)?,
+                        size: n(3)?,
+                    })
+                })?;
+            rows.collect()
+        };
+        read().unwrap_or_default()
+    }
+
     /// The skills of `claude` in the places `span`: the answers that are marked with each, and how often it
     /// was used. An answer of which no mark was kept is in none.
     pub fn skills(&self, claude: &str, span: &Range<u64>) -> Vec<Skilled> {
@@ -852,7 +924,7 @@ impl Store {
 
     /// Forgets the log of `claude`, and what it used, in the places `span`.
     pub fn drop_log(&mut self, claude: &str, span: &Range<u64>) -> Result<(), String> {
-        for table in ["log", "usage", "usage_skill", "skill_use"] {
+        for table in ["log", "usage", "usage_skill", "skill_use", "code_use"] {
             let sql = format!("DELETE FROM {table} WHERE claude = ?1 AND pos >= ?2 AND pos < ?3");
             let span = params![claude, span.start as i64, span.end as i64];
             let done = self.db.execute(&sql, span);
@@ -1235,6 +1307,38 @@ mod tests {
         .unwrap();
         let e = Store::open(&file.0).err().unwrap();
         assert!(e.contains(&file.0.display().to_string()), "{e}");
+    }
+
+    #[test]
+    fn the_questions_to_the_index_are_summed_by_command_and_go_with_the_log() {
+        let mut db = Store::open(Path::new(":memory:")).unwrap();
+        let of = |pos: u64, command: &str, size: u64| CodeUse {
+            id: format!("u{pos}"),
+            pos,
+            command: command.into(),
+            secs: 2,
+            size,
+        };
+        let all = [
+            of(1, "query", 5),
+            of(2, "explore", 90),
+            of(4, "query", 6),
+            of(9, "node", 1),
+        ];
+        for _ in 0..2 {
+            db.add_code("c", &all).unwrap();
+        }
+        let rows = |db: &Store| -> Vec<(String, u64, u64, u64)> {
+            let spans = [0..3, 3..9];
+            let all = by_command(spans.iter().flat_map(|s| db.code("c", s))).into_iter();
+            all.map(|a| (a.command, a.uses, a.secs, a.size)).collect()
+        };
+        assert_eq!(
+            rows(&db),
+            [("explore".into(), 1, 2, 90), ("query".into(), 2, 4, 11)]
+        );
+        db.drop_log("c", &(0..3)).unwrap();
+        assert_eq!(rows(&db), [("query".into(), 1, 2, 6)]);
     }
 
     #[test]

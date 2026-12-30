@@ -389,6 +389,10 @@ pub struct Session {
     /// The skills it used, the dearest first; empty when none was.
     #[serde(default)]
     pub skills: Vec<Skill>,
+    /// Its questions to the index of the code (`tf code`), for each command: how many, their seconds, and the
+    /// characters of their output.
+    #[serde(default)]
+    pub code: Vec<(String, u64, u64, u64)>,
     /// How many entries its log has: the page asks for the log of the session it shows when this
     /// changes.
     #[serde(default)]

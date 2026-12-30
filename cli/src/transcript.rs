@@ -122,6 +122,31 @@ pub struct SkillUse {
     pub skill: String,
 }
 
+/// A question of the agent to the index of the code (`tf code`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CodeUse {
+    /// What names this use at every reading.
+    pub id: String,
+    pub pos: u64,
+    /// `explore`, `callers`; `guide` for the call that prints how to ask.
+    pub command: String,
+    /// From the call to its output. Several questions on one shell line share the time and the output: the
+    /// first of them has both.
+    pub secs: u64,
+    /// The characters of the output the model got.
+    pub size: u64,
+}
+
+/// The command of a call of `tf code`; None for any other call of `tf`.
+fn code_command(call: &str) -> Option<&str> {
+    let mut words = call.split_whitespace().skip(1);
+    let word = |w: Option<&'_ str>| w.is_some_and(|w| w == "code");
+    word(words.next()).then_some(())?;
+    let command = words.next().unwrap_or("");
+    let named = !command.is_empty() && command.chars().all(|c| c.is_ascii_lowercase());
+    Some(if named { command } else { "guide" })
+}
+
 /// The skill whose folder is `path`, as Claude Code names it.
 fn folder_name(path: &str) -> &str {
     path.trim()
@@ -460,8 +485,8 @@ fn texts(content: &Value) -> Vec<&str> {
     }
 }
 
-/// What a reading gives: what was said, what was used, and the skills.
-pub type Reading = (Vec<Entry>, Vec<Usage>, Vec<SkillUse>);
+/// What a reading gives: what was said, what was used, the skills, and the questions to the index of the code.
+pub type Reading = (Vec<Entry>, Vec<Usage>, Vec<SkillUse>, Vec<CodeUse>);
 
 /// How far the transcript of a session was read.
 #[derive(Default)]
@@ -473,9 +498,11 @@ struct Tail {
     last: Option<u64>,
     /// The plans that wait for a decision: the id of the tool call and the text, if it has one.
     plans: HashMap<String, String>,
-    /// The `tf` calls that wait for their output, each with the goal of the agent, by the id of the
-    /// tool call.
-    calls: HashMap<String, (String, Calls)>,
+    /// The `tf` calls that wait for their output, each with the goal of the agent and its time, by the id
+    /// of the tool call.
+    calls: HashMap<String, (String, Calls, u64)>,
+    /// The questions to the index of the code on the line that is read.
+    code: Vec<CodeUse>,
     /// The command the owner typed last, until the text of its skill follows.
     command: String,
     planning: bool,
@@ -710,7 +737,8 @@ impl Tail {
                         if !calls.calls.is_empty() {
                             let id = b["id"].as_str().unwrap_or("").to_string();
                             let goal = b["input"]["description"].as_str().unwrap_or("");
-                            self.calls.insert(id, (goal.trim().to_string(), calls));
+                            let at = v["timestamp"].as_str().and_then(unix).unwrap_or(0);
+                            self.calls.insert(id, (goal.trim().to_string(), calls, at));
                         }
                     }
                 }
@@ -751,10 +779,22 @@ impl Tail {
                 .collect();
         }
         let id = block["tool_use_id"].as_str().unwrap_or("");
-        if let Some((goal, calls)) = self.calls.remove(id) {
+        if let Some((goal, calls, asked)) = self.calls.remove(id) {
             // what the model got, not what the command wrote: this is what costs tokens
             let output = texts(&block["content"]).join("\n");
-            let head = tf_head(&goal, &calls, output.chars().count());
+            let size = output.chars().count();
+            let head = tf_head(&goal, &calls, size);
+            let at = v["timestamp"].as_str().and_then(unix).unwrap_or(0);
+            let secs = at.saturating_sub(asked);
+            let code = calls.calls.iter().filter_map(|c| code_command(c));
+            self.code
+                .extend(code.enumerate().map(|(i, command)| CodeUse {
+                    id: format!("{id} {i}"),
+                    pos: 0,
+                    command: command.into(),
+                    secs: if i == 0 { secs } else { 0 },
+                    size: if i == 0 { size as u64 } else { 0 },
+                }));
             let output = if calls.mixed { String::new() } else { output };
             return vec![(Kind::Tf, head, output)];
         }
@@ -792,12 +832,14 @@ impl Tail {
         if len == self.offset {
             return Ok(Reading::default());
         }
-        let (mut out, mut used, mut skills) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut out, mut used, mut skills, mut code) = Reading::default();
         for (start, end, v) in lines_after(&self.path, self.offset)? {
             self.offset = end;
             let at = v["timestamp"].as_str().and_then(unix).unwrap_or(0);
             let said = self.said(&v);
             skills.extend(self.uses(&v, start * PER_LINE));
+            let pos = start * PER_LINE;
+            code.extend(self.code.drain(..).map(|c| CodeUse { pos, ..c }));
             if let Some(u) = self.used(&v, at, start * PER_LINE, &said) {
                 used.retain(|x: &Usage| x.id != u.id);
                 used.push(u);
@@ -813,7 +855,7 @@ impl Tail {
         }
         used.extend(self.used_by_subagents());
         self.last = out.last().map(|e| e.pos).or(self.last);
-        Ok((out, used, skills))
+        Ok((out, used, skills, code))
     }
 
     fn of(path: PathBuf) -> Tail {
@@ -955,6 +997,47 @@ mod tests {
         line(json!({"type": "user", "origin": {"kind": "human"}, "message": {"content": text}}))
     }
 
+    #[test]
+    fn the_questions_to_the_index_are_counted_with_their_time_and_output() {
+        let home = Home::new("code");
+        let ask = |id: &str, command: &str, at: &str| {
+            let input = json!({"command": command, "description": "x"});
+            let call = json!({"type": "tool_use", "id": id, "name": "Bash", "input": input});
+            format!(
+                "{}\n",
+                json!({"type": "assistant", "timestamp": at, "message": {"content": [call]}})
+            )
+        };
+        home.add(&ask(
+            "a",
+            "tf code explore 'x' && tf code callers y | head; tf list",
+            "2026-10-18T11:00:00Z",
+        ));
+        home.add(&ask("b", "tf code", "2026-10-18T11:00:00Z"));
+        home.add(&ask("c", "tf skills", "2026-10-18T11:00:00Z"));
+        let mut reader = Reader::new(&home.0);
+        assert!(reader.read(ID, None).3.is_empty(), "no output yet");
+        for id in ["a", "b", "c"] {
+            let of = json!({"type": "tool_result", "tool_use_id": id, "content": "four"});
+            home.add(&line(json!({"type": "user", "message": {"content": [of]}})));
+        }
+        let code = reader.read(ID, None).3;
+        let of = code
+            .iter()
+            .map(|c| (c.id.as_str(), c.command.as_str(), c.secs, c.size));
+        assert_eq!(
+            of.collect::<Vec<_>>(),
+            [
+                ("a 0", "explore", 1, 4),
+                ("a 1", "callers", 0, 0),
+                ("b 0", "guide", 1, 4)
+            ]
+        );
+        assert!(code[0].pos > 0 && code[0].pos < code[2].pos);
+        // a new reader says the same ones again
+        assert_eq!(Reader::new(&home.0).read(ID, None).3, code);
+    }
+
     fn brief(entries: &[Entry]) -> Vec<String> {
         let of = entries.iter();
         of.map(|e| format!("{}|{}|{}", e.kind.name(), e.head, e.text))
@@ -1005,7 +1088,7 @@ mod tests {
             "Read",
             json!({"file_path": "/h/dev/.claude/skills/other/SKILL.md"}),
         ));
-        let (_, used, skills) = Reader::new(&h.0).read(ID, None);
+        let (_, used, skills, _) = Reader::new(&h.0).read(ID, None);
         let names: Vec<&str> = skills.iter().map(|s| s.skill.as_str()).collect();
         assert_eq!(names, ["tf", "tf-task", "tools:run", "tf-dev-mr"]);
         assert!(used.iter().all(|u| u.skill == "tf-task") && used.len() == 3);
@@ -1302,7 +1385,7 @@ mod tests {
         )
         .unwrap();
         let mut reader = Reader::new(&h.0);
-        let (said, used, _) = reader.read(ID, None);
+        let (said, used, _, _) = reader.read(ID, None);
         let brief: Vec<_> = used
             .iter()
             .map(|u| (u.id.as_str(), u.planning, u.secs, u.fresh, u.cached, u.out))

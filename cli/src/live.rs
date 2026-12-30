@@ -34,12 +34,12 @@ use crate::resume::{self, Handed};
 use crate::service::{self, Said as HookSaid};
 use crate::session_hook::{self, Hook, Input, Point};
 use crate::skills;
-use crate::store::{self, Skilled, Spent, Store};
+use crate::store::{self, Indexed, Skilled, Spent, Store};
 use crate::tags;
 use crate::task::{bare_title, check_tag, is_flag, TITLE};
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
-use crate::transcript::{self, Entry, SkillUse, Usage};
+use crate::transcript::{self, Entry, Reading, Usage};
 use crate::version;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -566,6 +566,8 @@ struct Desk<'a> {
     stats: Option<&'a HashMap<u64, [Vec<Spent>; 2]>>,
     /// The skills each session used.
     skills: Option<&'a HashMap<u64, Vec<Skilled>>>,
+    /// The questions of each session to the index of the code.
+    code: Option<&'a HashMap<u64, Vec<Indexed>>>,
     /// Whether an agent may go on with each session, or why not, by goal.
     takes: Option<&'a HashMap<u64, Result<(), String>>>,
     /// Whether the owner may go on talking in each session that ended, or why not, by goal.
@@ -602,6 +604,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         logs,
         stats,
         skills,
+        code,
         takes,
         sizes,
         update,
@@ -801,6 +804,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         if let Some(all) = skills.and_then(|x| x.get(&s.id)) {
             let all = serde_json::Value::from_iter(all.iter().map(skilled));
             stats.push_str(&format!(",\"skills\":{all}"));
+        }
+        if let Some(all) = code.and_then(|x| x.get(&s.id)) {
+            let row = |a: &Indexed| serde_json::json!([a.command, a.uses, a.secs, a.size]);
+            let all = serde_json::Value::from_iter(all.iter().map(row));
+            stats.push_str(&format!(",\"code\":{all}"));
         }
         if !s.service.is_empty() {
             stats.push_str(&format!(",\"service\":{}", rows(&s.service)));
@@ -1893,6 +1901,7 @@ pub(crate) struct State {
     /// What each session used, counted with them.
     stats: HashMap<u64, [Vec<Spent>; 2]>,
     skills: HashMap<u64, Vec<Skilled>>,
+    code: HashMap<u64, Vec<Indexed>>,
     /// How long the conversation of each session is, in tokens, counted with them.
     sizes: HashMap<u64, u64>,
     /// The conversations that have a transcript on this machine (`follow_logs`).
@@ -1952,6 +1961,7 @@ impl State {
             logs: HashMap::new(),
             stats: HashMap::new(),
             skills: HashMap::new(),
+            code: HashMap::new(),
             switch: HashMap::new(),
             after: HashMap::new(),
             grooms: Vec::new(),
@@ -2055,7 +2065,7 @@ impl State {
 
     /// Keeps what a transcript said and what its session used, unless the session went away
     /// meanwhile. What stands before the first entry that is kept was dropped: it stays so.
-    fn log(&mut self, claude: &str, entries: &[Entry], used: &[Usage], skills: &[SkillUse]) {
+    fn keep_log(&mut self, claude: &str, (entries, used, skills, code): &Reading) {
         let known = |s: &Session| {
             s.claude.as_deref() == Some(claude) || s.parts.iter().any(|p| p.claude == claude)
         };
@@ -2066,11 +2076,12 @@ impl State {
             let first = store.first_log(claude).unwrap_or(0);
             let entries: Vec<Entry> = entries.iter().filter(|e| e.pos >= first).cloned().collect();
             let used: Vec<Usage> = used.iter().filter(|u| u.pos >= first).cloned().collect();
-            let skills = skills.iter().filter(|u| u.pos >= first).cloned();
-            let skills: Vec<SkillUse> = skills.collect();
+            let skills: Vec<_> = skills.iter().filter(|u| u.pos >= first).cloned().collect();
+            let code: Vec<_> = code.iter().filter(|u| u.pos >= first).cloned().collect();
             let saved = store.add_log(claude, &entries);
             let saved = saved.and_then(|()| store.add_usage(claude, &used));
-            if let Err(e) = saved.and_then(|()| store.add_skills(claude, &skills)) {
+            let saved = saved.and_then(|()| store.add_skills(claude, &skills));
+            if let Err(e) = saved.and_then(|()| store.add_code(claude, &code)) {
                 eprintln!("tf live: the log is not saved: {e}");
             }
         }
@@ -2157,6 +2168,12 @@ impl State {
             some.then_some((s.id, all))
         };
         self.skills = self.sessions.iter().filter_map(skilled).collect();
+        let asked = |s: &Session| {
+            let (spans, store) = (self.spans(s)?, self.store.as_ref()?);
+            let all = store::by_command(spans.iter().flat_map(|(c, x)| store.code(c, x)));
+            (!all.is_empty()).then_some((s.id, all))
+        };
+        self.code = self.sessions.iter().filter_map(asked).collect();
         let size = |s: &Session| Some((s.id, self.store.as_ref()?.size(s.claude.as_deref()?)?));
         self.sizes = self.sessions.iter().filter_map(size).collect();
     }
@@ -2347,6 +2364,7 @@ impl State {
             logs: Some(&self.logs),
             stats: Some(&self.stats),
             skills: Some(&self.skills),
+            code: Some(&self.code),
             takes: Some(&takes),
             talks: Some(&talks),
             sizes: Some(&self.sizes),
@@ -7457,13 +7475,13 @@ fn follow_logs(shared: &Shared, home: &Path, poll: Duration) {
         let logged = shared.state.lock().unwrap().logged();
         let mut there = BTreeSet::new();
         for (claude, last) in logged {
-            let (entries, used, skills) = reader.read(&claude, last);
+            let said = reader.read(&claude, last);
             if reader.has(&claude) {
                 there.insert(claude.clone());
             }
-            if !entries.is_empty() || !used.is_empty() {
+            if !said.0.is_empty() || !said.1.is_empty() {
                 let mut st = shared.state.lock().unwrap();
-                st.log(&claude, &entries, &used, &skills);
+                st.keep_log(&claude, &said);
                 st.render_and_tell(shared);
             }
         }
@@ -7928,6 +7946,16 @@ fn restart(opts: Opts) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::transcript::SkillUse;
+
+    impl State {
+        /// A reading with no question to the index of the code.
+        fn log(&mut self, claude: &str, said: &[Entry], used: &[Usage], skills: &[SkillUse]) {
+            let all = (said.to_vec(), used.to_vec(), skills.to_vec(), Vec::new());
+            self.keep_log(claude, &all);
+        }
+    }
     use crate::transcript::Kind as Said;
 
     const DOC: &str = "## [done] first \"one\"\n`1` `t`\\\n`>2`\n\n## [todo] second\n`2`\\\n`<1` `>99`\n\n## [done] lone\n`3`\n\n## [todo] small\n`4`\\\n`>5`\n\n## [todo] end\n`5`\n\n## [done] big a\n`6`\\\n`>7`\n\n## [todo] big b\n`7`\\\n`>8`\n\n## [todo] big c\n`8`\n";
@@ -8394,6 +8422,21 @@ mod tests {
         st.render();
         let json = whole_session(&st.all, 2);
         assert!(json.contains(r#""stats":[[["opus-5-6",60,0,0,5,100,0]],[["opus-5-6",60,0,0,100,2000,0],["x",60,0,0,7,0,1]]]"#), "{json}");
+        // its questions to the index of the code are the ones of its part of the conversation
+        let ask = |pos: u64| transcript::CodeUse {
+            id: pos.to_string(),
+            pos,
+            command: "explore".into(),
+            secs: 2,
+            size: 90,
+        };
+        st.keep_log(
+            CLAUDE,
+            &(vec![], vec![], vec![], vec![ask(2), ask(3), ask(5)]),
+        );
+        st.render();
+        assert!(whole_session(&st.all, 2).contains(r#""code":[["explore",2,4,180]]"#));
+        assert!(whole_session(&st.all, 5).contains(r#""code":[["explore",1,2,90]]"#));
         // another conversation has none of it, and what no session has is not kept
         st.log(
             "11111111-2222-4333-8444-555555555555",

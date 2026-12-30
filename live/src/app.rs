@@ -4730,6 +4730,20 @@ impl App {
                     Self::skill_ui(ui, k);
                 }
             });
+            if !s.code.is_empty() {
+                ui.add_space(4.0);
+                let head = ui.label(RichText::new("code index").small().strong());
+                head.on_hover_text(CODE_HINT);
+            }
+            for (command, uses, secs, size) in &s.code {
+                let time = model::short_time(*secs);
+                let size = model::short_count(*size);
+                let text = format!("{command} ×{uses} · {time} · {size} chars");
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(text).small());
+                });
+            }
         });
     }
 
@@ -6878,6 +6892,11 @@ fn show_graph(ui: &mut egui::Ui, graph: &mut TaskGraph) -> GraphViewResponse {
     })
     .inner
 }
+
+const CODE_HINT: &str =
+    "the questions of the agent to the codegraph index of the project (`tf code`): how many, how long they \
+     took, with the update of the index and a wait for your permission, and how much the agent read. The \
+     ones of its subagents are not counted. The log has each of them";
 
 /// What the cost of a session is.
 const SKILLS_HINT: &str =
@@ -9362,6 +9381,7 @@ mod tests {
         let json = r#"{"id":1,"stats":[[["opus-5-6",60,1000,2000,30,4000000,0]],
             [["haiku-5-5",0,200,0,20,120000,0],["opus-5-6",3600,300,0,50,0,1]]],"log":1,
             "skills":[["tf-dev-mr",60,900,2000,30,4000000,0,2,true],["tf",0,0,0,0,0,0,1,false],["",3600,300,0,50,0,1,0,false]],
+            "code":[["explore",4,3,12000],["guide",1,0,900]],
             "service":[["haiku-5-5",9,100,0,10,10000,0]],"tasks":[{"id":1,"status":"working"}]}"#;
         let s: model::Session = serde_json::from_str(json).unwrap();
         app.input.sessions = vec![s.clone()];
@@ -9396,6 +9416,7 @@ mod tests {
         assert!(at("service") < at("skills") && at("skills") < at("tf-dev-mr\n×2\n"));
         assert!(text.contains("\ntf\n×1\nno skill\n"), "{text}");
         assert!(text.contains("custom\n"));
+        assert!(at("no skill") < at("code index\nexplore ×4 · 3s · 12.0k chars\nguide ×1"));
         assert!(at("total") < at("planning") && at("planning") < at("implementation"));
         assert!(text.contains("1.6k") && text.contains("2.0k"));
         // the models stand under each row, the sum over both modes under the total

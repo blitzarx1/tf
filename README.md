@@ -269,6 +269,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   `callees`, `impact`, `affected` and `status`. It brings the index up to date first, and always runs codegraph with no telemetry
   (`DO_NOT_TRACK=1`). `tf code` alone prints how an agent uses it. The agent is told of it by the last line of `tf skills`, only
   where there is an index and a `codegraph` on the `PATH`; everywhere else it works without, and reads nothing about it.
+  Each question is in the log of the session on the page, with its output, and the statistics of the session sum them by command:
+  how many, how long they took, and how much the agent read. The ones of its subagents are not counted.
 * `tf plan add|prepare|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
   agent plans it proposes the tasks it derives; they show on the live page, in
   the session, with the questions of the plan, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
