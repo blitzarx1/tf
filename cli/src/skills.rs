@@ -39,7 +39,7 @@ struct Skill {
 }
 
 /// How the names of the custom skills of the `.tf` in `root` begin: `tf-<project>-`.
-fn prefix(root: &Path) -> String {
+pub fn prefix(root: &Path) -> String {
     let name = root.file_name().unwrap_or_default().to_string_lossy();
     let name = name.to_lowercase();
     let words = name.split(|c: char| !c.is_ascii_alphanumeric());
@@ -48,7 +48,7 @@ fn prefix(root: &Path) -> String {
 }
 
 /// Where Claude Code looks for the skills of the folder `root`.
-fn folder(root: &Path) -> PathBuf {
+pub fn folder(root: &Path) -> PathBuf {
     root.join(".claude").join("skills")
 }
 

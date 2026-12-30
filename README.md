@@ -252,6 +252,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   (`shadowed by <path>` ends the line of a skill that a nearer one replaces). The agent runs it
   before it plans, in every command, so a skill of a `.tf` above the project is never missed. It
   changes nothing; `tf skills new <name> -d <description>` makes one.
+* `tf config` prints the settings of the project, how its sessions work and end, and `tf config <key> <value>|-` writes one:
+  `branch session|current` (a new branch for each session, or the one that is checked out), `push`, `merge` and `deploy`
+  `offer|never` (what is `never` is in no option at the end of a session; what is `offer` is still your choice each time),
+  `deploy-commands` and `instructions`, your own words. They are a custom skill of the project,
+  `.claude/skills/tf-<project>-settings/SKILL.md`, which the agent reads as any other: edit it by hand if you like, and
+  commit it to share it, for tf does not. A file with a setting that tf does not know is refused with its line, and never written over.
 * `tf plan add|prepare|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
   agent plans it proposes the tasks it derives; they show on the live page, in
   the session, with the questions of the plan, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
@@ -289,7 +295,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   * when the work is finished the agent asks how the session ends (a question with the header `End
     session`): the session card and the session view have a button for each option, a field to say
     in your own words what to do, and `answer in terminal`. One option has the deploy, when the project has
-    one: the agent finds it in a custom skill, under `## deploy` in the `AGENTS.md` of the project, or in
+    one: the agent finds it in the settings of the project (`tf config`), in a custom skill, under `## deploy` in the `AGENTS.md` of the project, or in
     the project itself. An option that deserves care says so in front, `[warning]` for a merge into the
     default branch and `[danger]` for a deploy: a coloured badge on the page. In the session view they stay on top
     while the rest scrolls. It is no card of the graph;

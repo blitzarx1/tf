@@ -445,7 +445,8 @@ does not exist stays in `$HOME/.tf`.
     from the start, or renames the existing folder when a task joins it, and fixes the paths in the
     earlier `A:` notes. The clone link is the `origin` of the project folder; if there is none, the
     agent asks the owner for it. The folder's path is recorded in an `A:` note of the task.
-* Branches: one branch per session. When the first task of the session that changes project files
+* Branches: one branch per session, unless the settings of the project say `branch: current`
+  (`## custom skills`): then the agent commits on the branch that is checked out. When the first task of the session that changes project files
   starts (project folder), or right after cloning (worktree), the agent creates the session branch
   (named from the title of that task, lowercase words joined by `-`, or by the project's own branch
   convention, or the existing branch the owner names) and commits only there. Every later task of
@@ -479,6 +480,9 @@ anything but letters and digits. `tf skills new <name> -d <description>` makes o
 * the priority: the nearest `.tf`, then the farther ones up to `$HOME/.tf`, then the shipped skills;
   one whose own `<name>` is the one of a shipped skill replaces it;
 * the `description` says when the skill applies (the step of the flow); the agent loads it only then;
+* the skill `tf-<project>-settings` has the settings of the project: the branch, which of push, merge and deploy the
+  end of a session may offer, the commands of the deploy, the words of the owner. An agent that finds it loads it before it makes the
+  branch. `tf config` prints and writes them, and so does `project settings` on the live page; only the owner decides them;
 * a custom skill may extend, flavor or patch the behavior of the shipped skills; it cannot override
   rules 2, 3 and 10 of `tf` or the format of this file.
 

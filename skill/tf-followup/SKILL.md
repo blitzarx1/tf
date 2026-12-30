@@ -82,16 +82,17 @@ session (`tf skills`); if not, do it before the report.
    left out as impossible and why (not a git repository, no changes, no remote, nothing to merge).
    Every push option names its branch and is followed by the merge request link. When a branch is
    ready to land, offer `close, commit, push, merge into <default> and push` too, naming the default
-   branch (rule 10): it is the owner's choice and never the agent's default.
+   branch (rule 10): it is the owner's choice and never the agent's default. When the project has settings
+   (`tf-<project>-settings`, a custom skill), what is `never` there is in no option.
 
    **Deploy.** When the project has a deploy, one of the options always has it. A deploy is what makes the
    finished work run on the setup of the owner or of the users. What it is depends on the project; look for
    it in this order and take the first that says it:
 
-   1. a custom skill (rule 11 of `tf`);
+   1. a custom skill (rule 11 of `tf`): first the deploy commands of `tf-<project>-settings`, then any other;
    2. `## deploy` in the `AGENTS.md` or the `CLAUDE.md` of the project;
    3. the project itself: its README, its scripts, its CI. What you worked out so is your own finding: say
-      so in the description of the option, and offer to write it down as `## deploy`.
+      so in the description of the option, and offer to write it down (`tf config deploy-commands -`).
 
    With none, say in one line of the report that no deploy was found. The option is a whole combination, as
    any other: it holds what the deploy needs before it (`close, commit, push, merge into main and push,

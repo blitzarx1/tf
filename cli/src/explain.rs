@@ -240,6 +240,10 @@ pub fn explain(call: &str) -> String {
         "host" => "answer for the owner of a background agent".into(),
         "resume" => "open a session of Claude Code".into(),
         "skills" => "find the custom skills".into(),
+        "config" => match first {
+            Some(key) => format!("write the setting `{key}` of the project"),
+            None => "read the settings of the project".into(),
+        },
         "update" => "update tf".into(),
         "version" | "--version" => "print the version of tf".into(),
         other => format!("`tf {other}`, no command of tf"),

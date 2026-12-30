@@ -1,5 +1,6 @@
 mod account;
 mod claude;
+mod config;
 mod context;
 mod deps;
 mod explain;
@@ -60,6 +61,7 @@ commands:
   host    what Claude Code runs for an agent the live started, so that its questions and its plan wait on the page: tf host <session>
   resume  open a session of Claude Code in this terminal, in place of the agent the live runs on it: tf resume <session>
   skills  list the custom skills of the nearest .tf and of the ones above it: tf skills
+  config  the settings of the project, how its sessions work and end: tf config [<key> <value>|-]
   update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it
           is the latest: tf update [--force]
   version print the version of this tf: tag and commit
@@ -68,10 +70,10 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 26] = [
+const COMMANDS: [&str; 27] = [
     "init", "sync", "roots", "new", "prepare", "edit", "todo", "backlog", "done", "rip", "type",
     "priority", "list", "deps", "context", "work", "tags", "live", "session", "plan", "hook",
-    "host", "resume", "skills", "update", "version",
+    "host", "resume", "skills", "config", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -101,6 +103,7 @@ fn help(cmd: &str) -> Option<String> {
         "host" => host::USAGE.to_string(),
         "resume" => resume::USAGE.to_string(),
         "skills" => skills::USAGE.to_string(),
+        "config" => config::USAGE.to_string(),
         "update" => "usage: tf update [--force]\n  updates tf in ~/.tf to the latest version and lists the files touched; does nothing when it\n  is the latest\n  --force, -f  update anyway".to_string(),
         "version" => "usage: tf version\n  prints the version of this tf: tag and commit".to_string(),
         _ => return None,
@@ -178,6 +181,7 @@ fn main() -> ExitCode {
         Some("host") => host::run(&args[1..]),
         Some("resume") => resume::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
+        Some("config") => config::run(&args[1..]),
         Some("type") => task::run_type(&args[1..]),
         Some("priority") => task::run_priority(&args[1..]),
         Some(c @ ("todo" | "backlog" | "done" | "rip")) => {
