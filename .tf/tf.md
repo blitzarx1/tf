@@ -47,59 +47,6 @@ tasks tab show what it is showing now.
 ## [draft] focus works across tabs
 `1798621693` `workspaces`
 
-## [todo] attach a session to the tasks it grooms, the same way tasks are attached to a session
-`1798625135` `session` `live` `skill` `context`\
-`<1798629292`
-
-The link between a session and its tasks should work in both directions: a session is attached to a
-task the same way a task is attached to a session.
-
-**Attaching**
-
-- When a task or a group of tasks is groomed in a session, the session is attached to all of them.
-- A task has one session attached at a time.
-- From then on the lifecycle of that session can only be done with these tasks. There should be no
-  possibility to work in it on a task that is not attached to it.
-
-**One session for the whole lifecycle**
-
-- Everything from grooming to deploying is done in one session: groom → plan → implement → finalize.
-- This also saves context, because it does not have to be duplicated for new sessions.
-
-**Views**
-
-- The task view shows the session attached to the task.
-- The session view shows the tasks attached to the session.
-- The owner can continue the work with the next step of the lifecycle from both the task view and
-  the session view.
-
-**Core values**
-
-- Add context minimization to the core values of the project.
-
-**Not in the scope**
-
-- The mechanism for assigning a task to a new session, or a session to a task. It should be
-  explicit, and it is not part of this task.
-
-* Where should the core value of context minimization be written? in the same place where other core
-  values are enforced
-
-<details><summary>A</summary>
-
-A: Original wording: session is attached to a task the same way task attached to a session
-
-   When task or group of tasks are groomed in a session, the session is attached to all of them. The
-   session lifecycle now can only be done with this tasks. the mechanism for assigning task to a new
-   session or session to a task should be explicit and not in the scope of this task
-
-   the task view should have session attached session view should have tasks attached
-
-   there should be possibility to continue work with assigned tasks/sessions.
-   groom->plan->implement->finalize
-
-</details>
-
 ## [draft] only session which had finalized step completed end up in history, others end up in the corresponding blocks: groomed, planned, implemented
 `1798625384`
 
@@ -197,61 +144,77 @@ local .tf to be configured according to users choice.,
 
 the process of initing new .tf should be called `seeding` as we seed the .tf and later grow and customize it along with project development.
 
-## [todo] one universal way to show progress in the task view and in the session view
-`1798628144` `live` `session`\
-`<1798625135`
-
-The task view and the session view should show progress in the same way, with one new universal
-approach used in both places. It replaces what the two views show about status and phases today.
-
-It shows:
-
-- the lifecycle: the phases the task or the session goes through;
-- the steps: the steps of the plan, shown inside the implementation phase;
-- the current progress: where the work is now.
-
-A task has one lifecycle, even when several sessions worked on it. For example, one session may
-groom the task and another one implement it. In the task view each phase is linked to the session
-that did it.
-
-A session has one lifecycle too, even when it worked on several tasks. In the session view the tasks
-are linked in the phases where the session worked on them.
-
-<details><summary>A</summary>
-
-A: Original wording: new universal approach for showing progress in task view, in session (show
-   lifecycle, steps, current progress)
-
-</details>
-
 ## [draft] finalization option should be configurable in project setup as custom skills
 `1798630442`
-
-## [draft] session stats should show stats by skills and used skills and custom skills
-`1798630464`
 
 ## [draft] project configuration could be configured for existing project
 `1798630500`
 
-## [draft] search applies only to the focused tasks, with esc going up one interaction level and a click on empty space returning to the base level, limited to 10 levels
+## [todo] focus, search and filters stack up as interaction levels, with esc going one level back and a click on empty space returning to the base level
 `1798633627` `live` `graph` `filters`
 
-interactions levels:
+The live page should know about interaction levels. They work like a stack: the base level shows the
+whole set of tasks, and each focus, confirmed search or filter change puts a new level on top that
+works only with the data of the level below it.
 
-idea: if something was focused, then u ran a search search should be applied only to the data on the
-current level.
+The focus already works much like this, but it knows nothing about levels. It should be wrapped in
+this framework.
 
-if u want to get to the lower level eventually reaching base level - u press esc.
+**How it works**
 
-usecase: u focused some set of tasks, they are displayed with their tree, u ran search - it is
-applied only to the selected/focused trees not to the whole tasks set, and it ascened the view on 1
-level up.
+- Focusing a set of tasks shows them with their trees, as now, and is a level of its own.
+- A search applies only to the data of the current level, not to the whole set of tasks. It becomes
+  a new level only when it is confirmed with `enter`; until then the level is not confirmed and is
+  in a preview state.
+- Every change of the other filters (status, type, tags, time) opens a level too, except switching
+  off or loosening a filter that opened a level.
+- Switching off or loosening such a filter returns the view to the level below the one that filter
+  opened, and the levels above it close.
+- The data available for filtering on the next level is always the data of the current level.
+- `esc` goes one level down, and pressed repeatedly it reaches the base level. While a search is
+  still a preview, `esc` drops the preview and stays on the current level.
+- A click on empty space is the shortcut straight to the base level.
+- For now there are at most 10 interaction levels. When the owner focuses, searches or filters at
+  the 10th level, nothing new opens, and a short message says that the limit is reached.
 
-shortcut to get to base level - click on empty space.
+**Example**
 
-current focus already works like it, it just does not know anything about interactions levels, lets
-wrap it in this framework. lets limiti for now the interaction level by 10. it reminds stack
-datatype
+1. The owner focuses some tasks, and they are displayed with their trees.
+2. The owner types a search: it looks only in the focused trees, and the result is a preview.
+3. The owner presses `enter`: the search is confirmed, and the view goes one level up.
+4. `esc` returns to the focused trees, and another `esc` to the base level.
+
+**How it looks**
+
+The levels are visible as layers: each one is an overlay area with visible bounds, and the previous
+layers stay shaded beneath it.
+
+<details><summary>A</summary>
+
+A: Original wording: search applies only to the focused tasks, with esc going up one interaction
+   level and a click on empty space returning to the base level, limited to 10 levels
+
+   interactions levels:
+
+   idea: if something was focused, then u ran a search search should be applied only to the data on
+   the current level.
+
+   if u want to get to the lower level eventually reaching base level - u press esc.
+
+   usecase: u focused some set of tasks, they are displayed with their tree, u ran search - it is
+   applied only to the selected/focused trees not to the whole tasks set, and it ascened the view on
+   1 level up.
+
+   shortcut to get to base level - click on empty space.
+
+   current focus already works like it, it just does not know anything about interactions levels,
+   lets wrap it in this framework. lets limiti for now the interaction level by 10. it reminds stack
+   datatype
+
+   layers should be visible like overlay areas with visible bounds, leaving shaded on the previous
+   layers
+
+</details>
 
 ## [draft] wizard titles up to 50 chars, five ranked links without type limit, fixed-size form
 `1798634327` `wizard` `live` `git`\
@@ -278,6 +241,143 @@ when attached the proxied web ui, sends communicates with the local machine and 
 
 mobile version could have feature for dictating description of new task, for this we will need some
 kind of mcp and hosting with running tf server on which run in proxiy mode etc...
+
+## [draft] new task type: goal
+`1798635203` `format` `grooming` `live` `cli`\
+`<1798625841`
+
+goal has vague description which requires grooming and decomposition.
+
+can be groomed only, no plan.
+
+successfull grooming is decomposition to draft tasks.
+
+goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
+implementation
+
+## [todo] possibility to continue a conversation in an ended session
+`1798635384` `session` `live` `skill`\
+`<1798625135` `<1798546033`
+
+The owner can continue the conversation in a session that has already ended.
+
+- The owner can do it in both places: on the live page and in the terminal.
+- The conversation goes on in the same session, with what was said and done in it before.
+- While the owner only talks and no task is created, the session stays ended. It runs again only
+  when a new task is to be handled.
+- The conversation can lead to new tasks and bugs. Each is created as a draft attached to this
+  session, and the owner chooses when it is planned.
+- These tasks and bugs are handled later in this same session as well.
+
+<details><summary>A</summary>
+
+A: Original wording: possibility to continue conversation in ended session, it can cause creation of
+   new tasks, bugs which will be attached to the session and will be handled later in this sesison
+   as well
+
+</details>
+
+## [todo] interaction layers shown as an ordered horizontal list of filter chips, where a click goes to a level and deletes all levels above it, and a click with ctrl starts a new branch
+`1798637190` `live` `filters` `graph` `ilayer`\
+`<1798633627` `<1798464256`
+
+The interaction layers of the live page should be visible as an ordered horizontal list. Each item
+of the list is one layer, drawn as the chip of the filter that made it.
+
+**What a click does**
+
+- A click without a modifier key on a layer of the current branch opens the layer: it goes to that
+  level and deletes all the levels above it.
+- A click with ctrl on a layer of the current branch opens the layer too, but by default it splits
+  the branch: the owner can start a new path in the hierarchy from that layer, and nothing is
+  deleted.
+- A click on a chip of another branch only switches to that branch and opens its top level, and
+  nothing is deleted. It does the same with ctrl and without it.
+- The key is ctrl everywhere, on every system.
+- On hover over a layer an info message says what the click will do. It depends on whether the
+  modifier key is pressed or not.
+
+**Branches**
+
+- When a new path starts from a lower layer, the layers that were above it stay as a separate branch
+  the owner can return to.
+- Each branch is a row of chips of its own. A click on a chip in another row switches to that branch
+  and always opens its top level, whichever chip of the row was clicked.
+- The rows are always ordered by when they were last opened, the most recent first. So the owner can
+  see which branch is the last one and would be replaced.
+- There can be at most 3 branches. The next branch pushes out the last one: the one that was not
+  opened for the longest time.
+
+**Not a part of this task: filters that work as "or"**
+
+Their confirmation is a separate task, and this one waits for it. What it has to cover:
+
+- Filters that work as "or" should have some kind of confirmation: the owner picks the values first,
+  then confirms the layer.
+- All the values confirmed together are applied on one level, with the same data as the input for
+  the filtering.
+- Why: if each "or" filter made a level of its own, every next one would work only on the result of
+  the one before. The result would get shorter, while it is expected to widen.
+
+<details><summary>A</summary>
+
+A: Original wording: interaction layers shown as an ordered horizontal list of filter chips, where a
+   click opens a layer, a new path can start, and going to a level deletes all levels above it
+
+   interaction layers should be displayed as ordered horizontal list, each item of which depicts the
+   chip of corresponding filter. clicking an any layer in this list opens it. making possibility to
+   start new path in the layers hierarchy. there should also be possibilityi to go to the level
+   deleting all levels above it
+
+   maybe separate task. filters working as or, should have some kind of confirmation mechanism to
+   confirm the layer so they can be applied on 1 level, using the same data as input for filtration,
+   in other case the consecutive application of or filters would shorten the result, while it is
+   expected to widen
+
+</details>
+
+## [draft] questions answered in a grooming session are shown like those in a planning session, in the full session view
+`1798637889` `session` `live` `grooming`\
+`<1798551116`
+
+questions answering mechainc in session which is in grooming stage should be the same as in session
+which is in planning stage - meaning they should be displayed in the same style and in the same
+place (in full session view, not is session card)
+
+## [draft] remove matched filter functionality and move title after description in the new task modal
+`1798638085` `filters` `live` `wizard`\
+`<1798637190` `<1798633627`
+
+1. remove matched filter functionality. we can achieve the same result with new our interaction
+   levels.
+
+2. move title after description in task creation modal, putting it in the area where service model
+   helps filling. when madal is opened the description should be focused and have cursor inside
+   ready to type
+
+## [todo] log in to and out of claude from the live page
+`1798638996` `live` `cli` `session`\
+`<1797840340`
+
+The owner wants to do `claude` login and logout in the UI, on the live page.
+
+- **Place:** one fixed place on the page that is always visible, maybe near the tf logo, in a status
+  area.
+- **State and account:** the status area shows whether `claude` is logged in, and which `claude`
+  account is used.
+- **Login:** start the login of `claude` from the live page. The page offers only the login with a
+  Claude subscription account.
+- **Logout:** log `claude` out from the live page. When sessions are running, the page warns the
+  owner and asks for confirmation first. After the confirmation tf leaves the running sessions
+  alone: the warning only says that they may fail.
+
+<details><summary>A</summary>
+
+A: Original wording: possibility to do claude login and logout in the ui
+
+   possibility to do claude login/logout in the ui
+
+</details>
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -410,6 +510,388 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] session stats show the skills a session used, custom ones marked, in a collapsible block
+`1798630464` `session` `skill` `live`\
+`<1798637203` `<1797258750` `<1798637205` `<1798637207`\
+`09ac52d0-509a-4cc0-8dbe-71557564e2c6` `@c6bfa35`
+
+The stats of a session should also show its skills:
+
+- stats by skill: for each skill, the tokens, the time and how many times it was used;
+- every skill the session used is counted;
+- the custom skills, meaning the owner's own skills that refine the shipped ones, are marked in that
+  list.
+
+These are the stats of one session only, with no totals over many sessions.
+
+This way the owner sees which skills a session really worked with, and what part each one had in it.
+
+The stats in the session view should also become a collapsible block, because now they take too much
+space. The line that collapses and expands the block has a summary of the stats: the total tokens
+and the total cost.
+
+The block is collapsed at first. After that it remembers what the owner chose last, collapsed or
+expanded, separately for each session.
+
+The other collapsible blocks and the scroll positions are remembered in the same way, everywhere on
+the live page.
+
+All of this lives locally, in a cache with some TTL, and it resets when the page is reloaded.
+
+<details><summary>A</summary>
+
+A: Original wording: session stats should show stats by skills and used skills and custom skills
+
+A: the stats are one folded block with a row for each skill, and the page remembers folds and scrolls.
+
+   A row is what was done while that skill was the last one loaded, as Claude Code marks the answers.
+   Committed in c6bfa35. The owner chose: close, commit, push, merge into main and push, deploy.
+
+</details>
+
+## [done] one universal way to show progress in the task view and in the session view
+`1798628144` `live` `session`\
+`<1798625135` `<1798637208` `<1798637209`\
+`09ac52d0-509a-4cc0-8dbe-71557564e2c6` `@fd82dab`
+
+The task view and the session view should show progress in the same way, with one new universal
+approach used in both places. It replaces what the two views show about status and phases today.
+
+It shows:
+
+- the lifecycle: the phases the task or the session goes through;
+- the steps: the steps of the plan, shown inside the implementation phase;
+- the current progress: where the work is now.
+
+A task has one lifecycle, even when several sessions worked on it. For example, one session may
+groom the task and another one implement it. In the task view each phase is linked to the session
+that did it.
+
+A session has one lifecycle too, even when it worked on several tasks. In the session view the tasks
+are linked in the phases where the session worked on them.
+
+<details><summary>A</summary>
+
+A: Original wording: new universal approach for showing progress in task view, in session (show
+   lifecycle, steps, current progress)
+
+A: the session view, the task view and the card draw the same stages, with the steps of the plan.
+
+   The steps are the list `## Steps` of the plan, reported with `tf session step`.
+   Committed in fd82dab. The owner chose: close, commit, push, merge into main and push, deploy.
+
+</details>
+
+## [done] attach a session to the tasks it grooms, the same way tasks are attached to a session
+`1798625135` `session` `live` `skill` `context`\
+`<1798629292` `<1798637210` `<1798637211` `<1798637212` `<1798637213`\
+`09ac52d0-509a-4cc0-8dbe-71557564e2c6` `@e1023af`
+
+The link between a session and its tasks should work in both directions: a session is attached to a
+task the same way a task is attached to a session.
+
+**Attaching**
+
+- When a task or a group of tasks is groomed in a session, the session is attached to all of them.
+- A task has one session attached at a time.
+- From then on the lifecycle of that session can only be done with these tasks. There should be no
+  possibility to work in it on a task that is not attached to it.
+
+**One session for the whole lifecycle**
+
+- Everything from grooming to deploying is done in one session: groom → plan → implement → finalize.
+- This also saves context, because it does not have to be duplicated for new sessions.
+
+**Views**
+
+- The task view shows the session attached to the task.
+- The session view shows the tasks attached to the session.
+- The owner can continue the work with the next step of the lifecycle from both the task view and
+  the session view.
+
+**Core values**
+
+- Add context minimization to the core values of the project.
+
+**Not in the scope**
+
+- The mechanism for assigning a task to a new session, or a session to a task. It should be
+  explicit, and it is not part of this task.
+
+* Where should the core value of context minimization be written? in the same place where other core
+  values are enforced
+
+<details><summary>A</summary>
+
+A: Original wording: session is attached to a task the same way task attached to a session
+
+   When task or group of tasks are groomed in a session, the session is attached to all of them. The
+   session lifecycle now can only be done with this tasks. the mechanism for assigning task to a new
+   session or session to a task should be explicit and not in the scope of this task
+
+   the task view should have session attached session view should have tasks attached
+
+   there should be possibility to continue work with assigned tasks/sessions.
+   groom->plan->implement->finalize
+
+A: one session goes with its tasks from the grooming to the deploy, and only the owner frees them.
+
+   A saved plan starts in its conversation or with a fresh agent. `Small context` is the fourth core value.
+   Committed in e1023af. The owner chose: close, commit, push, merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/attach-a-session-to-its-tasks?expand=1
+
+   Note: open tasks of old sessions are attached to them; `end` on the card frees them.
+
+</details>
+
+## [done] a custom skill is a skill of Claude Code too, named `tf-<project>-<name>`
+`1798637203` `skill` `cli` `docs`\
+`<1797258750` `<1797603645` `<1798637204` `<1798637206`\
+`09ac52d0-509a-4cc0-8dbe-71557564e2c6` `@3b240e6`
+
+A custom skill of a `.tf` becomes a real skill of Claude Code: creating one creates the other. Its
+name there is `tf-<project>-<name>`, where the project is the folder that holds the `.tf`.
+
+So the agent loads it with the Skill tool, as a shipped one, and Claude Code marks the answers made
+under it: the stats of a session can count its tokens, its time and its uses.
+
+<details><summary>A</summary>
+
+A: a custom skill is a skill of Claude Code, `.claude/skills/tf-<project>-<name>`; `tf skills new` makes one.
+
+   tf starts its agents and `tf resume` with `--add-dir` for a `.tf` above the repositories.
+   Committed in 3b240e6. The owner chose: close, commit, push, merge into main and push, deploy.
+
+   Note: `.tf/skill` is not read any more.
+
+</details>
+
+## [done] when a saved plan starts, or you pick another model for the implementation, does the agent go on in the conversation that planned it?
+`1798637213` `!question` `session` `live` `skill` `context`\
+`^1798546883`
+
+Task 1798625135: when a saved plan starts, or you pick another model for the implementation, does
+the agent go on in the conversation that planned it? Today a fresh agent starts there and reads only
+the plan. A start with the same model already goes on in the same conversation. Reading a long
+planning conversation again (often 100k+ tokens) can cost more than a fresh start, so 'one session'
+and 'less context' pull apart here. (from ^1798546883)
+
+* One card, you choose (Recommended): The session, its card, log and tasks are always the same one.
+  At the start you pick `go on in its conversation` (its size in tokens is shown) or `fresh agent,
+  reads the plan only`.
+* Always the same conversation: Groom, plan, implement and finalize share one Claude conversation,
+  also after `save as plan` and with another model. Nothing is explained twice, but a long
+  conversation is read again.
+* One card, always a fresh agent: As today for saved plans and another model: the card is the same,
+  the new agent reads only the plan.
+
+<details><summary>C</summary>
+
+C: One card, you choose (Recommended)
+
+</details>
+
+## [done] with one session for all of them, how do you accept the results?
+`1798637212` `!question` `session` `live` `skill` `context`\
+`^1798551116`
+
+Task 1798625135: you pick several tasks and press `groom`. Today each task gets a session of its
+own. With one session for all of them, how do you accept the results? (from ^1798551116)
+
+* Each task by itself (Recommended): One session with a result per task. You accept, correct, send
+  back or discard each one. A discarded task leaves the session. `plan` comes when none is waiting
+  any more.
+* All with one click: One session and one `accept` for the whole group. You can still correct each
+  text before it.
+* Both: Each task has its own `accept`, and the card also has `accept all`.
+
+<details><summary>C</summary>
+
+C: Each task by itself (Recommended)
+
+</details>
+
+## [done] what about tasks that the plan of the session itself creates, and open blockers it has to do first?
+`1798637211` `!question` `session` `live` `skill` `context`\
+`^1798546033`
+
+Task 1798625135: 'no work in the session on a task that is not attached to it'. What about tasks
+that the plan of the session itself creates, and open blockers it has to do first? In every option a
+session no longer takes over tasks or saved plans from outside, which 1798546033 made possible.
+(from ^1798546033)
+
+* They join the session (Recommended): A task written by the approved plan and an open blocker named
+  in it are attached at the approval, unless another session has them. Any other task is refused by
+  the live, with the reason.
+* Only the first tasks: The session works only the tasks it started with. What its plan creates is
+  written to `tf.md` as free tasks for other sessions, and an open blocker stops the work.
+
+<details><summary>C</summary>
+
+C: They join the session (Recommended)
+
+</details>
+
+## [done] when is a task free again for another session?
+`1798637210` `!question` `session` `live` `skill` `context`\
+`^1797603750`
+
+Task 1798625135: when is a task free again for another session? Moving it by hand to another session
+is not in the scope. (from ^1797603750)
+
+* When you end or discard it (Recommended): An agent that stops, fails or ends its turn leaves the
+  task attached, and `plan` goes on in that session. Your own `end` or `discard` on the card frees
+  its open tasks. So does a session that is gone from the history.
+* Only when it is done: A task stays with its session until it is `[done]` or `[rip]`. Only a
+  session that is gone from the history frees it.
+* When the session ends: As today: any end of the session frees its open tasks, also when the agent
+  ended it.
+
+<details><summary>C</summary>
+
+C: When you end or discard it (Recommended)
+
+</details>
+
+## [done] where do the steps inside the implementation phase come from?
+`1798637209` `!question` `live` `session`\
+`^1797436173`
+
+Task 1798628144: where do the steps inside the implementation phase come from? (from ^1797436173)
+
+* A `## Steps` list in the plan (Recommended): Every plan ends with a numbered list `## Steps`, each
+  step with the id of its task. The live reads it by rule, and the agent reports `tf session step
+  <goal> <n>` when it starts one. The same for every agent, and it survives a restart. A plan
+  without the list shows its tasks as the steps.
+* Only the tasks: Each task of the session is one step, with the status the agent reports already.
+  Nothing new to report, but a session with one task has one step.
+* The todo list of Claude Code: The live reads the agent's own todo list from its transcript. No new
+  command, but an agent may keep no list, or change it at any time.
+
+<details><summary>C</summary>
+
+C: A `## Steps` list in the plan (Recommended)
+
+</details>
+
+## [done] how should the progress look, in the task view and in the session view?
+`1798637208` `!question` `live` `session`\
+`^1798628144`
+
+Task 1798628144: how should the progress look, in the task view and in the session view? (from
+^1798628144)
+
+* Vertical list (Recommended): A line per phase, with who did it and how long it took. The steps are
+  under `implement`. The card in the left bar shows the short row of the second option.
+* Horizontal row: One row of phases, with a bar for the steps and the current step under it. It is
+  small, and the links to sessions or tasks are shown on hover and by a click on a phase.
+
+<details><summary>C</summary>
+
+C: Vertical list (Recommended)
+
+</details>
+
+## [done] what should a custom skill show?
+`1798637207` `!question` `session` `skill` `live`\
+`^1797258750`
+
+Task 1798630464: Claude Code marks each answer with the skill it was made under, so tokens and time
+of a skill are exact for `tf`, `tf-task` and so on. Your custom skills are read as files, and Claude
+Code does not mark them: their work counts under `tf-task`. What should a custom skill show? (from
+^1797258750)
+
+* Uses and its own size (Recommended): How often it was read and how many tokens its text put in the
+  context (an estimate from its length, marked `~`). Its time is a dash. The work stays in the row
+  of the shipped skill, so the rows add up to the total.
+* Everything after it was read: From the moment it is read, all tokens and time go to it until
+  another skill is loaded. It has full numbers, but they say that it was read last, not what it
+  caused, and the row of `tf-task` gets too small.
+* Only the uses: The count of uses and the mark `custom`, with no tokens and no time.
+
+<details><summary>C</summary>
+
+C: can we promote custom skill to the true claude skill, making creation of custom skill = creation
+   of skill for claude, with tf-<proj>-<skill-name>
+
+</details>
+
+## [done] where should the links to your custom skills go?
+`1798637206` `!question` `skill` `cli` `docs`\
+`^1797258750`
+
+p1, custom skills as Claude Code skills: yes, it is possible, and 1798630464 would then build on it.
+Claude Code finds skills in `~/.claude/skills`, or in `.claude/skills` from the current folder up to
+the root of the repository. `~/dev/exness` is no repository, so its skills would not be found from
+`hmr` and the others. Where should the links to your custom skills go? (from ^1797258750)
+
+* `~/.claude/skills` (Recommended): One link per skill, `tf-exness-glab` and so on, beside the
+  shipped ones. Works in every folder. The cost: name and description of all of them (5 today, about
+  250 tokens) are in every Claude session on this machine, and one may offer itself in another
+  project.
+* `.claude/skills` of each repository: Only the sessions of that project see them, so no other
+  session pays. tf links the skills of a `.tf` into every registered repository below it, and those
+  links are new files in your repositories (kept out of git with `.git/info/exclude`).
+
+<details><summary>C</summary>
+
+C: can we instruct in ~/.claude/skills/<some-tf-core-skill> the paths where to look for custom
+   skills? this instructions should be created on tf init. and after that we would be able to keep
+   custom skills in `.claude/skills` of each repo, would not we?
+
+</details>
+
+## [done] how should the table show it?
+`1798637205` `!question` `session` `skill` `live`\
+`^1797258750`
+
+1798630464: a correction to what I said before. Claude Code marks an answer with the skill that was
+loaded last, and drops the mark at some points, for example after a message of yours. In one
+finished session 132 of 213 lines had no mark. So a custom skill that is loaded after `tf-task`
+takes over the numbers from there on. How should the table show it? (from ^1797258750)
+
+* As Claude Code marks it (Recommended): A row per skill with its marked answers, and a row `no
+  skill` for the rest, so the rows add up to the total. Nothing is guessed. The hint of the table
+  says that a row means `loaded last`.
+* Unmarked goes to the last skill: An answer with no mark counts for the skill that was loaded last.
+  There is no big `no skill` row, but the numbers are partly tf's own guess.
+
+<details><summary>C</summary>
+
+C: As Claude Code marks it (Recommended)
+
+</details>
+
+## [done] what should happen for that case?
+`1798637204` `!question` `skill` `cli` `docs`\
+`^1797258750`
+
+p1: half yes. Keeping custom skills in `.claude/skills` works. Written instructions are not enough
+to make them real skills, though: the Skill tool loads only what Claude Code found itself, so a path
+named in a tf skill is read as a plain file, with no mark and no stats. That instruction exists
+already (rule 11 with `tf skills`, which takes the paths from the index). So my proposal is: a
+custom skill lives in `.claude/skills/tf-<project>-<name>/` beside its `.tf`, and `.tf/skill` goes.
+In a `.tf` at the root of a repository (`dev/tf`) every session finds it by itself. `~/dev/exness`
+is above its repositories, and Claude Code does not look there from `hmr`. What should happen for
+that case? (from ^1797258750)
+
+* tf passes the folder (Recommended): Agents of the live and `tf resume` start with `--add-dir
+  ~/dev/exness`, which loads its skills as real ones. It also lets that agent read and edit files in
+  all of `~/dev/exness`. In a `claude` you start by hand, `tf skills` still names them and the agent
+  reads them as files: they work, without tokens and time in the stats.
+* Always as plain files: No `--add-dir` and no wider file access. The skills of `~/dev/exness` work
+  as today, through `tf skills`, and the stats show only how often they were read.
+* Links in `~/.claude/skills`: Only the skills of a `.tf` above repositories get a link there. They
+  are real skills in every session, and their descriptions (4 today, about 200 tokens) are in every
+  Claude session on this machine.
+
+<details><summary>C</summary>
+
+C: tf passes the folder (Recommended)
+
+</details>
 
 ## [done] save the draft of a new task when its window closes, and offer the last 5 drafts when it opens
 `1798634001` `wizard` `live`\
