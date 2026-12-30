@@ -352,9 +352,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   kept for the next time. What it finds shows in the graph while it is written, dashed, for nothing of it is in `tf.md`: it is in the memory of the
   live only, and a restart loses it. On the card of the session you correct the texts, set the type (when the model finds that another one fits, it is
   suggested, and only your click changes it) and drop a tag or a link with a click, answer
-  what is unclear, with one of the options it offers or in your words, and see which model is recommended for the planning, and then `accept` it: the draft is a `[todo]`. Each task is accepted, corrected, groomed again or discarded by itself; a discarded one leaves the session. When none waits the session stays, and its next step is `plan`. For the backlog you choose
+  what is unclear, with one of the options it offers or in your words, and see which model is recommended for the planning, and then `accept as is`: the draft is a `[todo]`, with your answers under its text. Each task is accepted, corrected, groomed again or discarded by itself; a discarded one leaves the session. When none waits the session stays, and its next step is `plan`. For the backlog you choose
   `keep in backlog`, `move to todo` or `rip`, and one of them is recommended with its reason. `groom again` sends it back
-  with your words and your answers, to the same model or to another one you pick above it (an answer you accept without that is written under the text), and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
+  with your words and your answers, to the same model or to another one you pick above it; it is the green button as soon as there is something to send, and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
   Beside `groom` stands `edit`, for one draft or one task of the backlog: it opens the title and the description as text boxes in the
   details, and `save` has `tf edit` write them. An open task (`[todo]`) has `regroom` instead: say what to change or to improve and
   pick a model, and `groom again` starts a grooming with your words; its card is the one of a draft, and the accepted task stays a `[todo]`. A task

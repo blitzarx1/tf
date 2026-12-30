@@ -12,6 +12,7 @@
 use crate::models::{self, Model};
 use crate::plan::Rework;
 use crate::service::{cut, Said};
+use crate::session_hook::MOST;
 use crate::tfmd::parser::Kind;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -26,6 +27,11 @@ const MOST_TAGS: usize = 9_000;
 const MOST_CLOSE: usize = 4_000;
 /// How many close tasks it reads.
 const CLOSE: usize = 20;
+/// How many of them the call about one task reads with the beginning of their text: a title alone rarely
+/// says that one task builds on another.
+const TOLD: usize = 8;
+/// The most characters they take there.
+const MOST_TOLD: usize = 6_000;
 
 /// A model for the work, and why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,18 +270,22 @@ impl Task {
                 since.into_iter().map(Card::short).collect(),
                 3_500,
             ),
-            (
-                "The tasks that are close to it",
-                close.into_iter().map(row).collect(),
-                3_000,
-            ),
         ];
-        format!(
+        let mut out = format!(
             "point: {point}\nstate: {}\ntype: {}\n{}",
             self.task.state,
             self.kind.name(),
             parts_text(&parts)
-        )
+        );
+        let (told, named) = close.split_at(close.len().min(TOLD));
+        let told: String = told.iter().map(|c| c.short()).collect();
+        let named: String = named.iter().map(|c| row(c)).collect();
+        // the last part takes what the others leave of the call, its name with it
+        let left = MOST.saturating_sub(out.chars().count() + 100);
+        let close = format!("{told}\n{named}");
+        let part = ("The tasks that are close to it", close, MOST_TOLD.min(left));
+        out.push_str(&parts_text(&[part]));
+        out
     }
 }
 
@@ -834,6 +844,23 @@ mod tests {
             "{since}"
         );
         assert!(text.contains("# What the owner says to it\nshorter\n"));
+        // the closest tasks come with their text, the rest of them as titles
+        let close: Vec<Card> = (20..39)
+            .map(|i| card(i, "a login page", &format!("text {i}.")))
+            .collect();
+        let of = Task {
+            task: card(9, "the login page forgets the address", ""),
+            others: close,
+            ..Task::default()
+        };
+        let text = of.text();
+        let close = text
+            .split("# The tasks that are close to it\n")
+            .nth(1)
+            .unwrap();
+        assert_eq!(close.matches("\n## ").count(), TOLD, "{close}");
+        assert!(close.contains("## 38 [done] a login page\n\ntext 38."));
+        assert!(close.contains("\n* 20 [done] a login page\n") && !close.contains("text 20."));
         // whatever is long in it, a call reads no more than it may
         let long = "t ".repeat(40_000);
         (t.task.text, t.last, t.words) = (long.clone(), long.clone(), long);

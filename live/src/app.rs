@@ -5617,6 +5617,8 @@ impl App {
         }
         let ready = g.state == Ready;
         let (mut answers, mut unsent) = (Vec::new(), None);
+        // the result as it stands with what the owner typed, and whether that differs from what the server has
+        let mut result = None;
         let plan = self.input.plans.iter().find(|p| p.goal == s.id);
         if let Some(d) = plan.and_then(|p| p.drafts.iter().find(|d| d.id == g.id)) {
             // the texts belong to this result: another one starts with its own, also after a restart of the
@@ -5645,57 +5647,7 @@ impl App {
             if ready {
                 answers = self.groomed_words(ui, s, g, id);
                 unsent = edited.then(|| now.body());
-                // what is typed and not sent yet goes first; an answer the model did not work in is written
-                // under the text, so that none is lost
-                let accept = |to: &str| {
-                    let mut last = now.clone();
-                    for (i, (q, a)) in answers.iter().enumerate() {
-                        let gap = if i == 0 { "\n\n" } else { "\n" };
-                        last.desc = format!("{}{gap}* {q} {a}", last.desc.trim_end());
-                    }
-                    if edited || !answers.is_empty() {
-                        say("edit", last.body());
-                    }
-                    say("accept", to.into());
-                };
-                let choices = [
-                    (
-                        "keep in backlog",
-                        "backlog",
-                        "keep",
-                        "write the new text, and leave it there",
-                    ),
-                    (
-                        "move to todo",
-                        "todo",
-                        "todo",
-                        "write the new text, and make it a todo",
-                    ),
-                    (
-                        "rip",
-                        "rip",
-                        "rip",
-                        "write the new text, and close it: it is not needed",
-                    ),
-                ];
-                if g.backlog {
-                    // a row for each: the bar may be narrow
-                    for (name, to, verdict, hint) in choices {
-                        if Self::offer(ui, name, hint, g.verdict == verdict) {
-                            accept(to);
-                        }
-                    }
-                } else {
-                    let text = RichText::new("accept").color(colors().ink).strong();
-                    let b = egui::Button::new(text).fill(colors().green);
-                    let hint = match g.todo {
-                        true => "write it to tf.md: the task stays a todo",
-                        false => "write it to tf.md: the draft becomes a todo",
-                    };
-                    if ui.add(b).on_hover_text(hint).clicked() {
-                        accept("todo");
-                    }
-                }
+                result = Some((now, edited));
             }
         }
         if g.state == Writing {
@@ -5714,13 +5666,65 @@ impl App {
             groom_model_row(ui, &self.input.models, &mut picked);
             ui.data_mut(|d| d.insert_temp(id, picked.clone()));
         }
+        // what is typed and not sent yet goes first; an answer the model did not work in is written
+        // under the text, so that none is lost
+        let accept = |to: &str| {
+            let Some((now, edited)) = &result else { return };
+            let mut last = now.clone();
+            for (i, (q, a)) in answers.iter().enumerate() {
+                let gap = if i == 0 { "\n\n" } else { "\n" };
+                last.desc = format!("{}{gap}* {q} {a}", last.desc.trim_end());
+            }
+            if *edited || !answers.is_empty() {
+                say("edit", last.body());
+            }
+            say("accept", to.into());
+        };
+        let choices = [
+            (
+                "keep in backlog",
+                "backlog",
+                "keep",
+                "write the new text, with your answers under it, and leave it there",
+            ),
+            (
+                "move to todo",
+                "todo",
+                "todo",
+                "write the new text, with your answers under it, and make it a todo",
+            ),
+            (
+                "rip",
+                "rip",
+                "rip",
+                "write the new text, with your answers under it, and close it: it is not needed",
+            ),
+        ];
+        if g.backlog && result.is_some() {
+            // a row for each: the bar may be narrow
+            for (name, to, verdict, hint) in choices {
+                if Self::offer(ui, name, hint, g.verdict == verdict) {
+                    accept(to);
+                }
+            }
+        }
+        // with something to send the way on is the model, else the result is good as it is
+        let sends = !answers.is_empty() || !words.trim().is_empty();
+        let button = |name: &str, first: bool| match first {
+            true => {
+                let text = RichText::new(name).color(colors().ink).strong();
+                egui::Button::new(text).fill(colors().green)
+            }
+            false => egui::Button::new(name),
+        };
         ui.horizontal_wrapped(|ui| {
             let hint = "the model does it again, with your words, your answers and what it said";
             let name = match answers.is_empty() {
                 true => "groom again",
                 false => "groom again with the answers",
             };
-            if g.state != Runs && ui.small_button(name).on_hover_text(hint).clicked() {
+            let again = g.state != Runs && ui.add(button(name, sends)).on_hover_text(hint).clicked();
+            if again {
                 if let Some(body) = unsent {
                     say("edit", body);
                 }
@@ -5732,8 +5736,21 @@ impl App {
                 say(&format!("again?model={picked}"), all.join("\n\n"));
                 ui.data_mut(|d| d.remove_temp::<String>(id));
             }
+            if !g.backlog && result.is_some() {
+                let what = match g.todo {
+                    true => "write it to tf.md: the task stays a todo",
+                    false => "write it to tf.md: the draft becomes a todo",
+                };
+                let hint = format!(
+                    "{what}, with your answers under its text. It is not groomed again, and what you typed in \
+                     `what to change` is not used"
+                );
+                if ui.add(button("accept as is", !sends)).on_hover_text(hint).clicked() {
+                    accept("todo");
+                }
+            }
             let hint = "drop the result: the task stays as it is";
-            if ui.small_button("discard").on_hover_text(hint).clicked() {
+            if ui.button("discard").on_hover_text(hint).clicked() {
                 say("discard", String::new());
             }
         });
@@ -8521,7 +8538,7 @@ mod tests {
             "3 did a part",
             "open: which one?",
             "recommended for the planning: Small 5 · small · one place",
-            "accept",
+            "accept as is",
             "groom again",
             "discard",
         ] {
@@ -8562,7 +8579,7 @@ mod tests {
         let s = app.input.sessions[0].clone();
         let mut draw = |ui: &mut egui::Ui| app.session_block(ui, &s, &mut None, &mut None);
         requests();
-        click_text("accept", &mut draw);
+        click_text("accept as is", &mut draw);
         let accept = ("grooming/1/1/accept".to_string(), "todo".to_string());
         assert_eq!(requests(), std::slice::from_ref(&accept));
         // a dropped chip is sent at once, with the rest as it is
@@ -8583,7 +8600,7 @@ mod tests {
         let text = drawn_text(|ui| app.session_block(ui, suggests, &mut None, &mut None));
         assert!(text.contains("suggested: question"), "{text}");
         assert!(!drawn_text(&mut draw).contains("suggested"));
-        click_text("accept", |ui| {
+        click_text("accept as is", |ui| {
             app.session_block(ui, suggests, &mut None, &mut None)
         });
         assert_eq!(requests(), std::slice::from_ref(&accept));
@@ -8593,7 +8610,7 @@ mod tests {
             ui.data_mut(|d| d.insert_temp(id, "mine  now".to_string()));
             app.session_block(ui, &s, &mut None, &mut None)
         };
-        click_text("accept", typed);
+        click_text("accept as is", typed);
         let edit = body
             .replace("clear", "mine now")
             .replace("tag: live", "tag: old\ntag: live");
@@ -8637,6 +8654,48 @@ mod tests {
     }
 
     #[test]
+    fn the_way_on_of_a_grooming_is_the_green_button() {
+        let app = groomed("ready", "");
+        let s = app.input.sessions[0].clone();
+        // the texts on a green ground, when `field` of the result has `words` in it
+        let green = |field: egui::Id, words: &str| {
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.data_mut(|d| d.insert_temp(field, words.to_string()));
+                app.session_block(ui, &s, &mut None, &mut None)
+            });
+            out.textures_delta.clear();
+            let fills = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == colors().green => Some(r.rect),
+                _ => None,
+            });
+            let fills: Vec<_> = fills.collect();
+            let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    let at = t.visual_bounding_rect().center();
+                    let on = fills.iter().any(|r| r.contains(at));
+                    on.then(|| t.galley.text().to_string())
+                }
+                _ => None,
+            });
+            let ways = [
+                "accept as is",
+                "groom again",
+                "groom again with the answers",
+            ];
+            texts
+                .filter(|t| ways.contains(&t.as_str()))
+                .collect::<Vec<_>>()
+        };
+        let result = egui::Id::unique(("groomed", "card", 1u64, s.at, 1u64));
+        let answer = result.with(("answer", 0usize));
+        assert_eq!(green(answer, " "), ["accept as is"]);
+        assert_eq!(green(answer, "the first"), ["groom again with the answers"]);
+        let words = egui::Id::unique(("groom again", "card", 1u64));
+        assert_eq!(green(words, "shorter"), ["groom again"]);
+    }
+
+    #[test]
     fn an_open_question_is_answered_on_the_card() {
         let app = groomed("ready", "");
         let s = app.input.sessions[0].clone();
@@ -8677,7 +8736,7 @@ mod tests {
             [("grooming/1/1/again?model=".into(), String::new())]
         );
         // accepted as it is: the answer is in the text
-        click_text("accept", draw("clear"));
+        click_text("accept as is", draw("clear"));
         let sent = requests();
         assert!(
             sent[0].1.ends_with("\n\ntext\n\n* which one? the first"),
@@ -8834,13 +8893,13 @@ mod tests {
         let mut one = groomed("ready", "");
         one.selected = Some(1);
         let task = drawn_text(|ui| one.panel(ui));
-        assert!(task.contains("accept\n"));
+        assert!(task.contains("accept as is\n"));
         assert!(task.contains("session · 1  clear"), "{task}");
         let s = one.input.sessions[0].clone();
         let view = drawn_text(|ui| one.session_summary_ui(ui, &s));
-        assert!(view.contains("groom\n") && view.contains("accept\n"));
+        assert!(view.contains("groom\n") && view.contains("accept as is\n"));
         let _ = requests();
-        click_all(&["accept"], |ui| one.session_summary_ui(ui, &s));
+        click_all(&["accept as is"], |ui| one.session_summary_ui(ui, &s));
         assert_eq!(requests()[0].0, "grooming/1/1/accept");
     }
 
