@@ -64,6 +64,8 @@ pub enum Msg {
     /// What the server answered to a play: a line `session <goal>` for each session that has the
     /// tasks now, then what was done in words.
     Played(String),
+    /// A click on the notification of that session.
+    Open(u64),
     /// Why the server did not start the saved plan of that session.
     Refused(u64, String),
     /// Why the server did not do what the owner wanted of that grooming; empty when it did.
@@ -113,6 +115,9 @@ thread_local! {
     static UPDATE: Cell<Option<&'static str>> = const { Cell::new(None) };
     static ACCOUNT: Cell<Option<&'static str>> = const { Cell::new(None) };
     static TYPING: Cell<bool> = const { Cell::new(false) };
+    /// What the browser says of notifications (`Notify`), and the click that turns them on.
+    static NOTIFY: Cell<Notify> = const { Cell::new(Notify::Fine) };
+    static ALLOW: Cell<bool> = const { Cell::new(false) };
     /// What the owner did to a plan: the goal, the action (`answer`, `decline`, `restore`,
     /// `edit`; `start`, `keep` and `terminal` to a hook that waits) and its body; the page sends each to the server.
     static PLAN: RefCell<Vec<(u64, &'static str, String)>> = const { RefCell::new(Vec::new()) };
@@ -156,6 +161,32 @@ pub fn take_update() -> Option<&'static str> {
 /// What the owner clicked in the row of the account, if anything since the last call: `login`, `cancel` or `logout`.
 pub fn take_account() -> Option<&'static str> {
     ACCOUNT.with(Cell::take)
+}
+
+/// Whether the browser lets the page notify the owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Notify {
+    /// It does, or it has no notifications: there is nothing to say.
+    Fine,
+    /// The owner was not asked yet.
+    Ask,
+    Blocked,
+}
+
+/// What the browser says of notifications: `default`, `granted` or `denied`.
+pub fn set_notify(state: &str) {
+    NOTIFY.with(|n| {
+        n.set(match state {
+            "default" => Notify::Ask,
+            "denied" => Notify::Blocked,
+            _ => Notify::Fine,
+        })
+    });
+}
+
+/// Whether the owner clicked to turn the notifications on since the last call.
+pub fn take_notify() -> bool {
+    ALLOW.with(Cell::take)
 }
 
 /// Whether a text field has the focus: the page does not load itself again then.
@@ -647,6 +678,8 @@ pub struct App {
     new_id: Option<u64>,
     /// The goal of the session the last play made, until the graph has it and the view focuses it.
     play_goal: Option<u64>,
+    /// The session of the notification that was clicked; it is focused in the next frame.
+    open_goal: Option<u64>,
     /// Why the last play did nothing, and the tasks that were picked then; empty when it did.
     play_refused: (BTreeSet<u64>, String),
     /// Why the last start of a saved plan did nothing, with its session.
@@ -859,6 +892,7 @@ impl App {
             seed_project: SeedProject::default(),
             new_id: None,
             play_goal: None,
+            open_goal: None,
             play_refused: (BTreeSet::new(), String::new()),
             start_refused: None,
             groom_refused: None,
@@ -892,6 +926,7 @@ impl App {
                 Msg::Highlight(h) => self.cli_highlight = h,
                 Msg::Log(goal, entries) => self.log = Some((goal, entries)),
                 Msg::Played(said) => self.played(&said),
+                Msg::Open(id) => self.open_goal = Some(id),
                 Msg::Refused(goal, why) => self.start_refused = Some((goal, why)),
                 Msg::GroomRefused(id, why) => match self.forms.get_mut(&id).filter(|f| f.sent) {
                     // the answer to a form: it is over, or stays with what was typed
@@ -1055,6 +1090,12 @@ impl App {
         if let Some(id) = self.input.sessions.iter().find(there).map(|s| s.id) {
             self.play_goal = None;
             self.focus_session(id, now);
+        }
+        // one that failed has ended; one that is gone since the notification opens nothing
+        if let Some(id) = self.open_goal.take() {
+            if self.session(id).is_some() {
+                self.focus_session(id, now);
+            }
         }
     }
 
@@ -5538,6 +5579,7 @@ impl App {
             version_ui(ui, &version);
         });
         account_ui(ui, &self.input);
+        notify_ui(ui);
         notes_ui(ui, &version, &self.input.account);
         ui.add_space(4.0);
         self.tabs_ui(ui);
@@ -7098,6 +7140,27 @@ fn account_ui(ui: &mut egui::Ui, input: &Input) {
             }
         }
     });
+}
+
+/// The way to turn on the notifications of the browser, until they are on: it asks only after a click.
+fn notify_ui(ui: &mut egui::Ui) {
+    let small = |text| RichText::new(text).small();
+    match NOTIFY.with(Cell::get) {
+        Notify::Fine => {}
+        Notify::Ask => {
+            let link = ui.link(small("notifications: turn on"));
+            let says = "the browser asks you once; then it tells you when a session waits for you and this page is \
+                        not in focus";
+            if link.on_hover_text(says).clicked() {
+                ALLOW.with(|a| a.set(true));
+            }
+        }
+        Notify::Blocked => {
+            let text = small("notifications: blocked in the browser").color(colors().muted);
+            let says = "allow them for this page in the site settings of the browser";
+            ui.label(text).on_hover_text(says);
+        }
+    }
 }
 
 /// What the update and the account say beside their rows, in one line that is always there: a note that comes or
@@ -12980,6 +13043,43 @@ mod tests {
         // a server that does not say its version has no row
         let none = drawn_text(|ui| version_ui(ui, &model::Version::default()));
         assert_eq!(none, "");
+    }
+
+    #[test]
+    fn a_notification_opens_its_session_a_failed_one_too() {
+        let mut app = app(TWO);
+        let one = r#"{"id":1,"tasks":[{"id":1}]}"#;
+        app.input.sessions = vec![serde_json::from_str(one).unwrap()];
+        let failed = r#"{"id":2,"ended":5,"left":[],"tasks":[{"id":2}]}"#;
+        app.input.history = vec![serde_json::from_str(failed).unwrap()];
+        for (now, id) in [(1.0, 1), (2.0, 2)] {
+            send(Msg::Open(id));
+            app.take_messages();
+            app.focus_played(now);
+            assert_eq!((app.session_focus, app.open_goal), (Some(id), None));
+        }
+        // one that is gone changes nothing, now or later
+        send(Msg::Open(9));
+        app.take_messages();
+        app.focus_played(3.0);
+        assert_eq!((app.session_focus, app.open_goal), (Some(2), None));
+    }
+
+    #[test]
+    fn the_notifications_are_turned_on_by_a_click_until_they_are_on() {
+        let drawn = |state: &str| {
+            set_notify(state);
+            drawn_text(notify_ui)
+        };
+        assert_eq!(
+            (drawn("granted"), drawn("")),
+            (String::new(), String::new())
+        );
+        assert!(drawn("denied").contains("blocked in the browser"));
+        assert!(drawn("default").contains("turn on") && !take_notify());
+        click_all(&["notifications: turn on"], notify_ui);
+        assert!(take_notify() && !take_notify());
+        set_notify("");
     }
 
     #[test]

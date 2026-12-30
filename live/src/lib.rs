@@ -14,6 +14,7 @@ pub mod lift;
 pub mod memory;
 pub mod model;
 pub mod new_task;
+pub mod notice;
 pub mod progress;
 pub mod refs;
 pub mod route;
@@ -53,8 +54,35 @@ mod web {
     pub fn set_graph(json: &str) -> Result<(), JsValue> {
         let input: Input =
             serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        // a hidden tab draws nothing, so `App` gets it later
+        crate::notice::set(&input);
         send(Msg::Graph(input));
         Ok(())
+    }
+
+    /// What waits for the owner since the last graph, as JSON `{"show":[{session,title,body}],"over":[session]}`:
+    /// the notifications to show, and the sessions whose notification is over. `focused`: the owner looks at the page.
+    #[wasm_bindgen]
+    pub fn take_notices(focused: bool) -> String {
+        serde_json::to_string(&crate::notice::take(focused)).unwrap_or_else(|_| "null".into())
+    }
+
+    /// A click on the notification of the session `id`: the page focuses it.
+    #[wasm_bindgen]
+    pub fn open_session(id: f64) {
+        send(Msg::Open(id as u64));
+    }
+
+    /// What the browser says of notifications: `default`, `granted` or `denied`, or an empty string when it has none.
+    #[wasm_bindgen]
+    pub fn set_notify(state: &str) {
+        crate::app::set_notify(state);
+    }
+
+    /// Whether the owner clicked to turn the notifications on.
+    #[wasm_bindgen]
+    pub fn take_notify() -> bool {
+        crate::app::take_notify()
     }
 
     /// The picked tasks as a JSON array when they changed since the last call, else `null`.

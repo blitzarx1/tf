@@ -367,6 +367,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   `cancel`. `log out` asks once more when sessions run, for they may fail; tf leaves them alone. With the
   details hidden a dot beside `details` says the state: green for logged in, red for not. All of it is `claude auth`: tf asks it
   when the live starts, when a page connects and when an agent failed, and keeps nothing of the account.
+* When anything waits for you and the page is not in focus, the browser notifies you: a question, a plan to approve or to start,
+  a grooming to accept, tasks to plan next, an agent that failed, a login. A click on the notification brings the page to the front and opens
+  that session. Turn them on once with `notifications: turn on` under the account; turn them off in the site settings of the browser. The page
+  must be open in a tab, and what waited already when it was loaded or last in focus is not told again.
 * The conversation of an ended session goes on: under its log on the page is a field for your words, and
   `tf resume <session>` opens it in a terminal. The session stays ended, and what is said is in its log until another
   session begins in that conversation. From the page the agent answers in the background, in auto mode: it may edit and

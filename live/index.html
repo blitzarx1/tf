@@ -18,13 +18,38 @@
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, take_config, configured, take_seed, seeded, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, typing } from "./tf_live.js";
+      import init, { start, set_graph, take_notices, open_session, set_notify, take_notify, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, take_config, configured, take_seed, seeded, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
       // first graph, so that its cards are drawn where they were
       set_layout(await (await fetch("layout")).text());
       const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+      // what begins to wait for the owner while this page is not in focus is a notification of the browser, one for each
+      // session; `tag` keeps two open pages from showing it twice
+      const notes = new Map();
+      const notify = () => {
+        const { show, over } = JSON.parse(take_notices(document.hasFocus()));
+        for (const id of [...over, ...show.map((w) => w.session)]) {
+          notes.get(id)?.close();
+          notes.delete(id);
+        }
+        if (window.Notification?.permission !== "granted") return;
+        for (const { session, title, body } of show) {
+          const note = new Notification(title, { body, tag: `tf-${session}` });
+          note.onclick = () => {
+            window.focus();
+            open_session(session);
+            note.close();
+          };
+          notes.set(session, note);
+        }
+      };
+      // the browser asks the owner only right after a click
+      setInterval(() => {
+        set_notify(window.Notification?.permission ?? "");
+        if (take_notify()) Notification.requestPermission();
+      }, 100);
       // one load at a time, so that an old graph never comes after a new one: a change during a load
       // makes one more, and a load that fails or hangs is tried again
       let version;
@@ -42,6 +67,12 @@
             if (!got.ok) throw new Error(`graph: ${got.status}`);
             const text = await got.text();
             set_graph(text);
+            try {
+              notify();
+            } catch (e) {
+              // the graph is there: a browser that refuses a notification is no reason to load it again
+              console.warn("tf live: no notification:", e);
+            }
             // a server of another version has another page: load it, once the owner does not type
             const now = text.slice(0, 500).match(/"version":\{"now":"([^"]*)"/)?.[1];
             version ??= now;
