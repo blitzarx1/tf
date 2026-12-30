@@ -1,6 +1,6 @@
 ---
 name: tf-followup
-description: Close a finished task of tf.md of the nearest .tf (pic `[done]`), ask how the session ends (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
+description: Close a finished task of tf.md of the nearest .tf (pic `[done]`), end the session as the owner chose in the planning (close, commit, push), and handle every later owner message of the session as a follow-up. Loaded by the tf skill.
 ---
 
 # tf-followup
@@ -13,12 +13,18 @@ Custom skills (rule 11 of `tf`) may refine the closing and the push (for example
 request is made); the options of rule 8 and rule 10 stay. Check that they were discovered in this
 session (`tf skills`); if not, do it before the report.
 
-5. When the work is finished and verified, do not touch `tf.md` yet: the owner may be
-   writing in it. Report in chat and ask with the options of rule 8 (close the task, commit,
-   push, and their combinations): on the live page or in the terminal, the owner picks one. Run `tf deps -r <id>` first
-   and name in the report the tasks that the close unblocks (`## deps` of `tf`).
+5. How the session ends was chosen in the planning: the section `## End` of the approved plan says it (rule
+   8). When the work of all its tasks is finished and verified, run `tf deps -r <id>`, report in chat what is
+   done and which tasks the close unblocks (`## deps` of `tf`), send `tf session finalize <goal>` and do that end,
+   with no question: a queue of plans may wait for this session.
 
-   Only after the answer (an option or the owner's own words), commit the work when that is
+   Ask instead, with the options of rule 8, and touch neither `tf.md` nor the branch before the answer, when:
+
+   * the plan has no `## End`, or it says to ask;
+   * the end no longer fits: the verification fails, a merge has a conflict, a push is refused, or the work
+     differs from what the owner approved. Say in the question what is wrong. What is done already stays done.
+
+   The end, chosen in the planning or now (an option or the owner's own words): commit the work when that is
    chosen (one commit for each task: its title is the title of the task, and its description is the seed of the message), then turn the pic of the task to `[done]` (with `tf done <id> --commit <ref>` when the cli is there, run in the repository of the commit, with a `--commit` for each commit of the task and none when nothing was committed: it also writes the id of this session as the session chip of the task, and the commits beside it; a task is
    closed only when all its `<` tasks are `[done]`), add a short `A:` summary (commit hash if any, and
    which option the owner chose) inside the fold, and move the task to the top of the `[done]` group,
@@ -68,17 +74,25 @@ session (`tf skills`); if not, do it before the report.
       Deploy: run the install one-liner to get the new output.
    ```
 
-8. Options: whenever the owner has to choose what happens next (closing a task, recording a job
-   run, after a follow-up), report in chat first, then ask once with `AskUserQuestion`, so that one
+8. Options: how a session ends is asked in every planning, as its last question before `ExitPlanMode`: once for
+   all the tasks of the plan, after what the work is has been settled. The settings of the project say which options
+   there are, never which one is taken. Write the answer into the plan as the section `## End`, before `## Steps`: the
+   label of the option word for word, or the owner's own words, and the commands of a deploy, for the agent
+   that implements the plan may have nothing but its text. The live sends back a plan that did not ask. When the
+   owner changes the answer, change the section.
+
+   Outside the planning ask only where the owner still has to choose what happens next (rule 5, recording a job run
+   with no plan, after a follow-up): report in chat first, then ask.
+
+   Either way ask once with `AskUserQuestion`, so that one
    answer settles everything. It is one question, with no `multiSelect` and with the header `End
-   session`, exactly: by it the live shows the question on the session card, where the owner picks an
-   option or writes what to do, as in the terminal. The text of the question says in a line or two
-   what is finished. Build the options from the context and what was done, never from a fixed
+   session`, exactly: by it the live knows the question. It needs no `^<id>`. The text of the question says in a
+   line or two what will be, or is, finished. Build the options from the context and what the work changes, never from a fixed
    template: each is a whole combination of the independent actions that apply here (record the item in
    `tf.md`: close, run, follow-up note; commit; push; each per repository when several changed). The
    tool takes two to four: give the sensible ones, the smallest first (`close`, `close and commit`,
    `close, commit and push to <branch>`), and name in the text of the question what else can be asked for in
-   the owner's own words (doing nothing more is always one). Say in one line of the report what was
+   the owner's own words (doing nothing more is always one). Say in one line of the plan or the report what was
    left out as impossible and why (not a git repository, no changes, no remote, nothing to merge).
    Every push option names its branch and is followed by the merge request link. When a branch is
    ready to land, offer `close, commit, push, merge into <default> and push` too, naming the default
@@ -94,7 +108,7 @@ session (`tf skills`); if not, do it before the report.
    3. the project itself: its README, its scripts, its CI. What you worked out so is your own finding: say
       so in the description of the option, and offer to write it down (`tf config deploy-commands -`).
 
-   With none, say in one line of the report that no deploy was found. The option is a whole combination, as
+   With none, say in one line of the plan or the report that no deploy was found. The option is a whole combination, as
    any other: it holds what the deploy needs before it (`close, commit, push, merge into main and push,
    deploy`), and its description names the commands and what they interrupt. When the four options of the
    tool are not enough, leave out a smaller one and name it in the text of the question. The deploy comes
@@ -112,7 +126,7 @@ session (`tf skills`); if not, do it before the report.
    main and push, deploy`. Mark another action the same way when it is as hard to take back. An option that
    needs no care has no mark.
 
-   After the answer do all the chosen actions and nothing else; never leave an action of an option
+   At the end do all the chosen actions and nothing else; never leave an action of an option
    for a later question. Words of the owner's own are an instruction: do what they say; when they ask
    for more work, do it, verify it, report and ask again. They choose a push or a merge to the default
    branch only when they say so (rule 10). An answer that settles nothing (`later`) closes nothing.

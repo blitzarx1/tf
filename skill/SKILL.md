@@ -103,8 +103,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    (`tf-task`, `## Draft`). Never rip an item (`[rip]`, `~~...~~`) yourself.
    Edit a `tf.md` only after the owner explicitly approves that edit, since the owner may
    be writing in it: say what you are about to write and wait for the answer. An approved plan is
-   not that approval. In the session of a task, the options chosen as rule 8 says cover the
-   follow-ups on it. Every task you write has an id.
+   not that approval, but the end chosen as rule 8 says, in the planning or later, is the one for the close
+   and its notes, and covers the follow-ups on the task. Every task you write has an id.
 
 3. Every execution plan (the plans of `tf-task` and `tf-job`, the plan of `tf <n>`) is made in plan
    mode (Claude Code: `EnterPlanMode`), even if the session is in auto mode or another permission
@@ -204,8 +204,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
 10. Pushes: the work goes on the session branch (`## projects`, Branches) and is pushed there. A
     push or a merge to the default branch of a repository (`main`, `master`, or what `origin/HEAD`
-    points to) happens only when the owner chose that option in the options of rule 8; the option
-    names the branch and is marked (`[warning] ... merge into main and push`). An approved plan or an earlier choice of "push"
+    points to) happens only when the owner chose that option in the question `End session` (rule 8), in the planning
+    or after the work; the option names the branch and is marked (`[warning] ... merge into main and push`). The approval of a plan, or an earlier choice of "push",
     is not that choice. Never force-push the default branch.
 
 11. Custom skills: the owner flavors tf with skills of their own. Each is a skill of Claude Code in the home
@@ -274,7 +274,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     had these tasks already; use it in every later command. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no
     running session has. While you work send `tf session update
     <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session step
-    <goal> <n>` when you start the step `n` of the plan (rule 13): the ones before it are done then. An agent has one running
+    <goal> <n>` when you start the step `n` of the plan (rule 13): the ones before it are done then. Send `tf session
+    finalize <goal>` when the work is verified and you begin the end the owner chose. An agent has one running
     session: a later `tf session start` with a task of it goes on in it, and one that shares none ends it. When the last task is closed and everything the owner chose
     at the end is done, a deploy included, the last action is `tf session end <goal>`. With no live view running the commands print nothing and succeed: carry on. A
     session is the agent's word to the owner's screen; it changes nothing in `tf.md`. It is also what
@@ -288,7 +289,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     end the plan with `ExitPlanMode`, and wait there, however long the owner needs. After the
     approval commit the plan (`tf plan commit`), start the session (`tf session start <id>...`, in
     the order of the plan: it goes on in the one the live registered for the play, whatever
-    its goal), implement, and ask how the session ends (`tf-followup`, the header `End session`).
+    its goal), implement, and end the session as the plan says in `## End` (`tf-followup`, rule 5).
     You are in the auto mode then: an action that would still need a permission is denied, so go on
     without it or ask the owner with `AskUserQuestion`. When a tool says that the owner goes on in a terminal, end
     the turn: they resume this session with the line of the page. `tf resume` sets `TF_AGENT_RUN`
@@ -344,8 +345,9 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     owner, the verification. The last section of every plan is `## Steps`, a numbered list of what is done in
     which order, each step in one short line with its task at the end, by the id or the key:
     `2. the table and its queries (1790000001)`, `3. the docs (p1)`. Three to twelve steps, each one a piece
-    of work whose end is seen. The page draws them as the progress of the implementation. A turn that ends in plan mode with neither is sent back to you once by the hook. How a session ends is asked the same way, outside
-    plan mode (`tf-followup`, rule 8: the header `End session`). The owner declines, renames
+    of work whose end is seen. The page draws them as the progress of the implementation. A turn that ends in plan mode with neither is sent back to you once by the hook. How the session ends is the last question of
+    every plan, with the header `End session` (`tf-followup`, rule 8: load it for the options); the answer is in the plan as `## End`, before
+    `## Steps`, and is written as no task. A plan that did not ask is sent back to you by the hook. The owner declines, renames
     and answers on the page: read it with `tf plan answers <goal>` and `tf plan list <goal>` before
     you finish the plan, and plan with what stands. Run `tf plan changes <n>` (`n` is the number
     it printed last, `0` the first time) before the plan is final and after the approval: it lists
@@ -448,7 +450,7 @@ in a terminal too.
 3. Implement what the plan says, in its order. The plan is your context: do not investigate again what
    it settles, and load more only by the levels of rule 1. The code may have moved since: when the
    plan does not fit it any more in a way that changes what the owner approved, stop and ask.
-4. Close each task as `tf-followup` says, and ask how the session ends (rule 8).
+4. Close each task and end the session as `## End` of the plan and `tf-followup` say (rule 5), without asking.
 
 ### `tf <n>`
 
@@ -461,10 +463,10 @@ and are not counted. If fewer are open, take those and say so; if none, say so a
 1. Questions (`!question`) among them: answer in the same reply and close them as `tf-task` and `tf-followup`
    say.
 2. Tasks: one plan (plan mode, rule 3) for all of them, with a section per task in file order,
-   plus what they share (common files, the order the links give, conflicts between their specs).
+   plus what they share (common files, the order the links give, conflicts between their specs, one `## End`).
    Ask all open questions at once.
 3. The live session is already running (rule 12, started before the plan); after the owner approves
-   the plan once, add the tasks the plan grows by, then implement the tasks one by one. Close each (`tf-followup`) as soon as it is finished and verified.
+   the plan once, add the tasks the plan grows by, then implement the tasks one by one. Close them as `tf-followup` says, with the one end of the plan.
 4. If a task gets blocked midway, stop there and report it; leave it and the tasks after it open.
 
 ### `tf <description>`

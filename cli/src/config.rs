@@ -18,7 +18,7 @@ pub const USAGE: &str = "usage: tf config
   reads: it is made when the first setting is written, may be edited by hand, and tf never commits
   it. A file with a setting that is not known is refused, with its line. The keys:
   branch           session: a new branch for each session (default) | current: the one checked out
-  push             offer: an option at the end of a session (default) | never: no option has it
+  push             offer: an option for the end of a session (default) | never: no option has it
   merge            offer | never: the merge into the default branch
   deploy           offer | never
   deploy-commands  what a deploy runs; an empty value lets the agent look for it
@@ -37,7 +37,7 @@ pub const OWN: &str = "instructions";
 const COMMANDS_TITLE: &str = "## Deploy commands";
 const OWN_TITLE: &str = "## Own instructions";
 
-const WHEN: &str = "Use in every session of this project, before its branch is made and before you ask how it ends: \
+const WHEN: &str = "Use in every session of this project, before its branch is made and before you ask in the planning how it ends: \
 the branch, what the options of the end may have, the commands of the deploy and the instructions of the owner.";
 
 /// What the settings mean, for the agent: only a project that has settings loads it.
@@ -52,7 +52,7 @@ The settings of this project (`tf config`, or `project settings` on the live pag
 With `branch: session` a session makes a branch of its own; with `current` it commits on the branch that is
 checked out and makes none. What is `never` is in no option of the end of a session, alone or with others
 (a merge into the default branch pushes it too): do it only when the owner asks for it in their own words.
-What is `offer` is an option, and the owner chooses it each time (rules 8 and 10 of `tf`).
+What is `offer` is an option, and the owner chooses it in every planning (rules 8 and 10 of `tf`).
 
 ## Deploy commands
 

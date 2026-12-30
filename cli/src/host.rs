@@ -51,6 +51,9 @@ fn decision(input: &Value, reply: &Reply) -> Value {
         Reply::NoCause => {
             return json!({"behavior": "deny", "message": hook::NO_CAUSE});
         }
+        Reply::NoEnd => {
+            return json!({"behavior": "deny", "message": hook::NO_END});
+        }
         Reply::Changed(list) => {
             return json!({"behavior": "deny", "message": hook::changed(list)});
         }
@@ -188,6 +191,8 @@ mod tests {
         assert_eq!(keep["interrupt"], Value::Null);
         let back = call("AskUserQuestion", json!({}), Some(Reply::NoCause));
         assert_eq!(back["message"], hook::NO_CAUSE);
+        let back = call("ExitPlanMode", plan.clone(), Some(Reply::NoEnd));
+        assert_eq!(back["message"], hook::NO_END);
         assert_eq!(back["interrupt"], Value::Null);
         // a saved plan ends the turn, one that could not be saved does not
         let saved = call("ExitPlanMode", plan.clone(), Some(Reply::Save));

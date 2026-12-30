@@ -221,7 +221,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   The page shows it on a session block: the agent, its model and the stages. While it plans its questions
   wait on the page, with their options and a field for your own answer, and so does the
   plan, with `start implementation` and `keep planning`; then it implements, and finalizes
-  while it does the option you chose for the end of the session. It waits for you as long as you need, also with no page open, and spends no tokens
+  while it does the end you chose. The last question of every planning is how the session ends (close, commit, push, merge,
+  deploy, or your own words): a plan that did not ask goes back to the agent before you see it, and the answer may change until
+  you approve the plan. So the implementation asks nothing more, unless that end no longer fits: the verification fails,
+  a merge has a conflict, or the work differs from the plan. Then the question is on the card of the session. It waits for you as long as you need, also with no page open, and spends no tokens
   meanwhile. After `start implementation` it works in the auto mode of Claude Code, which reviews
   each action by itself; what auto mode would still ask you is denied, because there is no terminal
   to ask in. An agent that ended with no approved plan is `stopped`, and one that went wrong is
@@ -254,7 +257,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   changes nothing; `tf skills new <name> -d <description>` makes one.
 * `tf config` prints the settings of the project, how its sessions work and end, and `tf config <key> <value>|-` writes one:
   `branch session|current` (a new branch for each session, or the one that is checked out), `push`, `merge` and `deploy`
-  `offer|never` (what is `never` is in no option at the end of a session; what is `offer` is still your choice each time),
+  `offer|never` (what is `never` is in no option for the end of a session; what is `offer` is still your choice in every planning),
   `deploy-commands` and `instructions`, your own words. They are a custom skill of the project,
   `.claude/skills/tf-<project>-settings/SKILL.md`, which the agent reads as any other: edit it by hand if you like, and
   commit it to share it, for tf does not. A file with a setting that tf does not know is refused with its line, and never written over.
@@ -324,7 +327,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   * `queue`, beside `start implementation` and on a saved plan, saves the plan and has the live start it in its
     turn, with the model and the agent you picked. Each project (the home folder of a `.tf`) has one queue of at most 10 plans, first
     in, first out: the first one starts when no implementation holds it, which is at once when nothing runs. A session holds
-    the queue until it ends, so also while it asks you how. When an implementation fails, the queue
+    the queue until it ends. How it ends is in its plan, so the queue goes on without you; only when that end no longer fits does it wait for your answer. When an implementation fails, the queue
     waits until you continue, restart or end that session. The card says `queued 2 of 5` and what it waits for, and
     `planned` lists the queue first. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the
     next one starts. A restart of the live keeps the queue.
@@ -349,8 +352,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   commit as in a terminal, so no plan starts in that repository meanwhile. A task it writes with `tf new` is a
   draft of this session: you start its planning when you want, and by default it goes on in the same session and
   conversation. When you had put the session into the history, only the new tasks are in it again.
-* `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`), `tf session step <goal> <n>`
-  and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
+* `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`), `tf session step <goal> <n>`,
+  `tf session finalize <goal>` (the work is done, and the end you chose begins) and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of
   several agents and projects show side by side. An agent has one running session: when it starts again

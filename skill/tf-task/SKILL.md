@@ -39,7 +39,7 @@ and before reading the code; the plan names the custom skills it applies, or say
    read the tasks the owner picked (`tf session picked`) and start the live session with them (rule 12 of
    `tf`) before plan mode; implement only after the owner approves the plan. The plan covers the open tasks behind the
    task as the skill `tf` says (`## deps`): the order, any `[rip]` task, any `[backlog]` task it promotes, a
-   job it runs, and where it proposes to stop. It ends with the list `## Steps` (rule 13 of `tf`). Implement them in that order and close each as
+   job it runs, and where it proposes to stop. It ends with `## End`, how the session ends as the owner chose (`tf-followup`, rule 8), and the list `## Steps` (rule 13 of `tf`). Implement them in that order and close each as
    `tf-followup` says. A task created by `tf <description>` is worked the same way once written;
    its spec is the description that command wrote.
 
@@ -99,4 +99,4 @@ the pushed branch:
 For another host say that no link could be built. The agent does not open the merge request itself, unless a custom skill (rule 11) says how, for
 the repositories it names.
 
-When the work is finished and verified, load `tf-followup` to report and close.
+When the work is finished and verified, load `tf-followup` to report and to end the session as the plan says.

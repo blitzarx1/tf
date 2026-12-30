@@ -32,7 +32,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * A session whose agent **failed** keeps its tasks and its approved plan until the owner continues it (`tf session
   continue <goal>`), restarts it with a fresh agent (`restart`) or ends it. An ended session may be talked in: it stays ended.
 * A session and a task go through four **stages**: `groom`, `plan`, `implement`, `finalize` (the agent does what the
-  owner chose as the end). The live knows them by rule. A **step** is an item of the list `## Steps` of the
+  owner chose in the planning as the end, reported with `tf session finalize <goal>`). The live knows them by rule. A **step** is an item of the list `## Steps` of the
   approved plan, reported with `tf session step <goal> <n>`.
 * A **session hook** is a small agent call the live makes at a point of a session: `grooming`, `groomed`,
   `planning`, `planned` or `implemented`, and `groom` and `typing` (a new task in the window of the page) before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,

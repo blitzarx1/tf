@@ -59,10 +59,10 @@ Prefer a script job for a mechanical, repeatable step: it is deterministic and s
      is never done by hand, and the fix of the script is a task. The description of a script job is
      not rewritten after a run: the script is what gets refined.
 
-   Then, as in `tf-followup`, report and offer the options of rule 8, with "record the run" in
-   place of "close".
+   The plan has asked how the session ends, with the options of rule 8 of `tf-followup` and "record the run" in
+   place of "close". After the run report, and do that end as its rule 5 says, or ask again when it no longer fits.
 
-   Only after the answer, raise the run counter `#<runs>` of the job by one (a job that has never
+   Then raise the run counter `#<runs>` of the job by one (a job that has never
    run gets `#1`), put the refined instructions of an agent job in its description and a short `A:`
    note of the run (commit hash if any, and the option chosen) inside the fold, then commit and
    push and merge as chosen (rule 10). The job stays `[todo]` where it is. The session

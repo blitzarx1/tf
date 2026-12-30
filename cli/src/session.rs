@@ -20,6 +20,7 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
        tf session update <goal_id> <task_id> working|blocked|done
        tf session update <goal_id> --add <task_id>
        tf session step <goal_id> <n>
+       tf session finalize <goal_id>
        tf session end <goal_id>
        tf session continue|restart <goal_id>
        tf session picked
@@ -37,6 +38,8 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
   update    a status of a task of the session, or a task added to it (the same tasks are refused)
   step      the step <n> of the approved plan is worked now (the numbered list under `## Steps`, the
             first is 1): the ones before it are done
+  finalize  the work is done and verified, and the agent does the end the owner chose in the planning:
+            the page shows the stage `finalize`. A task that is worked again takes it back
   end       the session is over; the owner goes on with its open tasks on the page
   continue  the agent of a session that failed goes on in its conversation, in the background
   restart   a fresh agent begins the work of a session that failed again: with its approved plan
@@ -106,6 +109,12 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 .parse::<usize>()
                 .map_err(|_| format!("`{n}` is not the number of a step"))?
                 .to_string(),
+            wait: 0,
+        })),
+        ["finalize", goal] => Ok(Cmd::Send(Request {
+            method: "POST",
+            path: format!("/session/{}/finalize", id(goal)?),
+            body: String::new(),
             wait: 0,
         })),
         [what @ ("continue" | "restart"), goal] => Ok(Cmd::Send(Request {
@@ -308,6 +317,7 @@ mod tests {
         assert_eq!(p(&["update", "5", "6", "done"]).unwrap().body, "6 done");
         assert_eq!(p(&["update", "5", "--add", "9"]).unwrap().body, "add 9");
         assert_eq!(p(&["end", "5"]).unwrap().method, "DELETE");
+        assert_eq!(p(&["finalize", "5"]).unwrap().path, "/session/5/finalize");
         assert_eq!(p(&["restart", "5"]).unwrap().path, "/session/5/restart");
         assert_eq!(p(&["picked"]).unwrap().path, "/pick");
         assert_eq!(
@@ -319,6 +329,7 @@ mod tests {
             &["start", "x"],
             &["update", "5", "6", "odd"],
             &["end"],
+            &["finalize"],
             &["picked", "5"],
             &["continue"],
             &["restart", "x"],

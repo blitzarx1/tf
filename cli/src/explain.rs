@@ -138,6 +138,7 @@ fn session(a: &Args) -> String {
     match a.0.first().map(String::as_str) {
         Some("start") => format!("start the session of {}", tasks(&a.ids())),
         Some("end") => "end the session".into(),
+        Some("finalize") => "begin the end the owner chose".into(),
         Some("picked") => "ask which tasks are picked on the page".into(),
         Some("update") if a.has(&["--add"]) => {
             format!("add {} to the session", tasks(&a.all(&["--add"])))

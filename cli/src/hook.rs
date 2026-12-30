@@ -152,6 +152,8 @@ pub enum Reply {
     Keep(String),
     /// A question of a plan names no task that left its case open: it goes back to the model.
     NoCause,
+    /// A plan whose planning never asked how the session ends: it goes back to the model.
+    NoEnd,
     /// The text of each question and its answer.
     Answers(Vec<(String, String)>),
     /// The owner changed the answers of these questions since the model got them: what it asks now
@@ -181,6 +183,7 @@ impl Reply {
             Reply::Unsaved(why) => json!({ "unsaved": why }),
             Reply::Keep(text) => json!({ "keep": text }),
             Reply::NoCause => json!({"cause": "missing"}),
+            Reply::NoEnd => json!({"end": "missing"}),
             Reply::Answers(list) => json!({ "answers": answers(list) }),
             Reply::Changed(list) => json!({ "changed": answers(list) }),
         }
@@ -199,6 +202,8 @@ impl Reply {
             Reply::Save
         } else if v["cause"] == "missing" {
             Reply::NoCause
+        } else if v["end"] == "missing" {
+            Reply::NoEnd
         } else if let Some(said) = v["keep"].as_str() {
             Reply::Keep(said.into())
         } else if let Some(map) = v["answers"].as_object() {
@@ -225,6 +230,9 @@ const SAVED_STOP: &str = "tf: the plan is saved. Start and follow it on the live
 /// What the model is told when a question of its plan names no cause. The owner reads it too, as the
 /// reason of a deny, so it starts with the outcome.
 pub const NO_CAUSE: &str = "tf: the owner has not seen the questions yet, ask them again with their cause. Name in each question the earlier task that left its case open, as `^<id>` at its end: `... (from ^1790000001)`. Find it with `tf context <id>` and `tf list --state all --search <words of the question>`. When no earlier task did, name the task you plan: its id, or the key of your proposal (`^p1`). An id or a key that does not exist is refused.";
+
+/// What the model is told when its plan never asked how the session ends.
+pub const NO_END: &str = "tf: the owner has not seen the plan yet, ask first how the session ends. Ask it with AskUserQuestion and the header `End session`, with the options the skill tf-followup says (rule 8), write the answer into the plan as the section `## End` before `## Steps`, and call ExitPlanMode again. The implementation then does that end and does not ask.";
 
 /// What stands before the changed answers of an owner; the log finds them by it.
 pub const CHANGED_WORDS: &str = "The new answers, from the tf live page:\n";
@@ -291,6 +299,7 @@ fn decision(input: &Value, reply: &Reply) -> Option<Value> {
         Reply::Keep(said) => deny(&keep(said)),
         Reply::Save => deny(SAVED),
         Reply::NoCause => deny(NO_CAUSE),
+        Reply::NoEnd => deny(NO_END),
         Reply::Unsaved(why) => deny(&unsaved(why)),
         Reply::Changed(list) => deny(&changed(list)),
         Reply::Answers(_) => {
@@ -659,6 +668,9 @@ mod tests {
         let back = of(Reply::decode(&Reply::NoCause.encode())).unwrap();
         assert_eq!(back["permissionDecision"], "deny");
         assert_eq!(back["permissionDecisionReason"], NO_CAUSE);
+        let back = of(Reply::decode(&Reply::NoEnd.encode())).unwrap();
+        assert_eq!(back["permissionDecision"], "deny");
+        assert_eq!(back["permissionDecisionReason"], NO_END);
         let said = of(Reply::Answers(vec![("Which?".into(), "A, my own".into())])).unwrap();
         assert_eq!(said["permissionDecision"], "allow");
         assert_eq!(said["updatedInput"]["questions"], input["questions"]);

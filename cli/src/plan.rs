@@ -127,19 +127,25 @@ pub struct Question {
     pub planned: bool,
 }
 
-/// The header of the question that asks how a session ends (`skill/tf-followup`): it belongs to the
-/// session, not to a task, and the page shows it on the session card.
+/// The header of the question that asks how a session ends (`skill/tf-followup`). In plan mode it is a
+/// question of the plan, as any other, but its answer is in the text of the plan and is no task. After
+/// it, when the chosen end does not fit, it belongs to the session, and the page shows it on its card.
 pub const END_HEADER: &str = "End session";
 
 impl Question {
-    /// Whether its answer may be changed as long as the plan is made: it is answered and about the work.
+    /// Whether its answer may be changed as long as the plan is made: it is answered and part of the plan.
     pub fn may_change(&self) -> bool {
-        self.answer.is_some() && self.planned && !self.ends()
+        self.answer.is_some() && self.planned
     }
 
-    /// Whether it asks how the session ends.
-    pub fn ends(&self) -> bool {
+    /// Whether it asks how the session ends, in the planning or after the work.
+    pub fn asks_end(&self) -> bool {
         self.header.trim().eq_ignore_ascii_case(END_HEADER)
+    }
+
+    /// Whether the session waits with its end for the answer: the work is over.
+    pub fn ends(&self) -> bool {
+        self.asks_end() && !self.planned
     }
 
     /// The title of its task: the sentence that asks, without the task it names in front
@@ -405,7 +411,11 @@ impl Plan {
                 q.key,
                 esc(&q.text),
                 esc(q.answer.as_deref().unwrap_or("")),
-                if q.planned { "plan" } else { "session" }
+                match q.planned {
+                    true if q.asks_end() => "end",
+                    true => "plan",
+                    false => "session",
+                }
             ));
             for o in &q.options {
                 out.push_str(&format!("\t{}\t{}", esc(&o.label), esc(&o.desc)));
@@ -452,7 +462,11 @@ impl Plan {
                     key: key.to_string(),
                     text: unesc(text),
                     answer: Some(unesc(answer)).filter(|a| !a.is_empty()),
-                    planned: *when == "plan",
+                    planned: ["plan", "end"].contains(when),
+                    header: match *when {
+                        "end" => END_HEADER.into(),
+                        _ => String::new(),
+                    },
                     options: options
                         .chunks_exact(2)
                         .map(|o| Choice {
@@ -859,7 +873,9 @@ pub fn write(
     }
     let mut asked = vec![];
     // the last one first: each goes to the top of the closed tasks, and the first ends up there
-    for q in plan.questions.iter().rev().filter(|q| q.planned) {
+    // how the session ends is in the text of the plan, and no decision about a task
+    let decides = |q: &&Question| q.planned && !q.asks_end();
+    for q in plan.questions.iter().rev().filter(decides) {
         let Some(answer) = &q.answer else { continue };
         let of = asked_of(&q.text, goal, &made, doc);
         let is_new = |id: &u64| made.iter().any(|(_, m)| m == id);
@@ -1454,6 +1470,32 @@ mod tests {
         );
         assert!(!text.contains("Go on") && !text.contains("Not answered"));
         assert!(Document::parse(&text).diagnostics.is_empty());
+    }
+
+    #[test]
+    fn the_end_a_plan_chose_may_change_and_is_no_task() {
+        let mut p = Plan::default();
+        let q = Question {
+            text: "How does it end?".into(),
+            header: "end session ".into(),
+            planned: true,
+            ..Question::default()
+        };
+        p.step(Event::Ask(q.clone())).unwrap();
+        p.step(Event::Answer("q1".into(), "close".into())).unwrap();
+        assert!(p.questions[0].may_change() && !p.questions[0].ends());
+        let after = Question {
+            planned: false,
+            ..q
+        };
+        assert!(after.ends() && !after.may_change());
+        // the cli that writes the plan reads it from the server
+        let p = Plan::decode(&p.encode());
+        assert!(p.questions[0].asks_end() && p.questions[0].planned);
+        let mut doc = Document::parse("## [todo] goal\n`10`\n");
+        let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
+        assert_eq!((msg.as_str(), ids), ("created 0", vec![]));
+        assert_eq!(doc.tasks.len(), 1);
     }
 
     #[test]

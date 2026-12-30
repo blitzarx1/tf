@@ -4369,6 +4369,22 @@ impl State {
             .ok_or("no such session")
     }
 
+    /// The agent does the end the owner chose in the planning now (`tf session finalize`).
+    fn finalize(&mut self, goal: u64) -> Result<(), No> {
+        let claude = self.running(goal)?.claude.clone();
+        let mut planners = self.planners.iter();
+        let planner = planners.find(|p| claude.as_ref() == Some(&p.claude));
+        if planner.is_some_and(|p| p.mode != Mode::Implementing) {
+            return Err(No::Refused(
+                "the session plans: there is no work to end yet".into(),
+            ));
+        }
+        let s = self.sessions.iter_mut().find(|s| s.id == goal);
+        let s = s.ok_or("no such session")?;
+        (s.finalizing, s.at) = (true, now());
+        Ok(())
+    }
+
     /// One event of the plan of a running session; the only way a plan changes (`Plan::step`). Both
     /// ways to answer how the session ends pass here, the page and the terminal: with one of the
     /// options the session finalizes; words of the owner's own may ask for more work.
@@ -4537,6 +4553,9 @@ impl State {
                 if let Some(reply) = self.changes(claude) {
                     return self.sends_back(claude, reply);
                 }
+                if self.session_of(claude).is_some_and(|s| !self.has_end(s)) {
+                    return self.sends_back(claude, Reply::NoEnd);
+                }
                 let p = self.planner(claude)?;
                 (p.mode, p.text) = (Mode::Ready, text);
                 self.run_is(claude, RunState::Ready);
@@ -4580,13 +4599,27 @@ impl State {
         None
     }
 
+    /// Whether the session is about work of tf: it has a goal, or its plan has a task.
+    fn is_work(&self, session: u64) -> bool {
+        let mut plans = self.plans.iter();
+        !plan::transient(session)
+            || plans.any(|(g, p)| *g == session && !(p.proposals.is_empty() && p.drafts.is_empty()))
+    }
+
+    /// Whether the plan of the session asked how it ends, so that the implementation does not have to. In a
+    /// session with no work of tf there is nothing to ask.
+    fn has_end(&self, session: u64) -> bool {
+        let mut plans = self.plans.iter();
+        let asks = |q: &plan::Question| q.planned && q.asks_end();
+        !self.is_work(session) || plans.any(|(g, p)| *g == session && p.questions.iter().any(asks))
+    }
+
     /// Whether the question of the plan of the session names the tasks it came from (`^<id>`), all of
     /// them there. In a session with no work of tf, and for the end of a session, there is nothing to name.
     fn has_cause(&self, session: u64, q: &plan::Question) -> bool {
         let plan = self.plans.iter().find(|(g, _)| *g == session);
         let plan = plan.map(|(_, p)| p);
-        let works = plan.is_some_and(|p| !p.proposals.is_empty() || !p.drafts.is_empty());
-        if q.ends() || (plan::transient(session) && !works) {
+        if q.asks_end() || !self.is_work(session) {
             return true;
         }
         let known = |name: &String| match name.parse() {
@@ -6612,6 +6645,12 @@ fn session(
                 .and_then(|g| of(&st, g))
                 .and_then(|g| st.step(g, body))
                 .map(|_| "ok".to_string()),
+            ("POST", ["session", goal, "finalize"]) => goal
+                .parse()
+                .map_err(|_| No::Bad("bad session id"))
+                .and_then(|g| of(&st, g))
+                .and_then(|g| st.finalize(g))
+                .map(|_| "ok".to_string()),
             ("DELETE", ["session", goal]) => goal
                 .parse()
                 .map_err(|_| No::Bad("bad session id"))
@@ -8407,6 +8446,63 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_session_is_chosen_in_its_planning() {
+        let port = server(vec![src(P, DOC)]);
+        let _page = page(port);
+        let say = |body: &str| {
+            let said = call_as(port, "POST", "/hook", body, &me());
+            said.split("\r\n\r\n").nth(1).unwrap().to_string()
+        };
+        call_as(port, "POST", "/session", "2", &me());
+        say(PROMPT);
+        // a plan that never asked goes back, and the owner does not see it
+        assert_eq!(say(EXIT), r#"{"end":"missing"}"#);
+        assert!(!get(port, "/graph").contains("\"approve\":true"));
+        // the question needs no cause; it is one of the plan, not the end of the work
+        let asks = hooked(port, END_FIRST);
+        let g = until(port, "\"awaits\":\"page\"");
+        assert!(g.contains("\"header\":\"End session\"") && !g.contains("\"ends\":true"));
+        call(port, "POST", "/plan/2/answer", "q1 close");
+        assert!(asks.join().unwrap().contains("close"));
+        let finalizes = || get(port, "/graph").contains("\"finalizing\":true");
+        assert!(!finalizes());
+        // the answer may change until the approval, and the plan that waits goes back with it
+        let waits = hooked(port, EXIT);
+        until(port, "\"approve\":true");
+        call(port, "POST", "/plan/2/answer", "q1 commit");
+        assert_eq!(
+            waits.join().unwrap(),
+            r#"{"changed":{"How does it end?":"commit"}}"#
+        );
+        // nothing is finalized while it plans
+        let ends = || call_as(port, "POST", "/session/2/finalize", "", &me());
+        assert!(ends().starts_with("HTTP/1.1 409"), "{}", ends());
+        let waits = hooked(port, EXIT);
+        until(port, "\"approve\":true");
+        call(port, "POST", "/plan/2/start", "");
+        assert_eq!(waits.join().unwrap(), r#"{"start":true}"#);
+        assert!(!finalizes());
+        // the agent does the chosen end; a task that is worked again takes it back
+        assert!(ends().starts_with("HTTP/1.1 200"));
+        assert!(finalizes());
+        call_as(port, "POST", "/session/2/update", "2 working", &me());
+        assert!(!finalizes());
+        assert!(call_as(port, "POST", "/session/9/finalize", "", &me()).starts_with("HTTP/1.1 4"));
+    }
+
+    #[test]
+    fn a_plan_with_no_work_of_tf_is_not_asked_how_it_ends() {
+        let port = server(vec![src(P, DOC)]);
+        let _page = page(port);
+        call_as(port, "POST", "/hook", PROMPT, &me());
+        let waits = hooked(port, EXIT);
+        until(port, "\"approve\":true");
+        assert!(!get(port, "/graph").contains("End session"));
+        call_as(port, "POST", "/hook", LEFT, &me());
+        drop(waits);
+    }
+
+    #[test]
     fn the_end_of_a_session_is_asked_outside_plan_mode_and_answered_on_the_page() {
         let port = server(vec![src(P, DOC)]);
         let _page = page(port);
@@ -8790,9 +8886,44 @@ mod tests {
     /// A request of a hook that waits, on a thread of its own: its reply.
     fn hooked(port: u16, body: &'static str) -> thread::JoinHandle<String> {
         thread::spawn(move || {
-            let said = call_as(port, "POST", "/hook", body, &me());
+            let said = plan_hook(port, "/hook", body, &me());
             said.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
         })
+    }
+
+    /// The question of a plan how its session ends.
+    const END_FIRST: &str = r#"{"hook_event_name":"PreToolUse","permission_mode":"plan","tool_name":"AskUserQuestion",
+        "tool_input":{"questions":[{"question":"How does it end?","header":"End session","options":[{"label":"close"},{"label":"commit"}]}]}}"#;
+
+    /// A request of a hook that waits. A plan that did not ask how the session ends is sent back: the
+    /// question is asked and answered then, as an agent does, and the plan is sent again.
+    fn plan_hook(port: u16, path: &str, body: &str, who: &str) -> String {
+        let said = call_as(port, "POST", path, body, who);
+        if !said.contains(r#"{"end":"missing"}"#) {
+            return said;
+        }
+        let (at, of) = (path.to_string(), who.to_string());
+        let asks = thread::spawn(move || call_as(port, "POST", &at, END_FIRST, &of));
+        // with no page the hook does not wait, and the question is there with no answer
+        while !asks.is_finished() {
+            let g = get(port, "/graph");
+            let g = g.split("\r\n\r\n").nth(1).unwrap();
+            let g: serde_json::Value = serde_json::from_str(g).unwrap();
+            let plans = g["plans"].as_array().unwrap().iter();
+            for p in plans {
+                let mut all = p["questions"].as_array().unwrap().iter();
+                let open =
+                    |q: &&serde_json::Value| q["header"] == "End session" && q["awaits"] == "page";
+                if let Some(q) = all.find(open) {
+                    let path = format!("/plan/{}/answer", p["goal"]);
+                    let key = q["key"].as_str().unwrap();
+                    call(port, "POST", &path, &format!("{key} close"));
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        asks.join().unwrap();
+        call_as(port, "POST", path, body, who)
     }
 
     /// An open page: it is connected as long as the stream lives.
@@ -8964,7 +9095,7 @@ mod tests {
             call_as(port, "POST", "/session", "2", &me());
             let asks = |body: &'static str| {
                 thread::spawn(move || {
-                    let said = call_as(port, "POST", path, body, &me());
+                    let said = plan_hook(port, path, body, &me());
                     said.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
                 })
             };
@@ -9460,7 +9591,7 @@ mod tests {
         let host = |claude: &str, body: &'static str| {
             let who = format!("Tf-Root: {a}\r\nTf-Claude: {claude}\r\n");
             thread::spawn(move || {
-                let said = call_as(port, "POST", "/host", body, &who);
+                let said = plan_hook(port, "/host", body, &who);
                 said.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
             })
         };
@@ -9781,7 +9912,7 @@ mod tests {
         // the plan is ready twice while the first call runs: the newest point only comes after it
         let exit = || {
             let who = who.clone();
-            thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &who))
+            thread::spawn(move || plan_hook(port, "/hook", EXIT, &who))
         };
         let hook = exit();
         until(port, "\"approve\":true");
@@ -9925,7 +10056,7 @@ mod tests {
         let page = page(port);
         let hook = {
             let who = who.clone();
-            thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &who))
+            thread::spawn(move || plan_hook(port, "/hook", EXIT, &who))
         };
         until(port, "\"approve\":true");
         assert!(call(port, "POST", "/plan/10/save", "").starts_with("HTTP/1.1 200"));
@@ -10915,7 +11046,7 @@ mod tests {
         let _page = page(port);
         let hook = {
             let who = who.clone();
-            thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &who))
+            thread::spawn(move || plan_hook(port, "/hook", EXIT, &who))
         };
         until(port, "\"looks\":true");
         std::fs::write(home.join("dev/go"), "").unwrap();
@@ -10975,7 +11106,7 @@ mod tests {
         let who = format!("Tf-Root: {}\r\nTf-Claude: {CLAUDE}\r\n", root.display());
         call_as(port, "POST", "/session", "10 7", &who);
         let page = page(port);
-        let hook = thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &who));
+        let hook = thread::spawn(move || plan_hook(port, "/hook", EXIT, &who));
         until(port, "\"approve\":true");
         let said = call(port, "POST", "/plan/10/start", with);
         assert!(said.starts_with("HTTP/1.1 200"), "{said}");
@@ -11100,7 +11231,7 @@ mod tests {
         let page = page(port);
         let hook = {
             let who = who.clone();
-            thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &who))
+            thread::spawn(move || plan_hook(port, "/hook", EXIT, &who))
         };
         until(port, "\"approve\":true");
         assert!(call(port, "POST", "/plan/10/start", "opus-9").starts_with("HTTP/1.1 400"));
@@ -11959,7 +12090,7 @@ mod tests {
         let page = page(port);
         let hook = {
             let who = who.clone();
-            thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &who))
+            thread::spawn(move || plan_hook(port, "/hook", EXIT, &who))
         };
         until(port, "\"approve\":true");
         assert!(call(port, "POST", "/plan/7/queue", "claude-haiku-5-5").starts_with("HTTP/1.1 200"));
@@ -12503,7 +12634,7 @@ esac"#;
         let me = format!("{who}Tf-Claude: {CLAUDE}\r\n");
         call_as(port, "POST", "/session", "10", &me);
         let page = page(port);
-        let hook = thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &me));
+        let hook = thread::spawn(move || plan_hook(port, "/hook", EXIT, &me));
         until(port, "\"approve\":true");
         until(port, "\"held\":\"waits for the session 3,");
         assert!(call(port, "POST", "/plan/10/start", "").starts_with("HTTP/1.1 400"));
