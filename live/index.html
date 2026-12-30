@@ -216,7 +216,7 @@
           const starts = ["continue", "restart", "talk"].includes(what);
           const sent = fetch(`${starts ? "session" : "plan"}/${goal}/${what}`, { method: "POST", body });
           // the conversation of the session may be open in a terminal, as only the server learns
-          if (starts || what === "implement") sent.then(async (r) => r.ok || refused(goal, await r.text()));
+          if (starts || ["implement", "enqueue"].includes(what)) sent.then(async (r) => r.ok || refused(goal, await r.text()));
         }
       }, 200);
       // the changes of the layout go to the server once the layout rests, one request at a time;

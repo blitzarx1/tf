@@ -4043,10 +4043,13 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let start = ui.add_enabled(s.held.is_empty(), start);
             if start.on_hover_text(hint).clicked() {
-                Self::say(s.id, "start", how);
+                Self::say(s.id, "start", how.clone());
             }
             // a plan with no task has nothing to be kept for
             if proposes || !s.tasks.is_empty() {
+                if Self::queue_button(ui, s) {
+                    Self::say(s.id, "queue", how);
+                }
                 let save = RichText::new("save as plan").color(model::State::Planned.color());
                 let hint = "approve the plan for later: its tasks are written to tf.md now, the \
                             agent ends its turn, and the plan waits in `planned` for its start";
@@ -4068,6 +4071,38 @@ impl App {
             self.terminal_button(ui, s.id);
         });
         ui.add_space(4.0);
+    }
+
+    /// The button that puts the plan into the queue of its project. True when it is clicked.
+    fn queue_button(ui: &mut egui::Ui, s: &model::Session) -> bool {
+        let text = RichText::new("queue").color(model::State::Planned.color());
+        let hint = "approve the plan, and start it in its turn: its tasks are written to tf.md now, and the live \
+                    starts it by itself, with this model and agent, when the implementations before it in this \
+                    project are over";
+        let full = "the queue of the project is full: implement it now, or save it";
+        let button = ui.add_enabled(!s.full, egui::Button::new(text));
+        button
+            .on_hover_text(hint)
+            .on_disabled_hover_text(full)
+            .clicked()
+    }
+
+    /// A saved plan in the queue: its place, how it starts and what it waits for. Returns how it starts, for a
+    /// start at once.
+    fn queued_ui(&self, ui: &mut egui::Ui, q: &model::Queued) -> String {
+        let agent = match q.on {
+            true => "goes on in its conversation",
+            false => "a fresh agent",
+        };
+        let text = format!("queued {} of {} · {} · {agent}", q.at, q.of, q.model);
+        ui.label(RichText::new(text).color(model::State::Planned.color()));
+        if !q.waits.is_empty() {
+            self.line(ui, &q.waits, |t| t.small().color(colors().muted));
+        }
+        let model = self.input.models.iter().find(|m| m.name == q.model);
+        let model = model.map_or("", |m| &m.id);
+        let how = if q.on { "on" } else { "fresh" };
+        format!("{model} {how}").trim().to_string()
     }
 
     /// Why the plan cannot start now, beside the implementations that run.
@@ -4097,34 +4132,45 @@ impl App {
         }
         // the start of a failed one is `failed_ui`
         let failed = s.left.is_some();
-        let (mut model, mut on) = (String::new(), false);
-        if !failed {
+        let mut how = String::new();
+        if let Some(q) = &s.queued {
+            how = self.queued_ui(ui, q);
+        } else if !failed {
             self.held_ui(ui, s);
-            model = self.models_ui(ui, ("start", s.id), None, s.advice.as_ref());
+            let model = self.models_ui(ui, ("start", s.id), None, s.advice.as_ref());
             Self::look_ui(ui, s.looks, "looking at the plan...", "");
-            on = s.takes && Self::way_ui(ui, s, false);
+            let on = s.takes && Self::way_ui(ui, s, false);
+            let on = if on { "on" } else { "fresh" };
+            how = format!("{model} {on}").trim().to_string();
         }
         ui.push_id(place, |ui| {
             ui.horizontal_wrapped(|ui| {
-if !failed {
-                let start = RichText::new("▶ start implementation").color(colors().ink);
-                let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
-                let hint =
-                    "the live starts an agent on this plan: it implements it with no planning";
-                let may = saved.changed.is_empty() && s.held.is_empty();
-                let start = ui.add_enabled(may, start);
-                if start.on_hover_text(hint).clicked() {
-                    let how = if on { "on" } else { "fresh" };
-                    let how = format!("{model} {how}").trim().to_string();
-                    Self::say(s.id, "implement", how);
+                if !failed {
+                    let start = RichText::new("▶ start implementation").color(colors().ink);
+                    let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
+                    let hint =
+                        "the live starts an agent on this plan: it implements it with no planning";
+                    let may = saved.changed.is_empty() && s.held.is_empty();
+                    let start = ui.add_enabled(may, start);
+                    if start.on_hover_text(hint).clicked() {
+                        Self::say(s.id, "implement", how.clone());
+                    }
+                    if s.queued.is_some() {
+                        let hint = "the plan stays saved, and starts only when you start it";
+                        let leave = ui.button("leave the queue");
+                        if leave.on_hover_text(hint).clicked() {
+                            Self::say(s.id, "dequeue", String::new());
+                        }
+                    } else if saved.changed.is_empty() && Self::queue_button(ui, s) {
+                        Self::say(s.id, "enqueue", how);
+                    }
                 }
-}
                 let hint = "forget this plan and plan the open tasks of the session again";
                 if ui.small_button("plan again").on_hover_text(hint).clicked() {
                     Self::say(s.id, "again", String::new());
                 }
-                let hint =
-                    "forget this plan and put the session into the history: its tasks stay in tf.md, open and free";
+                let hint = "forget this plan and put the session into the history: its tasks \
+                     stay in tf.md, open and free";
                 if ui.small_button("discard").on_hover_text(hint).clicked() {
                     Self::say(s.id, "discard", String::new());
                 }
@@ -9295,6 +9341,56 @@ mod tests {
         assert!(on(&app));
         app.input.nodes[0].progress = vec![Default::default()];
         assert!(!on(&app));
+    }
+
+    #[test]
+    fn a_plan_is_queued_and_leaves_the_queue() {
+        let mut app = app(TWO);
+        app.input.models = serde_json::from_str(MODELS).unwrap();
+        let session = |more: &str| -> model::Session {
+            let json = format!(
+                r#"{{"id":1,"ended":5,"block":"planned","saved":{{"changed":[]}}{more},"tasks":[{{"id":1}}]}}"#
+            );
+            serde_json::from_str(&json).unwrap()
+        };
+        let said = |s: &model::Session, texts: &[&str]| {
+            let _ = take_plan();
+            click_all(texts, |ui| app.next_ui(ui, s, "card", None));
+            take_plan()
+        };
+        let drawn = |s: &model::Session| drawn_text(|ui| app.next_ui(ui, s, "card", None));
+        let s = session("");
+        let start = "▶ start implementation";
+        assert_eq!(
+            said(&s, &["Small 5", "queue"]),
+            [(1, "enqueue", "m-small fresh".into())]
+        );
+        // it says its place, how it starts and what it waits for, and nothing to pick is left
+        let q = r#","queued":{"at":2,"of":5,"waits":"waits for the session 7","on":true,"model":"Small 5"}"#;
+        let queued = session(q);
+        let text = drawn(&queued);
+        for part in [
+            "queued 2 of 5 · Small 5 · goes on in its conversation",
+            "waits for the session 7",
+        ] {
+            assert!(text.contains(part), "no {part} in {text}");
+        }
+        assert!(!text.contains("Big 5"), "{text}");
+        assert_eq!(
+            said(&queued, &["leave the queue"]),
+            [(1, "dequeue", String::new())]
+        );
+        assert_eq!(
+            said(&queued, &[start]),
+            [(1, "implement", "m-small on".into())]
+        );
+        // a full queue takes none
+        let full = session(r#","full":true"#);
+        assert_eq!(said(&full, &["queue"]), []);
+        // a plan that waits for its approval is queued as well
+        let s = r#"{"id":1,"approve":true,"mode":"plan ready","tasks":[{"id":1}],"agent":{"name":"claude","state":"plan ready","model":"Big 5"}}"#;
+        let s: model::Session = serde_json::from_str(s).unwrap();
+        assert_eq!(said(&s, &["queue"]), [(1, "queue", "m-big on".into())]);
     }
 
     #[test]

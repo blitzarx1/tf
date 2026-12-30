@@ -13,7 +13,7 @@
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
 
-use crate::live::{HookText, Part, Run, RunState, Saved, Session, Status};
+use crate::live::{HookText, Part, Queued, Run, RunState, Saved, Session, Status};
 use crate::progress::{Stage, Stay, Step, StepState};
 use crate::transcript::{Entry, Kind, SkillUse, Usage};
 use rusqlite::{params, Connection};
@@ -115,6 +115,12 @@ CREATE TABLE IF NOT EXISTS session_left (
 CREATE TABLE IF NOT EXISTS session_talked (
     session INTEGER PRIMARY KEY, -- an ended session in whose conversation the owner went on talking
     at      INTEGER NOT NULL     -- a moment before their last words there
+);
+CREATE TABLE IF NOT EXISTS session_queue (
+    session INTEGER PRIMARY KEY, -- a saved plan that starts by itself
+    place   INTEGER NOT NULL,    -- the lower one of a project is first
+    model   TEXT NOT NULL,
+    goes_on INTEGER NOT NULL     -- 1: in the conversation that made the plan
 );
 CREATE TABLE IF NOT EXISTS session_goal (
     session INTEGER PRIMARY KEY, -- a session whose id is not its goal: an older one has that id
@@ -378,6 +384,9 @@ impl Store {
         let mut talked = self
             .db
             .prepare("SELECT at FROM session_talked WHERE session = ?1")?;
+        let mut queue = self
+            .db
+            .prepare("SELECT place, model, goes_on FROM session_queue WHERE session = ?1")?;
         let mut finals = self
             .db
             .prepare("SELECT 1 FROM session_final WHERE session = ?1")?;
@@ -479,6 +488,15 @@ impl Store {
             s.finalizing = finals.exists([s.id as i64])?;
             let mut at = talked.query_map([s.id as i64], |r| r.get::<_, i64>(0))?;
             s.talked = at.next().transpose()?.map(|t| t as u64);
+            let mut of = queue.query_map([s.id as i64], |r| {
+                Ok(Queued {
+                    place: r.get::<_, i64>(0)? as u64,
+                    model: r.get(1)?,
+                    on: r.get(2)?,
+                    waits: String::new(),
+                })
+            })?;
+            s.queued = of.next().transpose()?;
             let of = left.query_map([s.id as i64], |r| r.get(0))?;
             s.left = of.collect::<rusqlite::Result<_>>()?;
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
@@ -527,7 +545,8 @@ impl Store {
              DELETE FROM session_talk; DELETE FROM session_free; DELETE FROM run_model;
              DELETE FROM session_stage; DELETE FROM session_step; DELETE FROM session_goal;
              DELETE FROM session_left;
-             DELETE FROM session_talked;",
+             DELETE FROM session_talked;
+             DELETE FROM session_queue;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -570,6 +589,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_final (session) VALUES (?1)",
                     params![s.id as i64],
+                )?;
+            }
+            if let Some(q) = &s.queued {
+                tx.execute(
+                    "INSERT INTO session_queue (session, place, model, goes_on) VALUES (?1, ?2, ?3, ?4)",
+                    params![s.id as i64, q.place as i64, q.model, q.on],
                 )?;
             }
             if let Some(at) = s.talked {

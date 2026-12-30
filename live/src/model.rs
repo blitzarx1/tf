@@ -358,6 +358,12 @@ pub struct Session {
     /// The owner saved its plan, or the agent that implemented it failed, and it waits for its start.
     #[serde(default)]
     pub saved: Option<SavedPlan>,
+    /// The place of its saved plan in the queue of its project; None when it is in none.
+    #[serde(default)]
+    pub queued: Option<Queued>,
+    /// That queue takes no more plans.
+    #[serde(default)]
+    pub full: bool,
     /// Its agent failed and it still has its tasks: what is in each repository of the work, a line for each. The
     /// note of the agent says why. None for a session that did not fail.
     #[serde(default)]
@@ -434,6 +440,23 @@ impl Session {
     pub fn goal(&self) -> u64 {
         self.goal.unwrap_or(self.id)
     }
+}
+
+/// The place of a saved plan in the queue of its project: it starts by itself in its turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Queued {
+    /// From 1, and how many there are.
+    pub at: usize,
+    pub of: usize,
+    /// What the queue waits for; empty for one that waits for the plans before it only.
+    #[serde(default)]
+    pub waits: String,
+    /// It goes on in its conversation; else a fresh agent has it.
+    #[serde(default)]
+    pub on: bool,
+    /// The name of the model.
+    #[serde(default)]
+    pub model: String,
 }
 
 /// How far a stage or a step is, in the word of the live.

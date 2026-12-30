@@ -336,7 +336,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is ended with `ExitPlanMode`, never with the plan as text: it goes the same way, and only it
     gives the owner the option to start the implementation. The owner may approve the plan on the
     page, or refuse it with words that you get as the reason; then change the plan and call it
-    again. They may also save it for later (`save as plan`): tf writes the tasks of the plan and
+    again. They may also save it for later (`save as plan`), or `queue` it, and the live starts it in its turn: tf writes the tasks of the plan and
     keeps its text by itself, and your turn ends; do nothing more for it (no `tf plan commit`, no
     `tf session end`). Another agent implements it with nothing but that text and the tasks, so
     write every plan complete: the files, the decisions with their reasons, the answers of the

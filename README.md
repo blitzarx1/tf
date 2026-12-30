@@ -314,6 +314,13 @@ lands in another file in silence. The agent uses them so that every agent does t
     fails the plan stays with its session, which can be continued or restarted. `plan again` plans the tasks anew, `discard` forgets the plan and leaves
     the tasks. You may groom or plan one of the tasks again meanwhile: when that is done, or when another session began to implement one, the
     plan cannot start any more; a planning that broke off takes nothing from it.
+  * `queue`, beside `start implementation` and on a saved plan, saves the plan and has the live start it in its
+    turn, with the model and the agent you picked. Each project (the home folder of a `.tf`) has one queue of at most 10 plans, first
+    in, first out: the first one starts when no implementation holds it, which is at once when nothing runs. A session holds
+    the queue until it ends, so also while it asks you how. When an implementation fails, the queue
+    waits until you continue, restart or end that session. The card says `queued 2 of 5` and what it waits for, and
+    `planned` lists the queue first. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the
+    next one starts. A restart of the live keeps the queue.
 
   While the page has a question, the terminal waits. It asks by itself, as without tf, when no live
   runs, when no page is open, when you say so on the page, and after 10 minutes. Questions outside

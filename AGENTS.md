@@ -24,7 +24,7 @@ before you plan, naming the value; the owner decides. A higher value wins over a
    layout of the page) is not in `tf.md`: it lives in `$HOME/.tf/.tf.db`, written by the live server only; it
    holds nothing about a task, and deleting it loses no task. A plan the owner saved for later is there
    too: its text only, for its tasks are written to `tf.md` when it is saved, so deleting the file loses
-   the saved plans and no task. So are the last five texts of the window `new task` that were closed and not created:
+   the saved plans and no task. So is the queue of each project: the order in which its saved plans start. So are the last five texts of the window `new task` that were closed and not created:
    they are no tasks yet, and deleting the file loses them.
 4. **Small context.** An agent loads what its step needs and nothing twice: the cost of a step is what its
    agent reads. A feature says what it adds to the context of an agent, and what it saves; where a long

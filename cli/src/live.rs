@@ -322,6 +322,18 @@ fn with_keys(plan: &str, keys: &[(String, u64)]) -> String {
     text
 }
 
+/// Why the queue of a project takes no more.
+const FULL: &str = "the queue of the project has 10 plans: implement it now, or save it";
+
+/// Why a saved plan does not start: the tasks that are not as it knows them.
+fn too_old(changed: &[u64]) -> String {
+    let ids: Vec<String> = changed.iter().map(u64::to_string).collect();
+    format!(
+        "the plan is outdated: changed or worked by a later session since it was saved: {}",
+        ids.join(" ")
+    )
+}
+
 /// How far a task is in a stage, and the sessions that were in it: the id, when it began and when it ended.
 type TaskLook = (Look, Vec<(u64, u64, u64)>);
 
@@ -845,6 +857,27 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             true => mode,
             false => format!("{mode},\"refused\":\"{}\"", escape(&s.refused)),
         };
+        // its place in the queue of its project; or that it has none left there
+        let line = queue(&s.root, sessions);
+        let mode = match (line.iter().position(|x| x.id == s.id), &s.queued) {
+            (Some(at), Some(q)) => {
+                let waits = match (at, pauses(&s.root, sessions)) {
+                    (_, Some(x)) => format!("the queue waits for the failed session {}: continue it, restart it or end it", x.goal),
+                    (0, None) => q.waits.clone(),
+                    _ => String::new(),
+                };
+                let line = serde_json::json!({
+                    "at": at + 1,
+                    "of": line.len(),
+                    "waits": waits,
+                    "on": q.on,
+                    "model": models::find(&q.model).map_or("", |m| m.name),
+                });
+                format!("{mode},\"queued\":{line}")
+            }
+            _ if line.len() >= QUEUE => format!("{mode},\"full\":true"),
+            _ => mode,
+        };
         let works = running_models.and_then(|m| m.get(&s.id));
         let mode = match works.filter(|m| !m.is_empty()) {
             Some(m) => format!("{mode},\"model\":\"{}\"", escape(m)),
@@ -961,6 +994,9 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
     let mut ended: Vec<&Session> = sessions.iter().filter(|s| s.ended.is_some()).collect();
     ended.sort_by_key(|s| std::cmp::Reverse(s.ended));
     let (planned, ended): (Vec<_>, Vec<_>) = ended.into_iter().partition(|s| waits(s));
+    let mut planned = planned;
+    // the queues come first, in their order
+    planned.sort_by_key(|s| s.queued.as_ref().map_or(u64::MAX, |q| q.place));
     let planned: Vec<String> = planned.into_iter().map(render).collect();
     let history: Vec<String> = ended.into_iter().map(render).collect();
     let labels = |roots: &[PathBuf]| {
@@ -1217,6 +1253,51 @@ pub(crate) struct Session {
     pub(crate) talked: Option<u64>,
     /// The answer to a message of the page; in memory only.
     pub(crate) talk: Talk,
+    /// Its saved plan starts by itself, after the ones before it in its project.
+    pub(crate) queued: Option<Queued>,
+}
+
+/// The place of a saved plan in the queue of its project, and how it is started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Queued {
+    /// The lowest one is first.
+    pub(crate) place: u64,
+    /// The id of the model.
+    pub(crate) model: String,
+    /// It goes on in the conversation that made the plan.
+    pub(crate) on: bool,
+    /// What the first one waits for; in memory only.
+    pub(crate) waits: String,
+}
+
+/// What becomes of a plan the owner approved, once it is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Then {
+    Start,
+    Queue,
+}
+
+/// How many plans the queue of a project holds.
+const QUEUE: usize = 10;
+
+/// The queue of the project with the home folder `root`: the sessions whose saved plan starts by itself, the first
+/// one first.
+fn queue<'a>(root: &Path, sessions: &'a [Session]) -> Vec<&'a Session> {
+    let place = |s: &Session| s.queued.as_ref().map(|q| q.place);
+    let of = sessions.iter().filter(|s| s.root == root && s.is_planned());
+    let mut all: Vec<&Session> = of.filter(|s| place(s).is_some()).collect();
+    all.sort_by_key(|s| place(s));
+    all
+}
+
+/// The session a queue waits for whatever else runs: the newest implementation of the project failed, and the
+/// owner did not say yet what becomes of it. The next plan would build on work that is half done.
+fn pauses<'a>(root: &Path, sessions: &'a [Session]) -> Option<&'a Session> {
+    let began = |s: &Session| progress::row(&s.stays, Stage::Implement, ALL).map(|r| r.at);
+    let of = sessions.iter().filter(|s| s.root == root);
+    let last = of.filter_map(|s| Some((began(s)?, s)));
+    let last = last.max_by_key(|(at, s)| (*at, s.ended.is_none()));
+    last.map(|(_, s)| s).filter(|s| failed(s, sessions))
 }
 
 /// How far the answer to the message is that the owner sent from the page to an ended session.
@@ -1825,8 +1906,8 @@ pub(crate) struct State {
     /// How far each session is, by goal: a change is a point of its hooks (`points`).
     progress: HashMap<u64, Progress>,
     /// The conversations whose plan the owner started with another model: it is saved first, and then
-    /// implemented with this one, by an agent that goes on in the conversation when the flag says so.
-    switch: HashMap<String, (&'static Model, bool)>,
+    /// implemented with this one, by an agent that goes on in the conversation when the flag says so: at once or in its turn.
+    switch: HashMap<String, (&'static Model, bool, Then)>,
     /// The saved plans an agent implements in the conversation of the run, once the process of that is over.
     after: HashMap<u64, (u64, &'static Model)>,
     /// The looks at tasks before their planning, the oldest first (`groom`). In memory only.
@@ -4081,6 +4162,7 @@ impl State {
         (s.ended, s.run, s.free) = (None, None, false);
         s.left.clear();
         (s.talked, s.talk) = (None, Talk::No);
+        s.queued = None;
         self.sessions.push(s);
         self.plans.retain(|(g, _)| *g != goal);
         self.progress.remove(&goal);
@@ -4603,7 +4685,7 @@ impl State {
         }
     }
 
-    /// What the owner says on the page to the hooks of a session that wait: `start`, `save`, `keep`
+    /// What the owner says on the page to the hooks of a session that wait: `start`, `queue`, `save`, `keep`
     /// (with a text) for the plan, `terminal` for all of them. `start` may name a model, and the conversation
     /// (`Way`): the agent goes on when it runs with that model, and else it saves the plan, which another
     /// agent implements in the same session.
@@ -4619,14 +4701,21 @@ impl State {
             .iter()
             .find(|r| Some(r.n) == run && r.state.runs());
         let (name, way) = Way::read(body);
-        let model = match what == "start" && !name.is_empty() {
+        let begins = ["start", "queue"].contains(&what);
+        let model = match begins && !name.is_empty() {
             true => Some(models::find(&name).ok_or("no such model")?),
             false => None,
         };
+        let queues = what == "queue";
+        if queues && queue(&self.running(session)?.root, &self.sessions).len() >= QUEUE {
+            return Err(FULL);
+        }
         let now = run.and_then(|r| models::find(&r.model));
         let fresh = what == "start" && way == Some(Way::Fresh);
         let model = match fresh {
             true => model.or(now).or(Some(models::DEFAULT)),
+            // the plan is saved and waits, whoever implements it
+            false if queues => model.or(now).or(Some(models::DEFAULT)),
             false => model.filter(|m| run.is_none_or(|r| r.model != m.id)),
         };
         let on = way == Some(Way::On);
@@ -4658,7 +4747,8 @@ impl State {
         let wait = wait.ok_or("the plan does not wait for its approval")?;
         if what == "save" {
             wait.2 = Some(Reply::Save);
-            self.switch.extend(model.map(|m| (claude, (m, on))));
+            let then = if queues { Then::Queue } else { Then::Start };
+            self.switch.extend(model.map(|m| (claude, (m, on, then))));
         } else if what == "start" {
             wait.2 = Some(Reply::Start);
             p.mode = Mode::Implementing;
@@ -4842,10 +4932,16 @@ impl State {
         self.count_logs();
         // the owner started it with another agent: in the same conversation it waits for the end of this one
         match then {
-            Some((model, true)) if run.is_some_and(|n| self.procs.contains_key(&n)) => {
+            Some((model, on, Then::Queue)) => {
+                if let Err(why) = self.queue_up(id, model, on) {
+                    let s = self.sessions.iter_mut().find(|s| s.id == id);
+                    s.into_iter().for_each(|s| s.refused = why.clone());
+                }
+            }
+            Some((model, true, _)) if run.is_some_and(|n| self.procs.contains_key(&n)) => {
                 self.after.insert(id, (run.unwrap_or(0), model));
             }
-            Some((model, on)) => self.implement_saved(shared, id, on, model),
+            Some((model, on, _)) => self.implement_saved(shared, id, on, model),
             None => {}
         }
         Ok(id)
@@ -4875,6 +4971,87 @@ impl State {
         }
     }
 
+    /// The saved plan of the session `goal` goes to the end of the queue of its project, or keeps its place there
+    /// with another model or way.
+    fn queue_up(&mut self, goal: u64, model: &'static Model, on: bool) -> Result<(), String> {
+        let of = |s: &&Session| s.id == goal && s.is_planned();
+        let s = self.sessions.iter().find(of).ok_or("no such session")?;
+        if failed(s, &self.sessions) {
+            return Err("its agent failed: continue or restart the session".into());
+        }
+        let changed = self.outdated(s);
+        if !changed.is_empty() {
+            return Err(too_old(&changed));
+        }
+        let place = match &s.queued {
+            Some(q) => q.place,
+            None if queue(&s.root, &self.sessions).len() >= QUEUE => return Err(FULL.into()),
+            None => {
+                let all = self.sessions.iter().filter_map(|s| s.queued.as_ref());
+                all.map(|q| q.place + 1).max().unwrap_or(1)
+            }
+        };
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            s.refused.clear();
+            s.queued = Some(Queued {
+                place,
+                model: model.id.into(),
+                on,
+                waits: String::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// The saved plan of the session `goal` leaves the queue. It waits for the owner again.
+    fn leave_queue(&mut self, goal: u64) -> Result<(), String> {
+        let mut all = self.sessions.iter_mut();
+        let s = all.find(|s| s.id == goal && s.queued.is_some());
+        s.ok_or("no such plan in a queue")?.queued = None;
+        Ok(())
+    }
+
+    /// The first plan of each queue that nothing holds: its session, and whether it goes on in its conversation. A
+    /// first one whose tasks were changed leaves the queue with the reason, and the next one is first. What the others wait
+    /// for is kept with them.
+    fn ready(&mut self) -> Vec<(u64, bool)> {
+        // a restart waits for the agents that run: nothing new begins before it
+        if matches!(self.update, Update::Installed(_) | Update::Restarting) {
+            return Vec::new();
+        }
+        let roots = self.sessions.iter().filter(|s| s.queued.is_some());
+        let roots: BTreeSet<PathBuf> = roots.map(|s| s.root.clone()).collect();
+        let mut ready = Vec::new();
+        for root in roots {
+            while let Some(first) = queue(&root, &self.sessions).first().copied() {
+                let (id, on) = (first.id, first.queued.as_ref().is_some_and(|q| q.on));
+                let changed = self.outdated(first);
+                let waits = match pauses(&root, &self.sessions) {
+                    Some(_) => Some(String::new()),
+                    None => {
+                        let held = self.held(first);
+                        held.or_else(|| self.takes(first).err().filter(|_| on))
+                    }
+                };
+                let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) else {
+                    break;
+                };
+                if !changed.is_empty() {
+                    s.queued = None;
+                    s.refused = format!("it left the queue: {}", too_old(&changed));
+                    continue;
+                }
+                match (waits, s.queued.as_mut()) {
+                    (Some(why), Some(q)) => q.waits = why,
+                    // what a terminal said is asked again (`pump`)
+                    _ => ready.push((id, on)),
+                }
+                break;
+            }
+        }
+        ready
+    }
+
     /// The plan the owner saved for `goal` is dropped: the session goes on with its tasks when they are planned
     /// again. Returns its open tasks.
     fn drop_saved(&mut self, goal: u64) -> Result<Vec<u64>, &'static str> {
@@ -4882,6 +5059,7 @@ impl State {
         let s = all.find(|s| s.id == goal && s.is_planned());
         let s = s.ok_or("no such session")?;
         s.saved = None;
+        s.queued = None;
         s.refused.clear();
         self.after.remove(&goal);
         let s = self.sessions.iter().find(|s| s.id == goal);
@@ -4893,6 +5071,7 @@ impl State {
         let of = |s: &&mut Session| s.id == goal && s.ended.is_some();
         if let Some(s) = self.sessions.iter_mut().find(of) {
             s.free = true;
+            s.queued = None;
         }
     }
 
@@ -4912,11 +5091,7 @@ impl State {
         let s = self.sessions.iter().find(of).ok_or("no such session")?;
         let changed = self.outdated(s);
         if !changed.is_empty() {
-            let ids: Vec<String> = changed.iter().map(u64::to_string).collect();
-            return Err(format!(
-                "the plan is outdated: changed or worked by a later session since it was saved: {}",
-                ids.join(" ")
-            ));
+            return Err(too_old(&changed));
         }
         if let Some(why) = self.held(s) {
             return Err(why);
@@ -4929,6 +5104,7 @@ impl State {
         let ids: Vec<u64> = marks.map(|m| m.0).collect();
         let first = *ids.first().ok_or(NO_TASK)?;
         self.after.remove(&goal);
+        let _ = self.leave_queue(goal);
         let work = Work::Implement(first);
         let into = on.then_some(goal);
         let said = self.start_agent(shared, &root, &ids, work, into, model);
@@ -5325,6 +5501,42 @@ impl State {
                 "could not start claude".into()
             }
         }
+    }
+}
+
+/// How long a queue rests after Claude Code said that a terminal has the conversation of its first plan.
+const REST: Duration = Duration::from_secs(30);
+
+/// Starts what the queues have ready (`State::ready`): called at every poll of the files, so also after the end of
+/// each session and agent. `rests` says until when the plan of a session is not asked about again.
+fn pump(shared: &Arc<Shared>, rests: &mut HashMap<u64, Instant>) {
+    let ready = shared.state.lock().unwrap().ready();
+    rests.retain(|_, until| *until > Instant::now());
+    for (id, on) in ready {
+        if rests.contains_key(&id) {
+            continue;
+        }
+        let open = if on { closed(shared, id).err() } else { None };
+        let mut st = shared.state.lock().unwrap();
+        if open.is_some() {
+            rests.insert(id, Instant::now() + REST);
+        }
+        // the owner may have started it or taken it out meanwhile
+        let of = |s: &&Session| s.id == id;
+        let queued = st.sessions.iter().find(of).and_then(|s| s.queued.clone());
+        let Some(mut q) = queued else { continue };
+        let model = models::find(&q.model).unwrap_or(models::DEFAULT);
+        let said = match open {
+            Some(why) => Err(why),
+            None => st.implement(shared, id, q.on, model).map(|_| ()),
+        };
+        // it keeps its place, and is looked at again
+        if let Err(why) = said {
+            q.waits = why;
+            let s = st.sessions.iter_mut().find(|s| s.id == id);
+            s.into_iter().for_each(|s| s.queued = Some(q.clone()));
+        }
+        st.render_and_tell(shared);
     }
 }
 
@@ -6337,6 +6549,24 @@ fn plan_request(
             Err(e) => respond(s, "409 Conflict", "text/plain", e.as_bytes()),
         };
     }
+    if let ("POST", ["plan", goal, what @ ("enqueue" | "dequeue")]) = (method, parts.as_slice()) {
+        let goal = goal.parse().unwrap_or(0);
+        let mut st = shared.state.lock().unwrap();
+        st.refresh();
+        let said = match *what {
+            "enqueue" => {
+                let (model, way) = Way::read(body);
+                let model = models::asked(&model);
+                model.and_then(|m| st.queue_up(goal, m, way == Some(Way::On)))
+            }
+            _ => st.leave_queue(goal),
+        };
+        st.render_and_tell(shared);
+        return match said {
+            Ok(()) => respond(s, "200 OK", "text/plain", b"ok"),
+            Err(e) => respond(s, "409 Conflict", "text/plain", e.as_bytes()),
+        };
+    }
     let result: Result<String, &'static str> = {
         let mut st = shared.state.lock().unwrap();
         // `-` is the session of the Claude Code session that speaks, which may have no goal yet
@@ -6455,15 +6685,16 @@ fn plan_request(
                         "ok".to_string()
                     }
                 }),
-            ("POST", ["plan", goal, what @ ("start" | "save" | "keep" | "terminal")]) => goal
-                .parse::<u64>()
-                .map_err(|_| "bad session id")
-                .and_then(|g| st.replied(g, what, body))
-                .map(|_| {
-                    // the hook that waits is woken by it, also when the picture is the same
-                    shared.changed.notify_all();
-                    "ok".to_string()
-                }),
+            ("POST", ["plan", goal, what @ ("start" | "queue" | "save" | "keep" | "terminal")]) => {
+                goal.parse::<u64>()
+                    .map_err(|_| "bad session id")
+                    .and_then(|g| st.replied(g, what, body))
+                    .map(|_| {
+                        // the hook that waits is woken by it, also when the picture is the same
+                        shared.changed.notify_all();
+                        "ok".to_string()
+                    })
+            }
             ("POST", ["plan", goal, what]) => goal
                 .parse::<u64>()
                 .map_err(|_| "bad session id")
@@ -7077,8 +7308,10 @@ where
     let poller = Arc::clone(&shared);
     thread::spawn(move || {
         let mut failing = false;
+        let mut rests = HashMap::new();
         loop {
             thread::sleep(poll);
+            pump(&poller, &mut rests);
             match source() {
                 Ok(sources) => {
                     failing = false;
@@ -11319,6 +11552,198 @@ mod tests {
         assert_eq!(st.next_of(&st.sessions[0]), Some("plan"));
         // a task it has already is not attached twice
         assert_eq!(st.attach(CLAUDE, &[77]), None);
+    }
+
+    /// A saved plan of the task `id` in the home folder `root`.
+    fn a_plan(root: &Path, doc: &str, id: u64) -> Session {
+        let doc = Document::parse(doc);
+        let mark = doc.tasks[doc.find(id).unwrap()].mark();
+        let mut s = Session {
+            id,
+            goal: id,
+            root: root.to_path_buf(),
+            tasks: vec![(id, Status::Pending)],
+            at: id,
+            ended: Some(id),
+            saved: Some(Saved {
+                text: format!("do {id}"),
+                marks: vec![(id, mark)],
+            }),
+            ..Session::default()
+        };
+        for task in [ALL, id] {
+            let r = progress::enter(&mut s.stays, Stage::Plan, task, 1);
+            (r.end, r.done) = (Some(2), true);
+        }
+        s
+    }
+
+    #[test]
+    fn a_queue_starts_its_plans_one_after_the_other_and_waits_for_a_failed_one() {
+        let script = "echo \"$2\" >> ../said; while [ ! -f ../go ]; do sleep 0.02; done; c=$(cat ../go); rm ../go; exit $c";
+        let (home, starter) = files("queue", script);
+        let root = home.join("dev/a");
+        let file = root.join(".tf/tf.md");
+        let doc = "## [todo] one\n`1`\n\n## [todo] two\n`2`\n\n## [todo] three\n`3`\n\n## [todo] four\n`4`\n";
+        std::fs::write(&file, doc).unwrap();
+        let plans: Vec<Session> = (1..=4).map(|id| a_plan(&root, doc, id)).collect();
+        let mut store = Store::open(&store::file(&home)).unwrap();
+        store.save_sessions(&plans, &[]).unwrap();
+        drop(store);
+        let port = disk_server(&home, no_start());
+        until_times(port, "\"saved\":{\"changed\":[]}", 4);
+        let ask =
+            |port: u16, id: u64, what: &str| call(port, "POST", &format!("/plan/{id}/{what}"), "");
+        let said = || std::fs::read_to_string(home.join("dev/said")).unwrap_or_default();
+        // only a saved plan is queued
+        assert!(ask(port, 9, "enqueue").starts_with("HTTP/1.1 409"));
+        assert!(ask(port, 1, "dequeue").starts_with("HTTP/1.1 409"));
+        // an implementation of a terminal runs: the first one waits for it, the others for their turn
+        let who = format!("Tf-Root: {}\r\nTf-Claude: {CLAUDE}\r\n", root.display());
+        call_as(port, "POST", "/session", "1", &who);
+        call_as(port, "POST", "/session/1/update", "1 working", &who);
+        for id in [3, 2, 4] {
+            assert!(ask(port, id, "enqueue").starts_with("HTTP/1.1 200"));
+        }
+        let json = until(
+            port,
+            "\"waits\":\"waits for the session 1, which is implementing",
+        );
+        for (id, at) in [(3, 1), (2, 2), (4, 3)] {
+            let s = whole_session(&json, id);
+            assert!(
+                s.contains(&format!("\"queued\":{{\"at\":{at},")) && s.contains("\"of\":3"),
+                "{s}"
+            );
+        }
+        // they are listed in their order
+        let at = |id: u64| json.find(&format!("{{\"id\":{id},\"root\"")).unwrap();
+        assert!(at(3) < at(2) && at(2) < at(4), "{json}");
+        // the next server has the queue, and starts it once that session is over
+        let port = disk_server(&home, starter);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(said(), "");
+        // a plan whose task was changed leaves the queue in its turn, with the reason
+        std::fs::write(&file, doc.replace("three", "three and more")).unwrap();
+        call_as(port, "DELETE", "/session/1", "", &who);
+        let json = until(port, "\"state\":\"implementing\"");
+        assert!(
+            json.contains("\"refused\":\"it left the queue: the plan is outdated: "),
+            "{json}"
+        );
+        let s = whole_session(&json, 3);
+        assert!(!s.contains("\"queued\""), "{s}");
+        // it fails: the queue waits for the owner, who ends that session
+        std::fs::write(home.join("dev/go"), "3").unwrap();
+        let json = until(
+            port,
+            "\"waits\":\"the queue waits for the failed session 2: ",
+        );
+        assert!(json.contains("\"at\":1,"), "{json}");
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(said(), "/tf -p 2\n");
+        let failed = json.split("\"planned\":[").nth(1).unwrap();
+        let failed = failed
+            .split("{\"id\":")
+            .find(|s| s.contains("\"left\":["))
+            .unwrap();
+        let failed: u64 = failed.split(',').next().unwrap().parse().unwrap();
+        assert!(ask(port, failed, "enqueue").contains("its agent failed"));
+        assert!(ask(port, failed, "discard").starts_with("HTTP/1.1 200"));
+        until(port, "\"state\":\"implementing\"");
+        for _ in 0..250 {
+            if said().lines().count() == 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(said(), "/tf -p 2\n/tf -p 4\n");
+        assert!(!get(port, "/graph?all=1").contains("\"queued\""));
+        std::fs::write(home.join("dev/go"), "0").unwrap();
+        until(port, "\"state\":\"done\"");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_queue_of_a_project_holds_ten_and_leaves_them_in_order() {
+        let tasks = 1..=12u64;
+        let doc: String = tasks
+            .clone()
+            .map(|id| format!("## [todo] t{id}\n`{id}`\n\n"))
+            .collect();
+        let root = Path::new(P);
+        let mut st = State::new(vec![src(P, &doc)], None, no_start());
+        st.sessions = tasks.map(|id| a_plan(root, &doc, id)).collect();
+        let model = models::DEFAULT;
+        for id in 1..=10 {
+            st.queue_up(id, model, false).unwrap();
+        }
+        assert_eq!(st.queue_up(11, model, false).unwrap_err(), FULL);
+        // the page knows it before it asks; one that is in it keeps its place with another way
+        st.render();
+        assert!(whole_session(&st.all, 11).contains("\"full\":true"));
+        assert!(!whole_session(&st.all, 3).contains("\"full\""));
+        st.queue_up(3, model, true).unwrap();
+        let line = |st: &State| {
+            queue(root, &st.sessions)
+                .iter()
+                .map(|s| s.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(line(&st), (1..=10).collect::<Vec<_>>());
+        st.leave_queue(3).unwrap();
+        st.queue_up(11, model, false).unwrap();
+        st.free(1);
+        st.drop_saved(2).unwrap();
+        assert_eq!(line(&st), [4, 5, 6, 7, 8, 9, 10, 11]);
+        // the first of each project is ready, and none while an update waits for its restart
+        assert_eq!(st.ready(), [(4, false)]);
+        st.update = Update::Installed(String::new());
+        assert_eq!(st.ready(), []);
+        st.update = Update::default();
+        // one that goes on in its conversation waits until that may
+        st.queue_up(4, model, true).unwrap();
+        assert_eq!(st.ready(), []);
+        let s = st.sessions.iter().find(|s| s.id == 4).unwrap();
+        assert_eq!(
+            s.queued.as_ref().unwrap().waits,
+            "its Claude Code session is not known"
+        );
+    }
+
+    #[test]
+    fn a_plan_that_waits_for_its_approval_is_queued_as_it_is_saved() {
+        let (home, port) = disk("queue-plan", "echo \"$2\" >> ../said; sleep 5");
+        let root = home.join("dev/a");
+        let who = format!("Tf-Root: {}\r\nTf-Claude: {CLAUDE}\r\n", root.display());
+        // another one implements in the same project
+        let other = format!(
+            "Tf-Root: {}\r\nTf-Claude: d746a8bc-01a1-4548-94b5-e74de1e25e01\r\n",
+            root.display()
+        );
+        call_as(port, "POST", "/session", "3", &other);
+        call_as(port, "POST", "/session/3/update", "3 working", &other);
+        call_as(port, "POST", "/session", "7", &who);
+        let page = page(port);
+        let hook = {
+            let who = who.clone();
+            thread::spawn(move || call_as(port, "POST", "/hook", EXIT, &who))
+        };
+        until(port, "\"approve\":true");
+        assert!(call(port, "POST", "/plan/7/queue", "claude-haiku-5-5").starts_with("HTTP/1.1 200"));
+        assert!(hook.join().unwrap().ends_with(r#"{"save":true}"#));
+        crate::plan::save(port, &index::tf_md(&root), CLAUDE).unwrap();
+        let json = until(port, "\"waits\":\"waits for the session 3, ");
+        let s = whole_session(&json, 7);
+        assert!(
+            s.contains("\"model\":\"Haiku 5.5\"") && s.contains("\"on\":false"),
+            "{s}"
+        );
+        call_as(port, "DELETE", "/session/3", "", &other);
+        let json = until(port, "\"state\":\"implementing\"");
+        assert!(json.contains("\"model\":\"Haiku 5.5\""), "{json}");
+        drop(page);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
