@@ -366,6 +366,8 @@ struct Filters {
     chips: model::Chips,
     /// The two sliders of the row `time`.
     span: model::Span,
+    /// The chips under them; while one is on they set the interval.
+    presets: model::Presets,
 }
 
 impl Filters {
@@ -662,7 +664,8 @@ impl App {
     /// The filters the page opens with, at the time `now`. They are no change of a filter: nothing
     /// is picked yet that one would drop.
     fn open_filters(&mut self, now: u64) {
-        self.filters.span = model::OPENS_WITH.span(now);
+        self.filters.presets = model::Presets::opening();
+        self.filters.span = self.filters.presets.span(now);
         self.filtered_by = self.filters.key();
     }
 
@@ -4362,7 +4365,8 @@ impl App {
         chip_row(ui, "type", kind);
         chip_row(ui, "priority", priority);
         if let Some(axis) = self.axis.filter(|(first, last)| first < last) {
-            time_row(ui, &mut self.filters.span, axis, now_secs());
+            let f = &mut self.filters;
+            time_row(ui, &mut f.span, &mut f.presets, axis, now_secs());
         }
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         if !of_tags {
@@ -6241,13 +6245,24 @@ pub fn groom_model_row(ui: &mut egui::Ui, models: &[model::Model], picked: &mut 
 }
 
 /// The row of the time filter: the start and the end of the interval as two sliders that share the
-/// width, each over the whole `axis`, under them the interval as text, and the chips that set it to
-/// a usual one, counted from the time `now`.
-fn time_row(ui: &mut egui::Ui, span: &mut model::Span, axis: (u64, u64), now: u64) {
+/// width, each over the whole `axis`, under them the interval as text, and the chips of the usual ones,
+/// counted from the time `now`: the interval is the one of all the chips that are on, and a slider that is
+/// moved switches them off.
+fn time_row(
+    ui: &mut egui::Ui,
+    span: &mut model::Span,
+    presets: &mut model::Presets,
+    axis: (u64, u64),
+    now: u64,
+) {
     fn slider(at: &mut u64, axis: (u64, u64)) -> egui::Slider<'_> {
         egui::Slider::new(at, axis.0..=axis.1)
             .show_value(false)
             .smart_aim(false)
+    }
+    // the days go on while the page is open
+    if presets.any() {
+        *span = presets.span(now);
     }
     ui.horizontal(|ui| {
         // the hint is on the name: on a slider it would cover the interval while it is dragged
@@ -6261,10 +6276,12 @@ fn time_row(ui: &mut egui::Ui, span: &mut model::Span, axis: (u64, u64), now: u6
         let (mut from, _) = span.ends(axis);
         if ui.add(slider(&mut from, axis)).changed() {
             span.set_from(axis, from);
+            *presets = model::Presets::default();
         }
         let (_, mut to) = span.ends(axis);
         if ui.add(slider(&mut to, axis)).changed() {
             span.set_to(axis, to);
+            *presets = model::Presets::default();
         }
     });
     // the interval that is set, also where it is outside the axis
@@ -6272,20 +6289,19 @@ fn time_row(ui: &mut egui::Ui, span: &mut model::Span, axis: (u64, u64), now: u6
     let to = span.to.unwrap_or(axis.1.max(from));
     let text = format!("{} - {}", model::utc(from), model::utc(to));
     ui.add(egui::Label::new(RichText::new(text).small().weak()).wrap());
+    let mut changed = false;
     ui.horizontal_wrapped(|ui| {
-        for preset in model::PRESETS {
-            let own = preset.span(now);
-            let was = *span == own;
-            let mut on = was;
-            let hint =
-                "show the tasks made in these days, counted in UTC; a click on the one that \
-                        is on takes the limits off";
-            filter_chip(ui, &mut on, preset.name, colors().grey, hint);
-            if on != was {
-                *span = if on { own } else { model::Span::default() };
-            }
+        for (preset, on) in model::PRESETS.iter().zip(&mut presets.0) {
+            let was = *on;
+            let hint = "show the tasks made in these days, counted in UTC; with several on, the tasks of any \
+                        of them, and with none on there is no limit";
+            filter_chip(ui, on, preset.name, colors().grey, hint);
+            changed |= *on != was;
         }
     });
+    if changed {
+        *span = presets.span(now);
+    }
 }
 
 /// A switch in the panel: filled when on, an outline when off; a click flips it. `hint` says what
@@ -6640,7 +6656,10 @@ mod tests {
         assert!(text(&mut app(FOUR)).contains("1970-01-01 00:00 UTC - 1970-01-01 00:00 UTC"));
         drawn_text(|ui| {
             let room = ui.max_rect().width();
-            let row = ui.scope(|ui| time_row(ui, &mut model::Span::default(), (1, 4), 9));
+            let row = ui.scope(|ui| {
+                let (mut s, mut p) = Default::default();
+                time_row(ui, &mut s, &mut p, (1, 4), 9)
+            });
             let has = row.response.rect.width();
             assert!(has <= room, "{has} in {room}");
         });
@@ -6710,31 +6729,84 @@ mod tests {
         app.selected = None;
         let axis = (old, new);
         click_text("last 3d", |ui| {
-            time_row(ui, &mut app.filters.span, axis, now)
+            let f = &mut app.filters;
+            time_row(ui, &mut f.span, &mut f.presets, axis, now)
         });
         assert_eq!(lit(&app), None);
     }
 
     #[test]
-    fn a_click_on_a_preset_sets_the_interval_and_on_the_one_that_is_on_clears_it() {
+    fn a_click_on_a_preset_switches_it_alone_and_a_moved_slider_switches_all_off() {
         // 2026-10-18 11:00 UTC; the last task is of the day before
         let now = 1792321200;
         let axis = (now - 40 * 86400, now - 86400);
+        let of = |name: &str| model::PRESETS.iter().find(|p| p.name == name).unwrap();
         for preset in model::PRESETS {
-            let mut span = model::Span::default();
-            let texts = click_text(preset.name, |ui| time_row(ui, &mut span, axis, now));
-            assert_eq!(span, preset.span(now), "{}", preset.name);
+            let (mut span, mut on) = Default::default();
+            let mut click = || {
+                click_text(preset.name, |ui| {
+                    time_row(ui, &mut span, &mut on, axis, now)
+                })
+            };
+            let texts = click();
             let line = texts.iter().find(|(t, _)| t.contains(" - ")).unwrap();
             assert_eq!(line.0.matches("UTC").count(), 2);
-            click_text(preset.name, |ui| time_row(ui, &mut span, axis, now));
+            assert_eq!(span, preset.span(now), "{}", preset.name);
+            click_text(preset.name, |ui| {
+                time_row(ui, &mut span, &mut on, axis, now)
+            });
             assert_eq!(span, model::Span::default(), "{}", preset.name);
         }
-        // the sliders stand at the border for today: drawing them moves no end
-        let mut span = model::PRESETS[0].span(now);
-        let was = span;
-        drawn_text(|ui| time_row(ui, &mut span, axis, now));
-        assert_eq!(span, was);
+        // one is on beside the other, and goes off alone
+        let (mut span, mut on) = Default::default();
+        let mut click = |name: &str| {
+            click_text(name, |ui| time_row(ui, &mut span, &mut on, axis, now));
+            (span, on.0.iter().filter(|on| **on).count())
+        };
+        assert_eq!(click("yesterday"), (of("yesterday").span(now), 1));
+        let both = model::Span {
+            from: of("yesterday").span(now).from,
+            to: None,
+        };
+        assert_eq!(click("today"), (both, 2));
+        assert_eq!(click("yesterday"), (of("today").span(now), 1));
+        // the sliders stand at the border for today: drawing them moves no end, and the next day is today
+        let mut draw = |now: u64| {
+            drawn_text(|ui| time_row(ui, &mut span, &mut on, axis, now));
+            span
+        };
+        assert_eq!(draw(now), of("today").span(now));
+        assert_eq!(draw(now + 86400), of("today").span(now + 86400));
         assert!(!span.holds(axis.1), "no task of today");
+        // a press on the left slider moves the start there
+        let (mut span, mut on) = (of("last 7d").span(now), model::Presets::default());
+        on.0[3] = true;
+        let ctx = egui::Context::default();
+        let mut show = |events: Vec<egui::Event>| {
+            let size = egui::vec2(400.0, 200.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut at = egui::Pos2::ZERO;
+            let mut out = ctx.run_ui(input, |ui| {
+                at = ui.max_rect().left_top() + egui::vec2(60.0, 9.0);
+                time_row(ui, &mut span, &mut on, axis, now);
+            });
+            out.textures_delta.clear();
+            at
+        };
+        let pos = show(vec![]);
+        show(vec![egui::Event::PointerMoved(pos)]);
+        show(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default(),
+        }]);
+        assert!(!on.any(), "{on:?}");
+        assert_ne!(span.from, of("last 7d").span(now).from);
     }
 
     #[test]

@@ -1962,6 +1962,33 @@ impl Preset {
     }
 }
 
+/// Which of `PRESETS` are on. A task passes when it is in any of them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Presets(pub [bool; PRESETS.len()]);
+
+impl Presets {
+    /// The ones the page opens with.
+    pub fn opening() -> Presets {
+        Presets(PRESETS.map(|p| p == OPENS_WITH))
+    }
+
+    pub fn any(self) -> bool {
+        self.0.contains(&true)
+    }
+
+    /// The interval of all that are on at the time `now`, no limit with none. One interval is enough: every
+    /// preset but `yesterday` holds today and has no end, and `yesterday` ends where today starts.
+    pub fn span(self, now: u64) -> Span {
+        let on = PRESETS.iter().zip(self.0).filter(|(_, on)| *on);
+        let all: Vec<Span> = on.map(|(p, _)| p.span(now)).collect();
+        let open = all.iter().any(|s| s.to.is_none());
+        Span {
+            from: all.iter().filter_map(|s| s.from).min(),
+            to: all.iter().filter_map(|s| s.to).max().filter(|_| !open),
+        }
+    }
+}
+
 /// The times of the first and of the last task; None when there is no task. The cards of a plan
 /// have no time.
 pub fn axis(input: &Input) -> Option<(u64, u64)> {
@@ -2253,6 +2280,28 @@ mod tests {
         let today = PRESETS[0].span(day);
         assert_eq!(today.ends((10, 50)), (50, 50));
         assert!(!today.holds(50));
+    }
+
+    #[test]
+    fn presets_that_are_on_together_hold_what_any_of_them_holds() {
+        const DAY: u64 = 86400;
+        let now = 1798761600 + DAY / 2;
+        let times: Vec<u64> = (0..80).map(|i| now + DAY - i * DAY / 2).collect();
+        // the first and the last second of the days count too
+        let edges = (0..40).flat_map(|i| [1798761600 - i * DAY, 1798761600 - i * DAY - 1]);
+        let times: Vec<u64> = times.into_iter().chain(edges).collect();
+        for bits in 1..1 << PRESETS.len() {
+            let on = Presets(std::array::from_fn(|i| bits >> i & 1 == 1));
+            let any = |t: u64| {
+                let mut all = PRESETS.iter().zip(on.0);
+                all.any(|(p, on)| on && p.span(now).holds(t))
+            };
+            for t in &times {
+                assert_eq!(on.span(now).holds(*t), any(*t), "{on:?} at {}", utc(*t));
+            }
+        }
+        assert_eq!(Presets::default().span(now), Span::default());
+        assert_eq!(Presets::opening().span(now), OPENS_WITH.span(now));
     }
 
     #[test]

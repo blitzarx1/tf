@@ -406,8 +406,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   at its border sets no limit, so a new task is not left out by an end you did not move; the
   proposals of a plan count as newer than every task.
   The chips under the interval set it at once: `today`, `yesterday`, `last 3d`, `last 7d` and
-  `last 30d` (today is one of their days), in days of UTC; a click on the one that is on takes the
-  limits off. The page opens with `last 3d` on: the older tasks are faded.
+  `last 30d` (today is one of their days), in days of UTC. Each is a switch of its own: with several on, a task passes
+  when it is in any of them, and with none on there is no limit. The page opens with `last 3d` on: the older tasks are
+  faded. To see only `today`, switch `last 3d` off. A slider you move switches the chips off.
   `ctrl+n`, or the link `new task` over the search, opens a window that creates a task: the project, the type (task,
   bug, question or job; it opens with task), the title, the description, the tags and the links. The project is filled in: the one whose area takes the most of the screen at that
   moment, else the one of the selected task, else the one with the most tasks. It and the tags are found as you
