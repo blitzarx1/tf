@@ -75,31 +75,6 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [todo] send notification when action is needed
-`1798667242` `live` `session` `dynamic-plan-mode`
-
-Send the owner a notification when an action of theirs is needed, so that they learn about it
-without having to look for it.
-
-Action is needed every time a session waits for the owner:
-
-- a question to answer;
-- a plan to approve;
-- a result to accept.
-
-How it is delivered:
-
-- It is a browser notification from the live page.
-- It comes only when the page is not in focus. While the owner is looking at the live page, no
-  notification is sent.
-- A click on the notification brings the live page to the front and opens the session that waits.
-
-<details><summary>A</summary>
-
-A: Original wording: send notification when action is needed
-
-</details>
-
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -240,6 +215,51 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] send notification when action is needed
+`1798667242` `live` `session` `dynamic-plan-mode`\
+`<1798191991`\
+`dea6c03e-e5af-4023-8e9c-d2726a0e5997` `@e816a43`
+
+Send the owner a notification when an action of theirs is needed, so that they learn about it
+without having to look for it.
+
+Action is needed whenever anything waits for the owner, with no fixed list: for example a question
+to answer, a plan to approve or to start, a result to accept, tasks to plan next, a failure, a
+login.
+
+How it is delivered:
+
+- It is a browser notification from the live page.
+- It comes only when the page is not in focus. While the owner is looking at the live page, no
+  notification is sent.
+- A click on the notification brings the live page to the front and opens the session that waits.
+
+<details><summary>A · A</summary>
+
+A: Original wording: send notification when action is needed
+
+A: the live page sends a notification of the browser when anything begins to wait for the owner and
+   the page is not in focus. A click on it opens the session.
+
+   The decisions of the owner in the planning (the live lost them before they were written as
+   question tasks):
+
+   * what notifies: "the notification should be fired if ANY action from the user is needed, no need
+     to limit by these 3 items". It replaced the answer "the three, and a failed session";
+   * how it is turned on: a link `notifications: turn on` under the account, gone once it is allowed.
+
+   Not told: a permission that Claude Code asks for in a terminal, for tf has no hook for it, and
+   what waited already when the page was loaded or last in focus.
+
+   Branch `send-notification-when-action-is-needed`; the owner chose to close, commit, push, merge
+   into `main` and push, and deploy:
+   https://github.com/blitzarx1/tf/compare/send-notification-when-action-is-needed?expand=1
+
+   Note: tested in a browser with a stand-in for its notifications; the real one of the system was
+   not seen. Turn it on once on the page.
+
+</details>
 
 ## [done] seed a new .tf from the page with defaults
 `1798626961` `cli` `live` `skill`\
