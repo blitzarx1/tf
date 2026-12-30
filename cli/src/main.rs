@@ -15,6 +15,7 @@ mod live_update;
 mod models;
 mod plan;
 mod price;
+mod progress;
 mod resume;
 mod service;
 mod session;

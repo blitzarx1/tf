@@ -19,6 +19,7 @@ use std::time::Duration;
 pub const USAGE: &str = "usage: tf session start <task_id>...
        tf session update <goal_id> <task_id> working|blocked|done
        tf session update <goal_id> --add <task_id>
+       tf session step <goal_id> <n>
        tf session end <goal_id>
        tf session picked
        tf session hooks [<name>]
@@ -32,6 +33,8 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
             refuses a task of another session, and one that is no blocker of the tasks of this one
             and was not written by its plan: the reason is printed, and nothing changes
   update    a status of a task of the session, or a task added to it (the same tasks are refused)
+  step      the step <n> of the approved plan is worked now (the numbered list under `## Steps`, the
+            first is 1): the ones before it are done
   end       the session is over; its open tasks stay attached to it until the owner ends it on the page
   hooks     list the session hooks for this folder: the small agent calls the live makes by itself when
             the planning of a session starts, when its plan is ready and when its implementation is over.
@@ -91,6 +94,15 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 wait: 0,
             }))
         }
+        ["step", goal, n] => Ok(Cmd::Send(Request {
+            method: "POST",
+            path: format!("/session/{}/step", id(goal)?),
+            body: n
+                .parse::<usize>()
+                .map_err(|_| format!("`{n}` is not the number of a step"))?
+                .to_string(),
+            wait: 0,
+        })),
         ["hooks"] => Ok(Cmd::Hooks(None)),
         ["hooks", name] => Ok(Cmd::Hooks(Some(name.to_string()))),
         ["picked"] => Ok(Cmd::Send(Request {

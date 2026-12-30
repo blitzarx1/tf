@@ -12,6 +12,7 @@ pub mod layout;
 pub mod lift;
 pub mod model;
 pub mod new_task;
+pub mod progress;
 pub mod route;
 pub mod tags;
 pub mod theme;

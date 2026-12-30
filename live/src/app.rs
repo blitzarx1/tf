@@ -35,6 +35,7 @@ use crate::layout::{self, Layout, Outbox};
 use crate::lift::{self, Motion, Spot};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
 use crate::new_task::{self, Ask, NewTask, Stage};
+use crate::progress;
 use crate::route;
 use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
@@ -217,7 +218,7 @@ fn now_secs() -> u64 {
 }
 
 /// `14:05 UTC`, and `10-18 14:05 UTC` when `now` is on another day: a unix time (`model::utc`).
-fn clock(secs: u64, now: u64) -> String {
+pub fn clock(secs: u64, now: u64) -> String {
     let (at, today) = (model::utc(secs), model::utc(now));
     let day = "2026-10-18".len();
     let from = if at[..day] == today[..day] {
@@ -3516,17 +3517,10 @@ impl App {
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
             }
             if let Some(started) = &s.agent {
-                self.started_ui(ui, started, s.finalizing);
+                self.started_ui(ui, started);
             }
-            Self::mode_ui(ui, s);
-            // the first step of the planning, beside the start of its agent
-            if running && !s.grooms.is_empty() {
-                let text = match s.grooms.len() {
-                    1 => "grooming · the draft first".to_string(),
-                    n => format!("grooming · {n} drafts first"),
-                };
-                ui.label(RichText::new(text).color(model::Phase::Grooming.color()));
-            }
+            Self::model_ui(ui, s);
+            progress::short(ui, &progress::of_session(s, now_secs()));
             self.session_id_ui(ui, &s.claude, &s.resume);
             self.commits_ui(ui, &s.commits);
             if s.stats.is_some() || !s.service.is_empty() {
@@ -3673,29 +3667,25 @@ impl App {
         format!("{}  {}", s.id, goal.map_or("", |t| t.title.as_str()))
     }
 
-    /// How far the plan of the session is, as its Claude Code says. An agent the live started says
-    /// it on a line of its own (`started_ui`) until the owner resumes it.
-    fn mode_ui(ui: &mut egui::Ui, s: &model::Session) {
-        let started = s.agent.as_ref();
-        if started.is_some_and(|a| a.state != model::AgentState::Resumed) {
-            return;
+    /// The model that works a session in a terminal; an agent of the live names its own.
+    fn model_ui(ui: &mut egui::Ui, s: &model::Session) {
+        let own = s.agent.as_ref();
+        let own = own.is_some_and(|a| a.state != model::AgentState::Resumed);
+        if !own && !s.model.is_empty() {
+            ui.label(RichText::new(&s.model).color(colors().muted));
         }
-        let (name, color) = match (s.finalizing, s.mode) {
-            (true, _) => (model::FINALIZING, model::Phase::Implementing.color()),
-            (_, Some(mode)) => (mode.name(), mode.color()),
-            _ if s.model.is_empty() => return,
-            _ => {
-                ui.label(RichText::new(&s.model).color(colors().muted));
-                return;
-            }
-        };
-        // the model stands before how far it is, as for an agent of the live
-        let name = match (s.model.as_str(), name.split_once(" · ")) {
-            ("", _) => name.to_string(),
-            (model, Some((mode, phase))) => format!("{mode} · {model} · {phase}"),
-            (model, None) => format!("{model} · {name}"),
-        };
-        ui.label(RichText::new(name).color(color).strong());
+    }
+
+    /// How far a session or a task is, as a list. Returns the task or the session a click focuses.
+    fn progress_ui(&self, ui: &mut egui::Ui, lines: &[progress::Line]) -> Option<progress::Click> {
+        if lines.is_empty() {
+            return None;
+        }
+        ui.add_space(4.0);
+        let link = |ui: &mut egui::Ui, text, id| self.task_link(ui, text, id, false);
+        let click = progress::list(ui, lines, &link);
+        ui.add_space(4.0);
+        click
     }
 
     /// Sends what the owner did to the plan of the session `goal` to the server.
@@ -4150,13 +4140,17 @@ impl App {
                 .show(ui, |ui| self.end_ui(ui, s.id, "summary"));
             ui.separator();
         }
-        let mut jump = None;
+        let mut click = None;
         egui::ScrollArea::vertical()
             .id_salt(("session view", s.id))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.title_ui(ui, s);
-                Self::mode_ui(ui, s);
+                if let Some(started) = &s.agent {
+                    self.started_ui(ui, started);
+                }
+                Self::model_ui(ui, s);
+                click = self.progress_ui(ui, &progress::of_session(s, now_secs()));
                 self.goal_ui(ui, s);
                 ui.label(RichText::new(&s.root).small().monospace().color(muted));
                 self.session_id_ui(ui, &s.claude, &s.resume);
@@ -4178,22 +4172,16 @@ impl App {
                     line.push_str(&format!(", {awaits} await your answer"));
                 }
                 ui.label(line);
-                let mut states: BTreeMap<&str, (Color32, usize)> = BTreeMap::new();
-                for t in &tasks {
-                    let (name, color) = t.status();
-                    states.entry(name).or_insert((color, 0)).1 += 1;
-                }
-                ui.horizontal_wrapped(|ui| {
-                    for (name, (color, n)) in states {
-                        ui.label(RichText::new(format!("{name} {n}")).color(color));
-                    }
-                });
                 ui.add_space(6.0);
                 for t in &tasks {
-                    let text = RichText::new(format!("· {}", t.title)).color(t.color());
-                    if self.task_link(ui, text, t.id, false).clicked() {
-                        jump = Some(t.id);
-                    }
+                    let mark = if t.progress.is_empty() { "· " } else { "" };
+                    let text = RichText::new(format!("{mark}{}", t.title)).color(t.color());
+                    ui.horizontal(|ui| {
+                        progress::signs(ui, t);
+                        if self.task_link(ui, text, t.id, false).clicked() {
+                            click = Some(progress::Click::Task(t.id));
+                        }
+                    });
                 }
                 if !s.plan.is_empty() {
                     ui.separator();
@@ -4209,9 +4197,16 @@ impl App {
                 self.hooks_ui(ui, s);
                 self.log_ui(ui, s.id);
             });
-        // a click on a task of it focuses that
-        if let Some(id) = jump {
-            self.focus_on(id, ui.input(|i| i.time));
+        self.progress_click(ui, click);
+    }
+
+    /// A click on a task or a session in a progress focuses it.
+    fn progress_click(&mut self, ui: &egui::Ui, click: Option<progress::Click>) {
+        let now = ui.input(|i| i.time);
+        match click {
+            Some(progress::Click::Task(id)) => self.focus_on(id, now),
+            Some(progress::Click::Session(id)) => self.focus_session(id, now),
+            None => {}
         }
     }
 
@@ -4418,20 +4413,23 @@ impl App {
         }
     }
 
-    /// An agent the live started in the background: its name and how far it is.
-    fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started, finalizing: bool) {
+    /// An agent the live started in the background: its name, its model and what went wrong.
+    fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started) {
+        use model::AgentState::*;
         let muted = colors().muted;
-        let name = match a.state {
-            model::AgentState::Implementing if finalizing => model::FINALIZING,
-            state => state.name(),
+        let mut text = a.name.clone();
+        if !a.model.is_empty() {
+            text.push_str(&format!(" · {}", a.model));
+        }
+        // how far it is stands in the progress; what that does not say stands here
+        let color = match a.state {
+            Stopped | Resumed | Failed => {
+                text.push_str(&format!(" · {}", a.state.name()));
+                a.state.color()
+            }
+            Planning | Ready | Implementing | Done => muted,
         };
-        let state = RichText::new(match a.model.as_str() {
-            "" => format!("{} · {name}", a.name),
-            model => format!("{} · {model} · {name}", a.name),
-        })
-        .color(a.state.color())
-        .strong();
-        ui.label(state);
+        ui.label(RichText::new(text).color(color));
         if !a.note.is_empty() {
             ui.add(egui::Label::new(RichText::new(&a.note).small().color(muted)).wrap());
         }
@@ -4748,6 +4746,8 @@ impl App {
         let task_session = (task.session.clone(), task.resume.clone());
         let task_commits = task.commits.clone();
         let attached = task.attached;
+        let way = progress::of_task(&self.input, task);
+        let mut click = None;
         let (mut jump, mut go, mut by_tag, mut by_project) = (None, None, None, None);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -4767,6 +4767,7 @@ impl App {
                 }
                 self.session_id_ui(ui, &task_session.0, &task_session.1);
                 self.commits_ui(ui, &task_commits);
+                click = self.progress_ui(ui, &way);
                 // the session it is attached to: a click focuses it, and its next step is here too
                 let session = attached.and_then(|goal| self.session(goal));
                 if let Some(s) = session {
@@ -4776,11 +4777,14 @@ impl App {
                     };
                     let hint = "the session of this task: a click focuses it";
                     let text = RichText::new(format!("session · {name}")).small();
-                    if ui.link(text).on_hover_text(hint).clicked() {
+                    // the stages above name it already
+                    let named = way.iter().filter_map(|l| l.session.as_ref());
+                    let named = named.map(|x| x.0).any(|x| x == s.id);
+                    if !named && ui.link(text).on_hover_text(hint).clicked() {
                         go = Some(s.id);
                     }
                     if let Some(started) = s.agent.as_ref().filter(|_| s.ended.is_none()) {
-                        self.started_ui(ui, started, s.finalizing);
+                        self.started_ui(ui, started);
                     }
                     // a task that names a session itself has its row already
                     if task_session.0.is_empty() {
@@ -4896,6 +4900,7 @@ impl App {
                         });
                 }
             });
+        self.progress_click(ui, click);
         // a click on a task it is linked to focuses it
         if let Some(id) = jump {
             self.focus_on(id, ui.input(|i| i.time));
@@ -5051,18 +5056,21 @@ impl App {
             Self::groom_say(format!("grooming/{}/{}/{what}", s.id, g.id), body);
         };
         let named = self.input.models.iter().find(|m| m.id == g.model);
-        let phase = match (g.state, named) {
-            (Runs, Some(m)) => format!("grooming · {}", m.name),
-            (Runs, None) => "grooming".into(),
-            (Ready, _) => "groomed · waits for you".into(),
-            (Writing, _) => "groomed · is written to tf.md".into(),
-            (Failed, _) => "not groomed".into(),
+        let (look, more) = match (g.state, named) {
+            (Runs, Some(m)) => (model::How::Now, format!(" · {}", m.name)),
+            (Runs, None) => (model::How::Now, String::new()),
+            (Ready, _) => (model::How::Waits, String::new()),
+            (Writing, _) => (model::How::Now, " · is written to tf.md".into()),
+            (Failed, _) => (model::How::Failed, String::new()),
         };
-        let color = match g.state {
-            Failed => colors().orange,
-            _ => model::Phase::Grooming.color(),
-        };
-        ui.label(RichText::new(phase).color(color).strong());
+        // the task of the view has this sign in its progress already
+        if place != "task" || !more.is_empty() {
+            ui.horizontal(|ui| {
+                progress::sign(ui, look, 14.0);
+                let color = model::Phase::Grooming.color();
+                ui.label(RichText::new(format!("groom{more}")).color(color).strong());
+            });
+        }
         // with others beside it the result says whose it is
         if s.groomings.len() > 1 && place != "task" {
             let task = self.input.nodes.iter().find(|t| t.id == g.id);
@@ -7884,7 +7892,7 @@ mod tests {
         };
         // while it runs: what it said so far, and a way out
         let runs = card("runs", "", 0);
-        assert!(runs.contains("grooming\n") && runs.contains("live\n") && runs.contains("3 c\n"));
+        assert!(runs.contains("groom\n") && runs.contains("live\n") && runs.contains("3 c\n"));
         assert!(runs.contains("discard") && !runs.contains("accept") && !runs.contains("again"));
         let draft = card("ready", "", 0);
         for part in [
@@ -7915,8 +7923,8 @@ mod tests {
         assert!(failed.contains("no answer") && failed.contains("groom again"));
         // the model that was picked is named, and stays for the next try until another one is
         let named = r#","model":"m-small""#;
-        assert!(card("runs", named, 0).contains("grooming · Small 5\n"));
-        assert!(runs.contains("grooming\n") && !runs.contains("Small 5\n"));
+        assert!(card("runs", named, 0).contains("groom · Small 5\n"));
+        assert!(runs.contains("groom\n") && !runs.contains("Small 5\n"));
         let again = |texts: &[&str]| {
             let app = groomed("ready", named);
             let s = app.input.sessions[0].clone();
@@ -8184,11 +8192,11 @@ mod tests {
         let mut one = groomed("ready", "");
         one.selected = Some(1);
         let task = drawn_text(|ui| one.panel(ui));
-        assert!(task.contains("groomed · waits for you") && task.contains("accept\n"));
+        assert!(task.contains("accept\n"));
         assert!(task.contains("session · 1  clear"), "{task}");
         let s = one.input.sessions[0].clone();
         let view = drawn_text(|ui| one.session_summary_ui(ui, &s));
-        assert!(view.contains("groomed · waits for you") && view.contains("accept\n"));
+        assert!(view.contains("groom\n") && view.contains("accept\n"));
         let _ = requests();
         click_all(&["accept"], |ui| one.session_summary_ui(ui, &s));
         assert_eq!(requests()[0].0, "grooming/1/1/accept");
@@ -8309,12 +8317,12 @@ mod tests {
         let card = |more: &str| {
             let json = format!(r#"{{"id":1,"model":"Big 5","tasks":[]{more}}}"#);
             let s: model::Session = serde_json::from_str(&json).unwrap();
-            drawn_text(|ui| App::mode_ui(ui, &s))
+            drawn_text(|ui| App::model_ui(ui, &s))
         };
-        assert!(card(r#","mode":"planning""#).contains("plan mode · Big 5 · planning"));
-        assert!(card(r#","mode":"implementing""#).contains("Big 5 · implementing"));
-        assert!(card(r#","finalizing":true"#).contains("Big 5 · finalizing"));
-        assert!(card("").contains("Big 5"));
+        assert_eq!(card(r#","mode":"planning""#), "Big 5\n");
+        // an agent of the live names its own
+        let agent = r#","agent":{"name":"claude","state":"planning"}"#;
+        assert_eq!(card(agent), "");
     }
 
     #[test]
@@ -8406,17 +8414,15 @@ mod tests {
         assert!(!untitled.contains("1  a"));
         let none = format!(r#"{{"id":{},"tasks":[]}}"#, model::TRANSIENT);
         assert!(first(&none).starts_with("no task yet\n"));
-        // the end the owner chose is no implementation any more, of a terminal and of an agent
-        let ends = |more: &str| first(&format!(r#"{{"id":1,"finalizing":true,"tasks":[]{more}}}"#));
-        for more in [
-            "",
-            r#","mode":"implementing""#,
-            r#","agent":{"name":"claude","state":"implementing"}"#,
-        ] {
-            let card = ends(more);
-            assert!(card.contains("finalizing"), "{card}");
-            assert!(!card.contains("implementing"), "{card}");
-        }
+        // how far it is stands in one row, and an agent of the live has no word of its own for it
+        let way = r#"{"id":1,"tasks":[],"agent":{"name":"claude","state":"implementing"},"progress":{
+            "stages":[["done",1,2,3],["done",3,4,0],["now",5,0,0],["todo",0,0,0]],
+            "steps":[{"text":"x","tasks":[1],"state":"done"},{"text":"y","tasks":[1],"state":"now"}]}}"#;
+        let card = first(way);
+        assert!(
+            card.contains("claude\ngroom\n─\nplan\n─\nimplement\n1/2\n─\nfinalize\n"),
+            "{card}"
+        );
         let finds = |q: &str| {
             let texts = Values::texts([q].into_iter(), false);
             model::session_matches(&app.input, &s, &texts)
@@ -10718,24 +10724,6 @@ mod tests {
         assert!(rect.width() > 1.5 * rect.height(), "{rect}");
         // they stand under the logo, above the rest
         assert!(drawn_text(|ui| app.panel(ui)).starts_with("3\n3\n1\n3\n"));
-    }
-
-    #[test]
-    fn the_card_of_a_planning_says_that_its_draft_is_groomed_first() {
-        let card = |grooms: &str| {
-            let json = format!(
-                r#"{{"nodes":[{{"id":1,"title":"a","state":"draft"}}],
-                "sessions":[{{"id":1,"tasks":[{{"id":1,"status":"pending"}}],"mode":"planning","grooms":{grooms}}}]}}"#
-            );
-            let app = app(&json);
-            let s = &app.input.sessions[0];
-            drawn_text(|ui| {
-                app.session_block(ui, s, &mut None, &mut None);
-            })
-        };
-        assert!(card("[1]").contains("grooming · the draft first"));
-        assert!(card("[1,2]").contains("grooming · 2 drafts first"));
-        assert!(!card("[]").contains("grooming"));
     }
 
     #[test]

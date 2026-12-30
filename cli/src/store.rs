@@ -14,6 +14,7 @@
 //! them, the file of the earlier version is deleted by hand.
 
 use crate::live::{HookText, Part, Run, RunState, Saved, Session, Status};
+use crate::progress::{Stage, Stay, Step, StepState};
 use crate::transcript::{Entry, Kind, Usage};
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
@@ -104,6 +105,24 @@ CREATE TABLE IF NOT EXISTS session_talk (
 );
 CREATE TABLE IF NOT EXISTS session_free (
     session INTEGER PRIMARY KEY -- a session the owner ended: its open tasks are attached to it no more
+);
+CREATE TABLE IF NOT EXISTS session_stage (
+    session INTEGER NOT NULL,
+    stage   TEXT NOT NULL,      -- groom, plan, implement, finalize
+    task    INTEGER NOT NULL,   -- a task that was in it; 0 for the session itself
+    at      INTEGER NOT NULL,   -- the unix time it began, the last time
+    ended   INTEGER,            -- the unix time it ended; NULL while it goes on
+    done    INTEGER NOT NULL,   -- 1 when it was finished once
+    secs    INTEGER NOT NULL,   -- the time its service calls took
+    PRIMARY KEY (session, stage, task)
+);
+CREATE TABLE IF NOT EXISTS session_step (
+    session INTEGER NOT NULL,
+    pos     INTEGER NOT NULL,   -- the place in the plan, the first is 0
+    text    TEXT NOT NULL,
+    tasks   TEXT NOT NULL,      -- the ids of its tasks, with a space between them
+    state   TEXT NOT NULL,      -- todo, now, done
+    PRIMARY KEY (session, pos)
 );
 CREATE TABLE IF NOT EXISTS view (
     name  TEXT PRIMARY KEY,     -- the tab of the page: tree, areas
@@ -289,6 +308,12 @@ impl Store {
         let mut free = self
             .db
             .prepare("SELECT 1 FROM session_free WHERE session = ?1")?;
+        let mut stays = self.db.prepare(
+            "SELECT stage, task, at, ended, done, secs FROM session_stage WHERE session = ?1 ORDER BY rowid",
+        )?;
+        let mut steps = self.db.prepare(
+            "SELECT text, tasks, state FROM session_step WHERE session = ?1 ORDER BY pos",
+        )?;
         let mut finals = self
             .db
             .prepare("SELECT 1 FROM session_final WHERE session = ?1")?;
@@ -356,6 +381,35 @@ impl Store {
             for t in of {
                 (s.title, s.summary) = t?;
             }
+            let of = stays.query_map([s.id as i64], |r| {
+                let n = |i| r.get::<_, i64>(i).map(|n| n as u64);
+                // a stage this version does not know is left out
+                let stage = Stage::named(&r.get::<_, String>(0)?);
+                Ok(stage.zip(Some(Stay {
+                    stage: Stage::Groom,
+                    task: n(1)?,
+                    at: n(2)?,
+                    end: r.get::<_, Option<i64>>(3)?.map(|t| t as u64),
+                    done: r.get(4)?,
+                    secs: n(5)?,
+                })))
+            })?;
+            for x in of {
+                s.stays
+                    .extend(x?.map(|(stage, stay)| Stay { stage, ..stay }));
+            }
+            let of = steps.query_map([s.id as i64], |r| {
+                let tasks: String = r.get(1)?;
+                Ok(Step {
+                    text: r.get(0)?,
+                    tasks: tasks
+                        .split_whitespace()
+                        .filter_map(|t| t.parse().ok())
+                        .collect(),
+                    state: StepState::named(&r.get::<_, String>(2)?),
+                })
+            })?;
+            s.steps = of.collect::<rusqlite::Result<_>>()?;
             s.free = free.exists([s.id as i64])?;
             s.finalizing = finals.exists([s.id as i64])?;
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
@@ -401,7 +455,8 @@ impl Store {
             "DELETE FROM session; DELETE FROM session_task; DELETE FROM run;
              DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;
              DELETE FROM session_part; DELETE FROM session_final; DELETE FROM session_service;
-             DELETE FROM session_talk; DELETE FROM session_free; DELETE FROM run_model;",
+             DELETE FROM session_talk; DELETE FROM session_free; DELETE FROM run_model;
+             DELETE FROM session_stage; DELETE FROM session_step;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -449,6 +504,19 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_talk (session, pos, claude) VALUES (?1, ?2, ?3)",
                     params![s.id as i64, at as i64, p.claude],
+                )?;
+            }
+            for r in &s.stays {
+                tx.execute(
+                    "INSERT INTO session_stage (session, stage, task, at, ended, done, secs) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![s.id as i64, r.stage.name(), r.task as i64, r.at as i64, r.end.map(|t| t as i64), r.done, r.secs as i64],
+                )?;
+            }
+            for (at, x) in s.steps.iter().enumerate() {
+                let tasks: Vec<String> = x.tasks.iter().map(u64::to_string).collect();
+                tx.execute(
+                    "INSERT INTO session_step (session, pos, text, tasks, state) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![s.id as i64, at as i64, x.text, tasks.join(" "), x.state.name()],
                 )?;
             }
             for u in &s.service {
@@ -846,6 +914,32 @@ mod tests {
                 claude: Some("d746a8bc-01a1-4548-94b5-e74de1e25e00".into()),
                 finalizing: true,
                 free: true,
+                stays: vec![
+                    Stay {
+                        stage: Stage::Plan,
+                        task: 0,
+                        at: 7,
+                        end: Some(9),
+                        done: true,
+                        secs: 3,
+                    },
+                    Stay {
+                        stage: Stage::Implement,
+                        task: 5,
+                        at: 9,
+                        end: None,
+                        done: false,
+                        secs: 0,
+                    },
+                ],
+                steps: vec![
+                    Step {
+                        text: "it's first".into(),
+                        tasks: vec![5, 6],
+                        state: StepState::Now,
+                    },
+                    Step::default(),
+                ],
                 ..Session::default()
             },
         ];

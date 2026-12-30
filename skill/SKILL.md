@@ -267,7 +267,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     reason. `tf session start` prints `started <goal>`: the goal may be an older one, of the session the tasks
     have already; use it in every later command. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no
     session has. While you work send `tf session update
-    <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed. An agent has one running
+    <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session step
+    <goal> <n>` when you start the step `n` of the plan (rule 13): the ones before it are done then. An agent has one running
     session: a later `tf session start` with a task of it goes on in it, and one that shares none ends it. When the last task is closed and everything the owner chose
     at the end is done, a deploy included, the last action is `tf session end <goal>`. With no live view running the commands print nothing and succeed: carry on. A
     session is the agent's word to the owner's screen; it changes nothing in `tf.md`. It is also what
@@ -334,7 +335,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     keeps its text by itself, and your turn ends; do nothing more for it (no `tf plan commit`, no
     `tf session end`). Another agent implements it with nothing but that text and the tasks, so
     write every plan complete: the files, the decisions with their reasons, the answers of the
-    owner, the verification. A turn that ends in plan mode with neither is sent back to you once by the hook. How a session ends is asked the same way, outside
+    owner, the verification. The last section of every plan is `## Steps`, a numbered list of what is done in
+    which order, each step in one short line with its task at the end, by the id or the key:
+    `2. the table and its queries (1790000001)`, `3. the docs (p1)`. Three to twelve steps, each one a piece
+    of work whose end is seen. The page draws them as the progress of the implementation. A turn that ends in plan mode with neither is sent back to you once by the hook. How a session ends is asked the same way, outside
     plan mode (`tf-followup`, rule 8: the header `End session`). The owner declines, renames
     and answers on the page: read it with `tf plan answers <goal>` and `tf plan list <goal>` before
     you finish the plan, and plan with what stands. Run `tf plan changes <n>` (`n` is the number

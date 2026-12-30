@@ -187,7 +187,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   another model than the terminal has, the plan is saved and a new agent reads and implements it, on the same
   card and in the same log. When that start is refused, the plan stays saved and the card says why.
 * A draft you plan without `groom` is groomed all the same, by the hook `groom`, as the first step of its session: the
-  card says `grooming` as long as it runs, and the new title, text, tags and links are drawn as they are written. The agent
+  stage `groom` goes on beside `plan` as long as it runs, and the new title, text, tags and links are drawn as they are written. The agent
   starts meanwhile, reads the result (`tf plan groomed <goal>`), corrects it, and asks you what is still open.
   You accept it with the plan. When it cannot be groomed, the agent does all of it.
 * A small model (Haiku) recommends one, and says how big it finds the work and why: for the planning when
@@ -207,11 +207,18 @@ lands in another file in silence. The agent uses them so that every agent does t
   The block says which session it waits for and why. A session whose agent went away without its end
   holds the repository until `tf session end <goal>`. A plan you approve in the terminal, and
   `tf -p` typed there, are your own word: the live does not stop them.
+* How far the work is stands in one form everywhere: the stages `groom`, `plan`, `implement` and `finalize`, each with a sign:
+  done, goes on now (a full circle), waits for you (a half one), to come, skipped, failed. The card of a session has them in one row, its details and
+  the details of a task under each other, with the time the agent worked. A task names the session that was in each
+  stage with it, and a click focuses that. Under `implement` stand the steps of the plan, the numbered list
+  `## Steps` at its end: the agent says which one it works (`tf session step <goal> <n>`), and a step is done when the next one
+  starts or its tasks are closed. A plan with no such list has its tasks as steps. The live works all of this out by rule; no model is asked. A
+  session of a version that did not keep the stages shows its tasks only.
 * How the agent of the live goes on.
-  The page shows it on a session block: the agent and how far it is. It is `planning`; its questions
-  wait on the page, with their options and a field for your own answer; it is `plan ready` when the
-  plan waits, with `start implementation` and `keep planning`; then `implementing`, `finalizing`
-  while it does the option you chose for the end of the session, and `done` when it ended. It waits for you as long as you need, also with no page open, and spends no tokens
+  The page shows it on a session block: the agent, its model and the stages. While it plans its questions
+  wait on the page, with their options and a field for your own answer, and so does the
+  plan, with `start implementation` and `keep planning`; then it implements, and finalizes
+  while it does the option you chose for the end of the session. It waits for you as long as you need, also with no page open, and spends no tokens
   meanwhile. After `start implementation` it works in the auto mode of Claude Code, which reviews
   each action by itself; what auto mode would still ask you is denied, because there is no terminal
   to ask in. An agent that ended with no approved plan is `stopped`, and one that went wrong is
@@ -308,7 +315,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   A model sometimes ends its turn in plan mode with the plan as text, which nothing can approve. The
   hook sends it back once, to ask for the approval, or for an answer with options. The installer and `tf update` write the hooks into `~/.claude/settings.json`
   (`tf hook --install` does it alone) and leave the rest of the file as it is.
-* `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`)
+* `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`), `tf session step <goal> <n>`
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of

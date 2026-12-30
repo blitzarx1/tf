@@ -27,6 +27,7 @@ use crate::live_assets;
 use crate::live_update::{self, Update};
 use crate::models::{self, Model};
 use crate::plan::{self, Plan};
+use crate::progress::{self, Look, Stage, Stay, Step, StepState, ALL};
 use crate::resume::{self, Handed};
 use crate::service::{self, Said as HookSaid};
 use crate::session_hook::{self, Hook, Input, Point};
@@ -414,6 +415,8 @@ struct Desk<'a> {
     models: Option<&'a HashMap<u64, String>>,
     /// The next step of each session that waits for the owner (`State::next_of`), by goal.
     nexts: Option<&'a HashMap<u64, &'static str>>,
+    /// How far each session is, by goal, and each task, as JSON (`State::progress_json`).
+    ways: Option<&'a [HashMap<u64, serde_json::Value>; 2]>,
 }
 
 /// The sessions go out as they are, with their tasks that the files have: the running ones
@@ -437,6 +440,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         drafts,
         models: running_models,
         nexts,
+        ways,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -555,8 +559,10 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 true => ",\"groom\":true",
                 false => "",
             };
+            let way = ways.and_then(|w| w[1].get(id));
+            let way = way.map_or(String::new(), |w| format!(",\"progress\":{w}"));
             nodes.push(format!(
-                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"{kind}{priority},\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked}{owner},\"noplay\":\"{}\",\"locked\":{locked}{groom}{commits}{session}}}",
+                "{{\"id\":{id},\"title\":\"{}\",\"state\":\"{}\"{kind}{priority},\"tags\":[{}],\"root\":\"{}\",\"projects\":[{}],\"size\":{},\"body\":\"{}\",\"notes\":[{}],\"blocked\":{blocked}{owner},\"noplay\":\"{}\",\"locked\":{locked}{groom}{commits}{session}{way}}}",
                 // the state says that a task is cancelled, and the page strikes it by itself
                 escape(bare_title(&t.title)),
                 state,
@@ -728,6 +734,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             Some(Err(why)) => format!(",\"busy\":\"{}\"", escape(why)),
             None => String::new(),
         };
+        let way = ways.and_then(|w| w[0].get(&s.id));
+        let way = way.map_or(String::new(), |w| format!(",\"progress\":{w}"));
         let size = sizes.and_then(|z| z.get(&s.id));
         let size = size.map_or(String::new(), |n| format!(",\"size\":{n}"));
         let title = match s.title.is_empty() {
@@ -739,7 +747,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             ),
         };
         format!(
-            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{title}{takes}{size}{hooks}{ended}{ends}{finalizing}{claude}{agent}{mode}{why}{commits}{log}{stats},\"tasks\":[{}]}}",
+            "{{\"id\":{},\"root\":\"{}\",\"at\":{}{title}{takes}{size}{hooks}{ended}{ends}{finalizing}{claude}{agent}{mode}{why}{commits}{log}{stats}{way},\"tasks\":[{}]}}",
             s.id,
             escape(&index::label(&s.root, home)),
             s.at,
@@ -998,6 +1006,10 @@ pub(crate) struct Session {
     pub(crate) rested: Option<u64>,
     /// The owner ended it: its open tasks are attached to it no more.
     pub(crate) free: bool,
+    /// The stages it was in, by itself and with each of its tasks (`State::track`).
+    pub(crate) stays: Vec<Stay>,
+    /// The steps of its approved plan; none for a plan with no list of them.
+    pub(crate) steps: Vec<Step>,
 }
 
 /// How far a grooming is.
@@ -1086,6 +1098,15 @@ pub(crate) struct HookText {
     pub(crate) text: String,
     /// Why the last call gave no answer; empty when it did.
     pub(crate) failed: String,
+}
+
+/// What the commit of a plan wrote: the ids on the first line, then a line `<key> <id>` for each proposal.
+fn written(body: &str) -> (Vec<u64>, Vec<(String, u64)>) {
+    let (ids, keys) = body.split_once('\n').unwrap_or((body, ""));
+    let ids = ids.split_whitespace().filter_map(|i| i.parse().ok());
+    let keys = keys.lines().filter_map(|l| l.split_once(' '));
+    let keys = keys.filter_map(|(k, id)| Some((k.to_string(), id.parse().ok()?)));
+    (ids.collect(), keys.collect())
 }
 
 /// How far the work of a session is, as its session hooks need it.
@@ -1925,6 +1946,7 @@ impl State {
         let grooms = self.grooms_json();
         let next = |s: &Session| Some((s.id, self.next_of(s)?));
         let nexts: HashMap<u64, &'static str> = self.sessions.iter().filter_map(next).collect();
+        let ways = self.progress_json(&nexts);
         // an agent of the server has the model it was started with
         let own = self.sessions.iter().filter(|s| s.ended.is_none());
         let own = own.filter(|s| {
@@ -1956,6 +1978,7 @@ impl State {
             drafts: &drafts,
             models: Some(&models),
             nexts: Some(&nexts),
+            ways: Some(&ways),
         };
         let all = graph_json(&self.sources, home, &desk, true);
         let changed = all != self.all;
@@ -1971,6 +1994,7 @@ impl State {
     /// The session hooks see every change here too (`points`).
     pub(crate) fn render_and_tell(&mut self, shared: &Shared) {
         self.points();
+        self.track(now());
         if self.hooks_wait() {
             shared.changed.notify_all();
         }
@@ -2025,6 +2049,305 @@ impl State {
             }
         };
         self.sessions.iter().map(|s| (s.id, of(s))).collect()
+    }
+
+    /// The stage each running session is in, by goal; None when the server does not know.
+    fn stages(&self) -> HashMap<u64, Stage> {
+        let phases: HashMap<u64, Phase> = self.phases().into_iter().collect();
+        let of = |s: &Session| {
+            let phase = phases.get(&s.id).copied().unwrap_or_default();
+            let run = self.runs.iter().find(|r| Some(r.n) == s.run);
+            let plans = run.is_some_and(|r| r.state == RunState::Planning);
+            let mut planners = self.planners.iter();
+            let planner = planners.find(|p| s.claude.as_ref() == Some(&p.claude));
+            let plans = planner.map_or(plans, |p| p.mode != Mode::Implementing);
+            let known = || s.stays.iter().rfind(|r| r.task == ALL && r.end.is_none());
+            match phase {
+                _ if s.ended.is_some() || phase == Phase::Asking => None,
+                _ if !s.groomings.is_empty() => Some(Stage::Groom),
+                _ if plans => Some(Stage::Plan),
+                Phase::Implementing if s.finalizing => Some(Stage::Finalize),
+                Phase::Implementing => Some(Stage::Implement),
+                // the server was restarted: its agent goes on where it was
+                _ => known().map(|r| r.stage),
+            }
+        };
+        let all = self.sessions.iter();
+        all.filter_map(|s| Some((s.id, of(s)?))).collect()
+    }
+
+    /// Whether the task is worked no more: it was reported done, or its entry is closed.
+    fn is_closed(&self, s: &Session, id: u64) -> bool {
+        let done = s.tasks.iter().any(|t| *t == (id, Status::Done));
+        done || self.task(id).is_none_or(|t| t.group() != 0)
+    }
+
+    /// Looks in which stage each session is, and keeps it with the session (`Session::stays`), at the unix
+    /// time `now`.
+    fn track(&mut self, now: u64) {
+        let stages = self.stages();
+        for i in 0..self.sessions.len() {
+            let s = &self.sessions[i];
+            let stage = stages.get(&s.id).copied();
+            let closed: HashSet<u64> = s.tasks.iter().map(|t| t.0).collect();
+            let closed: HashSet<u64> = closed
+                .into_iter()
+                .filter(|t| self.is_closed(s, *t))
+                .collect();
+            let open = |s: &Session| -> Vec<u64> {
+                let all = s.tasks.iter().map(|t| t.0);
+                all.filter(|t| !closed.contains(t)).collect()
+            };
+            let mut on: Vec<(Stage, u64)> = Vec::new();
+            on.extend(stage.map(|x| (x, ALL)));
+            match stage {
+                Some(Stage::Groom) => {
+                    on.extend(s.groomings.iter().map(|g| (Stage::Groom, g.id)));
+                }
+                Some(Stage::Plan) => {
+                    on.extend(open(s).into_iter().map(|t| (Stage::Plan, t)));
+                    // the drafts of the plan are groomed beside it
+                    let mine = self.drafts.iter().filter(|d| d.goal == s.id);
+                    let mine: Vec<u64> = mine.filter(|d| d.said.is_none()).map(|d| d.id).collect();
+                    on.extend(mine.first().map(|_| (Stage::Groom, ALL)));
+                    on.extend(mine.iter().map(|d| (Stage::Groom, *d)));
+                }
+                Some(Stage::Implement) => {
+                    let works = |t: &&(u64, Status)| {
+                        matches!(t.1, Status::Working | Status::Blocked) && !closed.contains(&t.0)
+                    };
+                    let all = s.tasks.iter().filter(works);
+                    on.extend(all.map(|t| (Stage::Implement, t.0)));
+                }
+                Some(Stage::Finalize) => {
+                    let all = s.stays.iter().filter(|r| r.task != ALL);
+                    let all = all.filter(|r| r.stage == Stage::Implement);
+                    on.extend(all.map(|r| (Stage::Finalize, r.task)));
+                }
+                None => {}
+            }
+            let run = self.runs.iter().find(|r| Some(r.n) == s.run);
+            let failed = run.is_some_and(|r| r.state == RunState::Failed);
+            let asked = s.ended.is_none() && self.asks_the_end(s);
+            let past = asked || matches!(stage, Some(Stage::Implement | Stage::Finalize));
+            let (planned, ended) = (s.saved.is_some(), s.ended.is_some());
+            let left = !open(s).is_empty();
+            let groomed: Vec<u64> = {
+                let all = s.stays.iter().filter(|r| r.stage == Stage::Groom && r.done);
+                all.map(|r| r.task).collect()
+            };
+            let done = |of: Stage, task: u64| match of {
+                Stage::Groom => task == ALL && !groomed.is_empty(),
+                Stage::Plan => planned || past,
+                Stage::Implement if task != ALL => closed.contains(&task),
+                Stage::Implement => asked || stage == Some(Stage::Finalize) || ended && !left,
+                Stage::Finalize => ended && !failed,
+            };
+            // reported done, and never worked before
+            let reported = s.tasks.iter().filter(|t| t.1 == Status::Done).map(|t| t.0);
+            let of = |t: &u64| progress::row(&s.stays, Stage::Implement, *t).is_none();
+            let known = progress::row(&s.stays, Stage::Implement, ALL).is_some();
+            let told: Vec<u64> = reported.filter(|t| known && of(t)).collect();
+            let s = &mut self.sessions[i];
+            for t in told {
+                progress::enter(&mut s.stays, Stage::Implement, t, now);
+            }
+            for (stage, task) in &on {
+                progress::enter(&mut s.stays, *stage, *task, now);
+            }
+            progress::leave(&mut s.stays, &on, now, done);
+            // a result the owner did not take is no grooming
+            s.stays
+                .retain(|r| r.stage != Stage::Groom || r.done || r.end.is_none());
+            progress::finish(&mut s.steps, |t| closed.contains(&t));
+            // the last step has no next one that ends it
+            let over = progress::row(&s.stays, Stage::Implement, ALL);
+            if over.is_some_and(|r| r.done && r.end.is_some()) {
+                let now = s.steps.iter_mut().filter(|x| x.state == StepState::Now);
+                now.for_each(|x| x.state = StepState::Done);
+            }
+        }
+    }
+
+    /// How far each session is, by goal, and each task: the look of the four stages, for a session with its
+    /// times and the steps of its plan, for a task with the session that was in the stage with it last.
+    /// A session of a version that did not keep the stages has none.
+    fn progress_json(
+        &self,
+        nexts: &HashMap<u64, &'static str>,
+    ) -> [HashMap<u64, serde_json::Value>; 2] {
+        let stages = self.stages();
+        let mut looks: HashMap<u64, [Look; 4]> = HashMap::new();
+        let mut all = HashMap::new();
+        for s in self.sessions.iter().filter(|s| !s.stays.is_empty()) {
+            let run = self.runs.iter().find(|r| Some(r.n) == s.run);
+            let failed = run.is_some_and(|r| r.state == RunState::Failed);
+            let mut last = s.stays.iter().filter(|r| r.task == ALL && !r.done);
+            let grooms = |x: GroomState| s.groomings.iter().any(|g| g.state == x);
+            let lost = grooms(GroomState::Failed) && !grooms(GroomState::Ready);
+            let failed = match failed {
+                true => last.next_back().map(|r| r.stage),
+                false => lost.then_some(Stage::Groom),
+            };
+            let mut planners = self.planners.iter();
+            let planner = planners.find(|p| s.claude.as_ref() == Some(&p.claude));
+            let asks = s.ended.is_none() && planner.is_some_and(|p| !p.asked().is_empty());
+            let next = nexts.get(&s.id).and_then(|n| Stage::of_next(n));
+            let now = stages.get(&s.id).copied();
+            let over = s.ended.is_some();
+            let mut of = progress::looks(&s.stays, now, next, asks, failed, over);
+            if self
+                .drafts
+                .iter()
+                .any(|d| d.goal == s.id && d.said.is_none())
+            {
+                of[0] = Look::Now;
+            }
+            looks.insert(s.id, of);
+            let row = |(stage, look): (Stage, Look)| {
+                let r = progress::row(&s.stays, stage, ALL);
+                let (at, end) = r.map_or((0, 0), |r| (r.at, r.end.unwrap_or(0)));
+                serde_json::json!([look.name(), at, end, r.map_or(0, |r| r.secs)])
+            };
+            let rows = Stage::ALL.into_iter().zip(of).map(row);
+            let steps = self.steps_of(s);
+            let step = |x: &Step| serde_json::json!({"text": x.text, "tasks": x.tasks, "state": x.state.name()});
+            all.insert(
+                s.id,
+                serde_json::json!({
+                    "stages": rows.collect::<Vec<_>>(),
+                    "steps": steps.iter().map(step).collect::<Vec<_>>(),
+                }),
+            );
+        }
+        let mut ids: BTreeSet<u64> = BTreeSet::new();
+        for s in &self.sessions {
+            ids.extend(s.stays.iter().map(|r| r.task).filter(|t| *t != ALL));
+            if looks.contains_key(&s.id) {
+                ids.extend(s.tasks.iter().map(|t| t.0));
+            }
+        }
+        let tasks = ids.into_iter().filter_map(|id| {
+            let of = self.task_looks(id, &looks);
+            let of = of.map(|(look, goal)| serde_json::json!([look.name(), goal]));
+            self.known(id)
+                .then(|| (id, serde_json::Value::from_iter(of)))
+        });
+        [all, tasks.collect()]
+    }
+
+    /// The steps of the session as they are drawn: the ones of its plan, else its tasks, once it has a plan.
+    fn steps_of(&self, s: &Session) -> Vec<Step> {
+        if !s.steps.is_empty() {
+            return s.steps.clone();
+        }
+        let planned = progress::row(&s.stays, Stage::Plan, ALL).is_some_and(|r| r.done);
+        if !planned && progress::row(&s.stays, Stage::Implement, ALL).is_none() {
+            return Vec::new();
+        }
+        let of = |t: &(u64, Status)| {
+            let task = self.task(t.0)?;
+            let state = match t.1 {
+                Status::Working | Status::Blocked => StepState::Now,
+                _ if self.is_closed(s, t.0) => StepState::Done,
+                _ => StepState::Todo,
+            };
+            // the answered questions of the plan are no work
+            let work = task.kind != Kind::Question || t.1 != Status::Pending;
+            let text = bare_title(&task.title).to_string();
+            let tasks = vec![t.0];
+            work.then_some(Step { text, tasks, state })
+        };
+        s.tasks.iter().filter_map(of).collect()
+    }
+
+    /// How far the task is in each stage, and the goal of the session that says so; 0 for none.
+    fn task_looks(&self, id: u64, looks: &HashMap<u64, [Look; 4]>) -> [(Look, u64); 4] {
+        let newest = |stage: Stage| {
+            let of = |s: &Session| Some((progress::row(&s.stays, stage, id)?.clone(), s.id));
+            let all = self.sessions.iter().filter_map(of);
+            all.max_by_key(|(r, _)| (r.end.is_none(), r.at))
+        };
+        let has = attached(id, &self.sessions).map(|s| s.id);
+        let open = self.task(id).is_some_and(|t| t.group() == 0);
+        let rows = Stage::ALL.map(newest);
+        let later = |s: Stage| {
+            Stage::ALL
+                .into_iter()
+                .zip(&rows)
+                .any(|(x, r)| x > s && r.is_some())
+        };
+        let one = |stage: Stage| {
+            let at = stage as usize;
+            let of = |goal: u64| looks.get(&goal).map(|l| l[at]);
+            if stage == Stage::Groom {
+                let mut all = self.sessions.iter();
+                let g = all.find_map(|s| Some((s.id, s.groomings.iter().find(|g| g.id == id)?)));
+                if let Some((goal, g)) = g {
+                    let look = match g.state {
+                        GroomState::Runs | GroomState::Writing => Look::Now,
+                        GroomState::Ready => Look::Waits,
+                        GroomState::Failed => Look::Failed,
+                    };
+                    return (look, goal);
+                }
+            }
+            let mine = has.filter(|_| open);
+            // its session waits for the owner in this stage, with all its open tasks
+            if let Some(goal) = mine.filter(|g| of(*g) == Some(Look::Waits)) {
+                let row = rows[at].as_ref().is_some_and(|r| r.1 == goal);
+                if stage != Stage::Groom && (row || stage != Stage::Finalize) {
+                    return (Look::Waits, goal);
+                }
+            }
+            match &rows[at] {
+                Some((r, goal)) if r.end.is_none() => (of(*goal).unwrap_or(Look::Now), *goal),
+                Some((r, goal)) if r.done => (Look::Done, *goal),
+                Some((_, goal)) if of(*goal) == Some(Look::Failed) => (Look::Failed, *goal),
+                Some((_, goal)) if open => (Look::Todo, *goal),
+                _ if later(stage) || !open => (Look::Skipped, 0),
+                _ => (Look::Todo, 0),
+            }
+        };
+        Stage::ALL.map(one)
+    }
+
+    /// The agent works the step `n` of the plan of the session now.
+    fn step(&mut self, goal: u64, n: &str) -> Result<(), No> {
+        let n: usize = n
+            .trim()
+            .parse()
+            .map_err(|_| "body is the number of a step")?;
+        let s = self.running(goal)?;
+        let closed: Vec<u64> = s.tasks.iter().map(|t| t.0).collect();
+        let closed: Vec<u64> = closed
+            .into_iter()
+            .filter(|t| self.is_closed(s, *t))
+            .collect();
+        let s = self.sessions.iter_mut().find(|s| s.id == goal);
+        let s = s.ok_or("no such session")?;
+        if s.steps.is_empty() {
+            return Err("the plan of the session has no list `## Steps`".into());
+        }
+        if !progress::go(&mut s.steps, n, |t| closed.contains(&t)) {
+            let why = format!("the plan has the steps 1 to {}", s.steps.len());
+            return Err(No::Refused(why));
+        }
+        s.at = now();
+        Ok(())
+    }
+
+    /// The steps of the plan the Claude Code session `claude` made: the session `goal` has them now. `keys`
+    /// says which task a proposal of the plan became.
+    fn takes_steps(&mut self, claude: &str, goal: u64, keys: &[(String, u64)]) {
+        let text = self.planner(claude).map(|p| p.text.clone());
+        let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
+            return;
+        };
+        let steps = progress::steps(&text, keys);
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            s.steps = steps;
+        }
     }
 
     /// Looks how far each session is, and makes the calls of the hooks for the points that were
@@ -2593,12 +2916,17 @@ impl State {
             return;
         };
         let (goal, id) = (d.goal, d.id);
+        let told = said.clone();
         let all = said.as_ref().map_err(Clone::clone).and_then(|said| {
             let all = self.read_groomed(id, &said.text, true);
             all.ok_or(groom::NOT_GROOMED.to_string())
         });
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
             s.hears(groom::GROOM, Point::Grooming, said);
+        }
+        self.groomed_for(goal, id, &told);
+        if all.is_ok() {
+            self.did_groom(goal, id);
         }
         self.show_draft(n, all.as_ref().ok());
         if let Some(d) = self.drafts.iter_mut().find(|d| d.n == n) {
@@ -2641,6 +2969,7 @@ impl State {
         if self.grooming(goal, id).map(|g| g.state) != Some(GroomState::Runs) {
             return;
         }
+        self.groomed_for(goal, id, said);
         let all = match said {
             Ok(said) => self.read_groomed(id, &said.text, true),
             Err(why) => return self.groom_failed(goal, id, why),
@@ -2731,6 +3060,7 @@ impl State {
         let s = s.ok_or("no such session")?;
         if joined {
             s.tasks.retain(|t| t.0 != id);
+            s.stays.retain(|r| r.task != id);
         }
         let (left, first) = (s.groomings.len(), s.tasks.first().map(|t| t.0));
         match first {
@@ -2744,6 +3074,23 @@ impl State {
         }
         self.count_logs();
         Ok(())
+    }
+
+    /// The task `id` was groomed: the stage is done for it.
+    fn did_groom(&mut self, goal: u64, id: u64) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            progress::enter(&mut s.stays, Stage::Groom, id, now()).done = true;
+        }
+    }
+
+    /// The grooming of the task `id` took `secs` seconds of the service model.
+    fn groomed_for(&mut self, goal: u64, id: u64, said: &Result<HookSaid, String>) {
+        let secs = said.as_ref().map_or(0, |s| s.secs);
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            for task in [ALL, id] {
+                progress::enter(&mut s.stays, Stage::Groom, task, now()).secs += secs;
+            }
+        }
     }
 
     /// The grooming of the task `id` is over: its entry, its rework and its call go.
@@ -2841,6 +3188,7 @@ impl State {
             return;
         }
         self.refresh();
+        self.did_groom(goal, id);
         self.groomed_out(goal, id);
         let Some(s) = self.sessions.iter().find(|s| s.id == goal) else {
             return;
@@ -3257,6 +3605,25 @@ impl State {
             .retain(|h| !told.hooks.iter().any(|t| t.name == h.name));
         s.hooks.extend(told.hooks);
         s.service = store::sum(s.service.iter().chain(&told.service));
+        if !told.steps.is_empty() {
+            s.steps = told.steps;
+        }
+        for r in told.stays {
+            match s
+                .stays
+                .iter_mut()
+                .find(|x| (x.stage, x.task) == (r.stage, r.task))
+            {
+                Some(x) => {
+                    *x = Stay {
+                        done: x.done || r.done,
+                        secs: x.secs + r.secs,
+                        ..r
+                    }
+                }
+                None => s.stays.push(r),
+            }
+        }
     }
 
     /// The session a request of the conversation `claude` means by `goal`: the one of that goal, or the
@@ -3683,6 +4050,9 @@ impl State {
 
     /// The plan of the Claude Code session was approved, or it left plan mode.
     fn approved(&mut self, claude: &str) {
+        if let Some(goal) = self.session_of(claude) {
+            self.takes_steps(claude, goal, &[]);
+        }
         if let Some(p) = self.planner(claude) {
             p.mode = Mode::Implementing;
             p.changed.clear();
@@ -3948,7 +4318,9 @@ impl State {
 
     /// The plan is approved and written: it is gone, and the tasks it wrote are told to the agents
     /// of the project (`changes`).
-    fn plan_committed(&mut self, goal: u64, root: Option<&Path>, ids: Vec<u64>) {
+    /// `body` is the ids it wrote on the first line, then a line `<key> <id>` for each proposal: the plan calls them by their keys.
+    fn plan_committed(&mut self, goal: u64, root: Option<&Path>, body: &str) {
+        let (ids, keys) = written(body);
         let home = self
             .sessions
             .iter()
@@ -3966,9 +4338,22 @@ impl State {
                 }
             }
         }
+        // they were planned with the others
+        let s = self.sessions.iter().find(|s| s.id == goal);
+        let new = ids
+            .iter()
+            .filter(|t| s.is_some_and(|s| s.has(**t) && !self.is_closed(s, **t)));
+        let new: Vec<u64> = new.copied().collect();
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            let at = progress::row(&s.stays, Stage::Plan, ALL).map(|r| r.at);
+            for id in new.into_iter().filter(|_| at.is_some()) {
+                progress::enter(&mut s.stays, Stage::Plan, id, at.unwrap_or(0));
+            }
+        }
         let claude = self.running(goal).ok().and_then(|s| s.claude.clone());
         if let Some(claude) = claude {
             self.approved(&claude);
+            self.takes_steps(&claude, goal, &keys);
         }
         if let Some(root) = root.map(Path::to_path_buf).or(home) {
             let n = self.changes.last().map_or(1, |c| c.0 + 1);
@@ -4002,21 +4387,16 @@ impl State {
         root: Option<&Path>,
         body: &str,
     ) -> Result<u64, &'static str> {
-        let (ids, keys) = body.split_once('\n').unwrap_or((body, ""));
-        let ids: Vec<u64> = ids
-            .split_whitespace()
-            .filter_map(|i| i.parse().ok())
-            .collect();
+        let (_, keys) = written(body);
         self.refresh();
         let claude = self.running(goal)?.claude.clone();
         let then = claude.as_ref().and_then(|c| self.switch.remove(c));
         let planner = claude.as_deref().and_then(|c| self.planner(c));
         let mut text = planner.map_or(String::new(), |p| p.text.trim_end().to_string());
-        let keys: Vec<String> = keys
-            .lines()
-            .filter_map(|l| l.split_once(' '))
-            .map(|(k, id)| format!("* `{k}` is the task {id}"))
-            .collect();
+        let named = keys
+            .iter()
+            .map(|(k, id)| format!("* `{k}` is the task {id}"));
+        let keys: Vec<String> = named.collect();
         if !keys.is_empty() {
             text.push_str(&format!(
                 "\n\n## Tasks written from this plan\n\n{}\n",
@@ -4024,7 +4404,7 @@ impl State {
             ));
         }
         let run = self.running(goal)?.run;
-        self.plan_committed(goal, root, ids);
+        self.plan_committed(goal, root, body);
         let s = self.running(goal)?;
         // the plan is about what the session still has to do; a question it asked is closed already
         let todo = s.tasks.iter().filter(|t| t.1 != Status::Done);
@@ -5223,6 +5603,12 @@ fn session(
                 .map(|g| st.meant(g, claude))
                 .and_then(|g| st.update(g, body))
                 .map(|_| "ok".to_string()),
+            ("POST", ["session", goal, "step"]) => goal
+                .parse()
+                .map_err(|_| No::Bad("bad session id"))
+                .map(|g| st.meant(g, claude))
+                .and_then(|g| st.step(g, body))
+                .map(|_| "ok".to_string()),
             ("DELETE", ["session", goal]) => goal
                 .parse()
                 .map_err(|_| "bad session id")
@@ -5345,8 +5731,7 @@ fn plan_request(
                 }),
             ("POST", ["plan", goal, "committed"]) => {
                 goal.parse::<u64>().map_err(|_| "bad session id").map(|g| {
-                    let ids = body.split_whitespace().filter_map(|i| i.parse().ok());
-                    st.plan_committed(g, root, ids.collect());
+                    st.plan_committed(g, root, body);
                     "ok".to_string()
                 })
             }
@@ -7800,7 +8185,7 @@ mod tests {
             !whole_session(&json, 10).contains("\"ends\":true"),
             "{json}"
         );
-        assert!(whole(&json, 10).ends_with("\"noplay\":\"\",\"locked\":false,\"groom\":true}"));
+        assert!(whole(&json, 10).contains("\"noplay\":\"\",\"locked\":false,\"groom\":true"));
         // a resumed one is the session of an agent that works: the page does not end it
         assert!(call(port, "POST", "/play", "7").ends_with("dev/a: started claude\n"));
         // the one of the history stopped before
@@ -9068,6 +9453,15 @@ mod tests {
             json.contains("\"sessions\":[],\"history\":[{\"id\":40,"),
             "{json}"
         );
+        // it was groomed, which the next server knows, and the plan waits for the owner
+        assert!(
+            whole_session(&json, 40).contains("\"stages\":[[\"done\","),
+            "{json}"
+        );
+        assert!(
+            whole(&json, 40).contains("[[\"done\",40],[\"waits\",40],[\"todo\",0],[\"todo\",0]]"),
+            "{json}"
+        );
         // a play goes on in it
         let said = call(port, "POST", "/play", "40");
         assert!(said.contains("session 40\n"), "{said}");
@@ -9670,7 +10064,7 @@ mod tests {
         assert_eq!(st.sessions, before);
         // an open blocker joins, and what the plan wrote is of the session at once
         st.update(5, "add 4").unwrap();
-        st.plan_committed(2, None, vec![7]);
+        st.plan_committed(2, None, "7");
         assert_eq!(
             st.sessions[0].tasks,
             [(2, Status::Pending), (7, Status::Pending)]
@@ -9859,6 +10253,100 @@ mod tests {
         assert_eq!(st.next_of(&st.sessions[0]), Some("plan"));
         st.free(2);
         assert_eq!(st.next_of(&st.sessions[0]), None);
+    }
+
+    /// The looks of the stages of the session `goal` and of the task `id`, a letter for each, the
+    /// session a task names after its letter, and the states of the steps.
+    fn way(st: &State, goal: u64, id: u64) -> [String; 3] {
+        let next = |s: &Session| Some((s.id, st.next_of(s)?));
+        let nexts = st.sessions.iter().filter_map(next).collect();
+        let [all, tasks] = st.progress_json(&nexts);
+        let one = |v: &serde_json::Value| v[0].as_str().unwrap()[..1].to_string();
+        let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+        let s = all.get(&goal).cloned().unwrap_or_default();
+        let steps = list(&s["steps"]);
+        let steps = steps
+            .iter()
+            .map(|x| x["state"].as_str().unwrap()[..1].to_string());
+        let t = tasks.get(&id).cloned().unwrap_or_default();
+        let t = list(&t);
+        let t = t.iter().map(|x| format!("{}{}", one(x), x[1]));
+        [
+            list(&s["stages"]).iter().map(one).collect(),
+            t.collect::<Vec<_>>().join(" "),
+            steps.collect(),
+        ]
+    }
+
+    #[test]
+    fn the_stages_and_the_steps_of_a_session_follow_its_work() {
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.begin(&[2, 5], None, None, Some(CLAUDE)).unwrap();
+        st.plans_now(CLAUDE, Path::new(P));
+        st.track(10);
+        assert_eq!(way(&st, 2, 5), ["sntt", "s0 n2 t0 t0", ""]);
+        // the plan is approved with its steps: a task is implemented when it is worked
+        let plan = "# P\n\n## Steps\n\n1. one (2)\n2. two (`p1`)\n3. three (5)\n";
+        st.planner(CLAUDE).unwrap().text = plan.into();
+        st.plan_committed(2, None, "7\np1 7");
+        st.track(20);
+        assert_eq!(way(&st, 2, 5), ["sdnt", "s0 d2 t0 t0", "ttt"]);
+        assert_eq!(way(&st, 2, 7)[1], "s0 d2 t0 t0");
+        assert_eq!(st.sessions[0].steps[1].tasks, [7]);
+        assert!(st.step(2, "9").is_err() && st.step(2, "x").is_err());
+        st.step(2, "1").unwrap();
+        st.update(2, "2 working").unwrap();
+        st.track(30);
+        assert_eq!(way(&st, 2, 2), ["sdnt", "s0 d2 n2 t0", "ntt"]);
+        // a task that is done ends its steps
+        st.update(2, "2 done").unwrap();
+        st.track(40);
+        assert_eq!(way(&st, 2, 2)[2], "dtt");
+        st.step(2, "3").unwrap();
+        for id in ["5", "7"] {
+            st.update(2, &format!("{id} done")).unwrap();
+        }
+        st.sessions[0].finalizing = true;
+        st.track(50);
+        assert_eq!(way(&st, 2, 5)[0], "sddn");
+        assert_eq!(way(&st, 2, 5)[2], "ddd");
+        st.sources = vec![src(P, &DOC.replace("[todo]", "[done]"))];
+        st.end(2).unwrap();
+        st.track(60);
+        assert_eq!(way(&st, 2, 5)[0], "sddd");
+        let row = progress::row(&st.sessions[0].stays, Stage::Finalize, ALL).unwrap();
+        assert_eq!((row.at, row.end), (50, Some(60)));
+    }
+
+    #[test]
+    fn a_failed_agent_and_a_plan_with_no_steps_are_shown_as_they_are() {
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.runs.push(Run {
+            n: 4,
+            agent: "fake".into(),
+            state: RunState::Planning,
+            log: PathBuf::new(),
+            note: String::new(),
+            model: String::new(),
+        });
+        st.begin(&[2, 5], None, Some(4), Some(CLAUDE)).unwrap();
+        // the agent is there before its Claude Code says a word
+        st.track(10);
+        assert_eq!(way(&st, 2, 2)[0], "sntt");
+        st.plans_now(CLAUDE, Path::new(P));
+        st.approved(CLAUDE);
+        st.update(2, "2 working").unwrap();
+        st.track(20);
+        // the tasks are the steps
+        assert_eq!(way(&st, 2, 2), ["sdnt", "s0 d2 n2 t0", "nt"]);
+        st.runs[0].state = RunState::Failed;
+        st.end(2).unwrap();
+        st.track(30);
+        assert_eq!(way(&st, 2, 2)[..2], ["swft", "s0 w2 f2 t0"]);
+        // a session that kept no stage shows none
+        st.sessions[0].stays.clear();
+        st.track(40);
+        assert_eq!(way(&st, 2, 2), ["", "", ""]);
     }
 
     /// Why `mine` must not be implemented beside a running implementation of `theirs`, in the files
@@ -10075,7 +10563,7 @@ mod tests {
         });
         assert_eq!(st.start(&[10], Some(a), Some(5)), Ok(10));
         // the agent hands over its plan with a task that it wrote: one session, still of that agent
-        st.plan_committed(10, None, vec![7]);
+        st.plan_committed(10, None, "7");
         assert_eq!(st.start(&[7, 10], Some(a), Some(5)), Ok(10));
         let running = |st: &State| -> Vec<(u64, Option<u64>)> {
             let on = st.sessions.iter().filter(|s| s.ended.is_none());

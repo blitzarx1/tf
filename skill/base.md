@@ -30,6 +30,9 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   write them.
 * A session **goes on** when the owner plans its open tasks or starts its saved plan on the page: the same
   card, goal and log, in the same agent session or with a fresh one, as the owner chooses.
+* A session and a task go through four **stages**: `groom`, `plan`, `implement`, `finalize` (the agent does what the
+  owner chose as the end). The live knows them by rule. A **step** is an item of the list `## Steps` of the
+  approved plan, reported with `tf session step <goal> <n>`.
 * A **session hook** is a small agent call the live makes at a point of a session: `grooming`, `groomed`,
   `planning`, `planned` or `implemented`, and `groom` and `typing` (a new task in the window of the page) before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
   and `tf session hooks` lists them. The title and the summary come from the hook `title`.

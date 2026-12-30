@@ -361,7 +361,62 @@ pub struct Session {
     /// What its session hooks said last.
     #[serde(default)]
     pub hooks: Vec<HookText>,
+    /// How far it is; None for one of a version that kept no stages.
+    #[serde(default)]
+    pub progress: Option<Progress>,
     pub tasks: Vec<SessionTask>,
+}
+
+/// How far a stage or a step is, in the word of the live.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum How {
+    Done,
+    Now,
+    /// It is the turn of the owner.
+    Waits,
+    #[default]
+    Todo,
+    /// The work went on without it.
+    Skipped,
+    Failed,
+}
+
+/// A stage of a session: how far it is, when it began and ended (unix times, 0 for not yet) and the
+/// seconds its service calls took.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(from = "(How, u64, u64, u64)")]
+pub struct StageAt {
+    pub look: How,
+    pub at: u64,
+    pub end: u64,
+    pub secs: u64,
+}
+
+impl From<(How, u64, u64, u64)> for StageAt {
+    fn from((look, at, end, secs): (How, u64, u64, u64)) -> StageAt {
+        StageAt {
+            look,
+            at,
+            end,
+            secs,
+        }
+    }
+}
+
+/// A step of the approved plan, or a task of a plan that names no steps.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Step {
+    pub text: String,
+    pub tasks: Vec<u64>,
+    pub state: How,
+}
+
+/// How far a session is: its stages (`progress::STAGES`) and its steps.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Progress {
+    pub stages: Vec<StageAt>,
+    pub steps: Vec<Step>,
 }
 
 /// The last word of a session hook: a small agent call the live makes at the points of a session.
@@ -521,9 +576,6 @@ impl Mode {
     }
 }
 
-/// What a session does between the answer how it ends and its end.
-pub const FINALIZING: &str = "finalizing";
-
 /// What a session is at now, whoever says it: its Claude Code, the agent of the live, or its tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -563,14 +615,6 @@ impl Phase {
     pub fn count(self, input: &Input) -> usize {
         let all = input.sessions.iter().chain(&input.planned);
         all.filter(|s| Phase::of(s) == Some(self)).count()
-    }
-
-    /// The name of the phase of `s`, `finalizing` while the agent does what the owner chose as its end.
-    pub fn name_of(s: &Session) -> Option<&'static str> {
-        Phase::of(s).map(|p| match p == Phase::Implementing && s.finalizing {
-            true => FINALIZING,
-            false => p.name(),
-        })
     }
 
     /// The phase of `s`: a plan that waits for the owner is still planning. None for a session that
@@ -725,6 +769,10 @@ pub struct Task {
     /// The session it is attached to, by its goal, or the last one that had it.
     #[serde(default)]
     pub attached: Option<u64>,
+    /// How far it is in each stage (`progress::STAGES`), with the goal of the session that says so, 0
+    /// for none; empty when no session kept it.
+    #[serde(default)]
+    pub progress: Vec<(How, u64)>,
     /// The Claude Code session of the task: the one that closed it (the chip of a done task) or
     /// the one that holds it (`in progress`); empty when none is known.
     #[serde(default)]
@@ -1100,6 +1148,7 @@ pub fn with_plans(mut input: Input) -> Input {
             noplay: "planning: it is no task before the plan is approved".into(),
             locked: false,
             attached: None,
+            progress: Vec::new(),
             session: String::new(),
             resume: String::new(),
             commits: Vec::new(),

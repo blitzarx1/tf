@@ -1042,14 +1042,13 @@ pub fn run(args: &[String]) -> ExitCode {
             let written = path.and_then(|path| {
                 let w = commit(&path, &g, "plan commit", &ask)?;
                 println!("{}\nupdated {}", w.msg, path.display());
-                let ids: Vec<String> = w.ids.iter().map(u64::to_string).collect();
-                Ok(ids.join(" "))
+                Ok(w.body())
             });
-            let ids = match written {
-                Ok(ids) => ids,
+            let body = match written {
+                Ok(body) => body,
                 Err(e) => return fail(e),
             };
-            match ask("POST", format!("/plan/{g}/committed"), ids) {
+            match ask("POST", format!("/plan/{g}/committed"), body) {
                 Ok(Some((200, _)) | None) => ExitCode::SUCCESS,
                 Ok(Some((code, text))) => fail(format!(
                     "written, but the live view was not told: it answered {code}: {text}"
@@ -1087,6 +1086,15 @@ struct Written {
     msg: String,
     ids: Vec<u64>,
     keys: Vec<(String, u64)>,
+}
+
+impl Written {
+    /// What the live is told: the ids on the first line, then a line `<key> <id>` for each proposal.
+    fn body(&self) -> String {
+        let keys = self.keys.iter().map(|(k, id)| format!("{k} {id}\n"));
+        let ids: Vec<String> = self.ids.iter().map(u64::to_string).collect();
+        format!("{}\n{}", ids.join(" "), keys.collect::<String>())
+    }
 }
 
 /// One request to the live: the method, the path and the body; None when no live runs.
@@ -1135,10 +1143,7 @@ pub fn save(port: u16, path: &std::path::Path, claude: &str) -> Result<(), Strin
         session::send_as(port, &r, root, Some(claude))
     };
     let w = commit(path, "-", "plan save", &ask)?;
-    let keys = w.keys.iter().map(|(k, id)| format!("{k} {id}\n"));
-    let ids: Vec<String> = w.ids.iter().map(u64::to_string).collect();
-    let body = format!("{}\n{}", ids.join(" "), keys.collect::<String>());
-    match ask("POST", "/plan/-/saved".into(), body)? {
+    match ask("POST", "/plan/-/saved".into(), w.body())? {
         Some((200, _)) => Ok(()),
         Some((code, text)) => Err(format!(
             "the tasks are written, but the live view did not keep the plan: {code}: {text}"
