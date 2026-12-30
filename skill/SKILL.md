@@ -235,7 +235,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is one live view for the whole machine, with the tasks of every registered `.tf` and the
     sessions of every agent; `tf live` starts its server when none runs, opens the tab `tf live`
     when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
-    a play starts a Claude Code in the background, in plan mode, in the session its tasks have or in a new one; so many plans go on at once. Never stop or restart it (`tf live stop`,
+    a play starts a Claude Code in the background, in plan mode, in a new session or in the one its tasks have; so many plans go on at once. Never stop or restart it (`tf live stop`,
     `tf live restart`) unless the owner asks: the agents of other sessions talk to it, and their questions wait on it
     (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). An option
     with a deploy that restarts it, chosen by the owner at the end of a session, is such an ask. A
@@ -258,15 +258,15 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     running session is locked on the page: it has no play, so nobody plays it a second time while you
     plan. Then plan mode (rule 3) and the plan in `tf deps` order.
 
-    **One session for the whole life of its tasks.** A task belongs to one session, from its grooming to the
-    deploy: the live attaches it, and it stays attached when the agent ends, stops or fails, until it is
-    closed or the owner frees it (`end` or `discard` on the card). What the approved plan writes joins by
+    **A task is in one running session at most.** It may go through several, one after another: groomed in
+    one, planned in the next, implemented in a third. The next one starts when the one before it is over, and
+    from then on what an older agent says of the task is refused. What the approved plan writes joins by
     itself at `tf plan commit`, and an open blocker of a task of the session joins with `tf session update
-    <goal> --add <id>`. Any other task is refused, as is one that another session has: the command prints
+    <goal> --add <id>`. Any other task is refused, as is one that another running session has: the command prints
     `refused: <reason>` and fails. Do not try another way: go on without that task, and tell the owner the
-    reason. `tf session start` prints `started <goal>`: the goal may be an older one, of the session the tasks
-    have already; use it in every later command. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no
-    session has. While you work send `tf session update
+    reason. `tf session start` prints `started <goal>`: the goal may be another one, when your session
+    had these tasks already; use it in every later command. The page plays only the open tasks (`[todo]`, `[draft]`, no job) that no
+    running session has. While you work send `tf session update
     <goal> <id> working|blocked|done` when a task starts, is blocked, and is closed, and `tf session step
     <goal> <n>` when you start the step `n` of the plan (rule 13): the ones before it are done then. An agent has one running
     session: a later `tf session start` with a task of it goes on in it, and one that shares none ends it. When the last task is closed and everything the owner chose

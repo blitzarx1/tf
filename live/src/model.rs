@@ -264,11 +264,51 @@ pub enum Next {
     Finalize,
 }
 
-/// A session of an agent: the tasks of its plan in order, the first is the goal that names it, and
-/// the unix time of its last update.
+/// Where a session that ended stands in the bar, in the word of the live. The order is the one of the bar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Block {
+    /// The last stage it completed.
+    Implemented,
+    Planned,
+    Groomed,
+    /// It completed none, and has an open task.
+    Stopped,
+    /// It finalized, or its tasks went on in a later session: it has no next step.
+    #[default]
+    History,
+}
+
+impl Block {
+    pub const ALL: [Block; 5] = [
+        Block::Implemented,
+        Block::Planned,
+        Block::Groomed,
+        Block::Stopped,
+        Block::History,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Block::Implemented => "implemented",
+            Block::Planned => "planned",
+            Block::Groomed => "groomed",
+            Block::Stopped => "stopped",
+            Block::History => "history",
+        }
+    }
+}
+
+/// A session of an agent: the tasks of its plan in order, and the unix time of its last update.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub id: u64,
+    /// The task that names it, when that is not its id: a task may have several sessions, one after another.
+    #[serde(default)]
+    pub goal: Option<u64>,
+    /// Where it stands once it ended.
+    #[serde(default)]
+    pub block: Block,
     /// The project the agent works in: the home folder of its `.tf`, relative to `~`.
     #[serde(default)]
     pub root: String,
@@ -370,6 +410,13 @@ pub struct Session {
     pub tasks: Vec<SessionTask>,
 }
 
+impl Session {
+    /// The task that names it.
+    pub fn goal(&self) -> u64 {
+        self.goal.unwrap_or(self.id)
+    }
+}
+
 /// How far a stage or a step is, in the word of the live.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -384,6 +431,11 @@ pub enum How {
     Skipped,
     Failed,
 }
+
+/// A session that was in a stage with a task: its id, when it began and when it ended (unix times, 0 while it goes
+/// on).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct Visit(pub u64, pub u64, pub u64);
 
 /// A stage of a session: how far it is, when it began and ended (unix times, 0 for not yet) and the
 /// seconds its service calls took.
@@ -793,13 +845,13 @@ pub struct Task {
     /// An agent has it: it is in a running session.
     #[serde(default)]
     pub locked: bool,
-    /// The session it is attached to, by its goal, or the last one that had it.
+    /// The session that has it, by its id: the running one, or the last that changed it.
     #[serde(default)]
     pub attached: Option<u64>,
-    /// How far it is in each stage (`progress::STAGES`), with the goal of the session that says so, 0
-    /// for none; empty when no session kept it.
+    /// How far it is in each stage (`progress::STAGES`), with every session that was in the stage with it, the
+    /// newest first; empty when no session kept it.
     #[serde(default)]
-    pub progress: Vec<(How, u64)>,
+    pub progress: Vec<(How, Vec<Visit>)>,
     /// The Claude Code session of the task: the one that closed it (the chip of a done task) or
     /// the one that holds it (`in progress`); empty when none is known.
     #[serde(default)]
@@ -820,6 +872,9 @@ pub struct Task {
     /// that no agent has. The first two may be edited then.
     #[serde(default)]
     pub groom: bool,
+    /// It is open: it is groomed only with the words of the owner, and not edited.
+    #[serde(default)]
+    pub regroom: bool,
     /// It is a card of a plan, not a task: `with_plans` makes it.
     #[serde(skip)]
     pub plan: Option<PlanCard>,
@@ -1128,7 +1183,7 @@ pub struct PlanOption {
     pub desc: String,
 }
 
-/// The plan of the session of the goal `goal`.
+/// The plan of the session with the id `goal`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlanView {
     pub goal: u64,
@@ -1155,6 +1210,7 @@ pub fn with_plans(mut input: Input) -> Input {
     let mut links: Vec<(u64, u64)> = Vec::new();
     for plan in &input.plans {
         let session = input.sessions.iter().find(|s| s.id == plan.goal);
+        let goal = session.map_or(plan.goal, |s| s.goal());
         let root = session.map_or(String::new(), |s| s.root.clone());
         let card = |id: u64, key: &str, title: &str, state: State| Task {
             id,
@@ -1182,6 +1238,7 @@ pub fn with_plans(mut input: Input) -> Input {
             reworked: false,
             new_tags: Vec::new(),
             groom: false,
+            regroom: false,
             plan: Some(PlanCard {
                 session: plan.goal,
                 key: key.to_string(),
@@ -1226,11 +1283,11 @@ pub fn with_plans(mut input: Input) -> Input {
                 p.awaits = q.awaits;
             }
             nodes.push(t);
-            let of = asked_of(&q.text, plan.goal, &standing, &known);
+            let of = asked_of(&q.text, goal, &standing, &known);
             edges.extend(of.map(|of| (q.card, of)));
             let mut from: Vec<u64> = causes(&q.text).iter().filter_map(end).collect();
             if from.is_empty() {
-                let goal = Some(plan.goal).filter(|g| known.contains(g));
+                let goal = Some(goal).filter(|g| known.contains(g));
                 let planned = of.filter(|id| known.contains(id));
                 from.extend(planned.or(goal).or(of));
             }
@@ -1646,17 +1703,17 @@ pub struct Play {
     pub can: bool,
     /// A line for each session and each project of the taken tasks: who gets them.
     pub lines: Vec<String>,
-    /// The sessions they are attached to, how many new ones the free ones get, and how many tasks are planned
-    /// in all.
-    pub sessions: Vec<u64>,
+    /// How many sessions it starts: a new one in each project.
     pub new: usize,
-    pub all: usize,
+    /// The session that has all of the taken tasks, whose conversation may go on instead, and how many open
+    /// tasks it has: these are planned then.
+    pub on: Option<(u64, usize)>,
     /// A line for each task that is not taken: its id and why, in the words of the live.
     pub skipped: Vec<String>,
 }
 
-/// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`). The ones that are
-/// attached to a session go on in it, with all its open tasks; the others get a new one in each project.
+/// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`). They get a new
+/// session in each project, whatever session had them before; the owner may go on in the one that has them all.
 pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     let picked = |id: &u64| input.nodes.iter().find(|t| t.id == *id);
     let picked: Vec<&Task> = ids.iter().filter_map(picked).collect();
@@ -1665,43 +1722,25 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
         .copied()
         .filter(|t| t.noplay.is_empty())
         .collect();
-    let of = |t: &Task| input.all_sessions().find(|s| Some(s.id) == t.attached);
-    let mut sessions: Vec<u64> = Vec::new();
-    let mut roots: BTreeSet<&str> = BTreeSet::new();
-    let (mut lines, mut all) = (Vec::new(), 0);
-    for t in &taken {
-        let Some(s) = of(t) else {
-            roots.insert(&t.root);
-            all += 1;
-            continue;
-        };
-        if !sessions.contains(&s.id) {
-            let open = open_tasks(input, s.id).len();
-            lines.push(format!(
-                "goes on in the session {} with its {open} open tasks",
-                s.id
-            ));
-            all += open;
-            sessions.push(s.id);
-        }
-    }
-    let new = roots.len();
-    lines.extend(roots.iter().map(|root| format!("{root}: starts claude")));
+    let roots: BTreeSet<&str> = taken.iter().map(|t| t.root.as_str()).collect();
+    let lines = roots.iter().map(|root| format!("{root}: starts claude"));
+    let has = taken.first().and_then(|t| t.attached);
+    let has = has.filter(|id| taken.iter().all(|t| t.attached == Some(*id)));
+    let has = input.all_sessions().find(|s| Some(s.id) == has);
     let skipped = picked.iter().filter(|t| !t.noplay.is_empty());
     Play {
         ids: taken.iter().map(|t| t.id).collect(),
         can: !taken.is_empty(),
-        lines,
-        sessions,
-        new,
-        all,
+        lines: lines.collect(),
+        new: roots.len(),
+        on: has.map(|s| (s.id, open_tasks(input, s.id).len())),
         skipped: skipped
             .map(|t| format!("no play: {}  {}", t.id, t.noplay))
             .collect(),
     }
 }
 
-/// The open tasks that are attached to the session `goal` and that a play takes.
+/// The open tasks that the session `goal` has and that a play takes.
 pub fn open_tasks(input: &Input, goal: u64) -> Vec<u64> {
     let of = |t: &&Task| t.attached == Some(goal) && t.noplay.is_empty();
     input.nodes.iter().filter(of).map(|t| t.id).collect()
@@ -1735,7 +1774,7 @@ pub fn groomable(input: &Input, ids: &[u64]) -> Vec<u64> {
         input
             .nodes
             .iter()
-            .any(|t| t.id == *id && t.groom && t.state != State::Todo)
+            .any(|t| t.id == *id && t.groom && !t.regroom)
     };
     ids.iter().copied().filter(may).collect()
 }
@@ -1818,7 +1857,7 @@ pub fn session_matches(input: &Input, s: &Session, texts: &Values) -> bool {
 }
 
 fn session_has(input: &Input, s: &Session, q: &str) -> bool {
-    s.id.to_string().contains(q)
+    s.goal().to_string().contains(q)
         || s.claude.to_lowercase().contains(q)
         || tf_search::fuzzy(q, &s.root).is_some()
         || tf_search::task(q, "", &s.title, &s.summary).is_some()
@@ -3045,6 +3084,33 @@ mod tests {
             ]
         );
         assert!(!play_does(&i, &[]).can);
+    }
+
+    #[test]
+    fn an_open_task_is_groomed_with_words_only_whatever_its_state_says() {
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[{"id":1,"title":"a","state":"inprogress","groom":true,"regroom":true},{"id":2,"title":"b","state":"planned","groom":true,"regroom":true},
+            {"id":3,"title":"c","state":"draft","groom":true}]}"#,
+        )
+        .unwrap();
+        assert_eq!(groomable(&i, &[1, 2, 3]), [3]);
+    }
+
+    #[test]
+    fn a_play_may_go_on_in_the_session_that_has_all_its_tasks() {
+        let i: Input = serde_json::from_str(
+            r#"{"nodes":[{"id":1,"title":"a","state":"todo","root":"p","attached":9},
+            {"id":2,"title":"b","state":"todo","root":"p","attached":9},{"id":3,"title":"c","state":"todo","root":"p"}],
+            "history":[{"id":9,"goal":1,"tasks":[{"id":1},{"id":2}]}]}"#,
+        )
+        .unwrap();
+        let of = |ids: &[u64]| play_does(&i, ids);
+        assert_eq!((of(&[1]).new, of(&[1]).on), (1, Some((9, 2))));
+        assert_eq!(of(&[1, 3]).on, None);
+        // it is found by its goal, which is not its id
+        let goal = Values::texts(["1"].into_iter(), false);
+        assert!(session_matches(&i, &i.history[0], &goal));
+        assert_eq!(i.history[0].goal(), 1);
     }
 
     #[test]

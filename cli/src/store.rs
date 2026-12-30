@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 const TABLES: &str = "
 CREATE TABLE IF NOT EXISTS session (
-    id    INTEGER PRIMARY KEY, -- the goal: the first task of the plan
+    id    INTEGER PRIMARY KEY, -- the goal, the first task of the plan, or a key (`session_goal`)
     pos   INTEGER NOT NULL,    -- the place among the sessions, oldest first
     root  TEXT NOT NULL,       -- the home folder of the .tf the agent works in
     at    INTEGER NOT NULL,    -- the unix time of its last word
@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS session_talk (
 );
 CREATE TABLE IF NOT EXISTS session_free (
     session INTEGER PRIMARY KEY -- a session the owner ended: its open tasks are attached to it no more
+);
+CREATE TABLE IF NOT EXISTS session_goal (
+    session INTEGER PRIMARY KEY, -- a session whose id is not its goal: an older one has that id
+    goal    INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS session_stage (
     session INTEGER NOT NULL,
@@ -363,7 +367,7 @@ impl Store {
             .prepare("SELECT 1 FROM session_final WHERE session = ?1")?;
         let mut rows = self
             .db
-            .prepare("SELECT id, root, at, ended, run, claude FROM session ORDER BY pos")?;
+            .prepare("SELECT id, root, at, ended, run, claude, coalesce(goal, id) FROM session LEFT JOIN session_goal ON session = id ORDER BY pos")?;
         let rows = rows.query_map([], |r| {
             Ok(Session {
                 id: r.get::<_, i64>(0)? as u64,
@@ -372,6 +376,7 @@ impl Store {
                 ended: r.get::<_, Option<i64>>(3)?.map(|t| t as u64),
                 run: r.get::<_, Option<i64>>(4)?.map(|n| n as u64),
                 claude: r.get(5)?,
+                goal: r.get::<_, i64>(6)? as u64,
                 ..Session::default()
             })
         })?;
@@ -500,7 +505,7 @@ impl Store {
              DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;
              DELETE FROM session_part; DELETE FROM session_final; DELETE FROM session_service;
              DELETE FROM session_talk; DELETE FROM session_free; DELETE FROM run_model;
-             DELETE FROM session_stage; DELETE FROM session_step;",
+             DELETE FROM session_stage; DELETE FROM session_step; DELETE FROM session_goal;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -525,6 +530,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_title (session, title, summary) VALUES (?1, ?2, ?3)",
                     params![s.id as i64, s.title, s.summary],
+                )?;
+            }
+            if s.goal != s.id {
+                tx.execute(
+                    "INSERT INTO session_goal (session, goal) VALUES (?1, ?2)",
+                    params![s.id as i64, s.goal as i64],
                 )?;
             }
             if s.free {
@@ -971,6 +982,7 @@ mod tests {
         let sessions = vec![
             Session {
                 id: 20,
+                goal: 20,
                 root: PathBuf::from("/h/dev/p"),
                 tasks: vec![(20, Status::Done), (7, Status::Blocked)],
                 at: 100,
@@ -1009,7 +1021,9 @@ mod tests {
                 ..Session::default()
             },
             Session {
-                id: 5,
+                // the second session of its goal
+                id: (1 << 51) + 5,
+                goal: 20,
                 root: PathBuf::from("/h/dev/it's \"q\""),
                 tasks: vec![(5, Status::Working), (6, Status::Pending)],
                 at: 150,

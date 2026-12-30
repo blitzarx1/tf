@@ -30,8 +30,8 @@ session (`tf skills`); if not, do it before the report.
    short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update
    <goal> <id> done` for each task closed. `tf session end <goal>` is the very last action, when
    everything the owner chose is done: the commits, the pushes, the merge and the deploy (rule 8,
-   Deploy). Until then the page shows the session as running, for it is. A task that stays open stays attached
-   to the session, and the owner goes on with it from its card. Later follow-ups (rule 6) keep the last choice unless the owner
+   Deploy). Until then the page shows the session as running, for it is. The owner goes on with a task that
+   stays open from the card of the session. Later follow-ups (rule 6) keep the last choice unless the owner
    says otherwise.
 
 ## Rules

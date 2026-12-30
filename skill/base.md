@@ -19,17 +19,16 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 
 ## sessions
 
-* A **session** (or tf session) is a session of `tf live`: the tasks it is attached to, from their grooming
-  to the deploy, named by its first task, the goal. An agent starts it with `tf session start` and ends its
-  work with `tf session end`.
-* A task is **attached** to one session, until it is closed or the owner frees it (`end` or `discard` on the
-  card). The tasks the approved plan writes and the open blockers join a session; no other task does.
+* A **session** (or tf session) is a session of `tf live`: the tasks an agent works together, named by the
+  first one, the goal. An agent starts it with `tf session start` and ends its work with `tf session end`.
+* A task may go through several sessions, one after another (groomed in one, planned in the next), and is in one
+  running session at most. The tasks the approved plan writes and the open blockers join a session; no other task does.
 * An **agent session** is one conversation of Claude Code, named by a UUID. A session may have several, one
   after another, and several sessions may have the same one.
 * A session has a **title** and a **summary**, which tf keeps true by itself: the agent does not
   write them.
-* A session **goes on** when the owner plans its open tasks or starts its saved plan on the page: the same
-  card, goal and log, in the same agent session or with a fresh one, as the owner chooses.
+* When the owner plans the open tasks of a session or starts its saved plan on the page, a fresh agent gets a new
+  session, and one that goes on in the conversation stays in the same one, as the owner chooses.
 * A session and a task go through four **stages**: `groom`, `plan`, `implement`, `finalize` (the agent does what the
   owner chose as the end). The live knows them by rule. A **step** is an item of the list `## Steps` of the
   approved plan, reported with `tf session step <goal> <n>`.
@@ -38,7 +37,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   and `tf session hooks` lists them. The title and the summary come from the hook `title`.
 * A **grooming** is the first step of a session, with no agent: the hook `groom` puts a draft or a task of the backlog in
   order when the owner asks for it on the page, or an open task again, with what they say to change, and `tf prepare` writes the result once the owner accepts it. Each task of the session is accepted, corrected or discarded by
-  itself; then the session rests, and its next step is the plan.
+  itself; then the session ends, and the next step of its tasks is the plan.
   A draft that is planned without it is groomed by the same hook as the first step of the session that plans it; the result is a part of that plan.
 
 ## task status

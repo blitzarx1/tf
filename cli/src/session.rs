@@ -29,13 +29,14 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
             agent starts it first, before plan mode (a task that is not written yet joins later)
   picked    print the tasks of this project the owner picked on the live page (multiselect), one
             id per line; nothing with no live view
-            A task that is attached to a session goes on in it, and `started <goal>` names it. The live
-            refuses a task of another session, and one that is no blocker of the tasks of this one
-            and was not written by its plan: the reason is printed, and nothing changes
+            Your session goes on when it has one of the tasks, and `started <goal>` names it. The live
+            refuses a task of another running session, and one that is no blocker of the tasks of this one
+            and was not written by its plan: the reason is printed, and nothing changes. When another agent
+            took the tasks over, what an older one sends is refused too
   update    a status of a task of the session, or a task added to it (the same tasks are refused)
   step      the step <n> of the approved plan is worked now (the numbered list under `## Steps`, the
             first is 1): the ones before it are done
-  end       the session is over; its open tasks stay attached to it until the owner ends it on the page
+  end       the session is over; the owner goes on with its open tasks on the page
   hooks     list the session hooks for this folder: the small agent calls the live makes by itself when
             the planning of a session starts, when its plan is ready and when its implementation is over.
             A hook is a file `.tf/hook/<name>.md` of the nearest .tf, of one above it or of ~/.tf, or part

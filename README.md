@@ -178,7 +178,7 @@ lands in another file in silence. The agent uses them so that every agent does t
 * The agent the live starts by itself is Claude Code. The server of
   `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
   the page runs `claude` in the background, in plan mode (it changes nothing before you approve
-  the plan), in the session its tasks have, or in a new one when they have none. So you can plan many tasks at once, each with an agent of its own; a task that is being
+  the plan), in a new session, or in the one its tasks have when you choose to go on in its conversation. So you can plan many tasks at once, each with an agent of its own; a task that is being
   planned is locked, so no two agents plan the same one.
 * You choose the model of an agent the live starts, for the planning in the list of `plan`, where a click
   on a model starts, and for the implementation above `start implementation`: Opus 5.6 (the default there), Fable 5.2, Sonnet 5.6 or Haiku
@@ -209,8 +209,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   `tf -p` typed there, are your own word: the live does not stop them.
 * How far the work is stands in one form everywhere: the stages `groom`, `plan`, `implement` and `finalize`, each with a sign:
   done, goes on now (a full circle), waits for you (a half one), to come, skipped, failed. The card of a session has them in one row, its details and
-  the details of a task under each other, with the time the agent worked. A task names the session that was in each
-  stage with it, and a click focuses that. Under `implement` stand the steps of the plan, the numbered list
+  the details of a task under each other, with the time the agent worked. A task may be
+  groomed, planned and implemented in sessions of their own, and a stage may come again: under each stage stand all the sessions that were
+  in it with the task, the newest first, with their age (`now` for the one that is there), and a click focuses one, also in the history. Under `implement` stand the steps of the plan, the numbered list
   `## Steps` at its end: the agent says which one it works (`tf session step <goal> <n>`), and a step is done when the next one
   starts or its tasks are closed. A plan with no such list has its tasks as steps. The live works all of this out by rule; no model is asked. A
   session of a version that did not keep the stages shows its tasks only.
@@ -293,7 +294,7 @@ lands in another file in silence. The agent uses them so that every agent does t
 
   * `save as plan` keeps the plan for later. Its tasks are written to `tf.md` at once, as at an
     approval, the agent ends its turn, and the plan stands in the section `planned` of the sessions
-    bar with its text and its log; its open tasks have the state `planned` and no `▶ plan` button.
+    bar with its text and its log; its open tasks have the state `planned`.
     Its terminal shows the save as a refused call of `ExitPlanMode` (`hook error: The plan is
     saved`): that is how Claude Code draws it, and nothing failed.
     A change of any of its tasks (or of their notes) makes the plan outdated, and the card names
@@ -302,9 +303,10 @@ lands in another file in silence. The agent uses them so that every agent does t
     which reads it with `tf plan show <goal>`), so the conversation of the planning is not paid for
     again; it is off, and refused by the server, for an outdated plan. When the conversation of the planning
     can go on, you choose the agent: `fresh`, which reads the plan only, or `goes on in its conversation`, with its size.
-    Both stay on the same card, with one log. When the agent fails the plan
-    waits again. `plan again` plans the tasks anew, `discard` forgets the plan and leaves the tasks. A
-    session that works one of the tasks in another way ends the plan too.
+    A fresh one has a session of its own with a copy of the plan, the other goes on in the same session, with one log. When the agent
+    fails before it began a task the plan waits again. `plan again` plans the tasks anew, `discard` forgets the plan and leaves
+    the tasks. You may groom or plan one of the tasks again meanwhile: when that is done, or when another session began to implement one, the
+    plan cannot start any more; a planning that broke off takes nothing from it.
 
   While the page has a question, the terminal waits. It asks by itself, as without tf, when no live
   runs, when no page is open, when you say so on the page, and after 10 minutes. Questions outside
@@ -327,12 +329,22 @@ lands in another file in silence. The agent uses them so that every agent does t
   highlighted), one id per line, for the plan. The `▶ plan` button in the details of a task, or of a
   multiselect, has it planned: a click opens the list of the models, and a click on one starts the planning in the
   background with it. The session is on the page at once, and focused.
-* One session goes with its tasks through their whole life: grooming, plan, implementation, deploy. A task has one session, and
-  the page shows the next step of it (`groom`, `plan`, the plan to approve, `start implementation`, the end) in the same words on the card, in
-  the details of the session and in the details of the task, which name each other as links. When a task has a session already, `plan` goes on in it, with all its open tasks
-  (`▶ plan 3 tasks of this session`). An agent that ends, stops or fails leaves its open tasks there. You free them with `end` or
-  `discard` on the card; they are free too when the session is gone from the history. The tasks that your approved plan
-  writes join the session, and so do the open tasks that block one of its tasks. Any other is refused with the reason: it has a session of its own.
+* A task goes through several sessions, one after another: it may be groomed in one, planned in another, groomed again and implemented in
+  a fourth. A grooming is always a new session. For a plan and for an implementation your pick of the agent decides: a `fresh` agent has a new
+  session with its own card and log, and one that `goes on in its conversation` stays in the same session, with all its open tasks. Several sessions may be named by the
+  same task. The page shows the next step (`groom`, `plan`, the plan to approve, `start implementation`, the end) in the same words on the card, in
+  the details of the session and in the details of the task. The tasks that your approved plan
+  writes join the session, and so do the open tasks that block one of its tasks.
+
+  The live keeps the sessions of a task apart by rule, and says the reason when it refuses:
+
+  * a task is in one running session at most, and the next session starts when that one is over: its agent ended, or its grooming was accepted or discarded;
+  * a session whose agent is gone does not hold a task: the next one takes it, and the old session ends;
+  * only one session has the task and offers the next step: the running one, else the last that completed a stage with it or began to
+    implement it. An older one goes to the history, with no next step;
+  * a saved plan starts only while its tasks are unchanged and no later session has them;
+  * an agent speaks for its own session only: what it says after another agent has the task is refused, and changes nothing.
+
   The `groom` button beside it, for a draft and for a task of the backlog (or `groom 2 of 5 tasks` of a multiselect), has a model put
   the task in order with no planning: a clear title and description, its tags and its links. A click opens the list of the models, and
   a click on one starts it, with one session for all of them (one for each project): `default` is the one the hook `groom` names (Haiku), and the pick is not
@@ -345,19 +357,20 @@ lands in another file in silence. The agent uses them so that every agent does t
   Beside `groom` stands `edit`, for one draft or one task of the backlog: it opens the title and the description as text boxes in the
   details, and `save` has `tf edit` write them. An open task (`[todo]`) has `regroom` instead: say what to change or to improve and
   pick a model, and `groom again` starts a grooming with your words; its card is the one of a draft, and the accepted task stays a `[todo]`. A task
-  that a session or a saved plan has gets neither, nor does a closed one. When the task was changed in `tf.md` while you typed, the
+  of a running session gets neither, nor does a closed one. When the task was changed in `tf.md` while you typed, the
   edit is refused with the reason, and your words stay in the box.
-  A session that goes on asks with which agent: the one that `goes on in its conversation`, with how long that is
+  When one session has the tasks you are asked with which agent they go on: the one that `goes on in its conversation`, with how long that is
   (`142.0k tokens`, all of which it reads again), or a `fresh` one. The first is not there when the
   conversation works another session or is not on this machine; one that is open in a terminal is refused at the click, with the reason. A multiselect over several projects starts a session in each. A play takes only an open task (`[todo]`, `[draft]`, no job), the set
   `tf -t` takes, and not one that an agent has already: a task of a running session is locked (`· locked` on its card). There is no
   button where it can plan nothing, only the reason, and of
   a multiselect it plays the tasks it can (`▶ plan 3 of 5 tasks`); the server applies the same rule
-  to every `POST /play`. The lock ends when the task is closed or free; a session that
-  no agent works has an `end` button on its block for that, and the page ends no other. The
+  to every `POST /play`. The lock ends with the session; one that
+  no agent works has an `end` button on its block, which puts it into the history, and the page ends no other. The
   hint of the button names the projects in which a session starts. The page shows a block
-  per session in the left bar, with its project: the running ones, then the history of the ended
-  ones (the last 50, kept in `~/.tf/.tf.db`); the search of the bar (`ctrl+/`) hides the sessions
+  per session in the left bar, with its project: the running ones, then the ended ones by the last stage
+  they completed (`implemented`, `planned`, `groomed`; `stopped` for one that completed none and has an open task), then the `history`: the ones that finalized, the ones you ended, and
+  the ones whose tasks went on in a later session or are closed (the last 150 are kept, in `~/.tf/.tf.db`); the search of the bar (`ctrl+/`) hides the sessions
   that do not match its text: a part of the goal id, of the Claude session id or of the project, its title or its summary, the
   id, title or description of a task of the plan (not the notes), and with `:p` or `:t` it
   keeps only the sessions of the chosen projects or tags; a click on a task of either focuses it, and so

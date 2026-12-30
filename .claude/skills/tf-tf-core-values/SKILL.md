@@ -25,13 +25,14 @@ proposal that makes an agent load or work out what one of these answers is again
   (`tf list --search`, one matcher in `search/` for the cli and the page) give the same rows to
   every agent, and only the ones it asks for. The order of the work is `tf deps`. Whether a saved
   plan is outdated is a comparison of hashes, and whether two implementations may run together is
-  one function of the server (`held` in `cli/src/live.rs`): neither is judged by a model.
+  one function of the server (`held` in `cli/src/live.rs`), and so is which session has a task
+  (`attached`): none is judged by a model.
 * **Approachable**: a plan is a text the owner reads, saves and starts later; the skills say how to
   use all of this in plain words, and a custom skill may refine it.
 * **Local**: the tasks of a saved plan are in `tf.md`, its text in `$HOME/.tf/.tf.db`; parallel
   sessions meet in the live server of this machine and nowhere else.
-* **Small context**: one session goes with its tasks from the grooming to the deploy, but its conversation
-  does not have to: the plan is enough by itself, so a fresh agent can implement it on the same card.
+* **Small context**: a task goes through several sessions, one for each stage when the owner wants it, and needs
+  none of their conversations: the plan is enough by itself, so a fresh agent can implement it.
 
 What each saves: a level of context saves the rest of the file (measure it: `tf context <id> | wc
 -c` against `wc -c .tf/tf.md`), a saved plan saves the conversation that made it, parallel plans

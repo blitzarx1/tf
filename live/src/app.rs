@@ -3624,7 +3624,7 @@ impl App {
 
     /// The left bar: the running sessions (a pulsing mark, the goal, its tasks in the order of the
     /// plan with their status and how long ago the agent spoke; a silent one is never removed by a
-    /// timer), then the saved plans, then the history of the other ended ones.
+    /// timer), then the ended ones by how far they came (`model::Block`), the history last.
     fn sessions_ui(&mut self, ui: &mut egui::Ui) {
         let muted = colors().muted;
         ui.add_space(6.0);
@@ -3647,12 +3647,9 @@ impl App {
             self.open_overlay(Of::Sessions);
         }
         let [running, planned, history] = self.visible_sessions();
-        // the ones that rest with open tasks wait for the owner, as a saved plan does
-        let (rest, history): (Vec<_>, Vec<_>) = history.into_iter().partition(|s| s.next.is_some());
-        if [&running, &planned, &rest, &history]
-            .iter()
-            .all(|x| x.is_empty())
-        {
+        let mut ended = [planned, history].concat();
+        ended.sort_by_key(|s| std::cmp::Reverse(s.ended));
+        if running.is_empty() && ended.is_empty() {
             ui.add_space(4.0);
             ui.label(RichText::new("no session matches").small().color(muted));
             return;
@@ -3668,16 +3665,13 @@ impl App {
                 self.session_block(ui, s, &mut select, &mut whole);
             }
         }
-        for (name, sessions) in [
-            ("planned", planned),
-            ("to plan", rest),
-            ("history", history),
-        ] {
-            if sessions.is_empty() {
+        for block in model::Block::ALL {
+            let mut sessions = ended.iter().filter(|s| s.block == block).peekable();
+            if sessions.peek().is_none() {
                 continue;
             }
             ui.add_space(10.0);
-            ui.label(RichText::new(name).strong());
+            ui.label(RichText::new(block.name()).strong());
             for s in sessions {
                 self.session_block(ui, s, &mut select, &mut whole);
             }
@@ -3836,7 +3830,7 @@ impl App {
         }
         // the live says which session the page may end
         let hint =
-            "end this session: its open tasks are free, and another session may take them. The \
+            "put this session into the history: its open tasks are free, and it has no next step. The \
                     id of its conversation still resumes it";
         if s.ends && ui.small_button("end").on_hover_text(hint).clicked() {
             END.with(|e| e.set(Some(s.id)));
@@ -3851,8 +3845,8 @@ impl App {
         let on = pick.unwrap_or(first);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("agent").small().color(colors().muted));
-            let hint = "a new conversation: the agent reads the plan or the tasks and nothing else, which \
-                        costs least";
+            let hint = "a new session with a conversation of its own: the agent reads the plan or the tasks and \
+                        nothing else, which costs least";
             let fresh = ui.selectable_label(!on, "fresh");
             if fresh.on_hover_text(hint).clicked() {
                 pick = Some(false);
@@ -3861,7 +3855,7 @@ impl App {
                 Some(size) => format!("goes on in its conversation ({size})"),
                 None => "goes on in its conversation".into(),
             };
-            let hint = "the agent remembers all that was said, and reads all of it again";
+            let hint = "the same session goes on: the agent remembers all that was said, and reads all of it again";
             if ui.selectable_label(on, name).on_hover_text(hint).clicked() {
                 pick = Some(true);
             }
@@ -3877,12 +3871,12 @@ impl App {
     fn title_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
         let muted = colors().muted;
         let running = s.ended.is_none();
-        let goal = self.input.nodes.iter().find(|t| t.id == s.id);
+        let goal = self.input.nodes.iter().find(|t| t.id == s.goal());
         let title = match goal {
             _ if !s.title.is_empty() => s.title.clone(),
             _ if model::transient(s.id) => "no task yet".into(),
             Some(t) => t.title.clone(),
-            None => s.id.to_string(),
+            None => s.goal().to_string(),
         };
         ui.horizontal_wrapped(|ui| {
             let size = egui::vec2(10.0, 10.0);
@@ -3922,8 +3916,8 @@ impl App {
         if model::transient(s.id) {
             return "no task yet: what it proposes and asks shows here".into();
         }
-        let goal = self.input.nodes.iter().find(|t| t.id == s.id);
-        format!("{}  {}", s.id, goal.map_or("", |t| t.title.as_str()))
+        let goal = self.input.nodes.iter().find(|t| t.id == s.goal());
+        format!("{}  {}", s.goal(), goal.map_or("", |t| t.title.as_str()))
     }
 
     /// The model that works a session in a terminal; an agent of the live names its own.
@@ -4011,7 +4005,7 @@ impl App {
             (false, true) => {
                 "approve the plan: it is saved, and this model goes on in the conversation and implements it"
             }
-            _ => "approve the plan: it is saved, and a new agent reads and implements it",
+            _ => "approve the plan: it is saved, and a new agent implements it in a session of its own",
         };
         let how = match (runs.is_some() && !model.is_empty(), on) {
             (false, _) => model,
@@ -4059,6 +4053,12 @@ impl App {
     /// What the owner does with a saved plan.
     fn saved_ui(&self, ui: &mut egui::Ui, s: &model::Session, place: &str) {
         let Some(saved) = &s.saved else { return };
+        if s.ended.is_some() && s.block == model::Block::History {
+            let text = "a later session has the tasks of this plan: it cannot start";
+            let text = RichText::new(text).small().color(colors().muted);
+            ui.add(egui::Label::new(text).wrap());
+            return;
+        }
         ui.add_space(4.0);
         if !saved.changed.is_empty() {
             let ids: Vec<String> = saved.changed.iter().map(u64::to_string).collect();
@@ -4090,7 +4090,7 @@ impl App {
                     Self::say(s.id, "again", String::new());
                 }
                 let hint =
-                    "forget this plan and end the session: its tasks stay in tf.md, open and free";
+                    "forget this plan and put the session into the history: its tasks stay in tf.md, open and free";
                 if ui.small_button("discard").on_hover_text(hint).clicked() {
                     Self::say(s.id, "discard", String::new());
                 }
@@ -5300,7 +5300,6 @@ impl App {
         let (id, title, tags) = (task.id, task.title.clone(), task.tags.clone());
         let projects = task.projects.clone();
         let (status, color) = task.status();
-        let state = task.state;
         // the badge of the type stands beside the status; the one of a job is its status already
         let kind = task.kind;
         let own = kind.name() == status;
@@ -5308,8 +5307,8 @@ impl App {
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let task_session = (task.session.clone(), task.resume.clone());
         let task_commits = task.commits.clone();
-        let attached = task.attached;
-        let way = progress::of_task(&self.input, task);
+        let (attached, regrooms) = (task.attached, task.regroom);
+        let way = progress::of_task(&self.input, task, now_secs());
         let mut click = None;
         let (mut jump, mut go, mut by_tag, mut by_project) = (None, None, None, None);
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -5319,7 +5318,7 @@ impl App {
             let skipped = self.play_button(ui, &[id]);
             Self::no_play_ui(ui, &skipped);
             if self.form_asked.take() == Some(id) {
-                let form = Form::new(state == model::State::Todo, &title, &body);
+                let form = Form::new(regrooms, &title, &body);
                 self.forms.insert(id, form);
             }
             if let Some(form) = self.forms.get_mut(&id) {
@@ -5330,7 +5329,7 @@ impl App {
             self.session_id_ui(ui, &task_session.0, &task_session.1);
             self.commits_ui(ui, &task_commits);
             click = self.progress_ui(ui, &way);
-            // the session it is attached to: a click focuses it, and its next step is here too
+            // the session that has it: a click focuses it, and its next step is here too
             let session = attached.and_then(|goal| self.session(goal));
             if let Some(s) = session {
                 let name = match s.title.is_empty() {
@@ -5340,8 +5339,7 @@ impl App {
                 let hint = "the session of this task: a click focuses it";
                 let text = RichText::new(format!("session · {name}")).small();
                 // the stages above name it already
-                let named = way.iter().filter_map(|l| l.session.as_ref());
-                let named = named.map(|x| x.0).any(|x| x == s.id);
+                let named = way.iter().flat_map(|l| &l.sessions).any(|x| x.id == s.id);
                 if !named && ui.link(text).on_hover_text(hint).clicked() {
                     go = Some(s.id);
                 }
@@ -5496,10 +5494,6 @@ impl App {
             return play.skipped;
         }
         let text = match (ids.len(), play.ids.len()) {
-            // with all that is open there
-            _ if play.new == 0 && play.sessions.len() == 1 && play.all > 1 => {
-                format!("▶ plan {} tasks of this session", play.all)
-            }
             (1, _) => "▶ plan".to_string(),
             (all, taken) if taken == all => format!("▶ plan {all} tasks"),
             (all, taken) => format!("▶ plan {taken} of {all} tasks"),
@@ -5564,13 +5558,13 @@ impl App {
         let Some(task) = task.filter(|_| !self.forms.contains_key(id)) else {
             return;
         };
-        let (name, hint) = match task.state {
-            model::State::Todo => (
+        let (name, hint) = match task.regroom {
+            true => (
                 "regroom",
                 "say what to change or to improve, and a model writes the task anew: you see the result, \
                  correct it and accept it",
             ),
-            _ => ("edit", "change the title and the description yourself"),
+            false => ("edit", "change the title and the description yourself"),
         };
         if ui.button(name).on_hover_text(hint).clicked() {
             self.form_asked.set(Some(*id));
@@ -5990,27 +5984,27 @@ impl App {
         row.inner
     }
 
-    /// The models for the planning of the tasks of `play`: a click on one starts it in the background, in the session of
-    /// the tasks, or in a new one in each project. The recommended one says so, and why. Returns the clicked one, and whether it
-    /// goes on in the conversation of that session.
+    /// The models for the planning of the tasks of `play`: a click on one starts it in the background, in a new session
+    /// in each project, or in the one that has all the tasks. The recommended one says so, and why. Returns the clicked
+    /// one, and whether it goes on in the conversation of that session.
     fn play_list_ui(&self, ui: &mut egui::Ui, play: &model::Play) -> Option<(String, bool)> {
         let (mut picked, mut on) = (None, false);
         egui::Frame::group(ui.style()).show(ui, |ui| {
-            let text = match (play.sessions.len(), play.new) {
-                (0, 1) => "plan in a new session with".to_string(),
-                (0, n) => format!("plan in {n} new sessions, one in each project, with"),
-                (1, 0) => "plan in this session with".to_string(),
-                (old, new) => {
-                    format!("plan in {old} sessions they are attached to and {new} new ones with")
-                }
+            // the choice is about one conversation
+            let has = play
+                .on
+                .and_then(|(id, open)| Some((self.session(id)?, open)));
+            if let Some((s, _)) = has.filter(|(s, _)| s.takes) {
+                on = Self::way_ui(ui, s, false);
+            }
+            let text = match (has.filter(|_| on), play.new) {
+                (Some((_, 1)), _) => "plan in the same session with".to_string(),
+                (Some((_, n)), _) => format!("plan its {n} open tasks in the same session with"),
+                (None, 1) => "plan in a new session with".to_string(),
+                (None, n) => format!("plan in {n} new sessions, one in each project, with"),
             };
             let text = RichText::new(text).small().color(colors().muted);
             ui.add(egui::Label::new(text).wrap());
-            // the choice is about one conversation
-            if let ([goal], 0) = (&play.sessions[..], play.new) {
-                let s = self.session(*goal).filter(|s| s.takes);
-                on = s.is_some_and(|s| Self::way_ui(ui, s, false));
-            }
             let mut ids = play.ids.clone();
             ids.sort();
             let look = self.input.grooms.iter().find(|g| g.ids == ids);
@@ -8478,6 +8472,7 @@ mod tests {
         let mut app = app(FOUR);
         for t in &mut app.input.nodes {
             t.groom = t.id != 3;
+            t.regroom = t.state == model::State::Todo;
         }
         app.input.nodes[1].body = "old\n\ntext".into();
         let mut text = |id: u64| {
@@ -8823,12 +8818,12 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_starts_in_the_session_of_its_tasks_or_in_a_new_one() {
+    fn a_plan_starts_in_a_new_session_or_in_the_one_that_has_its_tasks() {
         let json = format!(
             r#"{{"models":{MODELS},"nodes":[{{"id":1,"title":"one","state":"todo","root":"dev/a","attached":1}},
             {{"id":2,"title":"two","state":"todo","root":"dev/a","attached":1}},
             {{"id":3,"title":"three","state":"todo","root":"dev/a"}},{{"id":4,"title":"four","state":"todo","root":"dev/b"}}],
-            "history":[{{"id":1,"root":"dev/a","ended":5,"title":"the login","next":"plan","ends":true,"takes":true,"tasks":[{{"id":1}},{{"id":2}}]}}]}}"#
+            "history":[{{"id":1,"root":"dev/a","ended":5,"title":"the login","block":"groomed","next":"plan","ends":true,"takes":true,"tasks":[{{"id":1}},{{"id":2}}]}}]}}"#
         );
         let app = app(&json);
         let sent = |ids: &[u64], texts: &[&str]| {
@@ -8843,23 +8838,31 @@ mod tests {
         assert!(!seen.contains("goes on"), "{seen}");
         let (_, seen) = sent(&[3, 4], &["▶ plan 2 tasks"]);
         assert!(seen.contains("plan in 2 new sessions, one in each project, with\n"));
-        // one of a session: all that is open there goes with it
-        let button = "▶ plan 2 tasks of this session";
+        // one that a session has: a new session with it, or that one with all that is open there
+        let button = "▶ plan";
         let (_, seen) = sent(&[1], &[button]);
-        assert!(seen.contains("plan in this session with\n"), "{seen}");
+        assert!(seen.contains("plan in a new session with\n"), "{seen}");
         let to = |on: bool| Some((vec![1], "m-big".to_string(), on));
         assert_eq!(sent(&[1], &[button, "Big 5"]).0, to(false));
         let on = "goes on in its conversation";
         assert_eq!(sent(&[1], &[button, on, "Big 5"]).0, to(true));
-        // both together
+        let (_, seen) = sent(&[1], &[button, on]);
+        assert!(
+            seen.contains("plan its 2 open tasks in the same session with\n"),
+            "{seen}"
+        );
+        // no one session has both
         let (_, seen) = sent(&[1, 3], &["▶ plan 2 tasks"]);
-        assert!(seen.contains("plan in 1 sessions they are attached to and 1 new ones with\n"));
+        assert!(seen.contains("plan in a new session with\n") && !seen.contains("goes on"));
         // the session stands apart from the history, with the same step and its end
         let bar = drawn_text(|ui| {
             let s = &app.input.history[0];
             app.session_block(ui, s, &mut None, &mut None)
         });
-        assert!(bar.contains(button) && bar.contains("end\n"), "{bar}");
+        assert!(
+            bar.contains("▶ plan 2 tasks\n") && bar.contains("end\n"),
+            "{bar}"
+        );
     }
 
     #[test]
@@ -9027,7 +9030,7 @@ mod tests {
         let goes = "goes on in its conversation";
         assert_eq!(said(&["Big 5", goes, start], agent), is("m-big on"));
         // a saved one: a fresh agent with the model; a refusal is said
-        let json = r#"{"id":1,"root":"dev/a","ended":5,"refused":"another one runs","saved":{"changed":[]},"tasks":[{"id":1}]}"#;
+        let json = r#"{"id":1,"root":"dev/a","ended":5,"block":"planned","refused":"another one runs","saved":{"changed":[]},"tasks":[{"id":1}]}"#;
         let s: model::Session = serde_json::from_str(json).unwrap();
         let _ = take_plan();
         click_all(&["Small 5", start], |ui| app.saved_ui(ui, &s, "card"));
@@ -9041,7 +9044,7 @@ mod tests {
         let mut app = app(TWO);
         let plan = |more: &str| -> model::Session {
             let json = format!(
-                r#"{{"id":1,"root":"dev/a","ended":5,"saved":{{"changed":[]}},"size":142000{more},"tasks":[{{"id":1}}]}}"#
+                r#"{{"id":1,"root":"dev/a","ended":5,"block":"planned","saved":{{"changed":[]}},"size":142000{more},"tasks":[{{"id":1}}]}}"#
             );
             serde_json::from_str(&json).unwrap()
         };
@@ -9222,7 +9225,7 @@ mod tests {
         assert!(!running("").contains("save as plan"));
         let planned = |changed: &str| {
             let json = format!(
-                r#"{{{node},"planned":[{{"id":1,"ended":5,"saved":{{"changed":[{changed}]}},"plan":"do","tasks":[{{"id":1}}]}}]}}"#
+                r#"{{{node},"planned":[{{"id":1,"ended":5,"block":"planned","saved":{{"changed":[{changed}]}},"plan":"do","tasks":[{{"id":1}}]}}]}}"#
             );
             let mut app = app(&json);
             assert_eq!(app.visible_sessions().map(|v| v.len()), [0, 1, 0]);
@@ -9236,10 +9239,61 @@ mod tests {
         assert!(planned("1").contains("changed since the plan was saved: 1"));
         // a plan that must not run beside another one says what it waits for
         let json = format!(
-            r#"{{{node},"planned":[{{"id":1,"ended":5,"saved":{{}},"held":"waits for the session 7","tasks":[]}}]}}"#
+            r#"{{{node},"planned":[{{"id":1,"ended":5,"block":"planned","saved":{{}},"held":"waits for the session 7","tasks":[]}}]}}"#
         );
         let mut app = app(&json);
         assert!(drawn_text(|ui| app.sessions_ui(ui)).contains("waits for the session 7"));
+    }
+
+    #[test]
+    fn the_bar_has_the_ended_sessions_by_how_far_they_came_and_no_next_step_in_the_history() {
+        let one = |id: u64, ended: u64, more: &str| {
+            format!(
+                r#"{{"id":{id},"goal":1,"title":"s{id}","ended":{ended},{more},"tasks":[{{"id":1}}]}}"#
+            )
+        };
+        let history = [
+            one(11, 90, r#""block":"history""#),
+            one(12, 80, r#""block":"history","saved":{"changed":[1]}"#),
+            one(13, 70, r#""block":"groomed","next":"plan","ends":true"#),
+            one(14, 60, r#""block":"stopped","next":"plan","ends":true"#),
+            one(15, 50, r#""block":"implemented","ends":true"#),
+            one(16, 40, r#""block":"planned","next":"plan","ends":true"#),
+        ];
+        let planned = one(17, 30, r#""block":"planned","next":"start","saved":{}"#);
+        let json = format!(
+            r#"{{"nodes":[{{"id":1,"title":"one","state":"todo"}}],"planned":[{planned}],"history":[{}]}}"#,
+            history.join(",")
+        );
+        let mut app = app(&json);
+        let text = drawn_text(|ui| app.sessions_ui(ui));
+        let names = "implemented s15 planned s16 s17 groomed s13 stopped s14 history s11 s12";
+        let lines = text.lines().filter(|l| names.split(' ').any(|n| n == *l));
+        assert_eq!(lines.collect::<Vec<_>>().join(" "), names);
+        let (_, history) = text.split_once("\nhistory\n").unwrap();
+        assert!(history.contains("a later session has the tasks of this plan"));
+        for step in ["▶", "end\n", "plan again", "discard"] {
+            assert!(!history.contains(step), "`{step}` in {history}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_session_of_a_stage_focuses_it_also_in_the_history() {
+        let json = r#"{"nodes":[{"id":1,"title":"one","state":"todo","attached":8,
+            "progress":[["done",[[7,50,60],[1,10,20]]],["waits",[[8,30,40]]],["todo",[]],["todo",[]]]}],
+            "history":[{"id":1,"title":"first look","ended":20,"tasks":[{"id":1}]},
+            {"id":7,"goal":1,"title":"second look","ended":60,"tasks":[{"id":1}]},
+            {"id":8,"goal":1,"title":"the plan","ended":40,"block":"planned","tasks":[{"id":1}]}]}"#;
+        let mut app = app(json);
+        app.selected = Some(1);
+        let text = drawn_text(|ui| app.panel(ui));
+        let at = |t: &str| text.find(t).unwrap_or_else(|| panic!("no `{t}` in {text}"));
+        assert!(at("groom") < at("second look") && at("second look") < at("first look"));
+        assert!(at("first look") < at("the plan"));
+        // the stage names the session already
+        assert!(!text.contains("session · "), "{text}");
+        click_all(&["first look"], |ui| app.panel(ui));
+        assert_eq!(app.focused_session().map(|s| s.id), Some(1));
     }
 
     #[test]
@@ -10800,7 +10854,7 @@ mod tests {
     fn a_focused_session_is_followed_when_its_id_changes_with_its_status() {
         let c = model::TRANSIENT;
         let goal = r#"{"id":3},{"id":4}"#;
-        let ended = r#","ended":5,"saved":{"changed":[]}"#;
+        let ended = r#","ended":5,"block":"planned","saved":{"changed":[]}"#;
         for (name, next) in [
             ("implements", session_in("sessions", 3, goal, "")),
             ("saved", session_in("planned", 3, goal, ended)),
@@ -11639,7 +11693,7 @@ mod tests {
         let json = format!(
             r#"{{"nodes":[],"sessions":[{}],"planned":[{}],"history":[{}]}}"#,
             running.join(","),
-            on(r#","ended":5,"saved":{}"#),
+            on(r#","ended":5,"block":"planned","saved":{}"#),
             on(r#","ended":5,"mode":"implementing""#),
         );
         let mut app = app(&json);

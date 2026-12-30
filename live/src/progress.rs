@@ -21,10 +21,21 @@ pub struct Line {
     pub detail: String,
     /// What the hover adds: when it was.
     pub hint: String,
-    /// The session that was in the stage with a task, by its goal and its title.
-    pub session: Option<(u64, String)>,
+    /// The sessions that were in the stage with a task, the newest first.
+    pub sessions: Vec<Past>,
     /// The steps of the plan, each with its number.
     pub steps: Vec<(usize, model::Step)>,
+}
+
+/// A session that was in a stage with a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Past {
+    pub id: u64,
+    pub title: String,
+    /// How long ago it left the stage; `now` while it is there.
+    pub age: String,
+    /// When it was.
+    pub hint: String,
 }
 
 /// What a click asked for.
@@ -96,36 +107,58 @@ pub fn of_session(s: &model::Session, now: u64) -> Vec<Line> {
             look: at.look,
             detail: detail.join(" · "),
             hint,
-            session: None,
+            sessions: Vec::new(),
             steps,
         }
     };
     STAGES.into_iter().enumerate().map(line).collect()
 }
 
-/// The lines of a task: each names the session that was in the stage with it last, and the
-/// implementation has the steps of that session that belong to the task.
-pub fn of_task(input: &model::Input, t: &model::Task) -> Vec<Line> {
+/// The lines of a task: each names the sessions that were in the stage with it, and the
+/// implementation has the steps that belong to the task, of the newest session that has some.
+pub fn of_task(input: &model::Input, t: &model::Task, now: u64) -> Vec<Line> {
     if t.progress.is_empty() {
         return Vec::new();
     }
-    let session = |goal: u64| {
-        let all = input.sessions.iter().chain(&input.planned);
-        all.chain(&input.history).find(|s| s.id == goal)
+    let title = |s: &model::Session| {
+        let goal = || input.nodes.iter().find(|t| t.id == s.goal());
+        match s.title.is_empty() {
+            true => goal().map_or(s.goal().to_string(), |t| t.title.clone()),
+            false => s.title.clone(),
+        }
+    };
+    let past = |v: &model::Visit| {
+        let model::Visit(id, at, end) = *v;
+        let s = input.all_sessions().find(|s| s.id == id)?;
+        let clock = |at| crate::app::clock(at, now);
+        let (age, hint) = match end {
+            0 => ("now".into(), format!("began {}", clock(at))),
+            _ => (
+                format!("{} ago", crate::app::ago(now.saturating_sub(end))),
+                format!("{} to {}", clock(at), clock(end)),
+            ),
+        };
+        let title = title(s);
+        Some(Past {
+            id,
+            title,
+            age,
+            hint,
+        })
     };
     let line = |(i, name): (usize, &'static str)| {
-        let (look, goal) = t.progress.get(i).copied().unwrap_or_default();
-        let s = session(goal);
-        let steps = s.and_then(|s| s.progress.as_ref()).map(|p| &p.steps);
-        let steps = steps.filter(|_| i == IMPLEMENT).into_iter().flatten();
-        let mine = (1..).zip(steps).filter(|(_, x)| x.tasks.contains(&t.id));
-        let mine: Vec<(usize, model::Step)> = mine.map(|(n, x)| (n, x.clone())).collect();
+        let (look, visits) = t.progress.get(i).cloned().unwrap_or_default();
+        let steps = |v: &model::Visit| -> Vec<(usize, model::Step)> {
+            let s = input.all_sessions().find(|s| s.id == v.0);
+            let steps = s.and_then(|s| s.progress.as_ref()).map(|p| &p.steps);
+            let mine = (1..).zip(steps.into_iter().flatten());
+            let mine = mine.filter(|(_, x)| x.tasks.contains(&t.id));
+            mine.map(|(n, x)| (n, x.clone())).collect()
+        };
+        let mut all = visits.iter().filter(|_| i == IMPLEMENT).map(steps);
+        let mine = all.find(|x| !x.is_empty()).unwrap_or_default();
         // a step that is the whole task says nothing more
         let whole = mine.len() == 1 && mine[0].1.text == t.title;
-        let title = |s: &model::Session| match s.title.is_empty() {
-            true => s.id.to_string(),
-            false => s.title.clone(),
-        };
         let done = mine.iter().filter(|s| s.1.state == How::Done).count();
         Line {
             name,
@@ -135,7 +168,7 @@ pub fn of_task(input: &model::Input, t: &model::Task) -> Vec<Line> {
                 false => format!("{done}/{}", mine.len()),
             },
             hint: word(look).into(),
-            session: s.map(|s| (s.id, title(s))),
+            sessions: visits.iter().filter_map(past).collect(),
             steps: if whole { Vec::new() } else { mine },
         }
     };
@@ -205,18 +238,25 @@ pub fn list(
             if !line.detail.is_empty() {
                 ui.label(RichText::new(&line.detail).small().color(muted));
             }
-            if let Some((goal, title)) = &line.session {
-                let text = egui::Link::new(RichText::new(title).small());
+        });
+        for past in &line.sessions {
+            ui.horizontal(|ui| {
+                ui.add_space(18.0);
+                ui.label(RichText::new(&past.age).small().color(muted));
+                let text = egui::Link::new(RichText::new(&past.title).small());
                 let text = ui.scope(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     ui.add(text)
                 });
-                let hint = format!("{title}\n\nthe session: a click focuses it");
+                let hint = format!(
+                    "{}\n{}\n\nthe session: a click focuses it",
+                    past.title, past.hint
+                );
                 if text.inner.on_hover_text(hint).clicked() {
-                    click = Some(Click::Session(*goal));
+                    click = Some(Click::Session(past.id));
                 }
-            }
-        });
+            });
+        }
         for (n, step) in &line.steps {
             ui.horizontal_top(|ui| {
                 ui.add_space(18.0);
@@ -279,7 +319,8 @@ mod tests {
     use super::*;
 
     const INPUT: &str = r#"{"nodes":[{"id":5,"title":"five","state":"todo",
-        "progress":[["skipped",0],["done",2],["now",2],["todo",0]]}],"edges":[],
+        "progress":[["skipped",[]],["done",[[2,100,200],[9,40,60]]],["now",[[2,200,0]]],["todo",[]]]}],"edges":[],
+        "history":[{"id":9,"goal":5,"tasks":[{"id":5}]}],
         "sessions":[{"id":2,"title":"the work","tasks":[{"id":5}],
         "stats":[[["m",60,1,1,1,1,0]],[["m",120,1,1,1,1,0]]],
         "progress":{"stages":[["skipped",0,0,0],["done",100,200,0],["now",200,0,0],["todo",0,0,0]],
@@ -289,7 +330,7 @@ mod tests {
     fn a_session_and_its_task_show_the_same_stages() {
         let input: model::Input = serde_json::from_str(INPUT).unwrap();
         let s = of_session(&input.sessions[0], 300);
-        let t = of_task(&input, &input.nodes[0]);
+        let t = of_task(&input, &input.nodes[0], 300);
         let looks = |all: &[Line]| all.iter().map(|l| (l.name, l.look)).collect::<Vec<_>>();
         assert_eq!(looks(&s), looks(&t));
         assert_eq!(
@@ -297,10 +338,18 @@ mod tests {
             ("1m", "1/2 · 2m")
         );
         assert!(s[1].hint.starts_with("done · began ") && s[1].hint.ends_with("UTC"));
-        // the task has its own steps, by their numbers in the plan, and the link of the session
+        // the task has its own steps, by their numbers in the plan, and the links of all its sessions
         assert_eq!((t[2].steps.len(), t[2].steps[0].0), (1, 2));
-        assert_eq!(t[2].session, Some((2, "the work".into())));
-        assert_eq!(t[3].session, None);
+        let links = |l: &Line| -> Vec<(u64, String, String)> {
+            let all = l.sessions.iter().cloned();
+            all.map(|p| (p.id, p.title, p.age)).collect()
+        };
+        assert_eq!(links(&t[2]), [(2, "the work".into(), "now".into())]);
+        // one with no title has the one of its goal
+        let old = (9, "five".into(), "4m ago".into());
+        let new = (2, "the work".into(), "1m ago".into());
+        assert_eq!(links(&t[1]), [new, old]);
+        assert!(links(&t[3]).is_empty() && s[2].sessions.is_empty());
     }
 
     #[test]
