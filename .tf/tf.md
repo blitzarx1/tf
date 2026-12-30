@@ -178,12 +178,9 @@ there should be also statistics and logs on codegraph usage by the agent.
 
 if there is no codegraph agent works without it.
 
-## [draft] possibility to link tasks manually in new task modal
-`1798626750`
-
 ## [draft] tf init from the ui
 `1798626961`
-`>1798551030`
+`<1798626722` `>1798551030`
 
 there should be possibility to init tf in some new loc. there should be some initial setup with sane
 defaults displayed with possibility to configure
@@ -198,6 +195,39 @@ this config and some more on your choice, should create custom agent.md and skil
 local .tf to be configured according to users choice.,
 
 the process of initing new .tf should be called `seeding` as we seed the .tf and later grow and customize it along with project development.
+
+## [draft] make sure that is task is draft and we pressed plan insted of grooming, grooming is done by default under the hood, as firt item of lifecycle of the session
+`1798627621` `session` `grooming` `live`
+
+## [draft] time filter should work like or and not like radiobuttons
+`1798627836` `filters`
+
+## [todo] one universal way to show progress in the task view and in the session view
+`1798628144` `live` `session`\
+`<1798625135`
+
+The task view and the session view should show progress in the same way, with one new universal
+approach used in both places. It replaces what the two views show about status and phases today.
+
+It shows:
+
+- the lifecycle: the phases the task or the session goes through;
+- the steps: the steps of the plan, shown inside the implementation phase;
+- the current progress: where the work is now.
+
+A task has one lifecycle, even when several sessions worked on it. For example, one session may
+groom the task and another one implement it. In the task view each phase is linked to the session
+that did it.
+
+A session has one lifecycle too, even when it worked on several tasks. In the session view the tasks
+are linked in the phases where the session worked on them.
+
+<details><summary>A</summary>
+
+A: Original wording: new universal approach for showing progress in task view, in session (show
+   lifecycle, steps, current progress)
+
+</details>
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -330,6 +360,134 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a draft or a backlog task can be edited on the live page, and a todo can be groomed again
+`1798627345` `grooming` `live` `cli`\
+`<1798551116` `<1798627845`\
+`6384ebc9-ddf0-4de7-8d9f-34446d6b0508` `@4b9c9b4`
+
+What the owner can change about a task on the live page depends on its status:
+
+* `[draft]` and `[backlog]`: the owner can edit the title and the description, and groom the task as
+  now;
+* `[todo]`: the owner can have it groomed again, with an input that says what needs to be changed or
+  improved;
+* any other status: neither editing nor grooming is offered.
+
+<details><summary>A · A</summary>
+
+A: Original wording: possibility to edit task title and description while it is draft
+
+   if it is todo there should be possibility to regroom with input what need to be changed/improved
+
+   any other status: no edit/regroom options
+
+A: The details of a draft and of a backlog task have `edit`, the ones of a todo have `regroom`.
+
+   * `edit` saves with the new command `tf edit`, which keeps no note; it is refused when the task
+     was changed in `tf.md` meanwhile;
+   * `regroom` asks what to change; the accepted task stays a `[todo]` in its place, and its old
+     words are in an `A:` note;
+   * a task that a session or a saved plan has gets neither button.
+
+   Committed in 4b9c9b4 on the branch `links-edit-and-regroom`.
+   The owner chose: close, commit, push, merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/links-edit-and-regroom?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: tried with a fake model; how well a real one follows the words is not tested. A regrooming
+   adds tags and links and cannot remove the ones the task has.
+
+</details>
+
+## [done] the new task window lets the owner link the task to other tasks
+`1798626750` `live` `wizard`\
+`<1798551078` `<1798627846` `<1798627847`\
+`6384ebc9-ddf0-4de7-8d9f-34446d6b0508` `@bbc3bae`
+
+The window `new task` of the live page has no way to link the new task to other tasks. The owner
+should be able to add the links by hand while the task is created.
+
+* All three kinds of link can be added: blocked by, blocks and caused by.
+* A task is found by words or by its id, as in the search of the page.
+* Before anything is typed the tasks selected on the page are offered first, then the newest open
+  ones. Nothing is linked by itself.
+
+<details><summary>A · A</summary>
+
+A: Original wording: possibility to link tasks manually in new task modal
+
+A: The window `new task` has links: `blocked by`, `blocks` or `caused by`, in any project.
+
+   * a task is found by words or id; with nothing typed the selected tasks come first, then the
+     newest open ones of the project;
+   * `tf new` writes them and refuses an unknown id or a cycle; the window keeps what was typed.
+
+   Committed in bbc3bae on the branch `links-edit-and-regroom`.
+   The owner chose: close, commit, push, merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/links-edit-and-regroom?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+</details>
+
+## [done] which links can you add in the window `new task`?
+`1798627847` `!question` `live` `wizard`\
+`^1798551078`
+
+Task 1798626750: which links can you add in the window `new task`? You search a task by words or id,
+as in the search of the page, and it becomes a chip. (from ^1798551078)
+
+* All three (Recommended): `blocked by`, `blocks` and `caused by`: the same three that a grooming
+  adds and `tf new` writes. One input, with a switch for the kind of link.
+* Order only: `blocked by` and `blocks`. Where a task came from is left to the grooming and the
+  planning.
+* Blocked by only: The smallest window: only what must be done first.
+
+<details><summary>C</summary>
+
+C: All three (Recommended)
+
+</details>
+
+## [done] what does the link input offer before you type anything?
+`1798627846` `!question` `live` `wizard`\
+`^1798551078`
+
+Task 1798626750: what does the link input offer before you type anything? (from ^1798551078)
+
+* Selected tasks (Recommended): The tasks selected on the page when the window opens are offered
+  first, so you can select in the graph, press ctrl+n and link with one click. Nothing is linked by
+  itself.
+* Nothing: The input is empty until you type.
+* Newest open tasks: The latest open tasks of the project of the new task.
+
+<details><summary>C</summary>
+
+C: selected and newest, selected first
+
+</details>
+
+## [done] what happens to it?
+`1798627845` `!question` `grooming` `live` `cli`\
+`^1798551116`
+
+Task 1798627345: you wrote `any other status: no edit/regroom options`. A backlog task has a `groom`
+button today. What happens to it? (from ^1798551116)
+
+* Keep `groom` (Recommended): Backlog tasks are groomed as now, with keep, todo or rip at the end.
+  They just get no editing and no `regroom`.
+* Remove it: Only drafts and todo tasks can be groomed. A backlog task has to be moved to todo
+  first, and the code and texts for grooming the backlog go away.
+
+<details><summary>C</summary>
+
+C: i forgot about baclklog... backlog should be treated as draft is.
+
+</details>
 
 ## [done] drag and drop of images onto the new task modal window to attach them
 `1798620611` `wizard` `live`\
