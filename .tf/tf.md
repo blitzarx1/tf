@@ -23,9 +23,6 @@ can be done after instruct tf about its extendability and architecture.
 ## [draft] possibility to move status by statuses in ui
 `1798551062`
 
-## [draft] wizard for creation a task
-`1798551078`
-
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -157,6 +154,112 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] a wizard that guides the owner step by step through creating a task
+`1798551078` `live`\
+`<1798561911` `<1798203764` `<1798551116` `<1797603642` `<1796993935` `<1798618916`
+`<1798618917` `<1798618918`\
+`78c2abb7-4683-4fbb-8b08-9c3a26343825` `@33e1108`
+
+The owner wants a wizard for creating a task: a guided step-by-step flow that asks for the task's
+parts in turn, so a new task does not have to be written by hand.
+
+The owner did not yet say where the wizard runs or which fields it asks for.
+
+* Where does the wizard run? On the live page in the browser
+* Which parts of a task does the wizard ask for, and in what order? Title and description only; tags
+  and links are set later
+
+<details><summary>A · A</summary>
+
+A: Original wording: wizard for creation a task
+
+A: `ctrl+n`, or the link `new task` over the search, opens one window in the centre of the page.
+
+   * its fields are the project, the title, the description and the tags; the project and the tags
+     have autocomplete and chips;
+   * the project is filled in: the one whose area takes the most of the screen, else the one of the
+     selected task, else the one with the most tasks;
+   * `create` has `tf new` write a `[draft]` and the view goes to it, `create and groom` starts its
+     grooming too;
+   * Esc keeps what was typed for the next time; an error stays in the window;
+   * a heading in the description becomes a bold line.
+
+   Tried in a browser on macOS; `create and groom` only with the fake model of the tests.
+
+   Committed in 33e1108 on the branch `new-task-window`.
+
+   The owner chose: close, commit, push, merge into main and push, deploy.
+   Pull request: https://github.com/blitzarx1/tf/compare/new-task-window?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: on Windows and Linux most browsers keep ctrl+n for a new window: use the link there.
+
+</details>
+
+## [done] how is it decided whose `tf.md` gets the new task?
+`1798618918` `!question` `cli`\
+`^1797603642`
+
+For 1798551078: one live page serves all your projects (15 registered `.tf`), and the wizard asks
+only for title and description. How is it decided whose `tf.md` gets the new task? (from
+^1797603642)
+
+* Preselected, one click to change (Recommended): The project stands as a chip above the title,
+  already chosen: the only project of your filter, else the one of the selected task, else the one
+  you used last on this page. A click lists the others. It is no step of its own.
+* A step of its own: The wizard starts with the choice of the project, then the title, then the
+  description. Never a wrong guess, but one step more for every task.
+* By the filter only: The project of the filter or of the selected task gets it; with neither the
+  wizard asks you to filter by a project first.
+
+<details><summary>C</summary>
+
+C: preselected, defined by the project area occupied most on the user screen in the moment the
+   wizard was called
+
+</details>
+
+## [done] for 1798551078: what does the last step of the wizard offer?
+`1798618917` `!question` `cli`\
+`^1798551078`
+
+For 1798551078: what does the last step of the wizard offer? (from ^1798551078)
+
+* create, or create and groom (Recommended): `create` writes a `[draft]` and the view flies to its
+  card, where `plan` and `groom` are. A second button, `create and groom`, also starts the grooming,
+  which finds the tags and links you left for later.
+* create only: It writes a `[draft]` and the view flies to its card. Grooming and planning are
+  started from the card.
+* create, and the next one: It writes a `[draft]` and the wizard opens again at the title, to type
+  several tasks in a row. Esc ends it.
+
+<details><summary>C</summary>
+
+C: create, or create and groom (Recommended)
+
+</details>
+
+## [done] for 1798551078: where does the wizard open, and how?
+`1798618916` `!question` `cli`\
+`^1798561911`
+
+For 1798551078: where does the wizard open, and how? (from ^1798561911)
+
+* Over the right bar, key `n` (Recommended): The same place and look as the search `/`: an overlay
+  over the top of the right bar, opened by `n` or by a link `new task` in that bar. The graph stays
+  in view.
+* Centre of the page, key `n`: A wider dialog in the middle, with more room for a long description.
+  It covers a part of the graph while it is open.
+
+<details><summary>C</summary>
+
+C: center of the page, overlay. key - Ctrl+n. the wizard is just one modal window, with inputs for
+   title, description, tags with autocomplete and chips, project with autocomplet and chip
+   (prefilled)
+
+</details>
 
 ## [done] live: one overlay search for the filters and one for the sessions, with `:p` and `:t` modes
 `1798561911` `live`\
