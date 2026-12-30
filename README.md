@@ -224,7 +224,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   meanwhile. After `start implementation` it works in the auto mode of Claude Code, which reviews
   each action by itself; what auto mode would still ask you is denied, because there is no terminal
   to ask in. An agent that ended with no approved plan is `stopped`, and one that went wrong is
-  `failed`, with the file of its output in `~/.tf/.agents`. `continue in terminal` ends the agent
+  `failed`, with the file of its output in `~/.tf/.agents`. A failed session keeps its tasks and its
+  approved plan, and its card says what is left of an implementation: the branch of each repository and how many
+  files are not committed. `continue` sends the agent on where it stopped: the same session, conversation, mode and
+  model. It is off, with the reason, while that conversation is open elsewhere or not on this machine.
+  `restart` begins again with a fresh agent in a session of its own: it implements the approved plan and is told
+  what was left, or plans the open tasks when there was no approved plan. `tf session continue|restart <goal>`
+  does the same in a terminal. `continue in terminal` ends the agent
   while it waits. On its own row the block has the id of the Claude Code session: a click copies
   `tf resume <session>`, to paste in a terminal, at any time. A session has one agent: when the live
   still runs it in the background, `tf resume` ends that agent first, and the terminal goes on with
@@ -305,7 +311,7 @@ lands in another file in silence. The agent uses them so that every agent does t
     again; it is off, and refused by the server, for an outdated plan. When the conversation of the planning
     can go on, you choose the agent: `fresh`, which reads the plan only, or `goes on in its conversation`, with its size.
     A fresh one has a session of its own with a copy of the plan, the other goes on in the same session, with one log. When the agent
-    fails before it began a task the plan waits again. `plan again` plans the tasks anew, `discard` forgets the plan and leaves
+    fails the plan stays with its session, which can be continued or restarted. `plan again` plans the tasks anew, `discard` forgets the plan and leaves
     the tasks. You may groom or plan one of the tasks again meanwhile: when that is done, or when another session began to implement one, the
     plan cannot start any more; a planning that broke off takes nothing from it.
 

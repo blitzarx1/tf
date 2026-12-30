@@ -191,8 +191,8 @@ impl From<&'static str> for No {
 }
 
 /// The session that has the task `id`. One rule for all of the server: the running one with it; else, of the ones
-/// that ended, the newest that changed the task, for a session that only began to look at it takes nothing
-/// from the one before; else the newest with it. None when the owner ended that one: an older one does not get
+/// that ended, the newest that changed the task or whose agent failed, for a session that only began to look at it
+/// takes nothing from the one before; else the newest with it. None when the owner ended that one: an older one does not get
 /// the task back.
 ///
 /// A task goes through several sessions, one after another. What keeps them apart:
@@ -209,7 +209,9 @@ fn attached(id: u64, sessions: &[Session]) -> Option<&Session> {
     if let Some(s) = with().find(|s| s.ended.is_none()) {
         return Some(s);
     }
-    let last = with().filter(|s| s.changed(id)).max_by_key(|s| s.ended);
+    // one whose agent failed has its tasks, also when it came to none of them: it is what the owner continues
+    let had = |s: &&Session| s.changed(id) || !s.left.is_empty();
+    let last = with().filter(had).max_by_key(|s| s.ended);
     let last = last.or_else(|| with().max_by_key(|s| s.ended));
     last.filter(|s| !s.free)
 }
@@ -261,12 +263,56 @@ fn block_of<'a>(
     let left = held.iter().any(|t| open(t));
     match () {
         _ if left && s.saved.is_some() => Block::Planned,
-        _ if !held.is_empty() && done(Stage::Implement) => Block::Implemented,
+        // an agent that failed after it closed the last task: how the session ends is left
+        _ if !held.is_empty() && (done(Stage::Implement) || !left && !s.left.is_empty()) => {
+            Block::Implemented
+        }
         _ if !left => Block::History,
         _ if done(Stage::Plan) => Block::Planned,
         _ if done(Stage::Groom) => Block::Groomed,
         _ => Block::Stopped,
     }
+}
+
+/// Whether the agent of the session failed and the session still has a task: it can be continued or restarted.
+fn failed(s: &Session, sessions: &[Session]) -> bool {
+    let mine = |id: u64| attached(id, sessions).is_some_and(|x| x.id == s.id);
+    s.ended.is_some() && !s.left.is_empty() && !s.free && s.tasks.iter().any(|t| mine(t.0))
+}
+
+/// What is in the folder `dir` of a repository after the work of an agent that failed: the branch, and how
+/// many files are not committed. None when git knows no repository there.
+fn left_in(dir: &Path) -> Option<String> {
+    let mut git = Command::new("git");
+    git.args(["--no-optional-locks", "status", "--porcelain", "--branch"]);
+    let said = git.current_dir(dir).stderr(Stdio::null()).output().ok()?;
+    let said = said.status.success().then_some(said.stdout)?;
+    let said = String::from_utf8_lossy(&said);
+    let mut lines = said.lines();
+    let head = lines.next()?.strip_prefix("## ")?;
+    let head = head.split("...").next().unwrap_or(head);
+    let branch = head.strip_prefix("No commits yet on ").unwrap_or(head);
+    let files = match lines.count() {
+        0 => "nothing uncommitted".to_string(),
+        1 => "1 file not committed".into(),
+        n => format!("{n} files not committed"),
+    };
+    Some(format!("the branch {branch}, {files}"))
+}
+
+/// The text of an approved plan with the ids of the tasks it wrote, which it calls by their keys: who
+/// implements it later has the text only.
+fn with_keys(plan: &str, keys: &[(String, u64)]) -> String {
+    let mut text = plan.trim_end().to_string();
+    let named = keys
+        .iter()
+        .map(|(k, id)| format!("* `{k}` is the task {id}"));
+    let keys: Vec<String> = named.collect();
+    if !keys.is_empty() {
+        let keys = keys.join("\n");
+        text.push_str(&format!("\n\n## Tasks written from this plan\n\n{keys}\n"));
+    }
+    text
 }
 
 /// How far a task is in a stage, and the sessions that were in it: the id, when it began and when it ended.
@@ -732,7 +778,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let ends = match run {
             Some(r) if s.ended.is_none() && r.state.ends() => ",\"ends\":true",
             _ if plan::transient(s.id) => ",\"ends\":true",
-            _ if block.is_some_and(|b| b != Block::History && !s.is_planned()) => ",\"ends\":true",
+            _ if block.is_some_and(|b| b != Block::History) && !waits(s) => ",\"ends\":true",
             _ => "",
         };
         let finalizing = match s.ended.is_none() && s.finalizing {
@@ -767,6 +813,13 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 Some(saved) if mode.is_empty() => format!(",\"plan\":\"{}\"", escape(&saved.text)),
                 _ => mode,
             },
+        };
+        let mode = match failed(s, sessions) {
+            true => {
+                let left = serde_json::Value::from_iter(s.left[1..].iter().cloned());
+                format!("{mode},\"left\":{left}")
+            }
+            false => mode,
         };
         let mode = match s.refused.is_empty() {
             true => mode,
@@ -807,7 +860,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             false => format!("{mode},\"grooms\":[{}]", grooms.join(",")),
         };
         // a plan that could start now, and must not beside what runs
-        let could = waits(s) || planner.is_some_and(Planner::awaits_approval);
+        let broke = failed(s, sessions) && s.stage().is_some_and(|x| x > Stage::Plan);
+        let could = waits(s) || broke || planner.is_some_and(Planner::awaits_approval);
         let why = could.then(|| held(s, sources, &g, home, (sessions, runs, planners)));
         let why = why
             .flatten()
@@ -1098,8 +1152,8 @@ pub(crate) struct Session {
     /// The Claude Code session the agent works in (a UUID), when it said (`Tf-Claude`) or the
     /// server named it: `tf resume` opens it.
     pub(crate) claude: Option<String>,
-    /// The plan the owner saved. With `ended` set it waits for its start; while a session that
-    /// implements it runs, it is kept for the case that its agent fails.
+    /// The approved plan. With `ended` set the owner saved it, or its agent failed, and it waits for its start;
+    /// while a session that implements it runs, it is kept for the case that the agent fails.
     pub(crate) saved: Option<Saved>,
     /// The runs before this one, oldest first: it ended, and ran again with new tasks (`State::reopen`).
     pub(crate) parts: Vec<Part>,
@@ -1125,6 +1179,9 @@ pub(crate) struct Session {
     pub(crate) stays: Vec<Stay>,
     /// The steps of its approved plan; none for a plan with no list of them.
     pub(crate) steps: Vec<Step>,
+    /// Its agent failed: why, then a line for each repository with what is there of its work. The session that
+    /// begins the work again has these lines too, for its agent. Empty for any other.
+    pub(crate) left: Vec<String>,
 }
 
 /// How far a grooming is.
@@ -1416,6 +1473,12 @@ impl Session {
     fn changed(&self, id: u64) -> bool {
         let mut rows = self.stays.iter().filter(|r| r.task == id);
         rows.any(|r| r.done || r.stage == Stage::Implement)
+    }
+
+    /// The stage it was in last, by itself.
+    fn stage(&self) -> Option<Stage> {
+        let own = self.stays.iter().filter(|r| r.task == ALL);
+        own.max_by_key(|r| (r.at, r.stage)).map(|r| r.stage)
     }
 
     /// It ended with a saved plan, which waits for its start as long as the session has its tasks.
@@ -1725,6 +1788,9 @@ pub(crate) struct State {
     broken: BTreeSet<String>,
     /// How often all transcripts were read (`follow_logs`).
     passes: u64,
+    /// What a session whose agent failed had proposed in plan mode, by its id: it is there again when the agent
+    /// goes on. In memory only, as every plan is.
+    unfinished: HashMap<u64, Plan>,
 }
 
 impl State {
@@ -1761,6 +1827,7 @@ impl State {
             calls: Vec::new(),
             broken: BTreeSet::new(),
             passes: 0,
+            unfinished: HashMap::new(),
         };
         st.render();
         st
@@ -1793,7 +1860,7 @@ impl State {
         for n in lost {
             let of = |s: &&Session| s.run == Some(n) && s.ended.is_none();
             if let Some(goal) = self.sessions.iter().find(of).map(|s| s.id) {
-                let _ = self.end(goal);
+                self.fail(goal, vec![LOST.into()]);
             }
         }
         self.count_logs();
@@ -2025,7 +2092,16 @@ impl State {
 
     /// Whether the session has ended, and waits for the owner with no saved plan.
     fn rests(&self, s: &Session) -> bool {
-        s.ended.is_some() && !s.is_planned() && self.block(s) != Block::History
+        let block = || self.block(s);
+        s.ended.is_some() && ![Block::History, self.saved_block(s)].contains(&block())
+    }
+
+    /// The block in which the saved plan of the session waits for its start; one it is never in without a plan.
+    fn saved_block(&self, s: &Session) -> Block {
+        match s.is_planned() {
+            true => Block::Planned,
+            false => Block::History,
+        }
     }
 
     /// The open tasks that are attached to the session, in its order.
@@ -3607,6 +3683,7 @@ impl State {
                 if let Some(x) = old {
                     (new.saved, new.steps) = (x.saved.clone(), x.steps.clone());
                     (new.title, new.summary) = (x.title.clone(), x.summary.clone());
+                    new.left = x.left.clone();
                 }
                 let id = new.id;
                 self.sessions.push(new);
@@ -3749,6 +3826,7 @@ impl State {
         if !told.steps.is_empty() {
             s.steps = told.steps;
         }
+        s.saved = told.saved.or(s.saved.take());
         for r in told.stays {
             match s
                 .stays
@@ -3846,6 +3924,7 @@ impl State {
         let open = s.tasks.iter_mut().filter(|t| t.1 != Status::Done);
         open.for_each(|t| t.1 = Status::Pending);
         (s.ended, s.run, s.free) = (None, None, false);
+        s.left.clear();
         self.sessions.push(s);
         self.plans.retain(|(g, _)| *g != goal);
         self.progress.remove(&goal);
@@ -3937,6 +4016,7 @@ impl State {
             .ok_or("no such session")?;
         s.ended = Some(now());
         s.saved = None;
+        s.left.clear();
         let (root, claude) = (s.root.clone(), s.claude.clone());
         self.plans.retain(|(g, _)| *g != goal);
         self.drafts.retain(|d| d.goal != goal);
@@ -4510,6 +4590,12 @@ impl State {
         if let Some(claude) = claude {
             self.approved(&claude);
             self.takes_steps(&claude, goal, &keys);
+            let plan = self.planner(&claude).map(|p| with_keys(&p.text, &keys));
+            let marks = self.marks_of(goal);
+            let s = self.sessions.iter_mut().find(|s| s.id == goal);
+            if let (Some(s), Some(text)) = (s, plan.filter(|t| !t.is_empty())) {
+                s.saved = Some(Saved { text, marks });
+            }
         }
         if let Some(root) = root.map(Path::to_path_buf).or(home) {
             let n = self.changes.last().map_or(1, |c| c.0 + 1);
@@ -4548,24 +4634,11 @@ impl State {
         let claude = self.running(goal)?.claude.clone();
         let then = claude.as_ref().and_then(|c| self.switch.remove(c));
         let planner = claude.as_deref().and_then(|c| self.planner(c));
-        let mut text = planner.map_or(String::new(), |p| p.text.trim_end().to_string());
-        let named = keys
-            .iter()
-            .map(|(k, id)| format!("* `{k}` is the task {id}"));
-        let keys: Vec<String> = named.collect();
-        if !keys.is_empty() {
-            text.push_str(&format!(
-                "\n\n## Tasks written from this plan\n\n{}\n",
-                keys.join("\n")
-            ));
-        }
+        let text = planner.map_or(String::new(), |p| with_keys(&p.text, &keys));
         let run = self.running(goal)?.run;
         self.plan_committed(goal, root, body);
+        let marks = self.marks_of(goal);
         let s = self.running(goal)?;
-        // the plan is about what the session still has to do; a question it asked is closed already
-        let todo = s.tasks.iter().filter(|t| t.1 != Status::Done);
-        let mark = |t: &(u64, Status)| Some((t.0, self.task(t.0)?.mark()));
-        let marks: Vec<(u64, String)> = todo.filter_map(mark).collect();
         let first = marks
             .first()
             .ok_or("the plan has no task to keep it for")?
@@ -4616,6 +4689,16 @@ impl State {
             None => {}
         }
         Ok(id)
+    }
+
+    /// The tasks a plan of the session is about, each as it is now (`Task::mark`): what the session still has to
+    /// do; a question it asked is closed already.
+    fn marks_of(&self, goal: u64) -> Vec<(u64, String)> {
+        let s = self.sessions.iter().find(|s| s.id == goal);
+        let tasks = s.map_or(&[][..], |s| &s.tasks);
+        let todo = tasks.iter().filter(|t| t.1 != Status::Done);
+        let mark = |t: &(u64, Status)| Some((t.0, self.task(t.0)?.mark()));
+        todo.filter_map(mark).collect()
     }
 
     /// `implement` for a start the owner gave before the plan was saved: a refusal is shown on the card.
@@ -4727,6 +4810,120 @@ impl State {
         Ok(())
     }
 
+    /// The agent of the running session failed: the session ends without its work and can be continued or
+    /// restarted. `left` is why, and what is in its repositories (`Session::left`). The plan it implemented is
+    /// kept with its tasks as they are now, for the agent itself changed them: the open ones, and all of them when only the
+    /// end of the session was left.
+    fn fail(&mut self, goal: u64, left: Vec<String>) {
+        let plan = self.plans.iter().find(|(g, _)| *g == goal);
+        let plan = plan.map(|(_, p)| p.clone());
+        self.refresh();
+        if self.give_up(goal).is_err() {
+            return;
+        }
+        if let Some(mut plan) = plan {
+            plan.withdraw(None);
+            self.unfinished.insert(goal, plan);
+        }
+        let Some(s) = self.sessions.iter().find(|s| s.id == goal) else {
+            return;
+        };
+        let open: Vec<u64> = s.tasks.iter().map(|t| t.0).collect();
+        let open = open.into_iter();
+        let open = open.filter(|id| self.task(*id).is_some_and(|t| t.group() == 0));
+        let mut ids: Vec<u64> = open.collect();
+        if ids.is_empty() {
+            ids = s.tasks.iter().map(|t| t.0).collect();
+        }
+        let mark = |id: u64| Some((id, self.task(id)?.mark()));
+        let marks: Vec<(u64, String)> = ids.into_iter().filter_map(mark).collect();
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            s.left = left;
+            s.saved.iter_mut().for_each(|p| p.marks = marks.clone());
+        }
+    }
+
+    /// The folders an implementation of the session works in, each with its name for the owner: the
+    /// repositories of its tasks, and the worktrees of these tasks.
+    fn places_of(&self, s: &Session) -> Vec<(String, PathBuf)> {
+        let home = self.home.as_deref();
+        let g = Graph::new(&Document::default());
+        let places = Reach::of(&s.tasks, &self.sources, &g).places.into_iter();
+        let mut all: Vec<(String, PathBuf)> = places.map(|p| (index::label(&p, home), p)).collect();
+        let trees = home.map(|h| h.join(".tf").join(".worktrees"));
+        let dirs = |p: &Path| -> Vec<PathBuf> {
+            let all = std::fs::read_dir(p).into_iter().flatten().flatten();
+            let mut all: Vec<PathBuf> = all.map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            all.sort();
+            all
+        };
+        for tree in trees.iter().flat_map(|t| dirs(t)) {
+            let name = tree.file_name().unwrap_or_default().to_string_lossy();
+            let mut ids = name.split('-').filter_map(|id| id.parse().ok());
+            if ids.any(|id| s.has(id)) {
+                all.extend(dirs(&tree).into_iter().map(|p| (tilde(&p, home), p)));
+            }
+        }
+        all
+    }
+
+    /// The session whose agent failed that a request means by `goal`: its id on the page, else a task it has.
+    fn failed_of(&self, goal: u64) -> Result<&Session, String> {
+        let by_id = self.sessions.iter().find(|s| s.id == goal);
+        let found = by_id.filter(|s| failed(s, &self.sessions));
+        let found = found.or_else(|| attached(goal, &self.sessions));
+        found.filter(|s| failed(s, &self.sessions)).ok_or_else(|| {
+            format!("the session {goal} did not fail, or its tasks went on in a later one")
+        })
+    }
+
+    /// The agent of a session that failed goes on where it was, in the same session and conversation, with the
+    /// model it had.
+    fn go_on(&mut self, shared: &Arc<Shared>, goal: u64) -> Result<String, String> {
+        let s = self.failed_of(goal)?;
+        self.takes(s)?;
+        let plans = s.stage().is_none_or(|x| x <= Stage::Plan);
+        if let Some(why) = self.held(s).filter(|_| !plans) {
+            return Err(why);
+        }
+        let (id, root, finalizing) = (s.id, s.root.clone(), s.finalizing);
+        let run = self.runs.iter().find(|r| Some(r.n) == s.run);
+        let model = run.and_then(|r| models::find(&r.model));
+        let mut ids = self.open_of(s);
+        if ids.is_empty() {
+            ids = s.tasks.iter().map(|t| t.0).collect();
+        }
+        let plan = self.unfinished.remove(&id);
+        let work = Work::GoOn { plans };
+        let model = model.unwrap_or(models::DEFAULT);
+        let said = self.start_agent(shared, &root, &ids, work, Some(id), model);
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) {
+            if s.ended.is_none() {
+                s.finalizing = finalizing;
+                self.plans.extend(plan.map(|p| (id, p)));
+            }
+        }
+        Ok(said)
+    }
+
+    /// The work of a session that failed begins again in a new session with a fresh conversation: its approved plan is
+    /// implemented, or its open tasks are planned.
+    fn restart(
+        &mut self,
+        shared: &Arc<Shared>,
+        goal: u64,
+        model: &'static Model,
+    ) -> Result<String, String> {
+        let s = self.failed_of(goal)?;
+        let (id, ids) = (s.id, self.open_of(s));
+        let said = match s.saved.is_some() {
+            true => self.implement(shared, id, false, model),
+            false => self.dispatch(shared, &ids, false, model),
+        }?;
+        self.unfinished.remove(&id);
+        Ok(said)
+    }
+
     /// `end` from the page, which lets the open tasks go. A saved plan is over with it only when its agent
     /// ended well and touched a task of it; else it waits for its start again.
     fn end_from_the_page(&mut self, goal: u64) -> Result<(), &'static str> {
@@ -4751,7 +4948,21 @@ impl State {
         let saved = s.and_then(|s| s.saved.as_ref());
         let saved = saved.ok_or("no such session")?;
         let marks = saved.marks.iter().map(|(id, m)| format!("{id} {m}\n"));
-        Ok(format!("{}\n{}", marks.collect::<String>(), saved.text))
+        let left = s.map_or(&[][..], |s| &s.left);
+        let left = match left {
+            [] => String::new(),
+            [why, places @ ..] => {
+                let places: String = places.iter().map(|p| format!("* {p}\n")).collect();
+                format!(
+                    "# What an agent left that worked this plan before and failed\n\nIt ended so: {why}\n{places}\nGo on with that work, on that branch: look at its commits and at what is not committed before you change anything.\n\n"
+                )
+            }
+        };
+        Ok(format!(
+            "{}\n{left}{}",
+            marks.collect::<String>(),
+            saved.text
+        ))
     }
 
     /// The last commit and the tasks the commits of `root` wrote after the number `since`.
@@ -4892,8 +5103,8 @@ impl State {
             n,
             agent: "claude".into(),
             state: match work {
-                Work::Plan(_) => RunState::Planning,
-                Work::Implement(_) => RunState::Implementing,
+                Work::Plan(_) | Work::GoOn { plans: true } => RunState::Planning,
+                Work::Implement(_) | Work::GoOn { plans: false } => RunState::Implementing,
             },
             log: log.clone(),
             note: String::new(),
@@ -4933,7 +5144,8 @@ impl State {
                 "started claude".into()
             }
             None => {
-                let _ = self.give_up(goal);
+                let why = self.runs.iter().find(|r| r.n == n);
+                self.fail(goal, why.map(|r| r.note.clone()).into_iter().collect());
                 "could not start claude".into()
             }
         }
@@ -5575,6 +5787,20 @@ fn watch(shared: &Arc<Shared>, mut child: std::process::Child, n: u64, path_of: 
             Err(e) => break Err(e),
         }
     };
+    // what an implementation that failed left in its repositories; git may take a while, so the state is not
+    // locked then
+    let places = {
+        let st = shared.state.lock().unwrap();
+        let run = st.runs.iter().find(|r| r.n == n);
+        let broke = !matches!(&status, Ok(s) if s.success());
+        let works = run.is_some_and(|r| r.state == RunState::Implementing && r.note.is_empty());
+        let s = st.sessions.iter().find(|s| s.run == Some(n));
+        let s = s.filter(|_| broke && works);
+        s.map_or(Vec::new(), |s| st.places_of(s))
+    };
+    let left = places.iter();
+    let left = left.filter_map(|(name, p)| Some(format!("{name}: {}", left_in(p)?)));
+    let left: Vec<String> = left.collect();
     let mut st = shared.state.lock().unwrap();
     st.procs.remove(&n);
     let hint = "install it or put it on that PATH, then `tf live restart`";
@@ -5597,16 +5823,16 @@ fn watch(shared: &Arc<Shared>, mut child: std::process::Child, n: u64, path_of: 
     };
     if let Some(r) = st.runs.iter_mut().find(|r| r.n == n) {
         r.state = state;
-        r.note = note;
+        r.note = note.clone();
     }
-    // a failed agent holds no play: its session ends, and stays in the history with its log
+    // a failed agent holds no play: its session ends, with its log, and the owner continues or restarts it
     if state == RunState::Failed {
         let goal = st
             .sessions
             .iter()
             .find(|s| s.run == Some(n) && s.ended.is_none());
         if let Some(goal) = goal.map(|s| s.id) {
-            let _ = st.give_up(goal);
+            st.fail(goal, [vec![note], left].concat());
         }
     }
     // a plan that waited for this conversation to be over
@@ -5729,19 +5955,29 @@ const FRESH: Duration = Duration::from_millis(2500);
 /// home folder the agent works in, `Tf-Run` the number of the agent when the server started it,
 /// `Tf-Claude` the Claude Code session it runs in),
 /// `POST /session/<goal>/update` (body: `<task> <status>` or
-/// `add <task>`) and `DELETE /session/<goal>`. The sessions go to the page inside the graph, so a
+/// `add <task>`), `POST /session/<goal>/continue` and `/restart` (`again`) and `DELETE /session/<goal>`. The sessions go to the page inside the graph, so a
 /// change of them is a `graph` event like any other. `page` says the request comes from the page
 /// (it has an `Origin`), not from the cli: the page ends only a session that
 /// `State::ends_from_the_page` allows.
 fn session(
     s: &mut TcpStream,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     method: &str,
     path: &str,
     body: &str,
     (root, run, claude, page): (Option<&Path>, Option<u64>, Option<&str>, bool),
 ) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    // what is refused here says why in words of its own
+    if let ("POST", ["session", goal, what @ ("continue" | "restart")]) = (method, parts.as_slice())
+    {
+        let goal = goal.parse().unwrap_or(0);
+        let said = again(shared, goal, what, body.trim());
+        return match said {
+            Ok(said) => respond(s, "200 OK", "text/plain", said.as_bytes()),
+            Err(e) => respond(s, "409 Conflict", "text/plain", e.as_bytes()),
+        };
+    }
     let result = {
         let mut st = shared.state.lock().unwrap();
         // the page knows the sessions by their ids, an agent by a task
@@ -5805,6 +6041,24 @@ fn session(
         Err(No::Bad(PAGE_ENDS)) => respond(s, "409 Conflict", "text/plain", PAGE_ENDS.as_bytes()),
         Err(No::Bad(e)) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
     }
+}
+
+/// `POST /session/<goal>/continue` and `/restart` (body: the id of a model, or nothing): the work of a
+/// session whose agent failed goes on (`State::go_on`), or begins again (`State::restart`).
+fn again(shared: &Arc<Shared>, goal: u64, what: &str, model: &str) -> Result<String, String> {
+    let model = models::asked(model)?;
+    let id = shared.state.lock().unwrap().failed_of(goal)?.id;
+    let on = what == "continue";
+    if on {
+        closed(shared, id)?;
+    }
+    let mut st = shared.state.lock().unwrap();
+    let said = match on {
+        true => st.go_on(shared, id),
+        false => st.restart(shared, id, model),
+    };
+    st.render_and_tell(shared);
+    said
 }
 
 /// What a plan command with the goal `-` gets when its Claude Code session has no session here.
@@ -9084,7 +9338,11 @@ mod tests {
         std::fs::write(&file, &text).unwrap();
         let start = || {
             let _ = std::fs::remove_file(&go);
-            let said = call(port, "POST", "/plan/10/implement", "");
+            // the plan is with the session that had it last
+            let json = get(port, "/graph?all=1");
+            let id = json.split("\"planned\":[{\"id\":").nth(1).unwrap();
+            let id = id.split(',').next().unwrap();
+            let said = call(port, "POST", &format!("/plan/{id}/implement"), "");
             assert!(said.ends_with("started claude"), "{said}");
             until(port, "\"state\":\"implementing\"")
         };
@@ -9116,8 +9374,9 @@ mod tests {
         );
         let said = std::fs::read_to_string(home.join("dev/said")).unwrap();
         assert_eq!(said, "/tf -p 10 auto\n");
-        // the failed agent has a session of its own, and nothing to go on with
-        assert!(json.contains("\"history\":[{\"id\":2251"), "{json}");
+        // the failed agent has a session of its own, which has the plan now
+        assert!(json.contains("\"planned\":[{\"id\":2251"), "{json}");
+        assert!(json.contains("\"history\":[{\"id\":10,"), "{json}");
         // it ends well and touched nothing: the end from the page gives the plan back
         start();
         std::fs::write(&go, "0").unwrap();
@@ -10417,6 +10676,208 @@ mod tests {
         );
         assert!(!second.contains(CLAUDE), "{second}");
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn what_an_agent_leaves_is_its_branch_and_what_it_did_not_commit() {
+        let dir = std::env::temp_dir().join(format!("tf-live-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.args(["-c", "user.name=a", "-c", "user.email=a@b"])
+                .args(args);
+            assert!(git.current_dir(&dir).output().unwrap().status.success());
+        };
+        assert_eq!(left_in(&dir), None);
+        git(&["init", "-b", "the-work"]);
+        let said = || left_in(&dir).unwrap();
+        assert_eq!(said(), "the branch the-work, nothing uncommitted");
+        std::fs::write(dir.join("a"), "a").unwrap();
+        assert_eq!(said(), "the branch the-work, 1 file not committed");
+        git(&["add", "a"]);
+        git(&["commit", "-m", "a"]);
+        assert_eq!(said(), "the branch the-work, nothing uncommitted");
+        std::fs::write(dir.join("a"), "b").unwrap();
+        std::fs::write(dir.join("b"), "b").unwrap();
+        assert_eq!(said(), "the branch the-work, 2 files not committed");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_session_whose_agent_failed_is_continued_or_restarted() {
+        let script = "[ \"$1\" = agents ] && { cat \"$(dirname \"$0\")/../dev/open\"; exit; }; echo \"$2 $6 $7 $8\" >> ../said; while [ ! -f ../go ]; do sleep 0.02; done; c=$(cat ../go); rm ../go; exit $c";
+        let (home, port) = disk("failed", script);
+        std::fs::write(home.join("dev/open"), "[]").unwrap();
+        save_a_plan(&home, port);
+        let git = Command::new("git")
+            .args(["init", "-b", "half-done"])
+            .current_dir(home.join("dev/a"))
+            .output();
+        assert!(git.unwrap().status.success());
+        let ask = |path: &str| call(port, "POST", path, "");
+        let fail = |json: &str| {
+            let failed = json.matches("\"left\":[").count();
+            std::fs::write(home.join("dev/go"), "3").unwrap();
+            until_times(port, "\"left\":[", failed + 1)
+        };
+        let said = || -> Vec<String> {
+            let said = std::fs::read_to_string(home.join("dev/said")).unwrap();
+            said.lines().map(str::to_string).collect()
+        };
+        // one that did not fail has neither way
+        for what in ["continue", "restart"] {
+            let no = ask(&format!("/session/10/{what}"));
+            assert!(
+                no.starts_with("HTTP/1.1 409") && no.contains("did not fail"),
+                "{no}"
+            );
+        }
+        assert!(ask("/plan/10/implement").ends_with("started claude"));
+        let json = until(port, "\"state\":\"implementing\"");
+        let id = json.split("\"sessions\":[{\"id\":").nth(1).unwrap();
+        let id = id.split(',').next().unwrap().to_string();
+        let json = fail(&json);
+        let left = "\"left\":[\"dev/a: the branch half-done, 1 file not committed\"]";
+        assert!(json.contains(left), "{json}");
+        assert!(json.contains("\"saved\":{\"changed\":[]}"), "{json}");
+        let show = call(port, "GET", &format!("/plan/{id}/saved"), "");
+        let (note, plan) = (
+            show.find("the branch half-done").unwrap(),
+            show.find("\ndo it\n").unwrap(),
+        );
+        assert!(show.contains("It ended so: ") && note < plan, "{show}");
+        // its conversation is not on this machine, then a terminal has it
+        let on = format!("/session/{id}/continue");
+        let no = ask(&on);
+        assert!(
+            no.starts_with("HTTP/1.1 409") && no.contains("not on this machine"),
+            "{no}"
+        );
+        let uuid = said()[0].rsplit(' ').next().unwrap().to_string();
+        let logs = home.join(".claude/projects/x");
+        std::fs::create_dir_all(&logs).unwrap();
+        let line = format!("{{\"cwd\":\"{}\"}}\n", home.join("dev/a").display());
+        std::fs::write(logs.join(format!("{uuid}.jsonl")), line).unwrap();
+        until(port, "\"takes\":true");
+        let open = format!(r#"[{{"sessionId":"{uuid}","pid":2,"kind":"interactive"}}]"#);
+        std::fs::write(home.join("dev/open"), open).unwrap();
+        assert!(ask(&on).contains("open in a terminal"));
+        std::fs::write(home.join("dev/open"), "[]").unwrap();
+        // the same session goes on in the same conversation; a task names it as well
+        let yes = ask("/session/7/continue");
+        assert!(yes.ends_with("started claude"), "{yes}");
+        let json = until(port, "\"state\":\"implementing\"");
+        assert!(
+            json.contains(&format!("\"sessions\":[{{\"id\":{id},")),
+            "{json}"
+        );
+        assert!(!json.contains("\"left\":["), "{json}");
+        assert!(ask(&on).contains("did not fail"));
+        // it fails again, and a fresh agent has the plan in a session of its own
+        fail(&json);
+        let yes = ask(&format!("/session/{id}/restart"));
+        assert!(yes.ends_with("started claude"), "{yes}");
+        let json = until(port, "\"state\":\"implementing\"");
+        assert!(
+            !json.contains(&format!("\"sessions\":[{{\"id\":{id},")),
+            "{json}"
+        );
+        assert!(!json.contains("\"left\":["), "{json}");
+        fail(&json);
+        let said = said();
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert_eq!(said[1], format!("continue auto --resume {uuid}"));
+        assert!(said[2].starts_with("/tf -p ") && said[2].contains(" auto --session-id "));
+        assert!(!said[2].contains(&uuid));
+        // the next server knows that it failed
+        let port = disk_server(&home, no_start());
+        let json = until(port, left);
+        // the owner lets it go: nothing is left to go on with
+        let id = json.split("\"planned\":[{\"id\":").nth(1).unwrap();
+        let id = id.split(',').next().unwrap();
+        assert!(call(port, "POST", &format!("/plan/{id}/discard"), "").starts_with("HTTP/1.1 200"));
+        assert!(!get(port, "/graph?all=1").contains("\"left\":["));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_agent_that_failed_while_it_planned_plans_again() {
+        let script = "[ \"$1\" = agents ] && { echo '[]'; exit; }; echo \"$2 $6 $7 $8\" >> ../said; while [ ! -f ../go ]; do sleep 0.02; done; c=$(cat ../go); rm ../go; exit $c";
+        let (home, port) = disk("failed-plan", script);
+        let said = || std::fs::read_to_string(home.join("dev/said")).unwrap();
+        call(port, "POST", "/play", "7");
+        until(port, "\"state\":\"planning\"");
+        for _ in 0..250 {
+            if home.join("dev/said").is_file() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let uuid = said().trim().rsplit(' ').next().unwrap().to_string();
+        let logs = home.join(".claude/projects/x");
+        std::fs::create_dir_all(&logs).unwrap();
+        let line = format!("{{\"cwd\":\"{}\"}}\n", home.join("dev/a").display());
+        std::fs::write(logs.join(format!("{uuid}.jsonl")), line).unwrap();
+        // what it proposed is there again when it goes on
+        let add = crate::plan::add_body("first", &[], &["7".into()], "why");
+        let who = format!(
+            "Tf-Root: {}\r\nTf-Claude: {uuid}\r\n",
+            home.join("dev/a").display()
+        );
+        assert!(call_as(port, "POST", "/plan/7/add", &add, &who).starts_with("HTTP/1.1 200"));
+        std::fs::write(home.join("dev/go"), "3").unwrap();
+        // nothing was implemented, so nothing is said of the repositories
+        let json = until(port, "\"left\":[]");
+        assert!(
+            !json.contains("\"saved\"") && !json.contains("\"title\":\"first\""),
+            "{json}"
+        );
+        until(port, "\"takes\":true");
+        assert!(call(port, "POST", "/session/7/continue", "").ends_with("started claude"));
+        let json = until(port, "\"state\":\"planning\"");
+        assert!(json.contains("\"title\":\"first\""), "{json}");
+        std::fs::write(home.join("dev/go"), "3").unwrap();
+        until(port, "\"left\":[]");
+        let yes = call(port, "POST", "/session/7/restart", "");
+        assert!(yes.starts_with("HTTP/1.1 200"), "{yes}");
+        until(port, "\"state\":\"planning\"");
+        std::fs::write(home.join("dev/go"), "0").unwrap();
+        until(port, "\"state\":\"stopped\"");
+        let said = said();
+        let said: Vec<&str> = said.lines().collect();
+        assert_eq!(said[1], format!("continue plan --resume {uuid}"));
+        assert!(
+            said[2].starts_with("/tf -t 7 plan --session-id "),
+            "{said:?}"
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_approved_plan_is_kept_until_its_session_ends() {
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
+        let id = st.sessions[0].id;
+        let marks = st.marks_of(id);
+        st.sessions[0].saved = Some(Saved {
+            text: "do it".into(),
+            marks,
+        });
+        assert!(!st.sessions[0].is_planned());
+        st.fail(id, vec!["it broke".into(), "a: the branch x".into()]);
+        let s = &st.sessions[0];
+        assert!(s.is_planned() && failed(s, &st.sessions));
+        assert!(st.failed_of(2).is_ok());
+        // a session that begins with the task has what was left for its agent, and did not fail itself
+        st.begin(&[2], None, None, None).unwrap();
+        assert!(st.failed_of(2).is_err());
+        let now = st.sessions.iter().find(|s| s.ended.is_none()).unwrap();
+        assert_eq!(now.left.len(), 2);
+        let id = now.id;
+        st.end(id).unwrap();
+        let s = st.sessions.iter().find(|s| s.id == id).unwrap();
+        assert!(s.saved.is_none() && s.left.is_empty());
     }
 
     #[test]

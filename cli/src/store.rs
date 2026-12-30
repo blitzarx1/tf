@@ -106,6 +106,12 @@ CREATE TABLE IF NOT EXISTS session_talk (
 CREATE TABLE IF NOT EXISTS session_free (
     session INTEGER PRIMARY KEY -- a session the owner ended: its open tasks are attached to it no more
 );
+CREATE TABLE IF NOT EXISTS session_left (
+    session INTEGER NOT NULL,   -- a session whose agent failed, or that works after one that did
+    pos     INTEGER NOT NULL,
+    text    TEXT NOT NULL,      -- 0: why it failed; then a line for each repository, with what is there
+    PRIMARY KEY (session, pos)
+);
 CREATE TABLE IF NOT EXISTS session_goal (
     session INTEGER PRIMARY KEY, -- a session whose id is not its goal: an older one has that id
     goal    INTEGER NOT NULL
@@ -362,6 +368,9 @@ impl Store {
         let mut steps = self.db.prepare(
             "SELECT text, tasks, state FROM session_step WHERE session = ?1 ORDER BY pos",
         )?;
+        let mut left = self
+            .db
+            .prepare("SELECT text FROM session_left WHERE session = ?1 ORDER BY pos")?;
         let mut finals = self
             .db
             .prepare("SELECT 1 FROM session_final WHERE session = ?1")?;
@@ -461,6 +470,8 @@ impl Store {
             s.steps = of.collect::<rusqlite::Result<_>>()?;
             s.free = free.exists([s.id as i64])?;
             s.finalizing = finals.exists([s.id as i64])?;
+            let of = left.query_map([s.id as i64], |r| r.get(0))?;
+            s.left = of.collect::<rusqlite::Result<_>>()?;
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
             if let Some(text) = of.last() {
                 let of = marks.query_map([s.id as i64], |r| {
@@ -505,7 +516,8 @@ impl Store {
              DELETE FROM saved; DELETE FROM saved_task; DELETE FROM session_hook; DELETE FROM session_title;
              DELETE FROM session_part; DELETE FROM session_final; DELETE FROM session_service;
              DELETE FROM session_talk; DELETE FROM session_free; DELETE FROM run_model;
-             DELETE FROM session_stage; DELETE FROM session_step; DELETE FROM session_goal;",
+             DELETE FROM session_stage; DELETE FROM session_step; DELETE FROM session_goal;
+             DELETE FROM session_left;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -548,6 +560,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_final (session) VALUES (?1)",
                     params![s.id as i64],
+                )?;
+            }
+            for (at, line) in s.left.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO session_left (session, pos, text) VALUES (?1, ?2, ?3)",
+                    params![s.id as i64, at as i64, line],
                 )?;
             }
             for (at, p) in s.parts.iter().enumerate() {

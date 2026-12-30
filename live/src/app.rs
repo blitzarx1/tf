@@ -1014,7 +1014,10 @@ impl App {
     fn apply(&mut self, input: Input) {
         let input = model::with_plans(input);
         // a plan that started was not refused in the end
-        let waits = |r: &(u64, String)| input.planned.iter().any(|s| s.id == r.0);
+        let waits = |r: &(u64, String)| {
+            let mut all = input.planned.iter().chain(&input.history);
+            all.any(|s| s.id == r.0)
+        };
         self.start_refused = self.start_refused.take().filter(waits);
         // the words are about the result that is there
         let ready = |g: &model::Grooming| g.state == model::GroomState::Ready;
@@ -3788,9 +3791,10 @@ impl App {
                 self.groom_ui(ui, s, g, place);
             }
         }
+        self.failed_ui(ui, s, place);
         self.saved_ui(ui, s, place);
-        // the view of a task has the button at its top
-        if s.next == Some(model::Next::Plan) && task.is_none() {
+        // the view of a task has the button at its top; `restart` plans the tasks of a failed session
+        if s.next == Some(model::Next::Plan) && task.is_none() && s.left.is_none() {
             let open = model::open_tasks(&self.input, s.id);
             ui.push_id(("play", place), |ui| self.play_button(ui, &open));
         }
@@ -3800,6 +3804,62 @@ impl App {
                     id of its conversation still resumes it";
         if s.ends && ui.small_button("end").on_hover_text(hint).clicked() {
             END.with(|e| e.set(Some(s.id)));
+        }
+    }
+
+    /// The two ways on with a session whose agent failed: its conversation goes on, or a fresh agent begins its
+    /// work again. Over them stands what the agent left in the repositories, under them why the live refused.
+    fn failed_ui(&self, ui: &mut egui::Ui, s: &model::Session, place: &str) {
+        let Some(left) = &s.left else { return };
+        ui.add_space(4.0);
+        for line in left {
+            let text = RichText::new(format!("left in {line}")).small();
+            ui.add(egui::Label::new(text.color(colors().muted)).wrap());
+        }
+        self.held_ui(ui, s);
+        let model = self.models_ui(ui, ("restart", s.id), None, s.advice.as_ref());
+        let planned = s.saved.as_ref().is_some_and(|p| p.changed.is_empty());
+        let fits = s.saved.is_none() || planned;
+        ui.push_id(("failed", place), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let hint = "the agent goes on where it failed, in this session and with its own model: it remembers \
+                            all that was said";
+                let may = s.takes && s.held.is_empty();
+                let on = ui.add_enabled(may, egui::Button::new("continue"));
+                let why = match s.held.is_empty() {
+                    true => &s.busy,
+                    false => &s.held,
+                };
+                if on.on_hover_text(hint).on_disabled_hover_text(why).clicked() {
+                    Self::say(s.id, "continue", String::new());
+                }
+                let hint = match planned {
+                    true => "a fresh agent implements the approved plan in a new session: it is told what is left",
+                    false => "a fresh agent plans the open tasks again in a new session",
+                };
+                let may = fits && s.held.is_empty();
+                let again = ui.add_enabled(may, egui::Button::new("restart"));
+                let why = match fits {
+                    true => &s.held,
+                    false => "its tasks were changed since: plan it again",
+                };
+                let again = again.on_hover_text(hint).on_disabled_hover_text(why);
+                if again.clicked() {
+                    Self::say(s.id, "restart", model);
+                }
+            });
+        });
+        if s.saved.is_none() {
+            self.refused_ui(ui, s);
+        }
+    }
+
+    /// Why the live did not start an agent for the session at the last click; mostly nothing.
+    fn refused_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+        let refused = self.start_refused.as_ref().filter(|r| r.0 == s.id);
+        let why = refused.map_or(&s.refused, |r| &r.1);
+        if !why.is_empty() {
+            self.line(ui, why, |t| t.small().color(colors().warn));
         }
     }
 
@@ -3847,7 +3907,9 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             let size = egui::vec2(10.0, 10.0);
             let (r, dot) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let (name, color, radius) = if s.saved.is_some() {
+            let (name, color, radius) = if s.left.is_some() {
+                ("session failed", colors().fail, 4.0)
+            } else if s.saved.is_some() && !running {
                 ("plan saved", model::State::Planned.color(), 3.0)
             } else if running {
                 let wave = (ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5;
@@ -4033,12 +4095,18 @@ impl App {
             );
             self.line(ui, &text, |t| t.color(colors().orange));
         }
-        self.held_ui(ui, s);
-        let model = self.models_ui(ui, ("start", s.id), None, s.advice.as_ref());
-        Self::look_ui(ui, s.looks, "looking at the plan...", "");
-        let on = s.takes && Self::way_ui(ui, s, false);
+        // the start of a failed one is `failed_ui`
+        let failed = s.left.is_some();
+        let (mut model, mut on) = (String::new(), false);
+        if !failed {
+            self.held_ui(ui, s);
+            model = self.models_ui(ui, ("start", s.id), None, s.advice.as_ref());
+            Self::look_ui(ui, s.looks, "looking at the plan...", "");
+            on = s.takes && Self::way_ui(ui, s, false);
+        }
         ui.push_id(place, |ui| {
             ui.horizontal_wrapped(|ui| {
+if !failed {
                 let start = RichText::new("▶ start implementation").color(colors().ink);
                 let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
                 let hint =
@@ -4050,6 +4118,7 @@ impl App {
                     let how = format!("{model} {how}").trim().to_string();
                     Self::say(s.id, "implement", how);
                 }
+}
                 let hint = "forget this plan and plan the open tasks of the session again";
                 if ui.small_button("plan again").on_hover_text(hint).clicked() {
                     Self::say(s.id, "again", String::new());
@@ -4061,11 +4130,7 @@ impl App {
                 }
             });
         });
-        let refused = self.start_refused.as_ref().filter(|r| r.0 == s.id);
-        let why = refused.map_or(&s.refused, |r| &r.1);
-        if !why.is_empty() {
-            self.line(ui, why, |t| t.small().color(colors().warn));
-        }
+        self.refused_ui(ui, s);
         ui.add_space(4.0);
     }
 
@@ -9089,6 +9154,40 @@ mod tests {
         assert_eq!(said(&bare, &[start]), is("fresh"));
         app.start_refused = Some((1, "its conversation is open".into()));
         assert!(drawn_text(|ui| app.saved_ui(ui, &s, "card")).contains("is open"));
+    }
+
+    #[test]
+    fn a_failed_session_is_continued_or_restarted() {
+        let app = app(TWO);
+        let session = |more: &str| -> model::Session {
+            let json = format!(
+                r#"{{"id":1,"ended":5,"next":"plan","left":["dev/a: the branch x, 3 files not committed"]{more},"tasks":[{{"id":1}}]}}"#
+            );
+            serde_json::from_str(&json).unwrap()
+        };
+        let said = |s: &model::Session, text: &str| {
+            let _ = take_plan();
+            click_all(&[text], |ui| app.next_ui(ui, s, "card", None));
+            take_plan()
+        };
+        let drawn = |s: &model::Session| drawn_text(|ui| app.next_ui(ui, s, "card", None));
+        let planned = r#","takes":true,"block":"planned","saved":{"changed":[]}"#;
+        for more in [r#","takes":true"#, planned] {
+            let s = session(more);
+            assert_eq!(said(&s, "continue"), [(1, "continue", String::new())]);
+            assert_eq!(said(&s, "restart"), [(1, "restart", String::new())]);
+            let text = drawn(&s);
+            assert!(text.contains("left in dev/a: the branch x, 3 files not committed"));
+            // these two are the way on: no other start stands beside them
+            assert!(!text.contains("start implementation") && !text.contains("goes on in"));
+        }
+        // a conversation that is open elsewhere does not go on, and a changed plan does not start
+        let busy = session(r#","busy":"it runs in a terminal""#);
+        assert_eq!(said(&busy, "continue"), []);
+        assert_eq!(said(&busy, "restart").len(), 1);
+        let old = session(r#","takes":true,"block":"planned","saved":{"changed":[1]}"#);
+        assert_eq!(said(&old, "restart"), []);
+        assert_eq!(said(&old, "plan again"), [(1, "again", String::new())]);
     }
 
     #[test]

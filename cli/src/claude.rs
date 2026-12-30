@@ -32,6 +32,8 @@ pub enum Work<'a> {
     Plan(&'a [u64]),
     /// To implement the saved plan of this goal: it is approved already, so there is no plan mode.
     Implement(u64),
+    /// To go on where it failed, in plan mode when it planned: its conversation has all it needs.
+    GoOn { plans: bool },
 }
 
 /// The shell line that starts Claude Code for `work` with the model `model`, as the session `session`; it
@@ -54,15 +56,16 @@ pub fn start_line(
     let (command, mode) = match work {
         Work::Plan(ids) => {
             let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
-            (format!("-t {}", ids.join(" ")), "plan")
+            (format!("/tf -t {}", ids.join(" ")), "plan")
         }
-        Work::Implement(goal) => (format!("-p {goal}"), "auto"),
+        Work::Implement(goal) => (format!("/tf -p {goal}"), "auto"),
+        Work::GoOn { plans } => ("continue".into(), if plans { "plan" } else { "auto" }),
     };
     let how = if again { "--resume" } else { "--session-id" };
     let dirs = dirs.iter().map(|d| quote(&d.to_string_lossy()));
     let dirs: String = dirs.map(|d| format!(" --add-dir {d}")).collect();
     format!(
-        "claude -p \"/tf {command}\" --model {} --permission-mode {mode} {how} {session}{dirs} --mcp-config {} --permission-prompt-tool {}",
+        "claude -p \"{command}\" --model {} --permission-mode {mode} {how} {session}{dirs} --mcp-config {} --permission-prompt-tool {}",
         model.id,
         quote(&host.to_string()),
         host::TOOL,
@@ -221,6 +224,15 @@ mod tests {
                 Path::new("/tf"),
                 &["/my work".into()],
             );
+            for (plans, mode) in [(true, "plan"), (false, "auto")] {
+                let work = Work::GoOn { plans };
+                let on = start_line(work, m, "s", true, Path::new("/tf"), &[]);
+                let start = format!(
+                    "claude -p \"continue\" --model {} --permission-mode {mode} --resume s ",
+                    m.id
+                );
+                assert!(on.starts_with(&start), "{on}");
+            }
             assert!(on.contains(" --add-dir '/my work' --mcp-config "), "{on}");
             assert!(on.contains(&format!("--model {} ", m.id)) && on.contains("--resume s "));
         }

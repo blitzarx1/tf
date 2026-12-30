@@ -21,6 +21,7 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
        tf session update <goal_id> --add <task_id>
        tf session step <goal_id> <n>
        tf session end <goal_id>
+       tf session continue|restart <goal_id>
        tf session picked
        tf session hooks [<name>]
   The one tf live of the machine serves every project; a session is of the project the command is
@@ -37,6 +38,9 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
   step      the step <n> of the approved plan is worked now (the numbered list under `## Steps`, the
             first is 1): the ones before it are done
   end       the session is over; the owner goes on with its open tasks on the page
+  continue  the agent of a session that failed goes on in its conversation, in the background
+  restart   a fresh agent begins the work of a session that failed again: with its approved plan
+            (`tf -p`), else by planning its open tasks (`tf -t`). Both print why when they are refused
   hooks     list the session hooks for this folder: the small agent calls the live makes by itself when
             the planning of a session starts, when its plan is ready and when its implementation is over.
             A hook is a file `.tf/hook/<name>.md` of the nearest .tf, of one above it or of ~/.tf, or part
@@ -103,6 +107,13 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 .map_err(|_| format!("`{n}` is not the number of a step"))?
                 .to_string(),
             wait: 0,
+        })),
+        [what @ ("continue" | "restart"), goal] => Ok(Cmd::Send(Request {
+            method: "POST",
+            path: format!("/session/{}/{what}", id(goal)?),
+            body: String::new(),
+            // Claude Code is asked whether a terminal has the conversation open
+            wait: 30,
         })),
         ["hooks"] => Ok(Cmd::Hooks(None)),
         ["hooks", name] => Ok(Cmd::Hooks(Some(name.to_string()))),
@@ -228,10 +239,10 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             println!(
                 "tf session: {}",
-                if req.method == "POST" && req.path == "/session" {
-                    format!("started {body}")
-                } else {
-                    "ok".into()
+                match req.path.rsplit('/').next() {
+                    Some("session") if req.method == "POST" => format!("started {body}"),
+                    Some("continue" | "restart") => body.trim().to_string(),
+                    _ => "ok".into(),
                 }
             );
             ExitCode::SUCCESS
@@ -281,6 +292,7 @@ mod tests {
         assert_eq!(p(&["update", "5", "6", "done"]).unwrap().body, "6 done");
         assert_eq!(p(&["update", "5", "--add", "9"]).unwrap().body, "add 9");
         assert_eq!(p(&["end", "5"]).unwrap().method, "DELETE");
+        assert_eq!(p(&["restart", "5"]).unwrap().path, "/session/5/restart");
         assert_eq!(p(&["picked"]).unwrap().path, "/pick");
         assert_eq!(
             cmd(&["hooks", "title"]),
@@ -292,6 +304,8 @@ mod tests {
             &["update", "5", "6", "odd"],
             &["end"],
             &["picked", "5"],
+            &["continue"],
+            &["restart", "x"],
             &["wait"],
             &["go"],
             &[],

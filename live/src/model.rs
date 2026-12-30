@@ -355,9 +355,13 @@ pub struct Session {
     /// The plan waits for the owner: the page may approve it.
     #[serde(default)]
     pub approve: bool,
-    /// The owner saved its plan, and it waits for its start.
+    /// The owner saved its plan, or the agent that implemented it failed, and it waits for its start.
     #[serde(default)]
     pub saved: Option<SavedPlan>,
+    /// Its agent failed and it still has its tasks: what is in each repository of the work, a line for each. The
+    /// note of the agent says why. None for a session that did not fail.
+    #[serde(default)]
+    pub left: Option<Vec<String>>,
     /// Why the start with another model did not go on after its plan was saved; mostly empty.
     #[serde(default)]
     pub refused: String,
@@ -397,6 +401,9 @@ pub struct Session {
     /// An agent in the background may go on with its conversation.
     #[serde(default)]
     pub takes: bool,
+    /// Why none may.
+    #[serde(default)]
+    pub busy: String,
     /// How long its conversation is, in tokens: what goes on with it reads all of them. 0 when it is not
     /// known.
     #[serde(default)]
