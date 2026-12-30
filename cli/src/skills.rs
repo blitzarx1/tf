@@ -4,7 +4,7 @@
 //! home folder holds the current folder, `$HOME/.tf` not included, and prints the skills it finds, nearest
 //! `.tf` first. `$HOME/.tf/skill` is the shipped set and is never listed. `tf skills new` makes one.
 
-use crate::index;
+use crate::{codegraph, index};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -22,7 +22,8 @@ pub const USAGE: &str = "usage: tf skills
   `.tf` is shadowed by it: it is listed, marked, and not to be loaded. A SKILL.md with no `name` or
   `description` in its frontmatter is reported on stderr and skipped, and so is one whose `name` is
   not the name of its folder. With none found it prints nothing and succeeds. A `.tf` on the way that
-  is not registered is an error: `tf init` registers it.
+  is not registered is an error: `tf init` registers it. When the project has an index of its code, the
+  last line is `tf code<TAB>-<TAB><what it is for>`: a command, not a skill.
   new   makes the custom skill <name> (lowercase letters, digits and `-`) of the nearest `.tf` with
         this description, and prints the path of its SKILL.md, to be written then; one that exists is
         refused";
@@ -243,6 +244,9 @@ pub fn run(args: &[String]) -> ExitCode {
     }
     for l in out {
         println!("{l}");
+    }
+    if codegraph::usable(&dir, home.as_deref(), &entries) {
+        println!("{}", codegraph::LINE);
     }
     ExitCode::SUCCESS
 }

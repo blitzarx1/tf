@@ -1,5 +1,6 @@
 mod account;
 mod claude;
+mod codegraph;
 mod config;
 mod context;
 mod deps;
@@ -38,7 +39,7 @@ use std::process::ExitCode;
 const USAGE: &str = r#"usage: tf <command>
 
 commands:
-  init    create the .tf folder of the current project and register it in the index of ~/.tf
+  init    create the .tf folder of the current project and register it in the index of ~/.tf: tf init [--codegraph]
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
   new     create a task, last of its priority in its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug|--job]
@@ -62,6 +63,7 @@ commands:
   resume  open a session of Claude Code in this terminal, in place of the agent the live runs on it: tf resume <session>
   skills  list the custom skills of the nearest .tf and of the ones above it: tf skills
   config  the settings of the project, how its sessions work and end: tf config [<key> <value>|-]
+  code    ask the codegraph index of the project, when it has one: tf code [explore|query|node|callers|callees|impact|affected|status ...]
   update  update tf in ~/.tf to the latest version and list the files touched; does nothing when it
           is the latest: tf update [--force]
   version print the version of this tf: tag and commit
@@ -70,16 +72,16 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 27] = [
+const COMMANDS: [&str; 28] = [
     "init", "sync", "roots", "new", "prepare", "edit", "todo", "backlog", "done", "rip", "type",
     "priority", "list", "deps", "context", "work", "tags", "live", "session", "plan", "hook",
-    "host", "resume", "skills", "config", "update", "version",
+    "host", "resume", "skills", "config", "code", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
 fn help(cmd: &str) -> Option<String> {
     let text = match cmd {
-        "init" => "usage: tf init\n  creates the .tf folder (and its tf.md) of the current project and registers its home folder in\n  the index, $HOME/.tf/projects; a .tf that exists already is only registered. The other commands\n  find a .tf by that index (`tf roots` prints it)".to_string(),
+        "init" => init::USAGE.to_string(),
         "sync" => sync::USAGE.to_string(),
         "roots" => index::ROOTS_USAGE.to_string(),
         "new" => task::NEW_USAGE.to_string(),
@@ -104,6 +106,7 @@ fn help(cmd: &str) -> Option<String> {
         "resume" => resume::USAGE.to_string(),
         "skills" => skills::USAGE.to_string(),
         "config" => config::USAGE.to_string(),
+        "code" => codegraph::USAGE.to_string(),
         "update" => "usage: tf update [--force]\n  updates tf in ~/.tf to the latest version and lists the files touched; does nothing when it\n  is the latest\n  --force, -f  update anyway".to_string(),
         "version" => "usage: tf version\n  prints the version of this tf: tag and commit".to_string(),
         _ => return None,
@@ -146,11 +149,7 @@ fn main() -> ExitCode {
         }
     }
     match args.first().map(String::as_str) {
-        Some("init") if args.len() == 1 => init::run(),
-        Some("init") => {
-            eprintln!("tf init takes no arguments\n\n{USAGE}");
-            ExitCode::from(2)
-        }
+        Some("init") => init::run(&args[1..]),
         Some("update") if args.len() == 1 => update::run(false),
         Some("update") if args.len() == 2 && matches!(args[1].as_str(), "--force" | "-f") => {
             update::run(true)
@@ -182,6 +181,7 @@ fn main() -> ExitCode {
         Some("resume") => resume::run(&args[1..]),
         Some("skills") => skills::run(&args[1..]),
         Some("config") => config::run(&args[1..]),
+        Some("code") => codegraph::run(&args[1..]),
         Some("type") => task::run_type(&args[1..]),
         Some("priority") => task::run_priority(&args[1..]),
         Some(c @ ("todo" | "backlog" | "done" | "rip")) => {

@@ -167,6 +167,48 @@ fn plan(a: &Args) -> String {
     }
 }
 
+/// A question to the index of the code; the options are left out.
+fn code(a: &Args) -> String {
+    let Some((cmd, rest)) = a.0.split_first() else {
+        return "read how to ask the index of the code".into();
+    };
+    // the option that takes no value is one of a few; any other one takes the word after it
+    let alone = [
+        "-j",
+        "--json",
+        "-q",
+        "--quiet",
+        "--strict",
+        "--stdin",
+        "--symbols-only",
+        "--cross-tier",
+    ];
+    let mut words: Vec<&str> = Vec::new();
+    let mut value = false;
+    for w in rest {
+        if !std::mem::take(&mut value) && !w.starts_with('-') {
+            words.push(w);
+        } else if w.starts_with('-') {
+            value = !alone.contains(&w.as_str()) && !w.contains('=');
+        }
+    }
+    let of = match (words.is_empty(), a.one(&["-f", "--file"])) {
+        (true, Some(file)) => file.to_string(),
+        _ => words.join(" "),
+    };
+    match cmd.as_str() {
+        "explore" => format!("explore the code: \"{of}\""),
+        "query" => format!("find the symbols like `{of}`"),
+        "node" => format!("read `{of}` in the index of the code"),
+        "callers" => format!("find who calls `{of}`"),
+        "callees" => format!("find what `{of}` calls"),
+        "impact" => format!("see what a change of `{of}` reaches"),
+        "affected" => "find the tests that a change reaches".into(),
+        "status" => "see how big the index of the code is".into(),
+        _ => "ask the index of the code".into(),
+    }
+}
+
 /// What the call does. A call that is not known, or that asks for its help, is said so.
 pub fn explain(call: &str) -> String {
     let mut words = words(call);
@@ -245,6 +287,7 @@ pub fn explain(call: &str) -> String {
             Some(key) => format!("write the setting `{key}` of the project"),
             None => "read the settings of the project".into(),
         },
+        "code" => code(&a),
         "update" => "update tf".into(),
         "version" | "--version" => "print the version of tf".into(),
         other => format!("`tf {other}`, no command of tf"),
@@ -299,6 +342,15 @@ mod tests {
             ),
             ("tf new --agent 'a b' -t c", "write the new task \"a b\""),
             ("tf work 5 --diff a.rs", "read the changes made for task 5"),
+            ("tf code callers -l 5 held", "find who calls `held`"),
+            (
+                "tf code node -f a.rs --symbols-only",
+                "read `a.rs` in the index of the code",
+            ),
+            (
+                "tf code explore 'how it runs' | head",
+                "explore the code: \"how it runs\"",
+            ),
             ("tf help list", "read the help of `tf list`"),
             ("tf plan --help", "read the help of `tf plan`"),
         ] {

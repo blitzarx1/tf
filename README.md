@@ -76,6 +76,10 @@ of it), outside one in the current folder. It registers the home folder of that 
 `~/.tf/projects` (one absolute path per line, sorted). A `.tf` that exists already is only
 registered; it fails, and writes nothing, when that is done too.
 
+`tf init --codegraph` also makes an index of the code with [codegraph](https://github.com/colbymchenry/codegraph), in a project
+that has a `.tf` already too. It is optional, and tf does not install it (`npm i -g @colbymchenry/codegraph`): without it nothing is
+written. The index is the folder `.codegraph/` beside the `.tf`; git does not see it, and you may delete it at any time.
+
 `~/.tf` knows every other `.tf` through that index, and the cli finds a `.tf` only there, never by
 walking the disk: the same index and the same folder give the same file.
 
@@ -261,6 +265,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   `deploy-commands` and `instructions`, your own words. They are a custom skill of the project,
   `.claude/skills/tf-<project>-settings/SKILL.md`, which the agent reads as any other: edit it by hand if you like, and
   commit it to share it, for tf does not. A file with a setting that tf does not know is refused with its line, and never written over.
+* `tf code <command> ...` asks the codegraph index of the project, when it has one: `explore "<question>"`, `query`, `node`, `callers`,
+  `callees`, `impact`, `affected` and `status`. It brings the index up to date first, and always runs codegraph with no telemetry
+  (`DO_NOT_TRACK=1`). `tf code` alone prints how an agent uses it. The agent is told of it by the last line of `tf skills`, only
+  where there is an index and a `codegraph` on the `PATH`; everywhere else it works without, and reads nothing about it.
 * `tf plan add|prepare|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
   agent plans it proposes the tasks it derives; they show on the live page, in
   the session, with the questions of the plan, where the owner declines, renames and answers, and nothing is written to `tf.md` (the

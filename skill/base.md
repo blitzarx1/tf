@@ -474,7 +474,8 @@ anything but letters and digits. `tf skills new <name> -d <description>` makes o
   the file that `tf skills` names;
 * `tf skills` lists them: it takes from the index every registered `.tf` whose home folder holds the
   current folder, up to (not including) `$HOME`, so the same index always gives the same answer; the
-  agent runs it before plan mode, in every command (rule 11 of `tf`);
+  agent runs it before plan mode, in every command (rule 11 of `tf`). A last line `tf code` says that the project has an
+  index of its code;
 * a `.tf` serves its file tree, so its custom skills apply to every `.tf` below it, as the shipped
   skills of `$HOME/.tf` apply to all;
 * the priority: the nearest `.tf`, then the farther ones up to `$HOME/.tf`, then the shipped skills;

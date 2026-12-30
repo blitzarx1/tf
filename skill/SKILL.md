@@ -23,6 +23,7 @@ every time, and what it answers costs no reasoning.
 | levels of context (rule 1) | `tf context <id>...`, then wider only when needed | reading a project to find the few tasks that matter |
 | the work of a finished task | `tf work <id>`, then `--diff <path>` or `--plan` | searching the code for what a task made and why |
 | the index | `tf list` with its filters, `tf deps`, `tf skills`, `tf roots` | opening files, following links by hand, guessing an order |
+| the index of the code, when the last line of `tf skills` is `tf code` | `tf code` prints how to ask it | searching and reading files to find where something is and what a change touches |
 | the tags (`base.md`, `## tags`) | `tf tags`, `tf tags --search <text>` | reading tasks to guess what a tag means |
 | saved plans (rule 13) | write the plan so that it is enough by itself; `tf -p <goal>` implements it | the conversation of the planning, which the implementation does not carry; investigating twice |
 | parallel sessions (rule 12) | plan what the play names and nothing more; end your session | waiting: other plans go on beside yours, and the live keeps implementations apart |
@@ -218,7 +219,8 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     way every time, and prints
     `<name>`, the path of `SKILL.md` and the description, nearest `.tf` first (a line ending in
     `shadowed by <path>` is replaced by the nearer skill: do not load it). `$HOME/.tf/skill` is the
-    shipped set, not custom. Without `tf` on the `PATH`, do by hand what the command does: every
+    shipped set, not custom. A last line `tf code` is no skill: the project has an index of its code, so run
+    `tf code` before you search or read the code. Without `tf` on the `PATH`, do by hand what the command does: every
     `.claude/skills/tf-*/SKILL.md` in the home folder of the nearest `.tf` and of each registered `.tf` above it (the lines of
     `$HOME/.tf/projects` that hold the current folder), one by one, up to `$HOME`.
     Tell the owner which ones you found

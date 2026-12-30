@@ -1,12 +1,20 @@
 //! `tf init`: creates the `.tf` folder of the current project and registers it in the index of
 //! `$HOME/.tf` (`index`), which is how the other commands find it.
 
-use crate::index;
 use crate::tfmd::World;
+use crate::{codegraph, index};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
+
+pub const USAGE: &str = "usage: tf init [--codegraph]
+  creates the .tf folder (and its tf.md) of the current project and registers its home folder in
+  the index, $HOME/.tf/projects; a .tf that exists already is only registered. The other commands
+  find a .tf by that index (`tf roots` prints it).
+  --codegraph  also makes the codegraph index of the code, `.codegraph/` beside the `.tf`, for a `.tf`
+               that exists too; `codegraph` has to be on the PATH, and git does not see the index.
+               Agents ask it with `tf code`";
 
 /// The first task of a new `tf.md`: already done, it explains how to use tf. `{id}` is the id.
 const TEMPLATE: &str = r##"## [done] set up `tf` in this project
@@ -108,7 +116,23 @@ fn free_id(world: &World, now: u64) -> u64 {
     (now..).find(|id| !taken.contains(id)).unwrap_or(now)
 }
 
-pub fn run() -> ExitCode {
+pub fn run(args: &[String]) -> ExitCode {
+    let graph = match args {
+        [] => false,
+        [one] if one == "--codegraph" => true,
+        _ => {
+            eprintln!("tf init: bad arguments\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let path = env::var_os("PATH");
+    if graph && codegraph::find(path.as_deref()).is_none() {
+        let how = codegraph::INSTALL;
+        eprintln!(
+            "tf init: `codegraph` is not on the PATH, nothing written: install it with `{how}`"
+        );
+        return ExitCode::FAILURE;
+    }
     let cwd = match env::current_dir() {
         Ok(d) => d,
         Err(e) => {
@@ -134,7 +158,25 @@ pub fn run() -> ExitCode {
         eprintln!("tf init: $HOME is not set, the `.tf` is not registered");
         return ExitCode::FAILURE;
     };
-    match register(tf, &home) {
+    let registered = register(tf, &home);
+    if graph && registered.is_ok() {
+        let root = tf.parent().unwrap_or(Path::new("."));
+        if matches!(registered, Ok(true)) {
+            println!("registered {}", tf.display());
+        }
+        return match codegraph::init(root, path.as_deref()) {
+            Ok(made) => {
+                let what = if made { "made" } else { "exists already:" };
+                println!("{what} {}", root.join(".codegraph").display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("tf init: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    match registered {
         Ok(true) => {
             println!(
                 "registered {} in {}",
