@@ -43,6 +43,11 @@ what tf reads from git.
 How tasks and links are laid out and drawn as a picture: trees, areas, wires, focus, zoom and
 movement of the view.
 
+## `grooming`
+
+Putting a draft or a backlog task in order before planning: what the model reads and proposes, and
+how the owner corrects and accepts it.
+
 ## `install`
 
 How tf gets on a machine and stays current: the installer, `tf update`, the dependencies and the
@@ -67,3 +72,8 @@ again, and which conversation it belongs to.
 
 The instructions an agent follows: the shipped skills, their rules and steps, and how custom skills
 of the owner refine them.
+
+## `wizard`
+
+The window of the live page that creates a task: its fields, what it offers while the owner types,
+and what it sends to the server.

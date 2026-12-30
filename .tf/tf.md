@@ -23,25 +23,6 @@ can be done after instruct tf about its extendability and architecture.
 ## [draft] possibility to move status by statuses in ui
 `1798551062`
 
-## [todo] drag and drop of images onto the new task modal window to attach them
-`1798620611` `wizard` `live`
-
-The new task modal window should accept images by drag and drop, so that an image can be attached
-while the task is being created.
-
-- Dropping an image onto the modal attaches it to the new task.
-- This is only for the new task modal, not for existing tasks.
-
-* Where should an attached image be stored? Copied into the project folder next to `tf.md`, with the
-  task linking to the file
-* Which image formats should be accepted? Common web formats only: PNG, JPEG, GIF, WebP
-
-<details><summary>A</summary>
-
-A: Original wording: drag and drop support for attaching images to new task modal window
-
-</details>
-
 ## [draft] workspaces: sessions, tasks
 `1798621179` `workspaces`
 
@@ -161,37 +142,62 @@ A: Original wording: grooming improvements
 
 </details>
 
-## [todo] the new task modal lets the owner select the type of the task
-`1798625804` `live` `wizard`
+## [todo] a failed session is not final: the owner can continue or restart it
+`1798626267` `session` `live` `cli`
 
-The modal window that creates a new task on the live page should allow the owner to select the type
-of the task.
+A session that failed must not be in a terminal state. Today a failure is the end of it, and the
+owner has no way to go on from there.
 
-This way the type is set by the owner when the task is written.
+Wanted: every failed session, whatever the failure was, gives the owner options for what to do next:
 
-* Which types does the modal offer? task, bug, question and job
-* Which type is selected when the modal opens? task
+- **continue**: go on with the failed session in its own conversation. It is offered only when that
+  conversation can be resumed;
+- **restart**: start a new conversation on top of the same work. What the failed session left behind
+  is kept: its branch, its worktree and its changes. It is offered for every failed session.
 
-<details><summary>A</summary>
+Both options are given in two places:
 
-A: Original wording: new task modal: allow select task type
-
-</details>
-
-## [todo] grooming should consider the task type as well and propose a change when it does not fit
-`1798625841` `grooming` `format`
-
-Grooming should think about the task type as well, not only the title and the description.
-
-- The type is one of `bug`, `question` or `task`.
-- Grooming should check whether the type fits what the task asks for.
-- If it does not fit, grooming only proposes the new type. The owner changes it.
+- on the live page;
+- as a `tf` command.
 
 <details><summary>A</summary>
 
-A: Original wording: grooming: grooming should thinkg of the task type as well and change or propose
+A: Original wording: failed session should not be terminal state
+
+   give some options to continue or restart
 
 </details>
+
+## [draft] optional codegraph usage
+`1798626722` `context` `codegraph`
+
+in cli tf init should accept --codegraph param and if passed also init codegraph index in the .tf.
+making sure agent know how to use codegraph if it is present in the .tf.
+
+there should be also statistics and logs on codegraph usage by the agent.
+
+if there is no codegraph agent works without it.
+
+## [draft] possibility to link tasks manually in new task modal
+`1798626750`
+
+## [draft] tf init from the ui
+`1798626961`
+`>1798551030`
+
+there should be possibility to init tf in some new loc. there should be some initial setup with sane
+defaults displayed with possibility to configure
+
+1. git or no git (infered from the folder)
+2. add tf to gitignore or not
+3. finalize session options configuration. deploy meaning, should merge to main be proposed at all,
+   work in new branch or not. worktrees, etc
+4. some custom instructions, hooks (automatically generate skills and custom agents.md etc)
+
+this config and some more on your choice, should create custom agent.md and skills if needed for the
+local .tf to be configured according to users choice.,
+
+the process of initing new .tf should be called `seeding` as we seed the .tf and later grow and customize it along with project development.
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -324,6 +330,129 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] drag and drop of images onto the new task modal window to attach them
+`1798620611` `wizard` `live`\
+`<1798627226` `<1798551078`\
+`ca7bd49c-6b05-4c37-94ae-7bc57e4de0ef` `@562ba13`
+
+The new task modal window should accept images by drag and drop, so that an image can be attached
+while the task is being created.
+
+- Dropping an image onto the modal attaches it to the new task.
+- This is only for the new task modal, not for existing tasks.
+
+* Where should an attached image be stored? Copied into the project folder next to `tf.md`, with the
+  task linking to the file
+* Which image formats should be accepted? Common web formats only: PNG, JPEG, GIF, WebP
+
+<details><summary>A · A</summary>
+
+A: Original wording: drag and drop support for attaching images to new task modal window
+
+A: PNG, JPEG, GIF and WebP files dropped on the open window `new task` are attached to the task.
+
+   * they are stored in `.tf/images/` and linked from the description; 10 MB each, 30 MB together;
+   * the task view shows them as links: a click opens a new tab, the pointer on one previews it;
+   * a grooming that drops the link of an image gets it back.
+
+   Committed in 562ba13 on the branch `new-task-type-and-images`.
+   The owner chose: close, commit, push, merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/new-task-type-and-images?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: tried in Chrome with a simulated drop, not with a drag from Finder. The images are
+   committed with `tf.md`, and stay when the task is gone. The model that grooms does not see
+   what is in them.
+
+</details>
+
+## [done] grooming should consider the task type as well and propose a change when it does not fit
+`1798625841` `grooming` `format`\
+`<1798551116` `<1798211266`\
+`ca7bd49c-6b05-4c37-94ae-7bc57e4de0ef` `@afd7809`
+
+Grooming should think about the task type as well, not only the title and the description.
+
+- The type is one of `bug`, `question` or `task`.
+- Grooming should check whether the type fits what the task asks for.
+- If it does not fit, grooming only proposes the new type. The owner changes it.
+
+<details><summary>A · A</summary>
+
+A: Original wording: grooming: grooming should thinkg of the task type as well and change or propose
+
+A: Grooming reads the type of the task and suggests another one, with a reason, when it fits better.
+
+   * the card shows the types; the suggested one is dashed, only a click of the owner changes it;
+   * `accept` without a click keeps the type; before, the type of the model was written;
+   * `tf prepare --task` makes a bug or a question a plain task, which was not possible.
+
+   Committed in afd7809 on the branch `new-task-type-and-images`.
+   The owner chose: close, commit, push, merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/new-task-type-and-images?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+   Note: tried with a fake model; how good the suggestions of a real one are is not tested.
+
+</details>
+
+## [done] the new task modal lets the owner select the type of the task
+`1798625804` `live` `wizard`\
+`<1798551078` `<1798211266`\
+`ca7bd49c-6b05-4c37-94ae-7bc57e4de0ef` `@00b77cc`
+
+The modal window that creates a new task on the live page should allow the owner to select the type
+of the task.
+
+This way the type is set by the owner when the task is written.
+
+* Which types does the modal offer? task, bug, question and job
+* Which type is selected when the modal opens? task
+
+<details><summary>A · A</summary>
+
+A: Original wording: new task modal: allow select task type
+
+A: The window `new task` has a type: task (when it opens), bug, question or job.
+
+   * a job is open at once, stands last in the file and is not groomed;
+   * `tf new --job` writes a job, for the page and for agents.
+
+   Committed in 00b77cc on the branch `new-task-type-and-images`.
+   The owner chose: close, commit, push, merge into main and push, deploy.
+
+   Merge request: https://github.com/blitzarx1/tf/compare/new-task-type-and-images?expand=1
+
+   Deploy: `tf update`, then `tf live restart`.
+
+</details>
+
+## [done] how should the task view on the live page show it?
+`1798627226` `!question` `wizard` `live`\
+`^1798620611`
+
+Task 1798620611: the image is stored in `.tf/images/` and the task links to it. How should the task
+view on the live page show it? (from ^1798620611)
+
+* Link that opens it (Recommended): The description shows the image's name as a link; a click opens
+  it in a new browser tab. Small change: the page needs no image decoders and works for all four
+  formats.
+* Picture in the text: The image is drawn inside the description, scaled to the panel. Nicer to look
+  at, but the page gets decoders for PNG, JPEG, GIF and WebP, so it is larger and slower to build
+  and load.
+* File path only: The page shows the name and path as plain text. Agents can still open the file;
+  you open it yourself from the folder.
+
+<details><summary>C</summary>
+
+C: link to open picture with a preview on hover in popup
+
+</details>
 
 ## [done] remove what hands a play to a terminal or to an existing session, with the command tf session wait
 `1798621197` `live` `cli` `skill`\
