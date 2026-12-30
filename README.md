@@ -323,13 +323,14 @@ lands in another file in silence. The agent uses them so that every agent does t
   starts with the selected one. A terminal waits once tf was used in it (type `tf` there).
   The session is on the page at once, and focused: until the agent of the terminal says its first word its block says `waits
   for the terminal` and has an `end` button.
-  The `groom` button beside it, for a draft and for a task of the backlog (or `groom 2 of 5 tasks` of a multiselect), has a small model put
-  the task in order with no planning: a clear title and description, its tags and its links. It starts at once, with a session for
-  each task. What it finds shows in the graph while it is written, dashed, for nothing of it is in `tf.md`: it is in the memory of the
+  The `groom` button beside it, for a draft and for a task of the backlog (or `groom 2 of 5 tasks` of a multiselect), has a model put
+  the task in order with no planning: a clear title and description, its tags and its links. A click opens the list of the models, and
+  a click on one starts it, with a session for each task: `default` is the one the hook `groom` names (Haiku), and the pick is not
+  kept for the next time. What it finds shows in the graph while it is written, dashed, for nothing of it is in `tf.md`: it is in the memory of the
   live only, and a restart loses it. On the card of the session you correct the texts and drop a tag or a link with a click, answer
   what is unclear, with one of the options it offers or in your words, and see which model is recommended for the planning, and then `accept` it: the draft is a `[todo]`. For the backlog you choose
   `keep in backlog`, `move to todo` or `rip`, and one of them is recommended with its reason. `groom again` sends it back
-  with your words and your answers (an answer you accept without that is written under the text), and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
+  with your words and your answers, to the same model or to another one you pick above it (an answer you accept without that is written under the text), and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
   New tasks may go to a session that is there already, also one that has ended: the list of `▶ plan` has the
   last five of the project under the terminals, each with its title, when it ended and how long its
   conversation is (`142.0k tokens`, all of which its agent reads again), and while tasks are selected in the
@@ -416,7 +417,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   moment, else the one of the selected task, else the one with the most tasks. It and the tags are found as you
   type: enter takes the first name, `↑` and `↓` choose another, a click takes one, and a tag the project does not
   have yet is offered as `new tag`. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
-  view goes to it; `create and groom` starts its grooming too. Esc closes the window and keeps what you
+  view goes to it; `create and groom` starts its grooming too, with the model picked over the buttons. Esc closes the window and keeps what you
   typed for the next time. On macOS the key is control, not cmd; on Windows and Linux most browsers keep
   ctrl+n for a new window, so use the link there.
   The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the
@@ -823,7 +824,7 @@ instructions. Name the three biggest risks of the plan, one short line each.
   no file, and never holds up the agent of the session;
 * its last answer is in the session view on the page, folded under the name of the hook; what it used is
   the block `service` in the statistics of the session, beside the agent. A call that fails, or takes more
-  than two minutes, is a small line there;
+  than two minutes (a grooming: five), is a small line there;
 * a session has one call of a hook at a time: a point that comes meanwhile waits, the newest one only;
 * they are found as the custom skills are, `~/.tf/hook` included, and the nearest file of a name wins. An
   empty `on:` switches a hook off. `model` is `haiku` when it is left out;
@@ -833,7 +834,7 @@ instructions. Name the three biggest risks of the plan, one short line each.
   work is about and not only which task it started with, and the search of the sessions finds it by these
   words. A `title.md` of yours takes its place; its answer is always `{"title": "...", "summary": "..."}`, and
   another answer leaves the words as they are;
-* tf ships the hook `groom` (`on: grooming`), which does the work of the `groom` button. It reads the task, what blocks it and
+* tf ships the hook `groom` (`on: grooming`), which does the work of the `groom` button. Its `model` is the `default` of the list there. It reads the task, what blocks it and
   what waits for it, the tags, the closest tasks and, for the backlog, what was done since. A `groom.md` of yours takes its place, for
   your own rules of a good task; with an empty `on:` nothing is groomed, and the card says so. Its answer is `{"tags": [], "after": [],
   "before": [], "cause": [], "title": "...", "description": "...", "type": "task|bug|question", "verdict": "keep|todo|rip",

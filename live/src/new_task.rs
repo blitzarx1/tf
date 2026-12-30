@@ -3,7 +3,7 @@
 //! `tf new` write what it sends. The project is there from the start: the one whose area takes the most of
 //! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
 
-use crate::app::{chip, fit, flat_input, hover, NAMES};
+use crate::app::{chip, fit, flat_input, groom_model_row, hover, NAMES};
 use crate::model::{self, Input, Tag};
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
@@ -36,6 +36,8 @@ pub struct NewTask {
     pub title: String,
     pub desc: String,
     pub tags: Vec<String>,
+    /// The id of the model for `create and groom`; empty for the one of the hook.
+    pub groom_model: String,
     /// What is typed in the inputs of the project and of the tags.
     root_query: String,
     tag_query: String,
@@ -294,6 +296,7 @@ impl NewTask {
             "desc": self.desc,
             "tags": self.tags,
             "groom": groom,
+            "model": self.groom_model,
         })
         .to_string()
     }
@@ -364,6 +367,10 @@ impl NewTask {
                 let why = RichText::new(&self.why).color(colors().orange);
                 ui.add(egui::Label::new(why).wrap());
             }
+            label(ui, "for the grooming");
+            ui.add_enabled_ui(self.stage == Stage::Open, |ui| {
+                groom_model_row(ui, &input.models, &mut self.groom_model);
+            });
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 let ready = self.ready();
@@ -375,7 +382,7 @@ impl NewTask {
                         create = Some(false);
                     }
                     let says =
-                        "a small model then writes it clearly and finds its tags and links; \
+                        "the model above then writes it clearly and finds its tags and links; \
                                 you accept what it finds";
                     if ui.button("create and groom").on_hover_text(says).clicked() {
                         create = Some(true);

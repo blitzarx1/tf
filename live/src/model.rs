@@ -235,7 +235,7 @@ pub struct Open {
     pub options: Vec<String>,
 }
 
-/// The grooming of a task by the service model (`Session::grooming`).
+/// The grooming of a task by a model with no agent (`Session::grooming`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Grooming {
     pub state: GroomState,
@@ -244,6 +244,9 @@ pub struct Grooming {
     /// The task is in the backlog: the owner says where it goes.
     #[serde(default)]
     pub backlog: bool,
+    /// The id of the model the owner picked for it; empty for the one of the hook.
+    #[serde(default)]
+    pub model: String,
     /// Where the model says it goes: `keep`, `todo` or `rip`; empty for a draft.
     #[serde(default)]
     pub verdict: String,

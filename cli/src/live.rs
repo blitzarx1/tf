@@ -1001,6 +1001,8 @@ pub(crate) struct Grooming {
     /// The task as it was when the hook was asked (`Task::mark`).
     mark: String,
     backlog: bool,
+    /// The id of the model the owner picked; empty for the one of the hook.
+    model: String,
     /// The last result and what the owner said to it.
     last: String,
     words: String,
@@ -1024,7 +1026,7 @@ impl Grooming {
         let open = self.open.iter();
         let open = open.map(|o| serde_json::json!({"question": o.question, "options": o.options}));
         let open: Vec<serde_json::Value> = open.collect();
-        serde_json::json!({"state": state, "n": self.n, "backlog": self.backlog, "verdict": self.verdict,
+        serde_json::json!({"state": state, "n": self.n, "backlog": self.backlog, "model": self.model, "verdict": self.verdict,
             "why": self.why, "open": open, "failed": self.failed})
     }
 }
@@ -2087,7 +2089,11 @@ impl State {
         let plan = self.plans.iter().find(|(g, _)| *g == s.id);
         if let Some(g) = s.grooming.as_ref().filter(|_| c.point == Point::Grooming) {
             let text = self.grooming_input(s, g)?.text();
-            return Some((c.hook.clone(), text, s.root.clone()));
+            let mut hook = c.hook.clone();
+            if !g.model.is_empty() {
+                hook.model = g.model.clone();
+            }
+            return Some((hook, text, s.root.clone()));
         }
         let words = |t: &Task| {
             let title = bare_title(&t.title).to_string();
@@ -2255,9 +2261,9 @@ impl State {
         tags
     }
 
-    /// Starts the grooming of each of the tasks `ids` that may be groomed, a session for each. Returns their
-    /// goals.
-    fn start_grooming(&mut self, ids: &[u64]) -> Vec<u64> {
+    /// Starts the grooming of each of the tasks `ids` that may be groomed, a session for each, with `model`
+    /// (`groom_model`). Returns their goals.
+    fn start_grooming(&mut self, ids: &[u64], model: &str) -> Vec<u64> {
         self.refresh();
         let queued = self.queued();
         let mut goals = Vec::new();
@@ -2286,6 +2292,7 @@ impl State {
                     n,
                     mark,
                     backlog: pic == Pic::Backlog,
+                    model: model.into(),
                     last: String::new(),
                     words: String::new(),
                     verdict: String::new(),
@@ -2458,8 +2465,9 @@ impl State {
         Ok(())
     }
 
-    /// The hook is asked again, with what the owner says to its last answer.
-    fn groom_again(&mut self, goal: u64, words: &str) -> Result<(), String> {
+    /// The hook is asked again, with what the owner says to its last answer and with `model`
+    /// (`groom_model`).
+    fn groom_again(&mut self, goal: u64, words: &str, model: &str) -> Result<(), String> {
         self.refresh();
         let mark = self.task(goal).map(Task::mark).ok_or(NO_TASK)?;
         let last = self.rework(goal).map(|d| {
@@ -2473,6 +2481,7 @@ impl State {
         }
         (g.state, g.mark) = (GroomState::Runs, mark);
         (g.last, g.words) = (last.unwrap_or_default(), words.trim().into());
+        g.model = model.into();
         (g.verdict, g.why) = (String::new(), String::new());
         g.open.clear();
         g.failed.clear();
@@ -4251,23 +4260,42 @@ fn run_hooks(shared: &Arc<Shared>) {
 /// Why a task is not groomed when no hook does it.
 const NO_GROOM: &str = "the hook `groom` is switched off: `tf session hooks` lists the hooks";
 
-/// `POST /grooming` (body: the ids) starts a grooming for each task that may be groomed, and says `session
+/// How long a grooming may take: the owner may pick a large model, which writes longer than the small one.
+const GROOM_LIMIT: Duration = Duration::from_secs(300);
+
+/// The id of the model a grooming is asked for: empty, the one of its hook, when `text` names none.
+fn groom_model(text: &str) -> Result<&'static str, String> {
+    match text.trim() {
+        "" => Ok(""),
+        t => {
+            let m = models::find(t).ok_or(format!("no such model: {t}"))?;
+            Ok(m.id)
+        }
+    }
+}
+
+/// `POST /grooming[?model=<id>]` (body: the ids) starts a grooming for each task that may be groomed, and says `session
 /// <goal>` for each. `POST /grooming/<goal>/<what>`: `edit` (the rework as `plan::prepare_body` writes it),
-/// `again` (the words of the owner), `discard`, and `accept` (`todo`, `backlog` or `rip`), which has `tf
+/// `again[?model=<id>]` (the words of the owner), `discard`, and `accept` (`todo`, `backlog` or `rip`), which has `tf
 /// prepare` write the result: the server itself writes no `tf.md`.
 fn grooming_request(
     s: &mut TcpStream,
     shared: &Shared,
     method: &str,
-    path: &str,
+    (path, query): (&str, &str),
     body: &str,
 ) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let goal = |g: &str| g.parse::<u64>().map_err(|_| "bad session id".to_string());
+    let model = query.split('&').find_map(|p| p.strip_prefix("model="));
+    let model = match groom_model(model.unwrap_or("")) {
+        Ok(model) => model,
+        Err(e) => return respond(s, "409 Conflict", "text/plain", e.as_bytes()),
+    };
     let said = match (method, parts.as_slice()) {
         ("POST", ["grooming"]) => {
             let mut st = shared.state.lock().unwrap();
-            let goals = st.start_grooming(&ids_of(body).unwrap_or_default());
+            let goals = st.start_grooming(&ids_of(body).unwrap_or_default(), model);
             st.render_and_tell(shared);
             match goals.is_empty() {
                 true => Err(
@@ -4283,7 +4311,7 @@ fn grooming_request(
                 "edit" => plan::parse_prepare(body)
                     .map_err(String::from)
                     .and_then(|d| st.groom_edit(g, d)),
-                "again" => st.groom_again(g, body),
+                "again" => st.groom_again(g, body, model),
                 _ => st.discard(g).map_err(String::from),
             };
             st.render_and_tell(shared);
@@ -4321,6 +4349,8 @@ struct Typed {
     tags: Vec<String>,
     /// Groom it at once.
     groom: bool,
+    /// The model of the grooming (`groom_model`).
+    model: String,
 }
 
 impl Typed {
@@ -4336,6 +4366,7 @@ impl Typed {
                 .map(|t| t.as_str().map(str::to_string))
                 .collect::<Option<_>>()?,
             groom: v["groom"].as_bool().unwrap_or(false),
+            model: text("model").unwrap_or_default(),
         })
     }
 }
@@ -4371,6 +4402,7 @@ fn new_task(shared: &Shared, body: &str) -> Result<String, String> {
     let t = Typed::parse(body).ok_or("the body is no task")?;
     let desc = groom::safe(&t.desc);
     let args = new_args(&t, &desc)?;
+    let model = groom_model(&t.model)?;
     let st = shared.state.lock().unwrap();
     let home = st.home.clone();
     let mut roots = st.sources.iter().map(|s| &s.root);
@@ -4388,7 +4420,7 @@ fn new_task(shared: &Shared, body: &str) -> Result<String, String> {
     st.refresh();
     let mut out = format!("task {id}\n");
     if t.groom {
-        out += &match st.start_grooming(&[id]).is_empty() {
+        out += &match st.start_grooming(&[id], model).is_empty() {
             true => "the task is created, and it cannot be groomed now\n".to_string(),
             false => format!("session {id}\n"),
         };
@@ -4467,13 +4499,14 @@ fn run_call(shared: &Arc<Shared>, n: u64) {
                 st.render_and_tell(&hears);
             }
         });
+        let grooms = hook.name == groom::GROOM;
         let said = service::call_live(
             (&hook.prompt, &hook.model),
             input,
             &dir,
             path.as_deref(),
-            service::LIMIT,
-            (hook.name == groom::GROOM).then_some(heard),
+            if grooms { GROOM_LIMIT } else { service::LIMIT },
+            grooms.then_some(heard),
         );
         let mut st = shared.state.lock().unwrap();
         let again = st.called(n, said);
@@ -5369,7 +5402,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 respond(&mut s, "200 OK", "text/plain", b"ok")
             }
             p if p == "/grooming" || p.starts_with("/grooming/") => {
-                grooming_request(&mut s, shared, method, path, &body)
+                grooming_request(&mut s, shared, method, (path, query), &body)
             }
             "/resume" => resume(&mut s, shared, method, body.trim()),
             "/new" => {
@@ -8346,7 +8379,7 @@ mod tests {
     /// fails while `dev/broken` is there.
     fn groomer(name: &str) -> (PathBuf, u16) {
         use std::os::unix::fs::PermissionsExt;
-        let script = "[ \"$2\" = --safe-mode ] || exec sleep 5; in=$(cat); case \"$in\" in 'point: grooming'*) n=$(ls ../in.* 2>/dev/null | wc -l | tr -d ' '); echo \"$in\" > ../in.$n; cat ../part; while [ ! -f ../go ]; do sleep 0.02; done; cat ../answer;; *) cat ../look;; esac";
+        let script = "[ \"$2\" = --safe-mode ] || exec sleep 5; in=$(cat); case \"$in\" in 'point: grooming'*) n=$(ls ../in.* 2>/dev/null | wc -l | tr -d ' '); echo \"$*\" > ../model.$n; echo \"$in\" > ../in.$n; cat ../part; while [ ! -f ../go ]; do sleep 0.02; done; cat ../answer;; *) cat ../look;; esac";
         let (home, starter) = files(name, script);
         let more = "\n## [draft] raw words\n`30`\n\n## [backlog] an old one\n`40` `ui`\nold text\n\n## [done] with a tag\n`50` `ui`\n";
         let md = home.join("dev/a/.tf/tf.md");
@@ -8415,6 +8448,10 @@ mod tests {
                 "valid tag",
             ),
             (serde_json::json!({"title": "x"}), "no task"),
+            (
+                serde_json::json!({"root": "dev/a", "title": "x", "groom": true, "model": "opus-9"}),
+                "no such model",
+            ),
         ] {
             let said = new(bad);
             assert!(
@@ -8431,7 +8468,7 @@ mod tests {
         std::fs::set_permissions(home.join("tf"), exec).unwrap();
         let task = |groom: bool| {
             serde_json::json!({"root": "dev/b", "title": " a new one ", "tags": ["ui", "x"],
-                "desc": "why\n## not a task\n", "groom": groom})
+                "desc": "why\n## not a task\n", "groom": groom, "model": "claude-sonnet-5-6"})
         };
         std::fs::write(home.join("dev/broken"), "").unwrap();
         let said = new(task(false));
@@ -8445,6 +8482,38 @@ mod tests {
         assert_eq!(read("desc"), "why\n\n**not a task**");
         let json = until(port, "\"title\":\"typed\"");
         assert!(json.contains("\"sessions\":[{\"id\":60"), "{json}");
+        assert!(
+            json.contains("\"model\":\"claude-sonnet-5-6\",\"verdict\""),
+            "{json}"
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_grooming_runs_with_the_picked_model_else_with_the_one_of_the_hook() {
+        let (home, port) = groomer("groom-model");
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        // the arguments of the call `n` once the grooming is ready
+        let ran = |n: usize| {
+            until(port, "\"state\":\"ready\"");
+            std::fs::read_to_string(home.join(format!("dev/model.{n}"))).unwrap()
+        };
+        let post = |path: &str, body: &str| call(port, "POST", path, body);
+        assert!(post("/grooming?model=opus-9", "40").starts_with("HTTP/1.1 409"));
+        assert!(get(port, "/graph?all=1").contains("\"sessions\":[]"));
+        post("/grooming", "40");
+        assert!(ran(0).contains("--model haiku "));
+        // again with another one, which the page shows
+        assert!(post("/grooming/40/again?model=x", "").starts_with("HTTP/1.1 409"));
+        post("/grooming/40/again?model=claude-opus-5-6", "");
+        assert!(ran(1).contains("--model claude-opus-5-6 "));
+        assert!(get(port, "/graph?all=1").contains("\"model\":\"claude-opus-5-6\",\"verdict\""));
+        // it is not remembered
+        post("/grooming/40/discard", "");
+        post("/grooming?model=claude-sonnet-5-6", "40");
+        assert!(ran(2).contains("--model claude-sonnet-5-6 "));
+        post("/grooming/40/again", "");
+        assert!(ran(3).contains("--model haiku "));
         std::fs::remove_dir_all(home).unwrap();
     }
 

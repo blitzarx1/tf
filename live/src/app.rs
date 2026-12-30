@@ -4642,7 +4642,8 @@ impl App {
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) -> Vec<String> {
         let play = model::play_does(&self.input, ids);
         if !play.can {
-            self.groom_button(ui, ids);
+            let groom = self.groom_button(ui, ids);
+            self.groom_list_ui(ui, ids, groom, false);
             return play.skipped;
         }
         let text = match (ids.len(), play.ids.len()) {
@@ -4658,11 +4659,13 @@ impl App {
         let open = egui::Id::unique(("play list", ids));
         let row = ui.horizontal_wrapped(|ui| {
             let clicked = ui.button(text).on_hover_text(&hint).clicked();
-            self.groom_button(ui, ids);
-            clicked
+            (clicked, self.groom_button(ui, ids))
         });
-        let clicked = row.inner;
+        let (clicked, groom) = row.inner;
         let mut shown = ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) != clicked;
+        // one of the two lists is open at a time
+        shown &= !groom;
+        self.groom_list_ui(ui, ids, groom, clicked);
         if shown && clicked {
             GROOM.with(|g| *g.borrow_mut() = Some(play.ids.clone()));
         }
@@ -4681,22 +4684,41 @@ impl App {
         play.skipped
     }
 
-    /// The button `groom` for the tasks that may be groomed, the drafts and the backlog: a click starts at
-    /// once, with a session for each. With none there is no button.
-    fn groom_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
+    /// The button `groom` for the tasks that may be groomed, the drafts and the backlog: a click opens the
+    /// list of the models (`groom_list_ui`). With none there is no button. True when it was clicked.
+    fn groom_button(&self, ui: &mut egui::Ui, ids: &[u64]) -> bool {
         let may = model::groomable(&self.input, ids);
         let text = match (ids.len(), may.len()) {
-            (_, 0) => return,
+            (_, 0) => return false,
             (1, _) => "groom".to_string(),
             (all, some) if all == some => format!("groom {all} tasks"),
             (all, some) => format!("groom {some} of {all} tasks"),
         };
-        let hint = "a small model writes the task clearly and finds its tags and links, with what was done \
-                    since: you see the result, correct it and accept it";
-        if ui.button(text).on_hover_text(hint).clicked() {
-            let ids: Vec<String> = may.iter().map(u64::to_string).collect();
-            Self::groom_say("grooming".into(), ids.join(" "));
+        let hint =
+            "a model writes the task clearly and finds its tags and links, with what was done \
+                    since: you pick the model, see the result, correct it and accept it";
+        ui.button(text).on_hover_text(hint).clicked()
+    }
+
+    /// The models for the grooming of the tasks `ids`, while the list is open: a click on one starts it, with a
+    /// session for each task. The pick is not kept. `toggled` opens or closes the list, and `close` closes it.
+    fn groom_list_ui(&self, ui: &mut egui::Ui, ids: &[u64], toggled: bool, close: bool) {
+        let id = egui::Id::unique(("groom list", ids));
+        let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) != toggled;
+        let may = model::groomable(&self.input, ids);
+        open &= !close && !may.is_empty();
+        if open {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                let text = RichText::new("groom with").small().color(colors().muted);
+                ui.label(text);
+                if let Some(model) = model_list_ui(ui, &self.input.models, true, None) {
+                    let ids: Vec<String> = may.iter().map(u64::to_string).collect();
+                    Self::groom_say(format!("grooming?model={model}"), ids.join(" "));
+                    open = false;
+                }
+            });
         }
+        ui.data_mut(|d| d.insert_temp(id, open));
     }
 
     fn groom_say(path: String, body: String) {
@@ -4715,11 +4737,13 @@ impl App {
         let say = |what: &str, body: String| {
             Self::groom_say(format!("grooming/{}/{what}", s.id), body);
         };
-        let phase = match g.state {
-            Runs => "grooming",
-            Ready => "groomed · waits for you",
-            Writing => "groomed · is written to tf.md",
-            Failed => "not groomed",
+        let named = self.input.models.iter().find(|m| m.id == g.model);
+        let phase = match (g.state, named) {
+            (Runs, Some(m)) => format!("grooming · {}", m.name),
+            (Runs, None) => "grooming".into(),
+            (Ready, _) => "groomed · waits for you".into(),
+            (Writing, _) => "groomed · is written to tf.md".into(),
+            (Failed, _) => "not groomed".into(),
         };
         let color = match g.state {
             Failed => colors().orange,
@@ -4816,6 +4840,14 @@ impl App {
             Runs => String::new(),
             _ => kept_input(ui, id, "what to change", "").0,
         };
+        // the model of the next try: the one of this try until the owner picks another
+        let mut picked = g.model.clone();
+        if g.state != Runs {
+            let id = egui::Id::unique(("groomed", s.id, s.at, g.n)).with("model");
+            picked = ui.data(|d| d.get_temp(id)).unwrap_or(picked);
+            groom_model_row(ui, &self.input.models, &mut picked);
+            ui.data_mut(|d| d.insert_temp(id, picked.clone()));
+        }
         ui.horizontal_wrapped(|ui| {
             let hint = "the model does it again, with your words, your answers and what it said";
             let name = match answers.is_empty() {
@@ -4831,7 +4863,7 @@ impl App {
                     .map(|(q, a)| format!("You asked: {q}\nThe answer: {a}"))
                     .collect();
                 all.extend(Some(words.trim().to_string()).filter(|w| !w.is_empty()));
-                say("again", all.join("\n\n"));
+                say(&format!("again?model={picked}"), all.join("\n\n"));
                 ui.data_mut(|d| d.remove_temp::<String>(id));
             }
             let hint = "drop the result: the task stays as it is";
@@ -4986,7 +5018,7 @@ impl App {
                 }
             }
             for m in models {
-                let hint = format!("{}\n{} for a million tokens", m.good, m.price);
+                let hint = model_hint(m);
                 // the recommended one has the colour of the line that says why
                 let name = match advice.is_some_and(|a| a.model == m.id) && picked != m.id {
                     true => RichText::new(&m.name).color(colors().green),
@@ -6106,6 +6138,59 @@ fn chip_row<const N: usize>(ui: &mut egui::Ui, name: &str, chips: [(&mut bool, &
     });
 }
 
+/// What the default model of a grooming is, for a hint.
+const GROOM_DEFAULT: &str =
+    "the model the hook `groom` names: Haiku, unless a `groom.md` of yours says another";
+
+/// `$4 in, $20 out for a million tokens`, under what the model is good for.
+fn model_hint(m: &model::Model) -> String {
+    format!("{}\n{} for a million tokens", m.good, m.price)
+}
+
+/// The models as a list where a click starts with one: a button for each. With `default` the first one is
+/// the model of the hook that grooms. `advice` marks a model as recommended and says why. Returns the id of
+/// the clicked one, empty for the default.
+fn model_list_ui(
+    ui: &mut egui::Ui,
+    models: &[model::Model],
+    default: bool,
+    advice: Option<&model::Advice>,
+) -> Option<String> {
+    let mut picked = None;
+    if default && App::offer(ui, "default", GROOM_DEFAULT, false) {
+        picked = Some(String::new());
+    }
+    for m in models {
+        let advice = advice.filter(|a| a.model == m.id);
+        if App::offer(ui, &m.name, &model_hint(m), advice.is_some()) {
+            picked = Some(m.id.clone());
+        }
+        if let Some(a) = advice {
+            let why = RichText::new(format!("{} · {}", a.size, a.why)).small();
+            ui.add(egui::Label::new(why.color(colors().muted)).wrap());
+        }
+    }
+    picked
+}
+
+/// The models for a grooming that another button starts: a click selects one. `picked` is its id, empty for
+/// the default.
+pub fn groom_model_row(ui: &mut egui::Ui, models: &[model::Model], picked: &mut String) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("model").small().color(colors().muted));
+        let b = ui.selectable_label(picked.is_empty(), "default");
+        if b.on_hover_text(GROOM_DEFAULT).clicked() {
+            picked.clear();
+        }
+        for m in models {
+            let b = ui.selectable_label(*picked == m.id, &m.name);
+            if b.on_hover_text(model_hint(m)).clicked() {
+                *picked = m.id.clone();
+            }
+        }
+    });
+}
+
 /// The row of the time filter: the start and the end of the interval as two sliders that share the
 /// width, each over the whole `axis`, under them the interval as text, and the chips that set it to
 /// a usual one, counted from the time `now`.
@@ -6743,7 +6828,7 @@ mod tests {
         frame(&mut app, &ctx, vec![create()]);
         let body: serde_json::Value = serde_json::from_str(&take_new().unwrap()).unwrap();
         let want = serde_json::json!({"root": "dev/a", "title": "[r/ x", "desc": "why",
-            "tags": ["docs"], "groom": false});
+            "tags": ["docs"], "groom": false, "model": ""});
         assert_eq!(body, want);
         // it is sent once
         frame(&mut app, &ctx, vec![create()]);
@@ -7067,7 +7152,7 @@ mod tests {
     }
 
     #[test]
-    fn the_groom_button_is_there_for_what_the_live_says_and_starts_at_once() {
+    fn the_groom_button_is_there_for_what_the_live_says_and_starts_with_a_model() {
         let mut app = app(FOUR);
         app.input.nodes[1].groom = true;
         app.input.nodes[3].groom = true;
@@ -7088,10 +7173,26 @@ mod tests {
         assert!(!one.contains("▶ plan") && one.contains("groom\n"), "{one}");
         assert!(text(&[2, 4]).contains("groom 2 tasks"));
         assert!(text(&[1, 2, 4]).contains("groom 2 of 3 tasks"));
+        // the click opens the list of the models, and a click on one starts
+        app.input.models = serde_json::from_str(MODELS).unwrap();
         requests();
-        click_text("groom 2 of 3 tasks", |ui| app.panel(ui));
-        assert_eq!(requests(), [("grooming".to_string(), "2 4".to_string())]);
+        let groom = "groom 2 of 3 tasks";
+        click_text(groom, |ui| app.panel(ui));
+        assert_eq!(requests(), []);
+        for (name, id) in [("default", ""), ("Small 5", "m-small")] {
+            click_all(&[groom, name], |ui| app.panel(ui));
+            let path = format!("grooming?model={id}");
+            assert_eq!(requests(), [(path, "2 4".to_string())]);
+        }
         assert_eq!(take_groom(), None);
+        // the button closes it again, and so does the one of the plan
+        app.multi = BTreeSet::from([4]);
+        app.selected = Some(4);
+        let list = "groom with";
+        let has = |all: Vec<(String, egui::Rect)>| all.iter().any(|(t, _)| t == list);
+        assert!(has(click_all(&["groom"], |ui| app.panel(ui))));
+        assert!(!has(click_all(&["groom", "groom"], |ui| app.panel(ui))));
+        assert!(!has(click_all(&["groom", "▶ plan"], |ui| app.panel(ui))));
     }
 
     #[test]
@@ -7132,6 +7233,21 @@ mod tests {
         assert!(!writing.contains("accept") && !writing.contains("discard"));
         let failed = card("failed", r#","failed":"no answer""#, 0);
         assert!(failed.contains("no answer") && failed.contains("groom again"));
+        // the model that was picked is named, and stays for the next try until another one is
+        let named = r#","model":"m-small""#;
+        assert!(card("runs", named, 0).contains("grooming · Small 5\n"));
+        assert!(runs.contains("grooming\n") && !runs.contains("Small 5\n"));
+        let again = |texts: &[&str]| {
+            let app = groomed("ready", named);
+            let s = app.input.sessions[0].clone();
+            requests();
+            click_all(texts, |ui| app.session_block(ui, &s, &mut None, &mut None));
+            requests()
+        };
+        let to = |id: &str| [(format!("grooming/1/again?model={id}"), String::new())];
+        assert_eq!(again(&["groom again"]), to("m-small"));
+        assert_eq!(again(&["Big 5", "groom again"]), to("m-big"));
+        assert_eq!(again(&["default", "groom again"]), to(""));
         assert!(!failed.contains("accept"));
     }
 
@@ -7222,15 +7338,21 @@ mod tests {
         assert_eq!(sent[0].0, "grooming/1/edit");
         assert!(sent[0].1.contains("title: mine\n") && !sent[0].1.contains("the first"));
         let words = "You asked: which one?\nThe answer: the first";
-        assert_eq!(sent[1], ("grooming/1/again".into(), words.into()));
+        assert_eq!(sent[1], ("grooming/1/again?model=".into(), words.into()));
         // an option is an answer as it stands, and a second click takes it back
         let show = |ui: &mut egui::Ui| app.session_block(ui, &s, &mut None, &mut None);
         assert!(card.contains("how far?\nall of it\na part\nor another answer\n"));
         click_all(&["a part", "groom again with the answers"], show);
         let words = "You asked: how far?\nThe answer: a part";
-        assert_eq!(requests(), [("grooming/1/again".into(), words.into())]);
+        assert_eq!(
+            requests(),
+            [("grooming/1/again?model=".into(), words.into())]
+        );
         click_all(&["all of it", "all of it", "groom again"], show);
-        assert_eq!(requests(), [("grooming/1/again".into(), String::new())]);
+        assert_eq!(
+            requests(),
+            [("grooming/1/again?model=".into(), String::new())]
+        );
         // accepted as it is: the answer is in the text
         click_text("accept", draw("clear"));
         let sent = requests();
@@ -7371,8 +7493,9 @@ mod tests {
     const MODELS: &str = r#"[{"model":"m-big","name":"Big 5","good":"most tasks","price":"$4 in, $20 out"},
         {"model":"m-small","name":"Small 5","good":"small ones","price":"$1 in, $2 out"}]"#;
 
-    /// Clicks the texts one after the other in what `draw` draws, on one page.
-    fn click_all(texts: &[&str], mut draw: impl FnMut(&mut egui::Ui)) {
+    /// Clicks the texts one after the other in what `draw` draws, on one page. Returns the texts
+    /// that stand there then.
+    fn click_all(texts: &[&str], mut draw: impl FnMut(&mut egui::Ui)) -> Vec<(String, egui::Rect)> {
         let ctx = egui::Context::default();
         let mut show = |events: Vec<egui::Event>| {
             let size = egui::vec2(600.0, 2000.0);
@@ -7407,6 +7530,7 @@ mod tests {
                 }]);
             }
         }
+        show(Vec::new())
     }
 
     #[test]
