@@ -54,20 +54,6 @@ located in the sessions tab halfscreen - second half is detailed choses/focused 
 
 tasks tab show what it is showing now.
 
-## [todo] remove what hands a play to a terminal or to an existing session, with the command tf session wait
-`1798621197` `live` `cli` `skill`\
-`<1798620753`
-
-Every plan starts a new session in the background, so no play goes to a terminal or to a session
-that exists. What served it has no use any more:
-
-* the command `tf session wait`, and `GET /play` with the listeners and the queue of plays in the
-  server;
-* `to=<terminal>` and `to=goal:<id>` of `POST /play`, with the state `waits for the terminal`;
-* the rules about it in the skill `tf` (rule 12, `### tf`) and in the README.
-
-A saved plan may still be implemented in a session that exists: that stays.
-
 ## [draft] native app as default for command `tf live`
 `1798621476` `cli` `live`
 
@@ -79,6 +65,133 @@ A saved plan may still be implemented in a session that exists: that stays.
 
 ## [draft] focus works across tabs
 `1798621693` `workspaces`
+
+## [todo] attach a session to the tasks it grooms, the same way tasks are attached to a session
+`1798625135` `session` `live` `skill` `context`
+
+The link between a session and its tasks should work in both directions: a session is attached to a
+task the same way a task is attached to a session.
+
+**Attaching**
+
+- When a task or a group of tasks is groomed in a session, the session is attached to all of them.
+- A task has one session attached at a time.
+- From then on the lifecycle of that session can only be done with these tasks. There should be no
+  possibility to work in it on a task that is not attached to it.
+
+**One session for the whole lifecycle**
+
+- Everything from grooming to deploying is done in one session: groom → plan → implement → finalize.
+- This also saves context, because it does not have to be duplicated for new sessions.
+
+**Views**
+
+- The task view shows the session attached to the task.
+- The session view shows the tasks attached to the session.
+- The owner can continue the work with the next step of the lifecycle from both the task view and
+  the session view.
+
+**Core values**
+
+- Add context minimization to the core values of the project.
+
+**Not in the scope**
+
+- The mechanism for assigning a task to a new session, or a session to a task. It should be
+  explicit, and it is not part of this task.
+
+* Where should the core value of context minimization be written? in the same place where other core
+  values are enforced
+
+<details><summary>A</summary>
+
+A: Original wording: session is attached to a task the same way task attached to a session
+
+   When task or group of tasks are groomed in a session, the session is attached to all of them. The
+   session lifecycle now can only be done with this tasks. the mechanism for assigning task to a new
+   session or session to a task should be explicit and not in the scope of this task
+
+   the task view should have session attached session view should have tasks attached
+
+   there should be possibility to continue work with assigned tasks/sessions.
+   groom->plan->implement->finalize
+
+</details>
+
+## [draft] only session which had finalized step completed end up in history, others end up in the corresponding blocks: groomed, planned, implemented
+`1798625384`
+
+## [todo] make regrooming with answers the default and let grooming link the task into a tree
+`1798625557` `grooming` `live` `skill`\
+`<1798551116`
+
+Two improvements to grooming: a clear choice between accepting and regrooming, and links that are
+really created.
+
+**Accept or groom again**
+
+- "Accept" and "groom again with answers" are on the same level, side by side.
+- The wording is explicit that accepting is not regrooming.
+- Grooming again with the answers is the preferred choice by default and is the green button.
+- "Accept as is" keeps the answers in the description, but the task is not groomed again.
+- When there are no answers to send, because nothing was asked or nothing was answered, "accept as
+  is" is the green button.
+
+**Links**
+
+- Grooming also creates the links "blocked by" and "blocks". During the last grooms no links were
+  created.
+- For obvious cases a new task always finds its tree: grooming links it to the tasks it clearly
+  belongs with, so that it does not stand alone.
+- Done tasks count as well: grooming may link a new task to a task that is already done, when that
+  is its obvious tree.
+
+<details><summary>A</summary>
+
+A: Original wording: grooming improvements
+
+   accept and groom again with answers should be on the same level and be explicit, that accepting
+   is not regrooming.
+
+   Regrooming with answers should be preferred by default and should be a green button, accept as is
+   keeps answers in the description, but not regroomed
+
+   Grooming should also create linlks blocked by and blocks. During last grooms no links were
+   created. Please make sure that for obvious cases there is always a tree found for new task.
+
+</details>
+
+## [todo] the new task modal lets the owner select the type of the task
+`1798625804` `live` `wizard`
+
+The modal window that creates a new task on the live page should allow the owner to select the type
+of the task.
+
+This way the type is set by the owner when the task is written.
+
+* Which types does the modal offer? task, bug, question and job
+* Which type is selected when the modal opens? task
+
+<details><summary>A</summary>
+
+A: Original wording: new task modal: allow select task type
+
+</details>
+
+## [todo] grooming should consider the task type as well and propose a change when it does not fit
+`1798625841` `grooming` `format`
+
+Grooming should think about the task type as well, not only the title and the description.
+
+- The type is one of `bug`, `question` or `task`.
+- Grooming should check whether the type fits what the task asks for.
+- If it does not fit, grooming only proposes the new type. The owner changes it.
+
+<details><summary>A</summary>
+
+A: Original wording: grooming: grooming should thinkg of the task type as well and change or propose
+
+</details>
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -211,6 +324,41 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] remove what hands a play to a terminal or to an existing session, with the command tf session wait
+`1798621197` `live` `cli` `skill`\
+`<1798620753`\
+`6e694153-cc6d-4e24-9752-916314030c44` `@ca0b174`
+
+Every plan starts a new session in the background, so no play goes to a terminal or to a session
+that exists. What served it has no use any more:
+
+* the command `tf session wait`, and `GET /play` with the listeners and the queue of plays in the
+  server;
+* `to=<terminal>` and `to=goal:<id>` of `POST /play`, with the state `waits for the terminal`;
+* the rules about it in the skill `tf` (rule 12, `### tf`) and in the README.
+
+A saved plan may still be implemented in a session that exists: that stays.
+
+<details><summary>A</summary>
+
+A: Done in ca0b174. A play always starts a new session in the background, one in each project.
+
+   * `tf session wait`, `GET /play`, the queues of plays and `to=` of `POST /play` are gone, with
+     their rules in the skill and the README.
+   * A saved plan may still be implemented in a session that exists. The list may now show one that
+     is open in a terminal: the click is refused, with the reason.
+
+   Note: a terminal that still runs the old `tf session wait` gets an error after the deploy. An old
+   press of `plan` that a terminal took is not read from a transcript any more.
+
+   Note: 1798625135 wants one session for the whole lifecycle. The code that planned tasks in a
+   session that exists went with this task: it is in the history before ca0b174 (`hand_to`).
+
+   The owner chose: close, commit, push, merge into `main` and deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/remove-session-wait?expand=1
+
+</details>
 
 ## [done] planning a task always starts a new background session, with no session choice
 `1798620753` `session` `live`\
