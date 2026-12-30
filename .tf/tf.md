@@ -518,6 +518,33 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
+## [done] an implemented task shows `implement` as `skipped` once it is closed
+`1798645014` `!bug` `session` `live`\
+`^1798628144`\
+`24785777-89b9-4a1d-b7ff-3632f7d99a38` `@74fc087`
+
+A task that a session implemented and closed shows the stage `implement` as `skipped` in its
+lifecycle. It should show `done`.
+
+It is seen on 1798641788, 1798637190, 1798641104 and 1798633627.
+
+The stage ends when the agent asks how the session ends, and at that moment the task is still open,
+so the stage is kept as not finished. The task is closed only after the owner's answer, and nothing
+looks at the stage again.
+
+<details><summary>A</summary>
+
+A: the stage `implement` of a task becomes `done` when its session closes the task, also after the
+   stage was over (`track` in `cli/src/live.rs`). A session that stopped half way keeps it unfinished
+   when another one closes the task.
+
+   The owner chose: close, commit, push, merge into main and push. Committed in 74fc087, merge
+   request: https://github.com/blitzarx1/tf/compare/fix-implement-skipped?expand=1
+
+   Deploy: `tf update`, then `tf live restart`. The tasks that show `skipped` now are right after it.
+
+</details>
+
 ## [done] task shows its lifecycle with the session links of each stage in which it was performed
 `1798641788` `session` `live`\
 `<1798625384` `<1798628144` `<1798625135`\
