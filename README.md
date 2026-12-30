@@ -393,7 +393,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected, lights its whole cones, whatever the filters say, and
   fades the rest, and the right bar shows its details while it stays there (so does a task link of a
-  session card). A task that `match` hides stays hidden. Then the details of the
+  session card). Then the details of the
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
   view flies to them with their cones, and the card of the session has a bright border and a lighter fill while
@@ -479,11 +479,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   its tasks in the same way. The search of the tags also finds a tag by its
   description, after the ones found by name; the pointer on a tag there, or in the details of a task,
   shows the description.
-  The link under the task counts names what a click on it draws: `matched`, only the filtered set, while
-  every task is drawn (the page opens so), and `all`, every task, while only the filtered set is. Among the drawn tasks the ones outside the filtered set are faded. A
+  Every task is drawn, and the ones outside the filtered set are faded. A
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
-  and a focus light the whole cones of their tasks, whatever the filters say, and fade the rest. With only the
-  filtered set drawn the hidden tasks of the cones stay hidden.
+  and a focus light the whole cones of their tasks, whatever the filters say, and fade the rest.
   **Levels.** A focus, a search and a filter each open a level, and a level works only with the tasks of the one below:
   focus some tasks, and a search looks only in their trees. The base is every task. Each open level is a layer
   with a border over the shaded ones under it, and the view flies to it. The tasks that a filter found are not selected: no
@@ -505,7 +503,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   its top level. The pointer on a chip says what the click will do. A reload forgets the levels.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
-  selection is transient: a change of any filter (the search, a chip, the time, what is drawn)
+  selection is transient: a change of any filter (the search, a chip, the time)
   drops it, and closes no level. In the details of a task its tags and its paths are chips, as on its card: a click
   on one opens a level of it, and so closes the details.
   The tree lays the trees out by project, the projects by name (a tree is of the project most of its

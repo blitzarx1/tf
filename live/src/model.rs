@@ -2079,11 +2079,6 @@ impl Chips {
             State::Planned => self.planned,
         }
     }
-
-    /// Whether the chips can let a closed task through; the server gives those only when asked.
-    pub fn may_show_closed(&self) -> bool {
-        self.any_state() || self.done || self.rip
-    }
 }
 
 /// The state of a card on the page, exactly one at a time. `Lit` is the normal one.
@@ -3233,24 +3228,6 @@ mod tests {
     }
 
     #[test]
-    fn the_closed_tasks_are_asked_for_when_the_chips_can_let_one_through() {
-        assert!(Chips::default().may_show_closed());
-        assert!(!open().may_show_closed());
-        for on in [
-            Chips {
-                done: true,
-                ..open()
-            },
-            Chips {
-                rip: true,
-                ..open()
-            },
-        ] {
-            assert!(on.may_show_closed(), "{on:?}");
-        }
-    }
-
-    #[test]
     fn the_open_chips_show_the_open_states_only() {
         let mut i = input();
         i.nodes[0].state = State::Done;
@@ -3381,9 +3358,8 @@ mod tests {
             bug: true,
             ..Chips::default()
         };
-        // the type alone: open and closed; so the page asks for the closed ones
+        // the type alone: open and closed
         assert_eq!(ids(bug), [1, 2, 3]);
-        assert!(bug.may_show_closed());
         // both rows narrow, the chips of one row add up
         let done = |c: Chips| Chips { done: true, ..c };
         // the plain tasks have a chip too, alone and with another type
@@ -3408,7 +3384,6 @@ mod tests {
             ..either
         };
         assert_eq!(ids(todo), [1, 5]);
-        assert!(!todo.may_show_closed());
         assert_eq!(ids(Chips::default()), [1, 2, 3, 4, 5]);
     }
 
@@ -3441,7 +3416,6 @@ mod tests {
         };
         let kept = by_state(&i, chips);
         assert_eq!(kept.nodes.iter().map(|t| t.id).collect::<Vec<_>>(), [1]);
-        assert!(!chips.may_show_closed() || chips.any_state());
         let todo = Chips {
             todo: true,
             ..Chips::default()

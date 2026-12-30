@@ -18,13 +18,12 @@
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
       // first graph, so that its cards are drawn where they were
       set_layout(await (await fetch("layout")).text());
-      let all = null;
       const pause = (ms) => new Promise((done) => setTimeout(done, ms));
       // one load at a time, so that an old graph never comes after a new one: a change during a load
       // makes one more, and a load that fails or hangs is tried again
@@ -38,9 +37,8 @@
         loading = true;
         while (stale) {
           stale = false;
-          all = wants_all();
           try {
-            const got = await fetch(all ? "graph?all=1" : "graph", { signal: AbortSignal.timeout(10000) });
+            const got = await fetch("graph?all=1", { signal: AbortSignal.timeout(10000) });
             if (!got.ok) throw new Error(`graph: ${got.status}`);
             const text = await got.text();
             set_graph(text);
@@ -87,8 +85,6 @@
       connect();
       setInterval(watch, 1000);
       document.addEventListener("visibilitychange", () => document.hidden || watch());
-      // the "show closed" box of the page changes the url of the graph
-      setInterval(() => wants_all() !== all && load(), 200);
       // the log of the session that is shown, again when it grew
       let shown = "null";
       setInterval(async () => {

@@ -54,12 +54,6 @@ mod web {
         Ok(())
     }
 
-    /// Whether the owner asked for the closed tasks too: the page fetches `graph?all=1` then.
-    #[wasm_bindgen]
-    pub fn wants_all() -> bool {
-        crate::app::wants_all()
-    }
-
     /// The picked tasks as a JSON array when they changed since the last call, else `null`.
     #[wasm_bindgen]
     pub fn take_pick() -> String {
