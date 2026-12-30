@@ -1,3 +1,4 @@
+mod account;
 mod claude;
 mod context;
 mod deps;

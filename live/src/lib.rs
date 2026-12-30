@@ -189,6 +189,12 @@ mod web {
         crate::app::take_update().unwrap_or_default().into()
     }
 
+    /// What the owner clicked in the row of the account (`login`, `cancel`, `logout`), or an empty string.
+    #[wasm_bindgen]
+    pub fn take_account() -> String {
+        crate::app::take_account().unwrap_or_default().into()
+    }
+
     /// Whether the owner types: a page that loads itself again would lose the text.
     #[wasm_bindgen]
     pub fn typing() -> bool {

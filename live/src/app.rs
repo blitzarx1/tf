@@ -101,6 +101,7 @@ thread_local! {
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
     static UPDATE: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static ACCOUNT: Cell<Option<&'static str>> = const { Cell::new(None) };
     static TYPING: Cell<bool> = const { Cell::new(false) };
     /// What the owner did to a plan: the goal, the action (`answer`, `decline`, `restore`,
     /// `edit`; `start`, `keep` and `terminal` to a hook that waits) and its body; the page sends each to the server.
@@ -140,6 +141,11 @@ pub fn take_end() -> Option<u64> {
 /// `restart`.
 pub fn take_update() -> Option<&'static str> {
     UPDATE.with(Cell::take)
+}
+
+/// What the owner clicked in the row of the account, if anything since the last call: `login`, `cancel` or `logout`.
+pub fn take_account() -> Option<&'static str> {
+    ACCOUNT.with(Cell::take)
 }
 
 /// Whether a text field has the focus: the page does not load itself again then.
@@ -4986,24 +4992,31 @@ impl App {
                           pivot: egui::Align2,
                           text: &str,
                           hint: &str,
+                          sign: Option<&model::Account>,
                           flag: &mut bool| {
             egui::Area::new(egui::Id::new(id))
                 .fixed_pos(pos)
                 .pivot(pivot)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    if ui.small_button(text).on_hover_text(hint).clicked() {
-                        *flag = !*flag;
-                    }
+                    ui.horizontal(|ui| {
+                        sign.into_iter().for_each(|a| account_dot(ui, a));
+                        if ui.small_button(text).on_hover_text(hint).clicked() {
+                            *flag = !*flag;
+                        }
+                    });
                 });
         };
         let (l, r) = (self.left_open, self.right_open);
+        // the row of the account is in the details: its dot stands here while they are hidden
+        let sign = Some(&self.input.account).filter(|_| !r);
         button(
             "toggle-left",
             rect.left_top() + egui::vec2(8.0, 8.0),
             egui::Align2::LEFT_TOP,
             if l { "◀ sessions" } else { "▶ sessions" },
             "hide or show the sessions (key `[`)",
+            None,
             &mut self.left_open,
         );
         button(
@@ -5012,6 +5025,7 @@ impl App {
             egui::Align2::RIGHT_TOP,
             if r { "details ▶" } else { "details ◀" },
             "hide or show the details (key `]`)",
+            sign,
             &mut self.right_open,
         );
     }
@@ -5405,6 +5419,7 @@ impl App {
             version_ui(ui, &version);
         });
         version_note_ui(ui, &version);
+        account_ui(ui, &self.input);
         ui.add_space(4.0);
         self.tabs_ui(ui);
         ui.add_space(4.0);
@@ -6806,6 +6821,112 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
             let hint = "asks the repository of tf which version `main` has";
             link(ui, "check for updates", hint, "check");
         }
+    }
+}
+
+/// The sign of the account: its colour and what it says; None while the live says nothing of it.
+fn account_sign(a: &model::Account) -> Option<(Color32, String)> {
+    let c = colors();
+    match (a.doing.as_str(), a.state.as_str()) {
+        ("login", _) => Some((c.blue, "claude waits for the login in the browser".into())),
+        ("logout", _) => Some((c.blue, "claude logs out".into())),
+        (_, "in") => Some((c.green, format!("claude is logged in as {}", a.email))),
+        (_, "out") => Some((c.fail, "claude is not logged in: no agent can work".into())),
+        (_, "") => None,
+        _ => Some((c.muted, "claude does not say who is logged in".into())),
+    }
+}
+
+/// The dot of `account_sign`, with what it says on hover.
+fn account_dot(ui: &mut egui::Ui, a: &model::Account) {
+    let Some((color, says)) = account_sign(a) else {
+        return;
+    };
+    let size = egui::vec2(8.0, ui.text_style_height(&egui::TextStyle::Small));
+    let (r, dot) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().circle_filled(r.center(), 3.0, color);
+    dot.on_hover_text(says);
+}
+
+/// Who Claude Code works for, in a row under the version, with the login and the logout. A logout while sessions run is
+/// asked once more: the sessions go on, but may fail.
+fn account_ui(ui: &mut egui::Ui, input: &Input) {
+    let a = &input.account;
+    if a.state.is_empty() {
+        return;
+    }
+    let muted = colors().muted;
+    let small =
+        |text: &str, color| egui::Label::new(RichText::new(text).small().color(color)).wrap();
+    let link = |ui: &mut egui::Ui, text: &str, hint: &str| {
+        let link = ui.link(RichText::new(text).small());
+        link.on_hover_text(hint).clicked()
+    };
+    let click = |what| ACCOUNT.with(|c| c.set(Some(what)));
+    let sure = egui::Id::unique("sure of the logout");
+    let mut asks = ui.data(|d| d.get_temp::<bool>(sure)).unwrap_or(false);
+    let runs = |s: &&model::Session| s.ended.is_none() && !s.claude.is_empty() || s.answers;
+    let runs = input.all_sessions().filter(runs).count();
+    ui.horizontal_wrapped(|ui| {
+        account_dot(ui, a);
+        match (a.doing.as_str(), a.state.as_str()) {
+            ("login", _) => {
+                ui.add(small("waiting for the browser...", colors().blue));
+                let hint = "the page of the login did not open by itself: open it here";
+                if a.url.starts_with("https://") && link(ui, "open the login page", hint) {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(&a.url));
+                }
+                if link(ui, "cancel", "ends the login: the account stays as it was") {
+                    click("cancel");
+                }
+            }
+            ("logout", _) => drop(ui.add(small("logging out...", colors().blue))),
+            (_, "in") => {
+                let plan = match a.plan.as_str() {
+                    "" => String::new(),
+                    plan => format!(" · {plan}"),
+                };
+                ui.add(small(&format!("claude: {}{plan}", a.email), muted));
+                if !asks && link(ui, "log out", "logs claude out on this machine") {
+                    match runs {
+                        0 => click("logout"),
+                        _ => asks = true,
+                    }
+                }
+            }
+            (_, state) => {
+                let (text, color) = match state {
+                    "out" => ("claude: not logged in", colors().fail),
+                    _ => ("claude: the account is not known", muted),
+                };
+                ui.add(small(text, color));
+                let hint = "logs in with a Claude subscription: the page of the login opens in the browser";
+                if link(ui, "log in", hint) {
+                    click("login");
+                }
+            }
+        }
+    });
+    asks &= a.state == "in" && a.doing.is_empty();
+    if asks {
+        let run = if runs == 1 {
+            "1 session runs"
+        } else {
+            &format!("{runs} sessions run")
+        };
+        let text = format!("{run} now and may fail without a login. tf leaves them alone");
+        ui.add(small(&text, colors().warn));
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button("log out all the same").clicked() {
+                click("logout");
+                asks = false;
+            }
+            asks &= !ui.small_button("stay logged in").clicked();
+        });
+    }
+    ui.data_mut(|d| d.insert_temp(sure, asks));
+    if !a.note.is_empty() {
+        ui.add(small(&a.note, colors().fail));
     }
 }
 
@@ -9331,7 +9452,7 @@ mod tests {
         let s = r#"{"id":1,"ended":5,"takes":true,"next":"plan","tasks":[{"id":1}],
             "progress":{"stages":[["done",1,2,0],["done",1,2,0],["done",1,2,0],["done",1,2,0]],"steps":[]}}"#;
         app.input.history = vec![serde_json::from_str(s).unwrap()];
-        let mut on = |app: &App| {
+        let on = |app: &App| {
             let _ = take_play();
             click_all(&["plan", "Big 5"], |ui| {
                 app.play_button(ui, &[1]);
@@ -12251,6 +12372,57 @@ mod tests {
         // a server that does not say its version has no row
         let none = drawn_text(|ui| version_ui(ui, &model::Version::default()));
         assert_eq!(none, "");
+    }
+
+    #[test]
+    fn the_account_is_shown_and_a_logout_beside_sessions_is_asked_once_more() {
+        let input = |account: &str, sessions: &str| -> Input {
+            let json = format!(r#"{{"nodes":[],"account":{{{account}}},"sessions":[{sessions}]}}"#);
+            serde_json::from_str(&json).unwrap()
+        };
+        let on = r#""state":"in","email":"a@b.c","plan":"max""#;
+        let runs = r#"{"id":1,"claude":"x","tasks":[]}"#;
+        let said = |input: &Input, texts: &[&str]| {
+            let _ = take_account();
+            click_all(texts, |ui| account_ui(ui, input));
+            take_account()
+        };
+        let drawn = |input: &Input| drawn_text(|ui| account_ui(ui, input));
+        // nothing is known, nothing is drawn
+        assert_eq!(drawn(&input("", "")), "");
+        let quiet = input(on, "");
+        assert!(drawn(&quiet).contains("claude: a@b.c · max"));
+        assert_eq!(said(&quiet, &["log out"]), Some("logout"));
+        // with a session that runs it needs a second click, and can be taken back
+        let busy = input(on, runs);
+        assert_eq!(said(&busy, &["log out"]), None);
+        assert_eq!(
+            said(&busy, &["log out", "log out all the same"]),
+            Some("logout")
+        );
+        assert_eq!(said(&busy, &["log out", "stay logged in"]), None);
+        let left = click_all(&["log out"], |ui| account_ui(ui, &busy));
+        assert!(
+            left.iter()
+                .any(|(t, _)| t.contains("1 session runs now and may fail")),
+            "{left:?}"
+        );
+        // logged out, and the way of a login
+        let out = input(r#""state":"out","note":"the login ended""#, "");
+        assert!(drawn(&out).contains("not logged in") && drawn(&out).contains("the login ended"));
+        assert_eq!(said(&out, &["log in"]), Some("login"));
+        let waits = input(
+            r#""state":"out","doing":"login","url":"https://claude.example/x""#,
+            "",
+        );
+        assert!(
+            drawn(&waits).contains("waiting for the browser")
+                && drawn(&waits).contains("open the login page")
+        );
+        assert_eq!(said(&waits, &["cancel"]), Some("cancel"));
+        // what is no address is no link
+        let odd = input(r#""state":"out","doing":"login","url":"javascript:1""#, "");
+        assert!(!drawn(&odd).contains("open the login page"));
     }
 
     #[test]

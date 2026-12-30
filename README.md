@@ -331,6 +331,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   A model sometimes ends its turn in plan mode with the plan as text, which nothing can approve. The
   hook sends it back once, to ask for the approval, or for an answer with options. The installer and `tf update` write the hooks into `~/.claude/settings.json`
   (`tf hook --install` does it alone) and leave the rest of the file as it is.
+* Under the version the page says which Claude account the agents of this machine work with, and logs `claude` in or out. `log in`
+  is the login with a Claude subscription: it opens the browser, and the page has the address too and
+  `cancel`. `log out` asks once more when sessions run, for they may fail; tf leaves them alone. With the
+  details hidden a dot beside `details` says the state: green for logged in, red for not. All of it is `claude auth`: tf asks it
+  when the live starts, when a page connects and when an agent failed, and keeps nothing of the account.
 * The conversation of an ended session goes on: under its log on the page is a field for your words, and
   `tf resume <session>` opens it in a terminal. The session stays ended, and what is said is in its log until another
   session begins in that conversation. From the page the agent answers in the background, in auto mode: it may edit and

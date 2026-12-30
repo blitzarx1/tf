@@ -18,7 +18,7 @@
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -246,6 +246,11 @@
       setInterval(() => {
         const what = take_update();
         if (what) fetch(what === "update" ? "update" : `update/${what}`, { method: "POST" });
+      }, 200);
+      // the login and the logout of Claude Code; the page asked already before a logout beside running sessions
+      setInterval(() => {
+        const what = take_account();
+        if (what) fetch(`account/${what}`, { method: "POST", body: what === "logout" ? "yes" : "" });
       }, 200);
       // the `end` button of a session whose plan waits ends it: its tasks are free again
       setInterval(() => {

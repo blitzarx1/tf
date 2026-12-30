@@ -989,6 +989,9 @@ pub struct Input {
     /// The looks at tasks that no session has yet.
     #[serde(default)]
     pub grooms: Vec<Groom>,
+    /// Who Claude Code works for.
+    #[serde(default)]
+    pub account: Account,
     /// The version of tf that serves the page.
     #[serde(default)]
     pub version: Version,
@@ -1062,6 +1065,23 @@ pub struct Groom {
     pub guess: Vec<String>,
     /// Why there is no recommendation.
     pub failed: String,
+}
+
+/// Who Claude Code works for, in the word of the live; empty while it does not know.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct Account {
+    /// `in`, `out` or `unknown`; empty when the live says nothing of it.
+    pub state: String,
+    pub email: String,
+    /// The subscription: `max`.
+    pub plan: String,
+    /// `login` or `logout` while that goes on.
+    pub doing: String,
+    /// The address of the login, for a browser that did not open.
+    pub url: String,
+    /// Why the last login or logout did not work.
+    pub note: String,
 }
 
 /// The version of tf the server runs, and how far its update from the page is.
@@ -2334,6 +2354,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         kept.copied().collect()
     };
     Input {
+        account: input.account.clone(),
         roots: input.roots.clone(),
         new_links: input.new_links.clone(),
         version: input.version.clone(),

@@ -18,6 +18,7 @@
 //! The picture is the files on the disk (the index is read again on every poll, so a new `.tf`
 //! shows up by itself), and an edit shows within a poll. Nothing is read from git.
 
+use crate::account::{self, Account};
 use crate::claude::{self, Work};
 use crate::groom::{self, Advice, For, Groom, Groomed, Guess};
 use crate::hook::{self, Event, Reply};
@@ -1794,6 +1795,9 @@ pub(crate) struct Start {
     logs: PathBuf,
     pub(crate) path: Option<String>,
     path_of: String,
+    /// Whether it may ask Claude Code about the account of this machine and change it: the server of `tf live` only,
+    /// so that no test does.
+    pub(crate) account: bool,
     /// Whether the session hooks run; only a test switches them off.
     hooks: bool,
     /// The `tf` that writes a groomed task: this program, but in a test.
@@ -1808,6 +1812,7 @@ impl Start {
             path: None,
             path_of: "the process that started the live".into(),
             hooks: true,
+            account: false,
             tf: std::env::current_exe().unwrap_or_else(|_| "tf".into()),
         }
     }
@@ -1901,6 +1906,8 @@ pub(crate) struct State {
     changes: Vec<(u64, PathBuf, Vec<u64>)>,
     open: String,
     all: String,
+    /// Who Claude Code works for (`account`). In memory only.
+    pub(crate) account: Account,
     /// How far the update of tf from the page is (`live_update`).
     pub(crate) update: Update,
     /// How far each session is, by goal: a change is a point of its hooks (`points`).
@@ -1960,6 +1967,7 @@ impl State {
             broken: BTreeSet::new(),
             passes: 0,
             unfinished: HashMap::new(),
+            account: Account::default(),
         };
         st.render();
         st
@@ -2346,7 +2354,11 @@ impl State {
             nexts: Some(&nexts),
             ways: Some(&ways),
         };
-        let all = graph_json(&self.sources, home, &desk, true);
+        let mut all = graph_json(&self.sources, home, &desk, true);
+        let account = self.account.json();
+        if !account.is_null() {
+            all.insert_str(1, &format!("\"account\":{account},"));
+        }
         let changed = all != self.all;
         if changed {
             self.open = graph_json(&self.sources, home, &desk, false);
@@ -3692,6 +3704,12 @@ impl State {
         for d in self.drafts.iter_mut().filter(|d| d.goal == old) {
             d.goal = goal;
         }
+    }
+
+    /// How many sessions work in Claude Code now, an answer to the owner included: a logout may make them fail.
+    pub(crate) fn in_claude(&self) -> usize {
+        let runs = |s: &&Session| s.ended.is_none() && s.claude.is_some() || s.talk.answers();
+        self.sessions.iter().filter(runs).count()
     }
 
     /// The projects where an agent works that a restart of the server would hurt: it plans, and its
@@ -6233,11 +6251,22 @@ fn watch(shared: &Arc<Shared>, mut child: std::process::Child, n: u64, path_of: 
         st.implement_saved(shared, goal, true, model);
     }
     st.render_and_tell(shared);
+    drop(st);
+    // it may have failed for want of a login
+    if state == RunState::Failed {
+        account::ask(shared);
+    }
 }
 
 /// Gives the agent that answers in the ended session `goal` the `words` of the owner and follows it until it is
 /// done. What it printed last says why, when it failed; the answer itself is in the log of the session.
-fn listen(shared: &Shared, mut child: std::process::Child, goal: u64, words: &str, log: &Path) {
+fn listen(
+    shared: &Arc<Shared>,
+    mut child: std::process::Child,
+    goal: u64,
+    words: &str,
+    log: &Path,
+) {
     // the pipe is closed after the words: they are all there is
     let told = child
         .stdin
@@ -6259,6 +6288,7 @@ fn listen(shared: &Shared, mut child: std::process::Child, goal: u64, words: &st
         Some(Err(e)) if talk == Talk::No => Talk::Failed(format!("the agent did not read it: {e}")),
         _ => talk,
     };
+    let fine = talk == Talk::No;
     let s = st.sessions.iter_mut().find(|s| s.id == goal);
     let claude = s.and_then(|s| {
         s.talk = talk;
@@ -6269,6 +6299,10 @@ fn listen(shared: &Shared, mut child: std::process::Child, goal: u64, words: &st
         let _ = st.give_up(id);
     }
     st.render_and_tell(shared);
+    drop(st);
+    if !fine {
+        account::ask(shared);
+    }
 }
 
 pub(crate) struct Shared {
@@ -6291,7 +6325,7 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io
     s.write_all(body)
 }
 
-fn events(s: &mut TcpStream, shared: &Shared) -> std::io::Result<()> {
+fn events(s: &mut TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     /// A page is connected while its stream is served.
     struct Page<'a>(&'a AtomicUsize);
     impl Drop for Page<'_> {
@@ -6301,6 +6335,7 @@ fn events(s: &mut TcpStream, shared: &Shared) -> std::io::Result<()> {
     }
     shared.pages.fetch_add(1, Ordering::SeqCst);
     let _page = Page(&shared.pages);
+    account::ask(shared);
     s.write_all(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
     )?;
@@ -7083,6 +7118,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         || path.starts_with("/grooming/")
         || path.starts_with("/task/")
         || path.starts_with("/update/")
+        || path.starts_with("/account/")
         || path.starts_with("/drafts/")
         || path == "/changes"
     {
@@ -7153,6 +7189,20 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 }
             }
             "/pick" => pick(&mut s, shared, method, &body, root),
+            p if p.starts_with("/account/") => {
+                let what = p.strip_prefix("/account/").unwrap_or_default();
+                let done = match method {
+                    "POST" => account::clicked(shared, what, &body),
+                    _ => Err("not found".into()),
+                };
+                match done {
+                    Ok(()) => respond(&mut s, "200 OK", "text/plain", b"ok"),
+                    Err(e) if e == "not found" => {
+                        respond(&mut s, "404 Not Found", "text/plain", b"not found")
+                    }
+                    Err(e) => respond(&mut s, "409 Conflict", "text/plain", e.as_bytes()),
+                }
+            }
             p if p == "/update" || p.starts_with("/update/") => {
                 let what = p.strip_prefix("/update/").unwrap_or("update");
                 let done = match method {
@@ -7303,6 +7353,7 @@ where
         let shared = Arc::clone(&shared);
         thread::spawn(move || follow_logs(&shared, &home, poll));
     }
+    account::ask(&shared);
     let hooks = Arc::clone(&shared);
     thread::spawn(move || run_hooks(&hooks));
     let poller = Arc::clone(&shared);
@@ -7617,7 +7668,10 @@ fn run_server(opts: &Opts) -> Result<(), String> {
     // the `PATH` claude is started with is the one of the login shell when the server starts
     let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty());
     let logs = home.join(".tf").join(".agents");
-    let starter = Start::of_shell(logs, shell.as_deref().map(Path::new));
+    let starter = Start {
+        account: true,
+        ..Start::of_shell(logs, shell.as_deref().map(Path::new))
+    };
     // the state of the live view outlives the server: the sessions are in the store
     let store = match Store::open(&store::file(&home)) {
         Ok(store) => Some(store),
@@ -9126,7 +9180,11 @@ mod tests {
         let bin = home.join("my bin");
         std::fs::create_dir_all(&bin).unwrap();
         let file = bin.join("claude");
-        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+        // a script that waits for a file ends when its test took the folder away, and not never
+        let there = home.join("my bin");
+        let there = there.display();
+        let ends = format!("sleep() {{ [ -d '{there}' ] || exit 1; command sleep \"$@\"; }}");
+        std::fs::write(&file, format!("#!/bin/sh\n{ends}\n{script}\n")).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
         bin
     }
@@ -9161,14 +9219,15 @@ mod tests {
         (home, port)
     }
 
-    /// Waits until the graph holds `text`; the graph, or a panic after five seconds.
+    /// Waits until the graph holds `text`; the graph, or a panic after thirty seconds: a machine that is busy
+    /// with all the tests needs several for one start of a script.
     fn until(port: u16, text: &str) -> String {
         until_times(port, text, 1)
     }
 
     /// The graph, once it holds `text` at least `times` times.
     fn until_times(port: u16, text: &str, times: usize) -> String {
-        for _ in 0..250 {
+        for _ in 0..1500 {
             let json = get(port, "/graph?all=1");
             if json.matches(text).count() >= times {
                 return json;
@@ -9421,7 +9480,7 @@ mod tests {
         let of = json.split("\"claude\":\"").nth(1).unwrap();
         let claude = of.split('"').next().unwrap().to_string();
         let pid = |file: &str| {
-            for _ in 0..250 {
+            for _ in 0..1500 {
                 let text = std::fs::read_to_string(a.join(file)).unwrap_or_default();
                 if text.ends_with('\n') {
                     return text.trim().to_string();
@@ -10421,7 +10480,7 @@ mod tests {
         // again: the hook reads its last answer and the words
         call(port, "POST", "/grooming/40/40/again", "shorter please");
         let read = |n: usize| {
-            for _ in 0..250 {
+            for _ in 0..1500 {
                 let text = std::fs::read_to_string(home.join(format!("dev/in.{n}")));
                 if let Some(text) = text.ok().filter(|t| !t.is_empty()) {
                     return text;
@@ -11287,8 +11346,8 @@ mod tests {
         let said = || std::fs::read_to_string(home.join("dev/said")).unwrap();
         call(port, "POST", "/play", "7");
         until(port, "\"state\":\"planning\"");
-        for _ in 0..250 {
-            if home.join("dev/said").is_file() {
+        for _ in 0..1500 {
+            if home.join("dev/said").is_file() && said().ends_with('\n') {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -11487,7 +11546,7 @@ mod tests {
         assert!(whole(&json, 99).contains("\"attached\":10,"), "{json}");
         assert!(json.contains("\"sessions\":[]"), "{json}");
         std::fs::write(home.join("dev/go"), "0").unwrap();
-        for _ in 0..250 {
+        for _ in 0..1500 {
             if !get(port, "/graph").contains("\"answers\"") {
                 break;
             }
@@ -11651,7 +11710,7 @@ mod tests {
         assert!(ask(port, failed, "enqueue").contains("its agent failed"));
         assert!(ask(port, failed, "discard").starts_with("HTTP/1.1 200"));
         until(port, "\"state\":\"implementing\"");
-        for _ in 0..250 {
+        for _ in 0..1500 {
             if said().lines().count() == 2 {
                 break;
             }
@@ -11743,6 +11802,80 @@ mod tests {
         let json = until(port, "\"state\":\"implementing\"");
         assert!(json.contains("\"model\":\"Haiku 5.5\""), "{json}");
         drop(page);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_owner_logs_in_and_out_of_claude_on_the_page() {
+        // the login waits for the file `code`; `account` is who is logged in
+        let script = r#"cd "$(dirname "$0")/../dev"; echo "$*" >> auth
+case "$2" in
+status) cat account; grep -q true account ;;
+login) echo "visit https://claude.example/oauth?x=1 now"; while [ ! -f code ]; do sleep 0.02; done; exit "$(cat code)" ;;
+logout) echo '{"loggedIn": false}' > account ;;
+esac"#;
+        let (home, starter) = files("account", script);
+        let is = |text: &str| std::fs::write(home.join("dev/account"), text).unwrap();
+        let on = r#"{"loggedIn": true, "email": "a@b.c", "subscriptionType": "max"}"#;
+        is(r#"{"loggedIn": false}"#);
+        // a server of a test has no hand on the account of this machine
+        let none = disk_server(&home, starter.clone());
+        for what in ["login", "logout", "cancel"] {
+            let no = call(none, "POST", &format!("/account/{what}"), "yes");
+            assert!(no.starts_with("HTTP/1.1 409"), "{no}");
+        }
+        assert!(!home.join("dev/auth").exists());
+        let starter = Start {
+            account: true,
+            ..starter
+        };
+        let port = disk_server(&home, starter);
+        let click = |what: &str, body: &str| call(port, "POST", &format!("/account/{what}"), body);
+        until(port, "\"account\":{\"state\":\"out\",\"email\":\"\",");
+        // the page has the address while the login waits, and takes the login back
+        assert!(click("cancel", "").starts_with("HTTP/1.1 409"));
+        assert!(click("login", "").starts_with("HTTP/1.1 200"));
+        until(port, "\"url\":\"https://claude.example/oauth?x=1\"");
+        assert!(click("login", "").starts_with("HTTP/1.1 409"));
+        assert!(click("cancel", "").starts_with("HTTP/1.1 200"));
+        let json = until(port, "\"doing\":\"\"");
+        assert!(json.contains("\"note\":\"\""), "{json}");
+        // one that fails says so, and one that works shows the account
+        std::fs::write(home.join("dev/code"), "4").unwrap();
+        click("login", "");
+        until(port, "\"note\":\"the login ended with exit status: 4\"");
+        std::fs::write(home.join("dev/code"), "0").unwrap();
+        is(on);
+        click("login", "");
+        until(
+            port,
+            "\"state\":\"in\",\"email\":\"a@b.c\",\"plan\":\"max\",\"doing\":\"\"",
+        );
+        // with a session that runs the logout wants a word more
+        let who = format!(
+            "Tf-Root: {}\r\nTf-Claude: {CLAUDE}\r\n",
+            home.join("dev/a").display()
+        );
+        call_as(port, "POST", "/session", "7", &who);
+        let no = click("logout", "");
+        assert!(
+            no.starts_with("HTTP/1.1 409") && no.ends_with("1 sessions run and may fail"),
+            "{no}"
+        );
+        assert!(click("logout", "yes").starts_with("HTTP/1.1 200"));
+        let json = until(port, "\"state\":\"out\"");
+        assert!(json.contains("\"sessions\":[{\"id\":7,"), "{json}");
+        let auth = std::fs::read_to_string(home.join("dev/auth")).unwrap();
+        assert!(
+            auth.contains("auth login --claudeai\n") && auth.contains("auth logout\n"),
+            "{auth}"
+        );
+        // the account is not kept
+        for file in [".tf/.tf.db", ".tf/.tf.db-wal"] {
+            let kept = std::fs::read(home.join(file)).unwrap_or_default();
+            assert!(!kept.windows(5).any(|w| w == b"a@b.c"), "{file}");
+        }
+        assert!(get(port, "/account/logout").starts_with("HTTP/1.1 404"));
         std::fs::remove_dir_all(home).unwrap();
     }
 
