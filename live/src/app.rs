@@ -40,6 +40,7 @@ use crate::new_task::{self, Ask, NewTask, Stage};
 use crate::progress;
 use crate::refs::{self, Links, Texts};
 use crate::route;
+use crate::settings::{self, ProjectSettings};
 use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
 use crate::tree;
@@ -76,6 +77,8 @@ pub enum Msg {
     DraftImages(u64, Result<Vec<u8>, String>),
     /// What a model proposes for the task that is typed, by its number: JSON, or why there is nothing.
     Proposed(u64, Result<String, String>),
+    /// What the server said to a request about the settings of a project, by its number: JSON, or why not.
+    Configured(u64, Result<String, String>),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -96,6 +99,8 @@ thread_local! {
     static DRAFTS: RefCell<Vec<Ask>> = const { RefCell::new(Vec::new()) };
     /// What a model is asked about the task that is typed: its number and the body of a request.
     static PROPOSE: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
+    /// What the server is asked about the settings of a project.
+    static CONFIG: RefCell<Option<settings::Request>> = const { RefCell::new(None) };
     /// The image whose link the pointer is on, its url and the pointer: the page shows it there.
     static PREVIEW: RefCell<Option<(String, f32, f32)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
@@ -187,6 +192,11 @@ pub fn take_draft() -> Option<Ask> {
 /// call.
 pub fn take_propose() -> Option<(u64, String)> {
     PROPOSE.with(|p| p.borrow_mut().take())
+}
+
+/// The request about the settings of a project since the last call: its number, the project and its body.
+pub fn take_config() -> Option<settings::Request> {
+    CONFIG.with(|c| c.borrow_mut().take())
 }
 
 /// The image the page shows beside the pointer now: its url, and the pointer in points of the browser.
@@ -618,6 +628,7 @@ pub struct App {
     published: BTreeSet<u64>,
     /// The window that creates a task.
     new_task: NewTask,
+    project_settings: ProjectSettings,
     /// The task it created last, until the graph has it and the view focuses it.
     new_id: Option<u64>,
     /// The goal of the session the last play made, until the graph has it and the view focuses it.
@@ -830,6 +841,7 @@ impl App {
             notice: None,
             published: BTreeSet::new(),
             new_task: NewTask::default(),
+            project_settings: ProjectSettings::default(),
             new_id: None,
             play_goal: None,
             play_refused: (BTreeSet::new(), String::new()),
@@ -881,6 +893,7 @@ impl App {
                 Msg::Drafts(said) => self.new_task.keeps(said),
                 Msg::DraftImages(key, bytes) => self.new_task.fetched(key, bytes, now_ms() as u64),
                 Msg::Proposed(n, said) => self.new_task.proposes(n, said),
+                Msg::Configured(n, said) => self.project_settings.answered(n, said),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -956,11 +969,16 @@ impl App {
             .unwrap_or_default()
     }
 
-    /// Opens the window that was asked for, now that the canvas `area` is known.
+    /// Opens the window that was asked for, the one of a new task or of the settings, now that the canvas `area` is known.
     fn open_new_task(&mut self, ui: &egui::Ui, area: egui::Rect) {
         if self.new_task.stage == Stage::Asked {
             let root = self.main_project(ui, area);
             self.new_task.open(root);
+            ui.ctx().request_repaint();
+        }
+        if self.project_settings.stage == settings::Stage::Asked {
+            let root = self.main_project(ui, area);
+            self.project_settings.open(root, &self.input.roots);
             ui.ctx().request_repaint();
         }
     }
@@ -980,7 +998,11 @@ impl App {
             })
         });
         let free = !ctx.egui_wants_keyboard_input() || self.overlay.is_some();
-        if asked && free && !self.new_task.is_open() {
+        self.project_settings.ui(ctx, &self.input);
+        if let Some(asks) = self.project_settings.take() {
+            CONFIG.with(|c| *c.borrow_mut() = Some(asks));
+        }
+        if asked && free && !self.new_task.is_open() && !self.project_settings.is_open() {
             self.close_overlay();
             self.new_task.ask();
             ctx.request_repaint();
@@ -5491,6 +5513,13 @@ impl App {
                 self.new_task.ask();
                 ui.ctx().request_repaint();
             }
+            let link = ui.link("project settings");
+            let says =
+                "how the sessions of a project end: the branch, the push, the merge, the deploy";
+            if link.on_hover_text(says).clicked() {
+                self.project_settings.ask();
+                ui.ctx().request_repaint();
+            }
         });
         self.filters_ui(ui);
         ui.separator();
@@ -5976,7 +6005,9 @@ impl App {
         let place = egui::UiBuilder::new()
             .id_salt(("groom buttons", place, g.id))
             .max_rect(buttons);
-        ui.scope_builder(place, |ui| {
+        // a child of its own: a scope would put what comes after the form back under the buttons
+        let mut part = ui.new_child(place);
+        part.scope(|ui| {
             if g.backlog {
                 let choices = [
                     (
@@ -6505,7 +6536,8 @@ impl eframe::App for App {
         self.link_preview.set(None);
         self.session_hover.set(None);
         PREVIEW.with(|p| p.take());
-        let writes = ui.ctx().egui_wants_keyboard_input() || self.new_task.is_open();
+        let window = self.new_task.is_open() || self.project_settings.is_open();
+        let writes = ui.ctx().egui_wants_keyboard_input() || window;
         let searches = self.overlay.is_some();
         if let Some(look) = &mut self.look {
             *look = model::Presets::opening().span(now_secs());
@@ -8568,6 +8600,88 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_of_a_project_are_read_changed_and_written() {
+        let ctx = egui::Context::default();
+        let mut app = app(ROOTS);
+        app.input.roots.push("~".into());
+        frame(&mut app, &ctx, vec![]);
+        let click = |app: &mut App, text: &str| {
+            let pos = text_at(app, &ctx, text).unwrap_or_else(|| panic!("no `{text}`"));
+            frame(app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::default(),
+                };
+                frame(app, &ctx, vec![click]);
+            }
+            frame(app, &ctx, vec![]);
+        };
+        take_config();
+        click(&mut app, "project settings");
+        let (round, root, body) = take_config().unwrap();
+        assert!(app.input.roots.contains(&root) && root != "~" && body.is_empty());
+        assert!(typing() && app.project_settings.is_open());
+        frame(&mut app, &ctx, vec![]);
+        let places = |app: &mut App| {
+            ["current", "save", "cancel", "own instructions"].map(|t| {
+                let t = if t == "current" {
+                    "the one checked out"
+                } else {
+                    t
+                };
+                text_at(app, &ctx, t)
+            })
+        };
+        let before = places(&mut app);
+        assert!(before.iter().all(Option::is_some));
+        let said = r#"{"path":"/h/app/.claude/skills/tf-app-settings/SKILL.md","written":false,"branch":"session",
+            "push":"offer","merge":"offer","deploy":"offer","deploy-commands":"make","instructions":""}"#;
+        // the answer to an older request is dropped
+        send(Msg::Configured(round - 1, Err("old".into())));
+        send(Msg::Configured(round, Ok(said.into())));
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(places(&mut app), before);
+        // nothing is changed: nothing is written
+        click(&mut app, "save");
+        assert_eq!(take_config(), None);
+        // the keys of the page are text here
+        let left = app.left_open;
+        let id = egui::Id::unique(("settings", "instructions"));
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![typed("[be brief")]);
+        assert_eq!(app.left_open, left);
+        click(&mut app, "the one checked out");
+        click(&mut app, "save");
+        let (round, _, body) = take_config().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let set = serde_json::json!({"branch": "current", "instructions": "[be brief"});
+        assert_eq!(body, serde_json::json!({"root": root, "set": set}));
+        // a refusal keeps the window and what was typed, and moves nothing
+        send(Msg::Configured(
+            round,
+            Err("line 9: `push` is there twice".into()),
+        ));
+        frame(&mut app, &ctx, vec![]);
+        assert!(text_at(&mut app, &ctx, "line 9: `push` is there twice").is_some());
+        assert_eq!(places(&mut app), before);
+        click(&mut app, "save");
+        let (round, ..) = take_config().unwrap();
+        send(Msg::Configured(round, Ok(said.into())));
+        frame(&mut app, &ctx, vec![]);
+        assert!(!app.project_settings.is_open());
+        // esc closes it, and nothing is asked
+        click(&mut app, "project settings");
+        assert!(take_config().is_some());
+        let esc = key_with(egui::Key::Escape, egui::Modifiers::NONE);
+        frame(&mut app, &ctx, vec![esc]);
+        assert!(!app.project_settings.is_open() && take_config().is_none());
+    }
+
+    #[test]
     fn a_new_task_is_for_the_project_in_view_else_of_the_selected_task() {
         let ctx = egui::Context::default();
         let mut app = app(ROOTS);
@@ -9042,6 +9156,22 @@ mod tests {
         assert_eq!(again(&["groom again"]), to("m-small"));
         assert_eq!(again(&["Big 5", "groom again"]), to("m-big"));
         assert_eq!(again(&["default", "groom again"]), to(""));
+    }
+
+    #[test]
+    fn what_follows_the_form_of_a_grooming_stands_under_it() {
+        for state in ["runs", "ready", "failed"] {
+            let app = groomed(state, "");
+            for s in &app.input.sessions {
+                let texts = ["discard", "caused by", "after it"];
+                let at = stands(&texts, |ui| {
+                    app.next_ui(ui, s, "summary", None);
+                    ui.label("after it");
+                });
+                assert!(at[0].bottom() < at[1].top(), "{state}: {at:?}");
+                assert!(at[1].bottom() < at[2].top(), "{state}: {at:?}");
+            }
+        }
     }
 
     #[test]

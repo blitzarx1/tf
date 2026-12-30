@@ -20,6 +20,7 @@
 
 use crate::account::{self, Account};
 use crate::claude::{self, Work};
+use crate::config;
 use crate::groom::{self, Advice, For, Groom, Groomed, Guess};
 use crate::hook::{self, Event, Reply};
 use crate::images;
@@ -6104,6 +6105,63 @@ fn propose(shared: &Shared, body: &str) -> Result<String, String> {
     Ok(serde_json::json!({"title": all.title, "tags": all.links.tags, "links": links}).to_string())
 }
 
+/// The value of `name` in the query of a request, decoded (`%2F`); empty when it is not there.
+fn queried(query: &str, name: &str) -> String {
+    let mut parts = query.split('&').filter_map(|p| p.split_once('='));
+    let value = parts.find(|(k, _)| *k == name).map_or("", |(_, v)| v);
+    let (mut out, mut rest) = (Vec::new(), value.as_bytes());
+    while let Some((first, more)) = rest.split_first() {
+        let hex = more.get(..2).filter(|_| *first == b'%');
+        let hex = hex.and_then(|h| std::str::from_utf8(h).ok());
+        let byte = hex.and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(byte.unwrap_or(*first));
+        rest = if byte.is_some() { &more[2..] } else { more };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The project and the settings of a `POST /config`: `{"root": "dev/a", "set": {"push": "never"}}`.
+fn settings_of(body: &str) -> Result<(String, Vec<(String, String)>), String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    let root = v["root"].as_str().ok_or("no `root` in the body")?;
+    let set = v["set"].as_object().ok_or("no `set` in the body")?;
+    let one = |(k, v): (&String, &serde_json::Value)| {
+        let v = v.as_str().ok_or_else(|| format!("`{k}` is no text"))?;
+        Ok((k.clone(), v.to_string()))
+    };
+    let set = set.iter().map(one).collect::<Result<_, String>>()?;
+    Ok((root.to_string(), set))
+}
+
+/// Writes the settings `set` of the registered project `label`, none to only read them. Returns them all as JSON,
+/// with the path of their file.
+fn configure(shared: &Shared, label: &str, set: &[(String, String)]) -> Result<String, String> {
+    let st = shared.state.lock().unwrap();
+    let home = st.home.as_deref();
+    let mut sources = st.sources.iter();
+    let source = sources.find(|s| index::label(&s.root, home) == label);
+    let source = source.ok_or_else(|| format!("no registered project `{label}`"))?;
+    if Some(source.root.as_path()) == home {
+        return Err("the `.tf` of $HOME has no settings".into());
+    }
+    let root = source.root.clone();
+    drop(st);
+    if !set.is_empty() {
+        config::write(&root, set)?;
+    }
+    let (config, written) = config::read(&root)?;
+    let mut json = serde_json::json!({
+        "path": config::path(&root).display().to_string(),
+        "written": written,
+        config::COMMANDS: config.commands,
+        config::OWN: config.own,
+    });
+    for ((key, _), value) in config::CHOICES.iter().zip(config.choices) {
+        json[*key] = value.into();
+    }
+    Ok(json.to_string())
+}
+
 /// Runs `tf` with `args` in `root` and `desc` as its input. Returns what it said; an error is what it said
 /// first.
 fn run_tf(
@@ -7162,7 +7220,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let posts = [
         "/play", "/groom", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
-        "/update", "/new", "/propose", "/drafts",
+        "/update", "/new", "/propose", "/drafts", "/config",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -7235,6 +7293,20 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 let said = match method {
                     "POST" => propose(shared, &body),
                     _ => Err("POST only".into()),
+                };
+                match said {
+                    Ok(json) => respond(&mut s, "200 OK", "application/json", json.as_bytes()),
+                    Err(e) => respond(&mut s, "409 Conflict", "text/plain", e.as_bytes()),
+                }
+            }
+            "/config" => {
+                let said = match method {
+                    "GET" => configure(shared, &queried(query, "root"), &[]),
+                    "POST" => settings_of(&body).and_then(|(root, set)| match set.is_empty() {
+                        true => Err("no setting to write".into()),
+                        false => configure(shared, &root, &set),
+                    }),
+                    _ => Err("GET or POST only".into()),
                 };
                 match said {
                     Ok(json) => respond(&mut s, "200 OK", "application/json", json.as_bytes()),
@@ -10097,6 +10169,43 @@ mod tests {
             },
         );
         (home, port)
+    }
+
+    #[test]
+    fn the_settings_of_a_registered_project_are_read_and_written() {
+        let (home, port) = groomer("config");
+        let get = |root: &str| call(port, "GET", &format!("/config?root={root}"), "");
+        let post = |body: serde_json::Value| call(port, "POST", "/config", &body.to_string());
+        let first = get("dev%2Fa");
+        assert!(first.starts_with("HTTP/1.1 200"), "{first}");
+        assert!(first.contains("\"written\":false") && first.contains("\"push\":\"offer\""));
+        let set = serde_json::json!({"push": "never", "deploy-commands": "make\nmake deploy"});
+        let said = post(serde_json::json!({"root": "dev/a", "set": set}));
+        assert!(said.contains("\"written\":true") && said.contains("\"push\":\"never\""));
+        assert!(get("dev/a").contains("make\\nmake deploy"));
+        let file = home.join("dev/a/.claude/skills/tf-a-settings/SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        // no other folder, no other key, and nothing over a broken file
+        for body in [
+            serde_json::json!({"root": "dev/nope", "set": {"push": "offer"}}),
+            serde_json::json!({"root": "../x", "set": {"push": "offer"}}),
+            serde_json::json!({"root": "~", "set": {"push": "offer"}}),
+            serde_json::json!({"root": "dev/a", "set": {"pull": "offer"}}),
+            serde_json::json!({"root": "dev/a", "set": {"push": 1}}),
+            serde_json::json!({"root": "dev/a", "set": {}}),
+            serde_json::json!({"root": "dev/a"}),
+        ] {
+            assert!(post(body).starts_with("HTTP/1.1 409"));
+        }
+        assert!(get("dev/nope").starts_with("HTTP/1.1 409"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        let broken = text.replace("* push: `never`", "* push: `maybe`");
+        std::fs::write(&file, &broken).unwrap();
+        assert!(get("dev/a").contains("`push` is `offer` or `never`"));
+        let said = post(serde_json::json!({"root": "dev/a", "set": {"merge": "never"}}));
+        assert!(said.starts_with("HTTP/1.1 409"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

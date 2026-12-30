@@ -498,6 +498,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   task is created or when five newer ones are there; they are in `~/.tf/.tf.db`, so they survive a reload and a restart. A text is
   kept when the window closes, not while you type: a browser tab you close with the window open loses it. On macOS the key is control, not cmd; on Windows and Linux most browsers keep
   ctrl+n for a new window, so use the link there.
+  The link `project settings` beside `new task` opens the settings of a project (`tf config`): the branch of a session, what its end may
+  offer, the deploy commands and your own instructions. It starts with the project a new task would have, and another one can be picked. It names
+  the file it writes, and `save` sends only what you changed; the sessions that start from then on follow it. `~` has no settings.
   The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the
   sessions; so does the link `search` of the bar. It searches the text; `:p` at its start switches it to the
   projects and `:t` to the tags, which a chip in the input says, and backspace in the empty input goes

@@ -188,7 +188,7 @@ fn row<R>(ui: &mut egui::Ui, id: &str, height: f32, content: impl FnOnce(&mut eg
 }
 
 /// Small and quiet: the name of a part, or what comes in an empty one.
-fn quiet(text: &str) -> RichText {
+pub(crate) fn quiet(text: &str) -> RichText {
     RichText::new(text).small().color(colors().muted)
 }
 
@@ -1308,7 +1308,7 @@ impl NewTask {
 }
 
 /// The keys, the text and the wheel of this frame stop at the window.
-fn keep_keys(ctx: &egui::Context) {
+pub(crate) fn keep_keys(ctx: &egui::Context) {
     ctx.input_mut(|i| {
         i.events
             .retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));

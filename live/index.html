@@ -18,7 +18,7 @@
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, take_config, configured, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -164,6 +164,20 @@
           proposed(number, said.ok, await said.text());
         } catch {
           proposed(number, false, "the live does not answer");
+        }
+      }, 100);
+      // the settings of a project: the server reads them, or writes what was changed
+      setInterval(async () => {
+        const asks = JSON.parse(take_config());
+        if (!asks) return;
+        const [number, root, body] = asks;
+        try {
+          const said = body
+            ? await fetch("config", { method: "POST", body })
+            : await fetch(`config?root=${encodeURIComponent(root)}`);
+          configured(number, said.ok, await said.text());
+        } catch {
+          configured(number, false, "the live does not answer");
         }
       }, 100);
       // the image whose link the pointer is on, beside the pointer: on the side that has more room

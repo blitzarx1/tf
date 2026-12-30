@@ -17,6 +17,7 @@ pub mod new_task;
 pub mod progress;
 pub mod refs;
 pub mod route;
+pub mod settings;
 pub mod tags;
 pub mod theme;
 pub mod tree;
@@ -159,6 +160,23 @@ mod web {
     pub fn proposed(number: f64, ok: bool, said: &str) {
         let said = said.to_string();
         send(Msg::Proposed(
+            number as u64,
+            if ok { Ok(said) } else { Err(said) },
+        ));
+    }
+
+    /// What the server is to be asked about the settings of a project, as JSON `[number, project, body]`, else
+    /// `null`: an empty body reads them.
+    #[wasm_bindgen]
+    pub fn take_config() -> String {
+        serde_json::to_string(&crate::app::take_config()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// What the server said to it: the settings, or with `ok` false why not.
+    #[wasm_bindgen]
+    pub fn configured(number: f64, ok: bool, said: &str) {
+        let said = said.to_string();
+        send(Msg::Configured(
             number as u64,
             if ok { Ok(said) } else { Err(said) },
         ));
