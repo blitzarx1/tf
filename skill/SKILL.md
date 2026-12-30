@@ -143,6 +143,11 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    * a command of `tf` typed again (`tf <n>`, `-t`; a bare `tf` only says the view is open): worked as the command says, in the same
      session. Its tasks join the live session only when rule 12 lets them.
 
+   After `tf session end` the owner may go on talking, on the page or in the terminal: the session stays
+   ended. Answer, and do the small things they ask for; new work and bugs become drafts in their words
+   (`tf new`, without `--agent`), which tf attaches to that session: the owner starts their planning. A
+   typed `tf` command works as ever.
+
    One branch per session: all the tasks of the session are worked on one branch (`## projects`,
    Branches), without asking the owner about it. When the nature is unclear, ask in one line. Every task created or worked is
    handed to a live session (rule 12) and closed as `tf-followup` says. While the plan is open, new work is

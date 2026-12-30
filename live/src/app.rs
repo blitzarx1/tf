@@ -4498,6 +4498,7 @@ if !failed {
             }
             self.hooks_ui(ui, s);
             self.log_ui(ui, s.id);
+            self.talk_ui(ui, s);
         });
         self.progress_click(ui, click);
     }
@@ -4669,6 +4670,65 @@ if !failed {
         }
         cell(ui, RichText::new(model::short_cost(u)).monospace());
         ui.end_row();
+    }
+
+    /// Under the log of a session that ended: the owner goes on talking in its conversation. The session stays
+    /// ended, and the answer comes in the log. The words are kept until the live took them.
+    fn talk_ui(&mut self, ui: &mut egui::Ui, s: &model::Session) {
+        if s.ended.is_none() || !(s.talks || s.answers || !s.mute.is_empty()) {
+            return;
+        }
+        let small = |text: &str, color| RichText::new(text).small().color(color);
+        let muted = colors().muted;
+        ui.add_space(6.0);
+        if !s.unanswered.is_empty() {
+            let text = small(&s.unanswered, colors().warn);
+            ui.add(egui::Label::new(text).wrap());
+        }
+        if s.answers {
+            Self::look_ui(ui, true, "the agent answers...", "");
+            return;
+        }
+        if !s.talks {
+            let text = format!("this conversation cannot go on here: {}", s.mute);
+            self.line(ui, &text, |t| t.small().color(muted));
+            return;
+        }
+        let id = egui::Id::unique(("talk", s.id));
+        let sent = id.with("sent");
+        let refused = self.start_refused.as_ref().is_some_and(|r| r.0 == s.id);
+        if refused {
+            let words: Option<String> = ui.data_mut(|d| d.remove_temp(sent));
+            if let Some(words) = words {
+                ui.data_mut(|d| d.insert_temp(id, words));
+            }
+        }
+        let hint = "go on talking: ask, or say what is wrong or missing";
+        let (text, r) = kept_text(ui, id, hint, "");
+        let keys = |i: &egui::InputState| i.modifiers.command && i.key_pressed(egui::Key::Enter);
+        let enter = r.has_focus() && ui.input(keys);
+        ui.horizontal_wrapped(|ui| {
+            let some = !text.trim().is_empty();
+            let hint = "the agent of this session answers in the log, and may do all it may in a terminal (cmd or ctrl \
+                        and enter). The session stays ended; new work becomes a draft of it, which you plan when you want";
+            let send = ui.add_enabled(some, egui::Button::new("send"));
+            if send.on_hover_text(hint).clicked() || some && enter {
+                self.start_refused = None;
+                let words = text.trim().to_string();
+                ui.data_mut(|d| {
+                    d.remove_temp::<String>(id);
+                    d.insert_temp(sent, words.clone());
+                });
+                Self::say(s.id, "talk", words);
+            }
+            if let Some(size) = Self::size_of(s) {
+                ui.label(small(&format!("reads its conversation again ({size})"), muted));
+            }
+        });
+        // the refusal of a start stands beside its button
+        if s.saved.is_none() && s.left.is_none() {
+            self.refused_ui(ui, s);
+        }
     }
 
     /// The log of the session `goal`, the oldest entry first; it stays at the newest one until the
@@ -6059,7 +6119,11 @@ impl App {
                 .on
                 .and_then(|(id, open)| Some((self.session(id)?, open)));
             if let Some((s, _)) = has.filter(|(s, _)| s.takes) {
-                on = Self::way_ui(ui, s, false);
+                // a task that came up in the talk after its end was in no stage yet: its conversation knows it best
+                let of = self.input.nodes.iter().filter(|t| play.ids.contains(&t.id));
+                let been = s.ended.is_some() && s.progress.is_some();
+                let talked = been && of.clone().all(|t| t.progress.is_empty());
+                on = Self::way_ui(ui, s, talked);
             }
             let text = match (has.filter(|_| on), play.new) {
                 (Some((_, 1)), _) => "plan in the same session with".to_string(),
@@ -9154,6 +9218,83 @@ mod tests {
         assert_eq!(said(&bare, &[start]), is("fresh"));
         app.start_refused = Some((1, "its conversation is open".into()));
         assert!(drawn_text(|ui| app.saved_ui(ui, &s, "card")).contains("is open"));
+    }
+
+    #[test]
+    fn the_owner_goes_on_talking_under_the_log_of_an_ended_session() {
+        let mut app = app(TWO);
+        let session = |more: &str| -> model::Session {
+            let json = format!(r#"{{"id":1,"size":142000{more},"tasks":[{{"id":1}}]}}"#);
+            serde_json::from_str(&json).unwrap()
+        };
+        // one that runs has its agent, and one with no conversation has nobody to talk to
+        for none in [r#","talks":true"#, r#","ended":5"#] {
+            let s = session(none);
+            assert_eq!(drawn_text(|ui| app.talk_ui(ui, &s)), "");
+        }
+        let s = session(r#","ended":5,"talks":true,"unanswered":"it broke""#);
+        let text = drawn_text(|ui| app.talk_ui(ui, &s));
+        assert!(text.contains("it broke") && text.contains("send"), "{text}");
+        assert!(
+            text.contains("reads its conversation again (142.0k tokens)"),
+            "{text}"
+        );
+        let busy = session(r#","ended":5,"answers":true"#);
+        let text = drawn_text(|ui| app.talk_ui(ui, &busy));
+        assert!(
+            text.contains("the agent answers") && !text.contains("send"),
+            "{text}"
+        );
+        let mute = session(r#","ended":5,"mute":"it is not on this machine""#);
+        let text = drawn_text(|ui| app.talk_ui(ui, &mute));
+        assert!(
+            text.contains("cannot go on here: it is not on this machine"),
+            "{text}"
+        );
+        // the words go to the server once, and are there again when it refuses them
+        let id = egui::Id::unique(("talk", 1u64));
+        let typed = " why so? ";
+        let mut first = true;
+        let _ = take_plan();
+        let left = click_all(&["send"], |ui| {
+            if std::mem::take(&mut first) {
+                ui.data_mut(|d| d.insert_temp(id, typed.to_string()));
+            }
+            app.talk_ui(ui, &s);
+        });
+        assert_eq!(take_plan(), [(1, "talk", "why so?".to_string())]);
+        assert!(left.iter().all(|(t, _)| t != "why so?"), "{left:?}");
+        app.start_refused = Some((1, "it is open in a terminal".into()));
+        let mut first = true;
+        let back = click_all(&[], |ui| {
+            if std::mem::take(&mut first) {
+                ui.data_mut(|d| d.insert_temp(id.with("sent"), "why so?".to_string()));
+            }
+            app.talk_ui(ui, &s);
+        });
+        assert!(back.iter().any(|(t, _)| t == "why so?"), "{back:?}");
+        assert!(back.iter().any(|(t, _)| t == "it is open in a terminal"));
+    }
+
+    #[test]
+    fn a_task_of_a_talk_is_planned_in_its_session_unless_the_owner_says_otherwise() {
+        let mut app = app(TWO);
+        app.input.models = serde_json::from_str(MODELS).unwrap();
+        app.input.nodes[0].root = "dev/a".into();
+        app.input.nodes[0].attached = Some(1);
+        let s = r#"{"id":1,"ended":5,"takes":true,"next":"plan","tasks":[{"id":1}],
+            "progress":{"stages":[["done",1,2,0],["done",1,2,0],["done",1,2,0],["done",1,2,0]],"steps":[]}}"#;
+        app.input.history = vec![serde_json::from_str(s).unwrap()];
+        let mut on = |app: &App| {
+            let _ = take_play();
+            click_all(&["plan", "Big 5"], |ui| {
+                app.play_button(ui, &[1]);
+            });
+            take_play().unwrap().2
+        };
+        assert!(on(&app));
+        app.input.nodes[0].progress = vec![Default::default()];
+        assert!(!on(&app));
     }
 
     #[test]

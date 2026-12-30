@@ -324,6 +324,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   A model sometimes ends its turn in plan mode with the plan as text, which nothing can approve. The
   hook sends it back once, to ask for the approval, or for an answer with options. The installer and `tf update` write the hooks into `~/.claude/settings.json`
   (`tf hook --install` does it alone) and leave the rest of the file as it is.
+* The conversation of an ended session goes on: under its log on the page is a field for your words, and
+  `tf resume <session>` opens it in a terminal. The session stays ended, and what is said is in its log until another
+  session begins in that conversation. From the page the agent answers in the background, in auto mode: it may edit and
+  commit as in a terminal, so no plan starts in that repository meanwhile. A task it writes with `tf new` is a
+  draft of this session: you start its planning when you want, and by default it goes on in the same session and
+  conversation. When you had put the session into the history, only the new tasks are in it again.
 * `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`), `tf session step <goal> <n>`
   and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in

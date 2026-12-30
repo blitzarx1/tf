@@ -404,6 +404,18 @@ pub struct Session {
     /// Why none may.
     #[serde(default)]
     pub busy: String,
+    /// It ended, and the owner may go on talking in its conversation.
+    #[serde(default)]
+    pub talks: bool,
+    /// Why they may not.
+    #[serde(default)]
+    pub mute: String,
+    /// Its agent answers them now.
+    #[serde(default)]
+    pub answers: bool,
+    /// Why the last message has no answer.
+    #[serde(default)]
+    pub unanswered: String,
     /// How long its conversation is, in tokens: what goes on with it reads all of them. 0 when it is not
     /// known.
     #[serde(default)]

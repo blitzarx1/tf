@@ -199,6 +199,22 @@ pub(crate) fn send_as(
     Ok(Some((status, body)))
 }
 
+/// Tells the live of the tasks `ids` that were written just now, when Claude Code wrote them: one it talks about
+/// with the owner after the end of its session is attached to that session. Returns the goal of the session.
+pub(crate) fn attach(ids: &str) -> Option<String> {
+    std::env::var_os("CLAUDE_CODE_SESSION_ID")?;
+    let request = Request {
+        method: "POST",
+        path: "/session/attach".into(),
+        body: ids.into(),
+        wait: 0,
+    };
+    match send(port()?, &request, &root().ok()?).ok()?? {
+        (200, goal) if !goal.is_empty() => Some(goal),
+        _ => None,
+    }
+}
+
 pub fn run(args: &[String]) -> ExitCode {
     let cmd = match parse(args) {
         Ok(r) => r,

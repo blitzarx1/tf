@@ -112,6 +112,10 @@ CREATE TABLE IF NOT EXISTS session_left (
     text    TEXT NOT NULL,      -- 0: why it failed; then a line for each repository, with what is there
     PRIMARY KEY (session, pos)
 );
+CREATE TABLE IF NOT EXISTS session_talked (
+    session INTEGER PRIMARY KEY, -- an ended session in whose conversation the owner went on talking
+    at      INTEGER NOT NULL     -- a moment before their last words there
+);
 CREATE TABLE IF NOT EXISTS session_goal (
     session INTEGER PRIMARY KEY, -- a session whose id is not its goal: an older one has that id
     goal    INTEGER NOT NULL
@@ -371,6 +375,9 @@ impl Store {
         let mut left = self
             .db
             .prepare("SELECT text FROM session_left WHERE session = ?1 ORDER BY pos")?;
+        let mut talked = self
+            .db
+            .prepare("SELECT at FROM session_talked WHERE session = ?1")?;
         let mut finals = self
             .db
             .prepare("SELECT 1 FROM session_final WHERE session = ?1")?;
@@ -470,6 +477,8 @@ impl Store {
             s.steps = of.collect::<rusqlite::Result<_>>()?;
             s.free = free.exists([s.id as i64])?;
             s.finalizing = finals.exists([s.id as i64])?;
+            let mut at = talked.query_map([s.id as i64], |r| r.get::<_, i64>(0))?;
+            s.talked = at.next().transpose()?.map(|t| t as u64);
             let of = left.query_map([s.id as i64], |r| r.get(0))?;
             s.left = of.collect::<rusqlite::Result<_>>()?;
             let of = texts.query_map([s.id as i64], |r| r.get::<_, String>(0))?;
@@ -517,7 +526,8 @@ impl Store {
              DELETE FROM session_part; DELETE FROM session_final; DELETE FROM session_service;
              DELETE FROM session_talk; DELETE FROM session_free; DELETE FROM run_model;
              DELETE FROM session_stage; DELETE FROM session_step; DELETE FROM session_goal;
-             DELETE FROM session_left;",
+             DELETE FROM session_left;
+             DELETE FROM session_talked;",
         )?;
         for (pos, s) in sessions.iter().enumerate() {
             tx.execute(
@@ -560,6 +570,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO session_final (session) VALUES (?1)",
                     params![s.id as i64],
+                )?;
+            }
+            if let Some(at) = s.talked {
+                tx.execute(
+                    "INSERT INTO session_talked (session, at) VALUES (?1, ?2)",
+                    params![s.id as i64, at as i64],
                 )?;
             }
             for (at, line) in s.left.iter().enumerate() {

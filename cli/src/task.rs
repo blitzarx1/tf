@@ -1,10 +1,10 @@
 //! `tf new`, `tf type` and the state commands `tf todo|backlog|done|rip`: the deterministic edits of `tf.md`.
 
-use crate::tags;
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{commit_of, is_session_id, Document, Kind, Pic, Priority, Task};
 use crate::tfmd::wrap::{markdown, markdown_to, wrap_words, WIDTH};
 use crate::tfmd::{self, Others, World};
+use crate::{session, tags};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -934,11 +934,18 @@ pub fn run_new(args: &[String]) -> ExitCode {
         Ok(x) => x,
         Err(e) => return fail(&format!("tf new: {e}\n{NEW_USAGE}")),
     };
+    let mut made = String::new();
     let code = edit_file("new", |doc, others| {
         let ids = new_tasks(doc, &titles, &n, unix_now(), others)?;
         let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
-        Ok(format!("created {}", ids.join(" ")))
+        made = ids.join(" ");
+        Ok(format!("created {made}"))
     });
+    if code == ExitCode::SUCCESS {
+        if let Some(goal) = session::attach(&made) {
+            println!("attached to the session {goal}, which ended: the owner starts its planning");
+        }
+    }
     // the agent compares the task with what its tags mean; the owner knows what they typed
     if code == ExitCode::SUCCESS && args.iter().any(|a| a == "--agent") {
         tags::remind(&n.tags);

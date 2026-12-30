@@ -248,10 +248,17 @@ fn block_of<'a>(
     task: impl Fn(u64) -> Option<&'a Task>,
 ) -> Block {
     let done = |stage| progress::row(&s.stays, stage, ALL).is_some_and(|r| r.done);
-    if done(Stage::Finalize) || s.free {
+    let open = |t: &Task| t.group() == 0 && t.kind != Kind::Job;
+    // a task that came up in the talk after the end was in no stage yet
+    let new = |id: u64| {
+        s.stays.iter().all(|r| r.task != id)
+            && task(id).is_some_and(open)
+            && attached(id, sessions).is_some_and(|x| x.id == s.id)
+    };
+    let over = done(Stage::Finalize) && s.stage() == Some(Stage::Finalize);
+    if s.free || over && !s.tasks.iter().any(|t| new(t.0)) {
         return Block::History;
     }
-    let open = |t: &Task| t.group() == 0 && t.kind != Kind::Job;
     // an answered question of its plan is no work that could go on
     let work = |t: &Task| t.kind != Kind::Question || open(t);
     let mine = |id: u64| attached(id, sessions).is_some_and(|x| x.id == s.id);
@@ -494,10 +501,20 @@ fn held(
     (sessions, runs, planners): (&[Session], &[Run], &[Planner]),
 ) -> Option<String> {
     let mine = Reach::of(&s.tasks, sources, g);
+    if s.talk.answers() {
+        return Some("waits until the agent of this session has answered you".into());
+    }
     let others = sessions.iter().filter(|x| x.id != s.id);
-    let mut running = others.filter(|x| implements(x, runs, planners));
+    // an agent that answers may edit and commit, as in a terminal
+    let mut running = others.filter(|x| x.talk.answers() || implements(x, runs, planners));
     running.find_map(|x| {
         let why = mine.meets(&Reach::of(&x.tasks, sources, g), home)?;
+        if x.talk.answers() {
+            return Some(format!(
+                "waits for the session {}, whose agent answers you now: {why}",
+                x.goal
+            ));
+        }
         Some(format!(
             "waits for the session {}, which is implementing: {why} (`tf session end {}` when its agent is gone)",
             x.goal, x.goal
@@ -537,6 +554,8 @@ struct Desk<'a> {
     skills: Option<&'a HashMap<u64, Vec<Skilled>>>,
     /// Whether an agent may go on with each session, or why not, by goal.
     takes: Option<&'a HashMap<u64, Result<(), String>>>,
+    /// Whether the owner may go on talking in each session that ended, or why not, by goal.
+    talks: Option<&'a HashMap<u64, Result<(), String>>>,
     /// How long the conversation of each session is, in tokens.
     sizes: Option<&'a HashMap<u64, u64>>,
     /// How far the update of tf is; None is the same as nobody asked.
@@ -578,6 +597,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         models: running_models,
         nexts,
         ways,
+        talks,
     } = *desk;
     // (id, pic, task, source)
     let mut tasks: Vec<(u64, Pic, &Task, usize)> = Vec::new();
@@ -898,6 +918,16 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             Some(Err(why)) => format!(",\"busy\":\"{}\"", escape(why)),
             None => String::new(),
         };
+        let talk = match (&s.talk, talks.and_then(|t| t.get(&s.id))) {
+            (Talk::Answers, _) => ",\"answers\":true".to_string(),
+            (_, None) => String::new(),
+            (_, Some(Err(why))) => format!(",\"mute\":\"{}\"", escape(why)),
+            (Talk::Failed(why), _) => {
+                format!(",\"talks\":true,\"unanswered\":\"{}\"", escape(why))
+            }
+            _ => ",\"talks\":true".to_string(),
+        };
+        let takes = format!("{takes}{talk}");
         let way = ways.and_then(|w| w[0].get(&s.id));
         let way = way.map_or(String::new(), |w| format!(",\"progress\":{w}"));
         let size = sizes.and_then(|z| z.get(&s.id));
@@ -1182,6 +1212,27 @@ pub(crate) struct Session {
     /// Its agent failed: why, then a line for each repository with what is there of its work. The session that
     /// begins the work again has these lines too, for its agent. Empty for any other.
     pub(crate) left: Vec<String>,
+    /// The owner went on talking in its conversation after its end: a moment before their last words there. What
+    /// was said up to them is of this session, whatever begins with them.
+    pub(crate) talked: Option<u64>,
+    /// The answer to a message of the page; in memory only.
+    pub(crate) talk: Talk,
+}
+
+/// How far the answer to the message is that the owner sent from the page to an ended session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Talk {
+    #[default]
+    No,
+    Answers,
+    /// Why there is no answer.
+    Failed(String),
+}
+
+impl Talk {
+    fn answers(&self) -> bool {
+        *self == Talk::Answers
+    }
 }
 
 /// How far a grooming is.
@@ -1957,16 +2008,28 @@ impl State {
     fn span(&self, s: &Session) -> Option<(String, std::ops::Range<u64>)> {
         let (store, claude) = (self.store.as_ref()?, s.claude.clone()?);
         let same = self.sessions.iter().filter(|x| x.claude == s.claude);
-        let ends = same.filter_map(|x| x.ended);
+        // when each run ended, and the moment up to which it was talked in after that
+        let ends = same.filter_map(|x| Some((x.ended?, x.talked.or(x.ended)?)));
         let parts = self.sessions.iter().flat_map(|x| &x.parts);
-        let ends = ends.chain(parts.filter(|p| p.claude == claude).map(|p| p.ended));
-        let before = |e: &u64| s.ended.is_none_or(|mine| *e < mine);
+        let parts = parts.filter(|p| p.claude == claude);
+        let ends = ends.chain(parts.clone().map(|p| (p.ended, p.ended)));
+        let before = |e: &(u64, u64)| s.ended.is_none_or(|mine| e.0 < mine);
         let mut again = s.parts.iter().rev();
         let again = again.find(|p| p.claude == claude).map(|p| p.again);
-        let start = ends.filter(before).chain(again).max();
+        let start = ends.filter(before).map(|e| e.1).chain(again).max();
         // a session that ended and has said nothing since has no next one
         let start = start.map_or(Some(0), |e| store.owner_after(&claude, e));
-        let end = s.ended.and_then(|e| store.owner_after(&claude, e));
+        let later = |e: Option<u64>| e.is_none_or(|e| s.ended.is_some_and(|mine| e > mine));
+        let mut others = self.sessions.iter().filter(|x| x.id != s.id);
+        let next = others.any(|x| x.claude == s.claude && later(x.ended))
+            || parts.into_iter().any(|p| later(Some(p.ended)));
+        let end = match s.talked {
+            // the talk goes on until another session begins in this conversation
+            Some(_) if !next => None,
+            talked => talked
+                .or(s.ended)
+                .and_then(|e| store.owner_after(&claude, e)),
+        };
         let end = end.unwrap_or(store::END);
         Some((claude, start.unwrap_or(end)..end))
     }
@@ -2160,7 +2223,9 @@ impl State {
         let home = self.home.as_deref();
         let real = self.sessions.iter();
         let real = real.filter(|s| !plan::transient(s.id) && s.groomings.is_empty());
-        let takes = real.map(|s| (s.id, self.takes(s))).collect();
+        let takes = real.clone().map(|s| (s.id, self.takes(s))).collect();
+        let talks = real.filter(|s| s.ended.is_some() && s.claude.is_some());
+        let talks = talks.map(|s| (s.id, self.talks(s))).collect();
         let grooms = self.grooms_json();
         let next = |s: &Session| Some((s.id, self.next_of(s)?));
         let nexts: HashMap<u64, &'static str> = self.sessions.iter().filter_map(next).collect();
@@ -2190,6 +2255,7 @@ impl State {
             stats: Some(&self.stats),
             skills: Some(&self.skills),
             takes: Some(&takes),
+            talks: Some(&talks),
             sizes: Some(&self.sizes),
             update: Some(&self.update),
             grooms: Some(&grooms),
@@ -3560,6 +3626,8 @@ impl State {
         };
         let on = self.sessions.iter().filter(|s| s.ended.is_none());
         let on = on.filter(|s| plans(s) || runs(s));
+        // the answer comes from an agent of the server
+        let on = on.chain(self.sessions.iter().filter(|s| s.talk.answers()));
         let names: BTreeSet<String> = on
             .map(|s| index::label(&s.root, self.home.as_deref()))
             .collect();
@@ -3886,6 +3954,9 @@ impl State {
         if run.is_some_and(|r| r.state.runs()) {
             return Err("its agent works now".into());
         }
+        if s.talk.answers() {
+            return Err("its agent answers you now".into());
+        }
         let left = |r: &Run| r.state != RunState::Resumed && r.note != IN_TERMINAL;
         if s.ended.is_none() && !run.is_some_and(left) {
             return Err("it runs in a terminal".into());
@@ -3893,6 +3964,89 @@ impl State {
         if !self.transcripts.contains(claude) {
             return Err("its conversation is not on this machine".into());
         }
+        Ok(())
+    }
+
+    /// Whether the owner may send a message to the session, which ended: its conversation may go on, and no later
+    /// session was in it.
+    fn talks(&self, s: &Session) -> Result<(), String> {
+        let claude = s.claude.as_deref().unwrap_or_default();
+        let last = self.last_of(claude).filter(|x| x.id != s.id);
+        if let Some(x) = last.filter(|x| x.ended.is_some()) {
+            return Err(format!(
+                "its conversation went on in the session {}",
+                x.goal
+            ));
+        }
+        self.takes(s)
+    }
+
+    /// The owner says something in the conversation `claude` with no session that runs: when one ended there, it is
+    /// said in that one.
+    fn talked(&mut self, claude: &str) {
+        let last = self.last_of(claude).filter(|s| s.ended.is_some());
+        let last = last.map(|s| s.id);
+        if let Some(s) = self.sessions.iter_mut().find(|s| Some(s.id) == last) {
+            // the clock of Claude Code may have written the words a moment before its hook ran
+            s.talked = Some(now() - 2);
+        }
+    }
+
+    /// The tasks an agent wrote in the conversation `claude` while the owner talked to it after the end of its
+    /// session: they are attached to that session, which stays ended. Returns its goal, None when they are of none.
+    fn attach(&mut self, claude: &str, ids: &[u64]) -> Option<u64> {
+        if self.session_of(claude).is_some() {
+            return None;
+        }
+        self.refresh();
+        let s = self.last_of(claude)?;
+        let (id, goal, free) = (s.id, s.goal, s.free);
+        if plan::transient(id) || !s.groomings.is_empty() {
+            return None;
+        }
+        let open = |id: u64| {
+            let task = self.task(id);
+            task.is_some_and(|t| t.group() == 0 && t.kind != Kind::Job)
+        };
+        let new = ids.iter().copied();
+        let new = new.filter(|t| open(*t) && attached(*t, &self.sessions).is_none());
+        let new: Vec<(u64, Status)> = new.map(|t| (t, Status::Pending)).collect();
+        if new.is_empty() {
+            return None;
+        }
+        // the owner let its open tasks go: they do not come back with the new ones
+        let had = s.tasks.iter().filter(|t| !free || !open(t.0)).copied();
+        let tasks: Vec<(u64, Status)> = had.chain(new).collect();
+        let s = self.sessions.iter_mut().find(|s| s.id == id)?;
+        (s.tasks, s.free) = (tasks, false);
+        Some(goal)
+    }
+
+    /// The agent of the session `goal`, which ended, answers the message `words` of the owner in its conversation, and may do
+    /// all it may in a terminal. The session stays ended.
+    fn talk(&mut self, shared: &Arc<Shared>, goal: u64, words: &str) -> Result<(), String> {
+        let s = self.sessions.iter().find(|s| s.id == goal);
+        let s = s
+            .filter(|s| s.ended.is_some())
+            .ok_or("the session did not end")?;
+        self.talks(s)?;
+        let claude = s.claude.clone().unwrap_or_default();
+        let run = self.runs.iter().find(|r| Some(r.n) == s.run);
+        let model = run.and_then(|r| models::find(&r.model));
+        let (folder, dirs) = self.place_of(&claude, &s.root);
+        let line = claude::talk_line(model.unwrap_or(models::DEFAULT), &claude, &dirs);
+        let log = self.starter.logs.join(format!("talk-{claude}.log"));
+        let env = [("TF_TALK", "1".to_string())];
+        let child = self.spawn(&line, &folder, &log, Stdio::piped(), &env);
+        let child =
+            child.map_err(|e| format!("cannot start `claude` in {}: {e}", folder.display()))?;
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            s.talk = Talk::Answers;
+        }
+        self.talked(&claude);
+        self.count_logs();
+        let (shared, words) = (Arc::clone(shared), words.to_string());
+        thread::spawn(move || listen(&shared, child, goal, &words, &log));
         Ok(())
     }
 
@@ -3906,7 +4060,8 @@ impl State {
         let mut s = self.sessions.remove(at);
         // a second back: the first message of this run may come in the same one
         let before = now() - 1;
-        let ended = s.ended.unwrap_or(before);
+        // what was said after its end is of this part
+        let ended = s.ended.filter(|_| s.talked.is_none()).unwrap_or(before);
         // a session that only groomed was in no conversation
         if let Some(old) = s.claude.take() {
             let place = place.map_or(0..store::END, |(_, span)| span);
@@ -3925,6 +4080,7 @@ impl State {
         open.for_each(|t| t.1 = Status::Pending);
         (s.ended, s.run, s.free) = (None, None, false);
         s.left.clear();
+        (s.talked, s.talk) = (None, Talk::No);
         self.sessions.push(s);
         self.plans.retain(|(g, _)| *g != goal);
         self.progress.remove(&goal);
@@ -4166,6 +4322,10 @@ impl State {
         let session = self.session_of(claude);
         if let Some(s) = self.sessions.iter_mut().find(|s| Some(s.id) == session) {
             s.at = now();
+        }
+        if session.is_none() && matches!(event, Event::Prompt { .. }) {
+            self.talked(claude);
+            self.count_logs();
         }
         match event {
             Event::Enter => {
@@ -5048,6 +5208,44 @@ impl State {
         Ok(sessions + &said)
     }
 
+    /// The folder Claude Code is started in for the conversation `claude` (empty for a new one) of a session of
+    /// the home folder `root`, for it finds one only from the folder it was started in; and the folders of the skills it
+    /// does not find there.
+    fn place_of(&self, claude: &str, root: &Path) -> (PathBuf, Vec<PathBuf>) {
+        let home = self.home.as_deref();
+        let folder = home.filter(|_| !claude.is_empty());
+        let folder = folder.and_then(|home| transcript::folder(home, claude));
+        let folder = folder.unwrap_or(root.to_path_buf());
+        let entries = home.map(index::read).unwrap_or_default();
+        let dirs = skills::beyond(&folder, home, &entries);
+        (folder, dirs)
+    }
+
+    /// Starts the shell line `line` in the background, with the `PATH` of the owner and the variables `env`; what
+    /// it prints goes to the file `log`.
+    fn spawn(
+        &self,
+        line: &str,
+        folder: &Path,
+        log: &Path,
+        stdin: Stdio,
+        env: &[(&str, String)],
+    ) -> std::io::Result<std::process::Child> {
+        std::fs::create_dir_all(&self.starter.logs)?;
+        let out = std::fs::File::create(log)?;
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", line])
+            .current_dir(folder)
+            .stdin(stdin)
+            .stdout(out.try_clone()?)
+            .stderr(out);
+        clean_env(&mut cmd, self.starter.path.as_deref());
+        cmd.envs(env.iter().map(|(k, v)| (k, v)));
+        // the agent and what it starts are one group: `tf resume` ends all of it
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        cmd.spawn()
+    }
+
     /// Starts the agent of the server on the tasks `ids` of the home folder `root`, in the
     /// background, and registers its session. A start that fails is a failed run: it is on the
     /// page, in the history. With `into` it goes on in that session, which runs again (`reopen`), and in its
@@ -5061,44 +5259,22 @@ impl State {
         into: Option<u64>,
         model: &'static Model,
     ) -> String {
-        let Start {
-            logs,
-            path,
-            path_of,
-            ..
-        } = self.starter.clone();
+        let Start { logs, path_of, .. } = self.starter.clone();
         // the number of a run is the time, pushed on when two start in one second
         let n = now().max(self.runs.last().map_or(0, |r| r.n + 1));
         let log = logs.join(format!("{n}.log"));
         let of = into.and_then(|id| self.sessions.iter().find(|s| s.id == id));
         let old = of.and_then(|s| s.claude.clone());
-        // Claude Code finds a conversation from the folder it was started in only
-        let folder = old.as_deref().zip(self.home.as_deref());
-        let folder = folder.and_then(|(c, home)| transcript::folder(home, c));
-        let folder = folder.unwrap_or(root.to_path_buf());
+        let (folder, dirs) = self.place_of(old.as_deref().unwrap_or_default(), root);
         let again = old.is_some();
         let session = old.unwrap_or_else(claude::new_session);
         let tf = std::env::current_exe().unwrap_or_else(|_| "tf".into());
-        let home = self.home.as_deref();
-        let entries = home.map(index::read).unwrap_or_default();
-        let dirs = skills::beyond(&folder, home, &entries);
         let line = claude::start_line(work, model, &session, again, &tf, &dirs);
-        let spawned = std::fs::create_dir_all(&logs)
-            .and_then(|_| std::fs::File::create(&log))
-            .and_then(|out| {
-                let mut cmd = Command::new("sh");
-                cmd.args(["-c", &line])
-                    .current_dir(&folder)
-                    .stdin(Stdio::null())
-                    .stdout(out.try_clone()?)
-                    .stderr(out);
-                clean_env(&mut cmd, path.as_deref());
-                cmd.env("TF_AGENT", "claude")
-                    .env("TF_AGENT_RUN", n.to_string());
-                // the agent and what it starts are one group: `tf resume` ends all of it
-                std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-                cmd.spawn()
-            });
+        let env = [
+            ("TF_AGENT", "claude".to_string()),
+            ("TF_AGENT_RUN", n.to_string()),
+        ];
+        let spawned = self.spawn(&line, &folder, &log, Stdio::null(), &env);
         let mut run = Run {
             n,
             agent: "claude".into(),
@@ -5160,7 +5336,10 @@ pub(crate) fn clean_env(cmd: &mut Command, path: Option<&str>) {
     }
     for (key, _) in std::env::vars_os() {
         let name = key.to_string_lossy();
-        if name.starts_with("CLAUDE") || name.starts_with("TF_AGENT") {
+        if ["CLAUDE", "TF_AGENT", "TF_TALK"]
+            .iter()
+            .any(|x| name.starts_with(x))
+        {
             cmd.env_remove(&key);
         }
     }
@@ -5844,6 +6023,42 @@ fn watch(shared: &Arc<Shared>, mut child: std::process::Child, n: u64, path_of: 
     st.render_and_tell(shared);
 }
 
+/// Gives the agent that answers in the ended session `goal` the `words` of the owner and follows it until it is
+/// done. What it printed last says why, when it failed; the answer itself is in the log of the session.
+fn listen(shared: &Shared, mut child: std::process::Child, goal: u64, words: &str, log: &Path) {
+    // the pipe is closed after the words: they are all there is
+    let told = child
+        .stdin
+        .take()
+        .map(|mut to| to.write_all(words.as_bytes()));
+    let status = child.wait();
+    let mut st = shared.state.lock().unwrap();
+    let talk = match status {
+        Ok(s) if s.success() => Talk::No,
+        Ok(s) => {
+            let said = std::fs::read_to_string(log).unwrap_or_default();
+            let last = said.lines().rfind(|l| !l.trim().is_empty());
+            let last: String = last.unwrap_or_default().chars().take(300).collect();
+            Talk::Failed(format!("the agent ended with {s}: {last}"))
+        }
+        Err(e) => Talk::Failed(format!("the agent was lost: {e}")),
+    };
+    let talk = match told {
+        Some(Err(e)) if talk == Talk::No => Talk::Failed(format!("the agent did not read it: {e}")),
+        _ => talk,
+    };
+    let s = st.sessions.iter_mut().find(|s| s.id == goal);
+    let claude = s.and_then(|s| {
+        s.talk = talk;
+        s.claude.clone()
+    });
+    // it was told to start no session: one it did start has nobody to work in it now
+    if let Some(id) = claude.and_then(|c| st.session_of(&c)) {
+        let _ = st.give_up(id);
+    }
+    st.render_and_tell(shared);
+}
+
 pub(crate) struct Shared {
     /// The port the server listens on: the only host and origin it answers to.
     port: u16,
@@ -5955,7 +6170,8 @@ const FRESH: Duration = Duration::from_millis(2500);
 /// home folder the agent works in, `Tf-Run` the number of the agent when the server started it,
 /// `Tf-Claude` the Claude Code session it runs in),
 /// `POST /session/<goal>/update` (body: `<task> <status>` or
-/// `add <task>`), `POST /session/<goal>/continue` and `/restart` (`again`) and `DELETE /session/<goal>`. The sessions go to the page inside the graph, so a
+/// `add <task>`), `POST /session/attach` (body: the ids of new tasks, `State::attach`), `POST /session/<goal>/talk`
+/// (body: the words of the owner, `State::talk`), `POST /session/<goal>/continue` and `/restart` (`again`) and `DELETE /session/<goal>`. The sessions go to the page inside the graph, so a
 /// change of them is a `graph` event like any other. `page` says the request comes from the page
 /// (it has an `Origin`), not from the cli: the page ends only a session that
 /// `State::ends_from_the_page` allows.
@@ -5969,6 +6185,22 @@ fn session(
 ) -> std::io::Result<()> {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     // what is refused here says why in words of its own
+    if let ("POST", ["session", goal, "talk"]) = (method, parts.as_slice()) {
+        let goal = goal.parse().unwrap_or(0);
+        let said = match body.trim() {
+            "" => Err("the message is empty".into()),
+            words => closed(shared, goal).and_then(|()| {
+                let mut st = shared.state.lock().unwrap();
+                st.talk(shared, goal, words)?;
+                st.render_and_tell(shared);
+                Ok(())
+            }),
+        };
+        return match said {
+            Ok(()) => respond(s, "200 OK", "text/plain", b"ok"),
+            Err(e) => respond(s, "409 Conflict", "text/plain", e.as_bytes()),
+        };
+    }
     if let ("POST", ["session", goal, what @ ("continue" | "restart")]) = (method, parts.as_slice())
     {
         let goal = goal.parse().unwrap_or(0);
@@ -5999,6 +6231,16 @@ fn session(
                     id.map(|id| goal(id).to_string())
                 }
                 None => Err(No::Bad("body is the ids of the plan")),
+            },
+            // a new task of a conversation whose session ended; the answer is empty for any other
+            ("POST", ["session", "attach"]) => match (ids_of(body), claude) {
+                (Some(ids), Some(claude)) => {
+                    let goal = st.attach(claude, &ids);
+                    Ok(goal.map_or(String::new(), |g| g.to_string()))
+                }
+                _ => Err(No::Bad(
+                    "body is the ids of the new tasks of a Claude Code session",
+                )),
             },
             ("POST", ["session", goal, "update"]) => goal
                 .parse()
@@ -6356,6 +6598,10 @@ fn resume(s: &mut TcpStream, shared: &Shared, method: &str, claude: &str) -> std
         return respond(s, "405 Method Not Allowed", "text/plain", b"POST only");
     }
     let mut st = shared.state.lock().unwrap();
+    if st.last_of(claude).is_some_and(|x| x.talk.answers()) {
+        let why = b"its agent answers a message of the live page now: wait for the answer";
+        return respond(s, "409 Conflict", "text/plain", why);
+    }
     let run = st.last_of(claude).and_then(|x| x.run);
     if let Some(n) = run.filter(|n| st.take_over(*n)) {
         let group = st.procs.get(&n).copied();
@@ -10878,6 +11124,201 @@ mod tests {
         st.end(id).unwrap();
         let s = st.sessions.iter().find(|s| s.id == id).unwrap();
         assert!(s.saved.is_none() && s.left.is_empty());
+    }
+
+    #[test]
+    fn what_is_said_after_the_end_is_of_that_session_until_the_next_one_begins() {
+        let file = crate::store::TempDb::new("talked");
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.keep_in(Store::open(&file.0).unwrap()).unwrap();
+        let mut pos = 0;
+        let mut say = |st: &mut State, at: u64, kind: Said, text: &str| {
+            pos += 1;
+            let said = Entry {
+                pos,
+                at,
+                kind,
+                head: String::new(),
+                text: text.into(),
+            };
+            st.log(CLAUDE, &[said], &[], &[]);
+        };
+        let texts = |st: &State, goal: u64| {
+            let s = st.sessions.iter().find(|s| s.id == goal).unwrap();
+            let log = st.said(s).unwrap();
+            log.into_iter().map(|e| e.text).collect::<Vec<_>>()
+        };
+        let set = |st: &mut State, goal: u64, ended: u64, talked: Option<u64>| {
+            let s = st.sessions.iter_mut().find(|s| s.id == goal).unwrap();
+            (s.ended, s.talked) = (Some(ended), talked);
+        };
+        st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
+        say(&mut st, 10, Said::Owner, "do it");
+        st.end(2).unwrap();
+        set(&mut st, 2, 20, None);
+        say(&mut st, 30, Said::Owner, "why so?");
+        // with no hook that says it the words are of nobody yet
+        assert_eq!(texts(&st, 2), ["do it"]);
+        st.hooked(CLAUDE, Path::new(P), Event::Prompt { plan: false });
+        assert!(st.sessions[0].talked.is_some());
+        set(&mut st, 2, 20, Some(28));
+        say(&mut st, 31, Said::Agent, "because");
+        say(&mut st, 40, Said::Owner, "and the other one?");
+        let all = ["do it", "why so?", "because", "and the other one?"];
+        assert_eq!(texts(&st, 2), all);
+        // the last words began another session: they are its own
+        set(&mut st, 2, 20, Some(38));
+        st.begin(&[5], None, None, Some(CLAUDE)).unwrap();
+        assert_eq!(texts(&st, 2), all[..3]);
+        assert_eq!(texts(&st, 5), all[3..]);
+        st.end(5).unwrap();
+        assert_eq!(texts(&st, 2), all[..3]);
+        // the conversation goes on in the last session of it only
+        let of = |st: &State, id: u64| st.sessions.iter().find(|s| s.id == id).unwrap().clone();
+        let no = st.talks(&of(&st, 2)).unwrap_err();
+        assert!(no.contains("went on in the session 5"), "{no}");
+        // the next server knows it
+        st.persist();
+        let mut again = State::new(vec![src(P, DOC)], None, no_start());
+        again.keep_in(Store::open(&file.0).unwrap()).unwrap();
+        assert_eq!(of(&again, 2).talked, Some(38));
+        assert_eq!(texts(&again, 2), all[..3]);
+    }
+
+    #[test]
+    fn a_session_that_runs_again_keeps_what_was_said_after_its_end() {
+        let file = crate::store::TempDb::new("talked-again");
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.keep_in(Store::open(&file.0).unwrap()).unwrap();
+        let mut pos = 0;
+        let mut say = |st: &mut State, at: u64, text: &str| {
+            pos += 1;
+            let said = Entry {
+                pos,
+                at,
+                kind: Said::Owner,
+                head: String::new(),
+                text: text.into(),
+            };
+            st.log(CLAUDE, &[said], &[], &[]);
+        };
+        st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
+        say(&mut st, 10, "do it");
+        st.end(2).unwrap();
+        st.sessions[0].ended = Some(20);
+        st.sessions[0].talked = Some(28);
+        say(&mut st, 30, "why so?");
+        st.reopen(2, &[2], None, Some(CLAUDE));
+        assert_eq!((st.sessions[0].talked, st.sessions[0].ended), (None, None));
+        say(&mut st, now() + 5, "go on");
+        let s = st.sessions[0].clone();
+        let log: Vec<String> = st.said(&s).unwrap().into_iter().map(|e| e.text).collect();
+        assert_eq!(log, ["do it", "why so?", "go on"]);
+    }
+
+    #[test]
+    fn the_owner_talks_to_a_session_that_ended_and_new_tasks_are_attached_to_it() {
+        // an answer waits for the file `go`; what an agent of a play got is in `said`
+        let script = "[ \"$1\" = agents ] && { echo '[]'; exit; }; [ -z \"$TF_TALK\" ] && { echo \"$2 $6 $7 $8\" >> ../said; exec sleep 5; }; echo \"$* | $(cat)\" >> ../talked; while [ ! -f ../go ]; do sleep 0.02; done; c=$(cat ../go); rm ../go; echo; echo it broke; exit $c";
+        let (home, port) = disk("talk", script);
+        let root = home.join("dev/a").display().to_string();
+        let who = format!("Tf-Root: {root}\r\nTf-Claude: {CLAUDE}\r\n");
+        let logs = home.join(".claude/projects/x");
+        std::fs::create_dir_all(&logs).unwrap();
+        let line = format!("{{\"cwd\":\"{root}\"}}\n");
+        std::fs::write(logs.join(format!("{CLAUDE}.jsonl")), line).unwrap();
+        call_as(port, "POST", "/session", "10 7", &who);
+        let talk = |words: &str| call(port, "POST", "/session/10/talk", words);
+        assert!(talk("hi").contains("did not end"));
+        call_as(port, "DELETE", "/session/10", "", &who);
+        until(port, "\"talks\":true");
+        assert!(talk(" ").contains("the message is empty"));
+        // the words reach the agent as they are, and the session stays ended
+        let words = "why 'so'?\n- $(date) \"quoted\"";
+        assert!(talk(words).starts_with("HTTP/1.1 200"));
+        let json = until(port, "\"answers\":true");
+        assert!(json.contains("\"sessions\":[]"), "{json}");
+        // one at a time, and no terminal opens it meanwhile
+        assert!(talk("more").contains("answers you now"));
+        let no = call(port, "POST", "/resume", CLAUDE);
+        assert!(no.starts_with("HTTP/1.1 409"), "{no}");
+        // a draft of the agent is attached; the answer to one of another conversation is empty
+        let file = home.join("dev/a/.tf/tf.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, format!("{text}\n## [draft] a new one\n`99`\n")).unwrap();
+        let other =
+            format!("Tf-Root: {root}\r\nTf-Claude: d746a8bc-01a1-4548-94b5-e74de1e25e01\r\n");
+        assert!(call_as(port, "POST", "/session/attach", "99", &other).ends_with("\r\n\r\n"));
+        assert!(call_as(port, "POST", "/session/attach", "99 98", &who).ends_with("\r\n\r\n10"));
+        let json = until(port, "{\"id\":99,\"status\":\"pending\"}");
+        assert!(whole(&json, 99).contains("\"attached\":10,"), "{json}");
+        assert!(json.contains("\"sessions\":[]"), "{json}");
+        std::fs::write(home.join("dev/go"), "0").unwrap();
+        for _ in 0..250 {
+            if !get(port, "/graph").contains("\"answers\"") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // an answer that fails says why
+        assert!(talk("again").starts_with("HTTP/1.1 200"));
+        std::fs::write(home.join("dev/go"), "3").unwrap();
+        let json = until(port, "\"unanswered\":\"");
+        assert!(json.contains("exit status: 3: it broke"), "{json}");
+        let talked = std::fs::read_to_string(home.join("dev/talked")).unwrap();
+        assert!(talked.contains(&format!("| {words}\n")), "{talked}");
+        assert!(
+            talked.contains(&format!("--permission-mode auto --resume {CLAUDE} ")),
+            "{talked}"
+        );
+        // the draft is planned in the same session and conversation
+        let said = call(port, "POST", "/play?on", "99");
+        assert!(said.contains("started claude"), "{said}");
+        let json = until(port, "\"state\":\"planning\"");
+        assert!(json.contains("\"sessions\":[{\"id\":10,"), "{json}");
+        assert!(!json.contains("\"unanswered\""), "{json}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_task_of_a_talk_takes_a_finalized_session_out_of_the_history() {
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.begin(&[2], None, None, Some(CLAUDE)).unwrap();
+        for (i, stage) in Stage::ALL.into_iter().enumerate().skip(1) {
+            let r = progress::enter(&mut st.sessions[0].stays, stage, ALL, i as u64);
+            (r.end, r.done) = (Some(i as u64 + 1), true);
+            let r = progress::enter(&mut st.sessions[0].stays, stage, 2, i as u64);
+            (r.end, r.done) = (Some(i as u64 + 1), true);
+        }
+        st.end(2).unwrap();
+        assert_eq!(st.block(&st.sessions[0]), Block::History);
+        // while it answers it may change the repository as an implementation does
+        st.sessions[0].talk = Talk::Answers;
+        let of = |st: &State, id: u64| st.sessions.iter().find(|s| s.id == id).unwrap().clone();
+        st.begin(&[5], None, None, None).unwrap();
+        let why = st.held(&of(&st, 5)).unwrap();
+        assert!(
+            why.contains("the session 2, whose agent answers you now"),
+            "{why}"
+        );
+        assert!(st.held(&of(&st, 2)).unwrap().contains("has answered you"));
+        assert!(st.busy().len() == 1);
+        let s = st.sessions.iter_mut().find(|s| s.id == 2).unwrap();
+        s.talk = Talk::No;
+        assert_eq!(st.held(&of(&st, 5)), None);
+        st.end(5).unwrap();
+        // the owner let its open task go, and it does not come back with the new one
+        st.free(2);
+        let new = "## [todo] another\n`77`\n";
+        st.sources = vec![src(P, &format!("{DOC}\n{new}"))];
+        st.sessions.retain(|s| s.id == 2);
+        assert_eq!(st.attach(CLAUDE, &[77]), Some(2));
+        let s = of(&st, 2);
+        assert!(!s.free && s.has(77) && !s.has(2));
+        assert_ne!(st.block(&s), Block::History);
+        assert_eq!(st.next_of(&st.sessions[0]), Some("plan"));
+        // a task it has already is not attached twice
+        assert_eq!(st.attach(CLAUDE, &[77]), None);
     }
 
     #[test]

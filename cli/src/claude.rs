@@ -72,6 +72,22 @@ pub fn start_line(
     )
 }
 
+/// What an agent that answers in an ended session is told beside its conversation: where it is, and what becomes
+/// of new work.
+const TALK: &str = "The owner writes to you on the live page of tf, in a session that has ended. Answer in this turn. There is no plan mode and no question tool: what you need to know you ask in your answer. A small thing the owner asks for you do at once, as in a terminal. Work that needs a plan, and a bug that comes up, you write as a draft: `tf new <title> -d -` without --agent, in the words of the owner; tf attaches it to this session, and the owner starts its planning on the page. Run no `tf session` and no `tf plan` command: the session stays ended.";
+
+/// The shell line that has Claude Code answer the owner in the conversation `session`, which ended; the words
+/// come on its standard input.
+pub fn talk_line(model: &Model, session: &str, dirs: &[PathBuf]) -> String {
+    let dirs = dirs.iter().map(|d| quote(&d.to_string_lossy()));
+    let dirs: String = dirs.map(|d| format!(" --add-dir {d}")).collect();
+    format!(
+        "claude -p --model {} --permission-mode auto --resume {session}{dirs} --disallowedTools AskUserQuestion,EnterPlanMode,ExitPlanMode --append-system-prompt {}",
+        model.id,
+        quote(TALK),
+    )
+}
+
 /// `s` as one word of a shell line.
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
@@ -172,6 +188,15 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", line]);
         cmd
+    }
+
+    #[test]
+    fn a_talk_has_no_plan_mode_and_no_words_in_its_line() {
+        let line = talk_line(crate::models::DEFAULT, "s", &[PathBuf::from("/my work")]);
+        let m = crate::models::DEFAULT.id;
+        let start = format!("claude -p --model {m} --permission-mode auto --resume s --add-dir '/my work' --disallowedTools AskUserQuestion,EnterPlanMode,ExitPlanMode ");
+        assert!(line.starts_with(&start), "{line}");
+        assert!(line.ends_with(&quote(TALK)), "{line}");
     }
 
     #[test]
