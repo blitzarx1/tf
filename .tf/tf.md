@@ -429,8 +429,8 @@ A: Original wording: save the draft of a new task when its window closes, and se
    if the new task window was closed, the draft of the should be saved to cache, and on the next
    call of new task window there should be possible to select from the last 5 drafts.
 
-A: A window `new task` that closes with a text in it is kept, and the next one opens empty and offers
-   the last five under `unfinished`.
+A: A window `new task` that closes with a text in it is kept, and the next one opens empty and
+   offers the last five under `unfinished`.
 
    * They are in `~/.tf/.tf.db` with their images, in `new_draft` and `new_draft_image`.
    * One goes when its task is created or when five newer ones are there.
@@ -465,12 +465,12 @@ graph on every key press.
 
 A: Original wording: search or any other filters makes matched tasks focused with some sane debounce
 
-A: A filter lifts the tasks it finds into the layer of a focus once it rests for 0.3 seconds, and the
-   view flies to them.
+A: A filter lifts the tasks it finds into the layer of a focus once it rests for 0.3 seconds, and
+   the view flies to them.
 
    * They are not selected: no agent gets them as picks.
-   * With the filters as the page opened, or with none, the view goes back to where it was, unless the
-     owner moved it by hand.
+   * With the filters as the page opened, or with none, the view goes back to where it was, unless
+     the owner moved it by hand.
    * A focus of a task or a session goes before them; Esc, `r` or a click beside the cards ends the
      layer until the next change.
 
