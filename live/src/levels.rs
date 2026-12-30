@@ -78,9 +78,39 @@ pub struct Level {
     pub by: By,
     /// Its tasks.
     pub set: HashSet<u64>,
+    /// How many tasks it is about (`up`), counted with the set.
+    pub about: usize,
 }
 
 impl Level {
+    fn new(by: By, set: HashSet<u64>) -> Level {
+        let mut level = Level { by, set, about: 0 };
+        level.about = level.up().len();
+        level
+    }
+
+    /// Its numbers as its chip has them: the focused tasks of all that are lifted, or what a filter
+    /// found, which is all its level has.
+    pub fn count(&self) -> String {
+        match self.by {
+            By::Focus { .. } => format!("{} of {}", self.about, self.set.len()),
+            By::Filter(_) => self.set.len().to_string(),
+        }
+    }
+
+    /// What the numbers of `count` are, in words.
+    pub fn count_says(&self) -> String {
+        let (n, all) = (self.about, self.set.len());
+        match self.by {
+            By::Focus { .. } => {
+                format!(
+                    "{n} focused, {all} in the level with all that they need and that needs them"
+                )
+            }
+            By::Filter(_) => format!("{all} found"),
+        }
+    }
+
     /// The tasks the level is about: the focused ones without their cones, or all that a
     /// filter found.
     pub fn up(&self) -> BTreeSet<u64> {
@@ -178,7 +208,7 @@ impl Levels {
             return Err(Full);
         }
         let set = tasks(&by, input, self.data());
-        let level = Level { by, set };
+        let level = Level::new(by, set);
         match self.branches.first_mut().filter(|_| self.current) {
             Some(b) if b.at == b.levels.len() => {
                 b.levels.push(level);
@@ -239,7 +269,7 @@ impl Levels {
         if self.branches.first().is_some_and(only_a_focus) {
             self.branches.remove(0);
         }
-        self.start(vec![Level { by, set }]);
+        self.start(vec![Level::new(by, set)]);
         self.changes += 1;
         Ok(())
     }
@@ -249,6 +279,12 @@ impl Levels {
     pub fn rows(&self) -> impl Iterator<Item = (&[Level], Option<usize>)> {
         let rows = self.branches.iter().enumerate();
         rows.map(|(i, b)| (&b.levels[..], (i == 0 && self.current).then_some(b.at)))
+    }
+
+    /// The page is at the base and no branch has it open: the list shows the base alone, over the
+    /// branches that are kept.
+    pub fn alone(&self) -> bool {
+        self.rows().all(|(_, at)| at.is_none())
     }
 
     /// What a click on the level `depth` (0 is the base) of the branch `row` does; with `keep` nothing is
@@ -379,7 +415,8 @@ impl Levels {
                     By::Filter(cut) => *cut = std::mem::take(cut).at(now),
                 }
                 l.set = tasks(&l.by, input, below.as_ref());
-                if matches!(l.by, By::Focus { .. }) && l.up().is_empty() {
+                l.about = l.up().len();
+                if matches!(l.by, By::Focus { .. }) && l.about == 0 {
                     stays = i;
                     break;
                 }
@@ -652,6 +689,8 @@ mod tests {
         next.edges.push((4, 1));
         l.refresh(&next, 0);
         assert_eq!(data(&l), set(&[2, 4, 8]), "a blocker of a blocker too");
+        let counts: Vec<String> = l.shown().iter().map(Level::count).collect();
+        assert_eq!(counts, ["1 of 5", "3"]);
         next.nodes.retain(|t| t.id != 2);
         l.refresh(&next, 0);
         assert_eq!(data(&l), None);

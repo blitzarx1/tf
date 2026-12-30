@@ -1618,11 +1618,9 @@ impl App {
 
     /// `bounds` with room over them for the list of the levels, which is over the top of the graph.
     fn under_list(&self, mut bounds: egui::Rect, size: egui::Vec2) -> egui::Rect {
-        let rows = self.levels.rows().count();
-        if rows > 0 {
-            let zoom = focus::fit(bounds, size, MAX_FIT_ZOOM).zoom;
-            bounds.min.y -= LAYERS_ROW * rows as f32 / zoom;
-        }
+        let rows = self.levels.rows().count() + usize::from(self.levels.alone());
+        let zoom = focus::fit(bounds, size, MAX_FIT_ZOOM).zoom;
+        bounds.min.y -= LAYERS_ROW * rows as f32 / zoom;
         bounds
     }
 
@@ -4838,9 +4836,6 @@ impl App {
     /// says what opened its level; the first one is the base. The open level has the golden border, and the
     /// ones above it are dimmed.
     fn layers_ui(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        if self.levels.is_empty() {
-            return;
-        }
         let (now, ctrl) = ctx.input(|i| (i.time, i.modifiers.ctrl));
         let mut go = None;
         egui::Area::new(egui::Id::unique("layers"))
@@ -4848,6 +4843,10 @@ impl App {
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 ui.set_max_width((rect.width() - 16.0).max(40.0));
+                if self.levels.alone() {
+                    let r = self.layer_chip(ui, None, None, true, false);
+                    r.on_hover_text(self.layer_says("the base is open".into(), None));
+                }
                 for (row, (levels, at)) in self.levels.rows().enumerate() {
                     let line = egui::ScrollArea::horizontal().id_salt(("layers", row));
                     line.show(ui, |ui| {
@@ -4856,10 +4855,11 @@ impl App {
                                 let level = depth.checked_sub(1).map(|i| &levels[i]);
                                 let open = at == Some(depth);
                                 let dim = at.is_none_or(|at| depth > at);
-                                let r = self.layer_chip(ui, (row, depth), level, open, dim);
+                                let r = self.layer_chip(ui, Some((row, depth)), level, open, dim);
                                 // some browsers on macOS send a click with ctrl as the right button
                                 let right = ctrl && r.secondary_clicked();
                                 let says = self.levels.says(row, depth, ctrl);
+                                let says = self.layer_says(says, level);
                                 if r.on_hover_text(says).clicked() || right {
                                     go = Some((row, depth));
                                 }
@@ -4893,11 +4893,11 @@ impl App {
     }
 
     /// The chip of a level: the values of its filter in the colours they have in the bar, all in one outline,
-    /// or the title of what is focused.
+    /// or the title of what is focused, and how many tasks it has. With no `id` it is the base alone.
     fn layer_chip(
         &self,
         ui: &mut egui::Ui,
-        id: (usize, usize),
+        id: Option<(usize, usize)>,
         level: Option<&levels::Level>,
         open: bool,
         dim: bool,
@@ -4921,6 +4921,12 @@ impl App {
                 for (text, color) in self.layer_values(level) {
                     ui.add(chip(&text, color).sense(egui::Sense::hover()));
                 }
+                let count = match level {
+                    Some(l) => l.count(),
+                    None => self.input.nodes.len().to_string(),
+                };
+                let count = egui::RichText::new(count).small().color(colors().muted);
+                ui.add(egui::Label::new(count).selectable(false));
             })
         });
         // the whole outline is the button
@@ -4930,6 +4936,15 @@ impl App {
             ui.scope_id().with(("layer", id)),
             egui::Sense::click(),
         )
+    }
+
+    /// The hint of a level: its numbers and what a click does.
+    fn layer_says(&self, click: String, level: Option<&levels::Level>) -> String {
+        let count = match level {
+            Some(l) => l.count_says(),
+            None => format!("{} tasks", self.input.nodes.len()),
+        };
+        format!("{count}\n{click}")
     }
 
     /// The texts and the colours of the chips of a level; None is the base.
@@ -10588,8 +10603,13 @@ mod tests {
         };
         // a closed bar leaves no other chip of the texts on the page
         app.right_open = false;
-        assert_eq!(text_at(&mut app, &ctx, "all"), None, "no level, no list");
+        // the base is there with no level, and a click on it changes nothing
+        let was = app.levels.changes;
+        click_layer(&mut app, &ctx, "all", false);
+        assert_eq!((app.levels.changes, rows(&app)), (was, vec![]));
+        assert!(text_at(&mut app, &ctx, "8").is_some(), "all it has");
         app.focus_on(8, 1.0);
+        assert!(text_at(&mut app, &ctx, "1 of 8").is_some());
         level(&mut app, "t");
         level(&mut app, "t6");
         assert_eq!(rows(&app), [(3, Some(3))]);
@@ -10606,9 +10626,12 @@ mod tests {
         assert_eq!(rows(&app), [(2, Some(2)), (3, None)]);
         click_layer(&mut app, &ctx, "all", false);
         assert_eq!((rows(&app), app.levels.data()), (vec![(3, None)], None));
-        // the tab of the tags has the list too
+        // the base stands alone over the branch that is kept
         app.set_view(View::Tags);
         click_layer(&mut app, &ctx, "all", false);
+        assert_eq!((rows(&app), app.levels.data()), (vec![(3, None)], None));
+        // the tab of the tags has the list too
+        click_layer(&mut app, &ctx, "t7", false);
         assert_eq!(app.levels.data(), Some(&HashSet::from([7])));
     }
 
@@ -10617,7 +10640,7 @@ mod tests {
         let app = app(FOUR);
         let text = |by| {
             let set = HashSet::new();
-            let values = app.layer_values(Some(&levels::Level { by, set }));
+            let values = app.layer_values(Some(&levels::Level { by, set, about: 0 }));
             values.into_iter().map(|v| v.0).collect::<Vec<_>>()
         };
         let cut = Cut {

@@ -497,8 +497,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   most 10 levels, and the page says so when you want one more. A focus of tasks that are not in the open level starts from
   the base, in a branch of its own.
   The branches are listed over the top of the graph, a row each, the one opened last first, at most 3: the next one pushes out
-  the one you did not open for the longest time. A chip is a level, named by its filter or by what is focused; `all` is the base, and the open
-  level has a golden border. A click on a level of the first row opens it and deletes the ones above it; with ctrl (on
+  the one you did not open for the longest time. A chip is a level, named by its filter or by what is focused; `all` is the base, always there, and the open
+  level has a golden border. The number on a chip is how many tasks it has: `873` of `all`, `2 of 14` for two focused tasks
+  in a level of 14, `5` found by a filter. A click on a level of the first row opens it and deletes the ones above it; with ctrl (on
   every system, not cmd) they are kept, and the next level you open starts a new branch. A click in another row opens
   its top level. The pointer on a chip says what the click will do. A reload forgets the levels.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
