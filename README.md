@@ -502,6 +502,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   in a level of 14, `5` found by a filter. A click on a level of the first row opens it and deletes the ones above it; with ctrl (on
   every system, not cmd) they are kept, and the next level you open starts a new branch. A click in another row opens
   its top level. The pointer on a chip says what the click will do. A reload forgets the levels.
+  The id of a task is a link wherever the page writes one: in a description, a note, a plan, the log, the reason of a
+  refusal. The pointer on it shows the card of the task beside it, as on a link and on the chip of a task, and a click
+  focuses the task. An id inside of a command, a path or a block of code stays text.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
   selection is transient: a change of any filter (the search, a chip, the time)

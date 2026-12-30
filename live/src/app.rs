@@ -38,12 +38,12 @@ use crate::memory;
 use crate::model::{self, Facet, Input, TaskGraph, View, TITLE_CHARS};
 use crate::new_task::{self, Ask, NewTask, Stage};
 use crate::progress;
+use crate::refs::{self, Links, Texts};
 use crate::route;
 use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
 use crate::tree;
 use eframe::egui::{self, Color32, RichText};
-use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{
     set_layout_state, DrawContext, GraphChange, GraphView, GraphViewResponse,
     LayoutHierarchicalOrientation, LayoutLayered, LayoutStateLayered, MetadataFrame,
@@ -562,7 +562,7 @@ pub struct App {
     /// The task whose link (a task of a session, of the details, of a multiselect) the pointer is
     /// on in this frame: its card looks selected, with its cones lit, while it lasts. A look
     /// only: the selection, the details and the picks the server gets do not change.
-    link_hover: Cell<Option<u64>>,
+    links: Links,
     /// The task of a hovered link of a session card: the right bar previews it (`shown_details`).
     /// The links of the right bar itself do not: the preview would take them from under the
     /// pointer.
@@ -571,7 +571,7 @@ pub struct App {
     /// like a hovered link (`marked`) and the right bar previews it.
     card_hover: Option<u64>,
     /// The session whose card the pointer is on in this frame: its tasks look selected, with their
-    /// cones lit, and the right bar previews its summary. A look only, as `link_hover`.
+    /// cones lit, and the right bar previews its summary. A look only, as `Links`.
     session_hover: Cell<Option<u64>>,
     /// The session whose card was clicked: its tasks are the focus, and the right bar has its
     /// summary, until the selection changes.
@@ -652,7 +652,7 @@ pub struct App {
     /// The first picture of the areas tab moves for a while: the fit follows the cards until they
     /// rest, or until a card is taken in the hand.
     fit_settling: bool,
-    markdown: CommonMarkCache,
+    markdown: Texts,
     /// The wires and the card positions they were routed for; None when they must be routed
     /// again whatever the positions are (an empty list is the positions of a graph with no card).
     wires: Vec<route::Wire>,
@@ -797,7 +797,7 @@ impl App {
             session_tags: Pick::default(),
             overlay: None,
             log: None,
-            link_hover: Cell::new(None),
+            links: Links::default(),
             link_preview: Cell::new(None),
             card_hover: None,
             session_hover: Cell::new(None),
@@ -841,7 +841,7 @@ impl App {
             fit_once: 0,
             fit_all: false,
             fit_settling: false,
-            markdown: CommonMarkCache::default(),
+            markdown: Texts::default(),
             wires: Vec::new(),
             wires_for: None,
             lifts: Vec::new(),
@@ -2607,7 +2607,7 @@ impl App {
 
     /// The tasks under the pointer: of a card, of a link, of a session card.
     fn hovered(&self) -> BTreeSet<u64> {
-        let mut out = BTreeSet::from_iter(self.link_hover.get());
+        let mut out = BTreeSet::from_iter(self.links.hover.get());
         out.extend(self.card_hover);
         if let Some(id) = self.session_hover.get() {
             out.extend(self.session_cards(id));
@@ -2616,7 +2616,7 @@ impl App {
     }
 
     /// A link to the task `id`: while the pointer is on it the card of the task looks selected
-    /// (`link_hover`); with `preview` the right bar shows the task too (`link_preview`). The badge of the
+    /// (`Links`) and its card is beside the pointer; with `preview` the right bar shows the task too (`link_preview`). The badge of the
     /// type of the task stands before it, and `word`, what is said of the task and is no link. The link has
     /// the colour of a link whatever the state is, faded for a task that is closed or in the backlog.
     fn task_link(
@@ -2629,12 +2629,7 @@ impl App {
     ) -> egui::Response {
         let task = self.input.nodes.iter().find(|t| t.id == id);
         let kind = task.map(|t| t.kind).filter(|k| *k != model::Kind::Task);
-        use model::State;
-        let rests = |t: &model::Task| matches!(t.state, State::Done | State::Rip | State::Backlog);
-        let text = text.color(match task.is_some_and(rests) {
-            true => colors().link_faded,
-            false => colors().link,
-        });
+        let text = text.color(refs::link_color(task.is_some_and(refs::rests)));
         let r = if kind.is_none() && word.is_none() {
             ui.link(text)
         } else {
@@ -2655,12 +2650,18 @@ impl App {
             row.inner
         };
         if r.hovered() {
-            self.link_hover.set(Some(id));
+            self.links.hover.set(Some(id));
             if preview {
                 self.link_preview.set(Some(id));
             }
         }
+        refs::hover_card(&r, &self.input, id);
         r
+    }
+
+    /// A line of text, which wraps, with the ids of tasks in it as links.
+    fn line(&self, ui: &mut egui::Ui, text: &str, look: impl Fn(RichText) -> RichText) {
+        self.links.line(ui, &self.input, text, look);
     }
 
     /// The task whose details the right bar shows: a hovered card, else the task of a hovered
@@ -3761,7 +3762,8 @@ impl App {
                 if dropped {
                     text = text.strikethrough();
                 }
-                // no hover text here: it would open over the next task and take its click
+                // no hover text here: it would open over the next task and take its click, which the card of the
+                // link does not
                 if self.task_link(ui, Some(mark), text, st.id, true).clicked() {
                     *select = Some(st.id);
                 }
@@ -3870,8 +3872,8 @@ impl App {
     /// The goal of a session with its id, when its first row does not say it already.
     fn goal_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
         if !s.title.is_empty() || model::transient(s.id) {
-            let text = RichText::new(self.session_title(s)).small();
-            ui.add(egui::Label::new(text.color(colors().muted)).wrap());
+            let text = self.session_title(s);
+            self.line(ui, &text, |t| t.small().color(colors().muted));
         }
     }
 
@@ -3991,7 +3993,7 @@ impl App {
                 }
             }
         });
-        Self::held_ui(ui, s);
+        self.held_ui(ui, s);
         let id = egui::Id::unique(("keep planning", place, s.id));
         let (text, _) = kept_input(ui, id, "what to change", "");
         ui.horizontal_wrapped(|ui| {
@@ -4007,10 +4009,9 @@ impl App {
     }
 
     /// Why the plan cannot start now, beside the implementations that run.
-    fn held_ui(ui: &mut egui::Ui, s: &model::Session) {
+    fn held_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
         if !s.held.is_empty() {
-            let text = RichText::new(&s.held).color(colors().orange);
-            ui.add(egui::Label::new(text).wrap());
+            self.line(ui, &s.held, |t| t.color(colors().orange));
         }
     }
 
@@ -4030,9 +4031,9 @@ impl App {
                 "outdated: changed since the plan was saved: {}. Plan it again",
                 ids.join(", ")
             );
-            ui.add(egui::Label::new(RichText::new(text).color(colors().orange)).wrap());
+            self.line(ui, &text, |t| t.color(colors().orange));
         }
-        Self::held_ui(ui, s);
+        self.held_ui(ui, s);
         let model = self.models_ui(ui, ("start", s.id), None, s.advice.as_ref());
         Self::look_ui(ui, s.looks, "looking at the plan...", "");
         let on = s.takes && Self::way_ui(ui, s, false);
@@ -4063,8 +4064,7 @@ impl App {
         let refused = self.start_refused.as_ref().filter(|r| r.0 == s.id);
         let why = refused.map_or(&s.refused, |r| &r.1);
         if !why.is_empty() {
-            let text = RichText::new(why).small().color(colors().warn);
-            ui.add(egui::Label::new(text).wrap());
+            self.line(ui, why, |t| t.small().color(colors().warn));
         }
         ui.add_space(4.0);
     }
@@ -4176,7 +4176,16 @@ impl App {
                 ui.label(RichText::new(tag).color(theme::tag(tag)).monospace());
             }
             for a in &p.after {
-                ui.label(RichText::new(format!("<{a}")).color(muted).monospace());
+                let text = RichText::new(format!("<{a}")).monospace();
+                let of = plan.proposals.iter().find(|x| x.key == *a);
+                match a.parse().ok().or(of.map(|x| x.card)) {
+                    Some(id) => {
+                        if self.task_link(ui, None, text, id, false).clicked() {
+                            self.links.click.set(Some(id));
+                        }
+                    }
+                    None => drop(ui.label(text.color(muted))),
+                }
             }
         });
         ui.label("title");
@@ -4194,7 +4203,8 @@ impl App {
         }
         ui.separator();
         let text = format!("# {}\n\n{}", p.title, p.desc);
-        CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+        self.markdown
+            .show(ui, (&self.input, self.updates), &self.links, &text);
     }
 
     /// A question: its text, the options the model offers and, last, a field for an answer of the
@@ -4211,7 +4221,8 @@ impl App {
         if !q.header.is_empty() {
             ui.label(RichText::new(&q.header).small().strong().color(muted));
         }
-        CommonMarkViewer::new().show(ui, &mut self.markdown, &q.text);
+        self.markdown
+            .show(ui, (&self.input, self.updates), &self.links, &q.text);
         ui.add_space(6.0);
         if !q.answer.is_empty() {
             let text = format!("answered: {}", q.answer);
@@ -4416,7 +4427,8 @@ impl App {
                 let key = format!("plan {} {waits}", s.id);
                 let title = theme::heavy(ui, "plan");
                 memory::fold(ui, &key, title, waits, |ui| {
-                    CommonMarkViewer::new().show(ui, &mut self.markdown, &s.plan);
+                    self.markdown
+                        .show(ui, (&self.input, self.updates), &self.links, &s.plan);
                 });
             }
             self.hooks_ui(ui, s);
@@ -4451,7 +4463,8 @@ impl App {
                     |ui| {
                         let at = RichText::new(clock(h.at, now_secs())).small();
                         ui.label(at.color(colors().muted));
-                        CommonMarkViewer::new().show(ui, &mut self.markdown, &h.text);
+                        self.markdown
+                            .show(ui, (&self.input, self.updates), &self.links, &h.text);
                     },
                 );
             }
@@ -4660,7 +4673,7 @@ impl App {
                                         for text in [&calls.lines(), &e.text] {
                                             if !text.trim().is_empty() {
                                                 let text = model::code_block(text);
-                                                CommonMarkViewer::new().show(ui, cache, &text);
+                                                cache.show(ui, (&self.input, self.updates), &self.links, &text);
                                             }
                                         }
                                         if calls.mixed {
@@ -4676,7 +4689,7 @@ impl App {
                                 model::Said::Plan => {
                                     let key = format!("said plan {goal} {}", e.pos);
                                     memory::fold(ui, &key, "the plan", false, |ui| {
-                                        CommonMarkViewer::new().show(ui, cache, &e.text);
+                                        cache.show(ui, (&self.input, self.updates), &self.links, &e.text);
                                     });
                                 }
                                 _ => {
@@ -4684,7 +4697,7 @@ impl App {
                                         let head = RichText::new(&e.head).small().color(muted);
                                         ui.add(egui::Label::new(head).wrap());
                                     }
-                                    CommonMarkViewer::new().show(ui, cache, &e.text);
+                                    cache.show(ui, (&self.input, self.updates), &self.links, &e.text);
                                 }
                             }
                         });
@@ -5282,7 +5295,7 @@ impl App {
             ui.add(egui::Label::new(theme::heavy(ui, &title).heading()).wrap());
             ui.add_space(4.0);
             let skipped = self.play_button(ui, &[id]);
-            Self::no_play_ui(ui, &skipped);
+            self.no_play_ui(ui, &skipped);
             if self.form_asked.take() == Some(id) {
                 let form = Form::new(regrooms, &title, &body);
                 self.forms.insert(id, form);
@@ -5409,7 +5422,8 @@ impl App {
             ui.add_space(8.0);
             ui.separator();
             let (text, images) = model::images(&body);
-            CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+            self.markdown
+                .show(ui, (&self.input, self.updates), &self.links, &text);
             images_ui(ui, id, &images);
             for (i, n) in notes.iter().enumerate() {
                 let who = if n.k == "C" { "C  owner" } else { "A  agent" };
@@ -5419,7 +5433,8 @@ impl App {
                 let key = format!("note {id} {i}");
                 memory::fold(ui, &key, format!("{who}: {first}"), false, |ui| {
                     let (text, images) = model::images(&n.text);
-                    CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+                    self.markdown
+                        .show(ui, (&self.input, self.updates), &self.links, &text);
                     images_ui(ui, id, &images);
                 });
             }
@@ -5493,8 +5508,7 @@ impl App {
         ui.data_mut(|d| d.insert_temp(open, shown));
         let (picked, why) = &self.play_refused;
         if !why.is_empty() && picked.iter().eq(ids.iter().collect::<BTreeSet<_>>()) {
-            let text = RichText::new(why).small();
-            ui.add(egui::Label::new(text.color(colors().warn)).wrap());
+            self.line(ui, why, |t| t.small().color(colors().warn));
         }
         play.skipped
     }
@@ -5569,9 +5583,8 @@ impl App {
     fn groom_ui(&self, ui: &mut egui::Ui, s: &model::Session, g: &model::Grooming, place: &str) {
         use model::GroomState::*;
         let muted = colors().muted;
-        let small = |ui: &mut egui::Ui, text: &str, color| {
-            ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap())
-        };
+        let small =
+            |ui: &mut egui::Ui, text: &str, color| self.line(ui, text, |t| t.small().color(color));
         let say = |what: &str, body: String| {
             Self::groom_say(format!("grooming/{}/{}/{what}", s.id, g.id), body);
         };
@@ -5789,6 +5802,9 @@ impl App {
                     };
                     let text = if drops { format!("{text} ×") } else { text };
                     let chip = new_chip(ui, &text, color);
+                    if let Some(id) = v.parse().ok().filter(|_| heading != "tags") {
+                        refs::hover_card(&chip, &self.input, id);
+                    }
                     if drops && chip.on_hover_text("a click drops it").clicked() {
                         gone = Some(i);
                     }
@@ -5814,7 +5830,7 @@ impl App {
     ) -> Vec<(String, String)> {
         let mut answers = Vec::new();
         let line = |ui: &mut egui::Ui, text: String, color| {
-            ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
+            self.line(ui, &text, |t| t.small().color(color));
         };
         if !g.why.is_empty() {
             line(ui, g.why.clone(), colors().text);
@@ -5979,8 +5995,8 @@ impl App {
             if let Some(g) = look {
                 Self::look_ui(ui, g.looks, "looking at the task...", &g.failed);
                 for line in &g.guess {
-                    let text = RichText::new(format!("a first guess: {line}")).small();
-                    ui.add(egui::Label::new(text.color(colors().muted)).wrap());
+                    let text = format!("a first guess: {line}");
+                    self.line(ui, &text, |t| t.small().color(colors().muted));
                 }
             }
         });
@@ -5988,10 +6004,9 @@ impl App {
     }
 
     /// The tasks a play does not take, a small line for each, with the reason.
-    fn no_play_ui(ui: &mut egui::Ui, skipped: &[String]) {
+    fn no_play_ui(&self, ui: &mut egui::Ui, skipped: &[String]) {
         for line in skipped {
-            let text = RichText::new(line).small();
-            ui.add(egui::Label::new(text.color(colors().muted)).wrap());
+            self.line(ui, line, |t| t.small().color(colors().muted));
         }
     }
 
@@ -6000,7 +6015,7 @@ impl App {
         let ids: Vec<u64> = self.multi.iter().copied().collect();
         ui.label(theme::heavy(ui, format!("{} tasks picked", ids.len())));
         let skipped = self.play_button(ui, &ids);
-        Self::no_play_ui(ui, &skipped);
+        self.no_play_ui(ui, &skipped);
         ui.add_space(8.0);
         let mut jump = None;
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -6187,7 +6202,7 @@ impl eframe::App for App {
         self.take_messages();
         theme::follow(ui, self.layout.theme.unwrap_or(theme::DEFAULT));
         // the bars name the hovered link again in this frame, before the cards are painted
-        self.link_hover.set(None);
+        self.links.hover.set(None);
         self.link_preview.set(None);
         self.session_hover.set(None);
         PREVIEW.with(|p| p.take());
@@ -6217,6 +6232,9 @@ impl eframe::App for App {
             .right_open
             .then(|| Self::details_bar(ui, |ui| self.panel(ui)));
         self.overlay_ui(ui.ctx(), left, right);
+        if let Some(id) = self.links.click.take() {
+            self.focus_on(id, ui.input(|i| i.time));
+        }
         let meta = MetadataFrame::new(None).load(ui);
         self.eye = Some(Frame {
             zoom: meta.zoom,
@@ -11085,7 +11103,7 @@ mod tests {
         let hover = |at: egui::Pos2| {
             // the first frame lays the page out, the next one knows what is under the pointer
             for _ in 0..3 {
-                app.link_hover.set(None);
+                app.links.hover.set(None);
                 app.link_preview.set(None);
                 app.session_hover.set(None);
                 let size = egui::vec2(400.0, 600.0);
@@ -11101,7 +11119,7 @@ mod tests {
                 });
                 out.textures_delta.clear();
             }
-            (app.link_hover.get(), app.session_hover.get())
+            (app.links.hover.get(), app.session_hover.get())
         };
         let link = egui::pos2(30.0, 8.0);
         assert_eq!(hover(link), (Some(4), None));
@@ -11113,13 +11131,40 @@ mod tests {
     }
 
     #[test]
+    fn an_id_in_a_text_is_a_link_with_the_card_of_its_task() {
+        let ctx = egui::Context::default();
+        let mut app = app(r#"{"nodes":[
+                {"id":1798625557,"title":"one","state":"todo","body":"it needs **1798626267** and costs $4 or $5"},
+                {"id":1798626267,"title":"the other","state":"done"},
+                {"id":1798635384,"title":"third","state":"todo"}]}"#);
+        app.selected = Some(1798625557);
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let at = text_at(&mut app, &ctx, "1798626267").expect("the id is drawn by itself");
+        assert_eq!(app.links.hover.get(), None);
+        frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.links.hover.get(), Some(1798626267));
+        let click = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, &ctx, vec![click(true)]);
+        frame(&mut app, &ctx, vec![click(false)]);
+        assert_eq!(one(&app), Some(1798626267));
+    }
+
+    #[test]
     fn a_hovered_link_adds_its_task_to_the_look_of_the_selection_only() {
         let mut app = app(FOUR);
         // no pick, no hover: nothing marked, nothing faded
         assert!(app.marked().is_empty());
         assert_eq!(lit(&app), None);
         // the hover alone: the task looks selected and its cones stay lit
-        app.link_hover.set(Some(4));
+        app.links.hover.set(Some(4));
         assert_eq!(app.marked(), BTreeSet::from([4]));
         assert_eq!(lit(&app), Some(BTreeSet::from([4])));
         assert!(app.picks().is_empty());
@@ -11134,7 +11179,7 @@ mod tests {
         assert_eq!(app.marked(), BTreeSet::from([2, 3, 4]));
         assert_eq!(app.picks(), BTreeSet::from([2, 3]));
         // the pointer leaves: the look of the picks is back
-        app.link_hover.set(None);
+        app.links.hover.set(None);
         assert_eq!(app.marked(), app.picks());
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
     }
@@ -11172,7 +11217,7 @@ mod tests {
         // a link of the right bar lights its card but does not take the bar
         app.card_hover = None;
         app.link_preview.set(None);
-        app.link_hover.set(Some(2));
+        app.links.hover.set(Some(2));
         assert_eq!(app.shown_details(), Some(1));
         assert!(!app.previewing());
         // the hover changes nothing that stays: the selection and the picks
@@ -11180,7 +11225,7 @@ mod tests {
         assert_eq!(app.picks(), BTreeSet::from([1]));
         // with no selection a hover still previews, and the bar is empty again after it
         app.selected = None;
-        app.link_hover.set(None);
+        app.links.hover.set(None);
         app.card_hover = Some(2);
         assert_eq!(app.shown_details(), Some(2));
         app.card_hover = None;
@@ -11194,7 +11239,7 @@ mod tests {
         assert_eq!(app.fit_ids(), None);
         // a hover is no pick
         app.card_hover = Some(4);
-        app.link_hover.set(Some(4));
+        app.links.hover.set(Some(4));
         assert_eq!(app.fit_ids(), None);
         // a selection: the task and its cones, not the lone 4
         app.selected = Some(2);

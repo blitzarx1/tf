@@ -5,7 +5,7 @@
 //! see `model::paint`; the focused ones are named by `set_focused`. A card of a plan has a dashed
 //! border: it is no task yet; a question that waits for its answer has a mark that breathes.
 
-use crate::model::{transient, Kind, Payload, Priority, State};
+use crate::model::{self, transient, Kind, Payload, Priority, State, Task};
 use crate::theme::{self, colors};
 use eframe::egui::{
     epaint::{shape_transform::adjust_colors, text::LayoutJob, RectShape, TextShape},
@@ -112,6 +112,8 @@ pub struct Card {
     label: String,
     hot: bool,
     selected: bool,
+    /// It is wholly there, whatever `set_seen` says of the card of its task.
+    whole: bool,
 }
 
 impl From<NodeProps<Payload>> for Card {
@@ -123,6 +125,7 @@ impl From<NodeProps<Payload>> for Card {
             label: p.label.to_string(),
             hot: p.dragged || p.hovered,
             selected: p.selected,
+            whole: false,
         }
     }
 }
@@ -224,6 +227,19 @@ fn id_line(line: &str) -> (String, Option<Kind>, bool) {
 }
 
 impl Card {
+    /// The card of a task, out of any graph.
+    pub fn of(t: &Task) -> Card {
+        Card {
+            id: t.id,
+            pos: Pos2::ZERO,
+            color: Some(t.color()),
+            label: model::label(t, model::TITLE_CHARS),
+            hot: false,
+            selected: false,
+            whole: true,
+        }
+    }
+
     /// The shapes of the card with its middle at `at`, for a painter other than the graph view.
     pub fn shapes_at(mut self, at: Pos2, ctx: &DrawContext) -> Vec<Shape> {
         self.pos = at;
@@ -335,7 +351,7 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
             Rect::from_center_size(ctx.meta.canvas_to_screen_pos(self.pos), Vec2::new(w, h) * z);
         // out of view: laying out its texts is most of the work of a card
         let seen = SEEN.with(|s| s.borrow().get(&self.id).copied());
-        let seen = seen.unwrap_or(1.0);
+        let seen = seen.filter(|_| !self.whole).unwrap_or(1.0);
         if !ctx.painter.clip_rect().intersects(rect) || seen <= 0.0 {
             return Vec::new();
         }

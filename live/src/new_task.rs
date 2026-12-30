@@ -10,6 +10,7 @@ use crate::app::{
     NAMES,
 };
 use crate::model::{self, Input, Kind, Tag};
+use crate::refs;
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
 use std::collections::{BTreeMap, BTreeSet};
@@ -578,7 +579,9 @@ impl NewTask {
                 let title = task.map_or("", |t| t.title.as_str());
                 let text = format!("+ {} {}", link.name(), short(other, title));
                 let color = task.map_or(colors().muted, model::Task::color);
-                if hover(new_chip(ui, &text, color), title).clicked() {
+                let c = new_chip(ui, &text, color);
+                refs::hover_card(&c, input, other);
+                if c.clicked() {
                     self.links.push((link, other));
                 }
             }
@@ -808,7 +811,9 @@ impl NewTask {
                     let title = task.map_or("", |t| t.title.as_str());
                     let text = format!("{} {} ×", link.name(), short(*other, title));
                     let color = task.map_or(colors().muted, model::Task::color);
-                    if hover(ui.add(chip(&text, color)), title).clicked() {
+                    let c = ui.add(chip(&text, color));
+                    refs::hover_card(&c, input, *other);
+                    if c.clicked() {
                         out = Some(i);
                     }
                 }
@@ -855,8 +860,9 @@ impl NewTask {
                 if self.at == Some(i) {
                     c = c.stroke(egui::Stroke::new(2.0, colors().gold));
                 }
-                let says = format!("{}\n\n{} · {}", t.title, t.status().0, t.root);
-                if hover(ui.add(c), &says).clicked() {
+                let c = ui.add(c);
+                refs::hover_card(&c, input, t.id);
+                if c.clicked() {
                     taken = Some(t.id);
                 }
             }

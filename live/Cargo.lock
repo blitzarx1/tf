@@ -1968,6 +1968,7 @@ dependencies = [
  "getrandom 0.3.4",
  "js-sys",
  "petgraph",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "tf-search",

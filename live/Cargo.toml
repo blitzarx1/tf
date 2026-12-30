@@ -13,6 +13,8 @@ tf-search = { path = "../search" }
 egui_graphs = { git = "https://github.com/blitzarx1/egui_graphs", branch = "v1" }
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
 egui_commonmark = { version = "0.27", default-features = false, features = ["pulldown_cmark"] }
+# the parser the markdown of the page is drawn with: `refs` finds the ids of tasks with it
+pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 petgraph = { version = "0.8", default-features = false, features = ["stable_graph"] }

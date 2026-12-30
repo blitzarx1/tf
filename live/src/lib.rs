@@ -15,6 +15,7 @@ pub mod memory;
 pub mod model;
 pub mod new_task;
 pub mod progress;
+pub mod refs;
 pub mod route;
 pub mod tags;
 pub mod theme;
