@@ -1,11 +1,16 @@
-## [draft] full screen plan preview with better markdown formatting
+## [draft] full screen plan preview with better markdown
 `1798555363`\
 `<1798446252`
 
 Also in this task lets not hide plan into log section, let it always have a fixed section in a task.
 
-## [draft] bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the same machine as i have). so lets deliver some executable with baked fonts. lets do the installation of the executable via brew and lets have ci/cd process for deploying new version after merge to main; this is rather big task, so lets think of deduplication
+## [draft] a brew executable with the font Iosevka baked in
 `1798446252`
+
+bake in font Iosevka https://typeof.net/Iosevka/; we are specializing in builds for mac os (the
+same machine as i have). so lets deliver some executable with baked fonts. lets do the
+installation of the executable via brew and lets have ci/cd process for deploying new version
+after merge to main; this is rather big task, so lets think of deduplication
 
 ## [draft] concept for mobile device product
 `1798534042`
@@ -75,29 +80,7 @@ local .tf to be configured according to users choice.,
 
 the process of initing new .tf should be called `seeding` as we seed the .tf and later grow and customize it along with project development.
 
-## [draft] finalization option should be configurable in project setup as custom skills
-`1798630442`
-
-## [draft] project configuration could be configured for existing project
-`1798630500`
-
-## [draft] wizard titles up to 50 chars, five ranked links without type limit, fixed-size form
-`1798634327` `wizard` `live` `git`\
-`<1796929839`
-
-1. service model limitiations in new task wizard: title - 50 chars max, like commit title. it makes
-   the task title to be perfect fit for commit title, and description to be taken as seed for commit
-   msg.
-2. advice max 5 links ordered by confidence level, and show the confidence level.
-3. links selection should not be limited by chosen type, any link type could be adviced.
-4. i dont like jiggling of the form when new links are adviced or deleted. the form should be sane
-   fixed size with some placeholders, and instructional texts in them. This should be applied to any
-   ui we have now. no shaking and jiggling ui, should be miniamlistic with fixed locations of
-   actionable elements.
-
-in this task also refactor existing titles to be 50 chars max
-
-## [draft] web access to a live tf through a proxy, with task dictation from mobile
+## [draft] web access to a live tf through a proxy
 `1798635088` `live` `wizard` `web` `mobile`\
 `<1798621476` `<1798534042`
 
@@ -120,15 +103,7 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [draft] questions answered in a grooming session are shown like those in a planning session, in the full session view
-`1798637889` `session` `live` `grooming`\
-`<1798551116`
-
-questions answering mechainc in session which is in grooming stage should be the same as in session
-which is in planning stage - meaning they should be displayed in the same style and in the same
-place (in full session view, not is session card)
-
-## [draft] finalization option decided in planning, not asked at the end of implementation
+## [draft] the end of a session is decided in planning
 `1798647610` `dynamic-plan-mode` `session`\
 `<1798642701` `<1798630442` `<1798191988` `<1798204223` `<1798195587`
 
@@ -155,7 +130,7 @@ and this one is closed when they are.
 The first three are in `# todo`, with the question whether the cli can replace the skills (task
 1796916243); the others wait here.
 
-## [backlog] the cli creates a task and moves it between the states
+## [backlog] the cli creates and moves tasks
 `1796916240` `cli`\
 `<1796901684` `>1796916239`
 
@@ -236,7 +211,7 @@ Commands for the two fields of a task, so that every agent writes them the same 
 note or an `A: Follow-up:` note to a task, and read the `C:` of a task. They create the fold, keep
 its `<summary>` right and hang the text at column 3. Teach the agent in `tf-followup` to use them.
 
-## [backlog] `tf deps --live`: highlight the cone in the live page and bring the browser to front
+## [backlog] `tf deps --live` highlights the cone on the page
 `1797368580` `live` `graph`\
 `<1797368579` `<1797342879`
 
@@ -247,7 +222,7 @@ checks that the server answers, and posts the cone, with `-r` and `-f` as given,
   reliably focus itself;
 * with no server it says so, still prints the usual text and exits with a failure code.
 
-## [backlog] `tf ship`: push the feature branch and print the merge request link
+## [backlog] `tf ship` pushes the branch and prints the MR link
 `1797368581` `git` `cli`\
 `<1797368578`
 
@@ -259,7 +234,7 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 * the merge into the default branch happens only on the owner's choice, never by default;
 * a branch of a repository that is not the project of the task is refused, with the reason.
 
-## [backlog] the live view freezes while git is in a transient state
+## [backlog] the live freezes while git is in a transient state
 `1797368582` `git` `live`\
 `<1797368578`
 
@@ -267,7 +242,263 @@ A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that 
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
 
-## [done] make regrooming with answers the default and let grooming link the task into a tree
+## [done] configure an existing project from the page
+`1798630500` `live` `cli`\
+`<1798630442` `<1798656625` `>1798626961`\
+`54c43574-22fb-4a48-9b70-949be325a843` `@07fe7a0`
+
+The configuration of a project should be possible for a project that already exists, not only when
+tf is set up in a new place.
+
+* A link `project settings` on the live page opens a form for any registered project: the branch
+  rule, which ends of a session are offered (push, merge, deploy), the commands of the deploy, and
+  own instructions.
+* The form reads and writes the settings skill of the project (1798630442). `tf init from the ui`
+  (1798626961) reuses it later.
+
+<details><summary>A</summary>
+
+A: Original wording: project configuration could be configured for existing project
+
+A: The link `project settings` beside `new task` opens the form for any registered project but `~`;
+   the server reads and writes by the functions of `tf config`. Committed in 07fe7a0.
+
+   Note: `cli/auth` is a log of a test that got into the repository; the test writes there no more,
+   and the file can be deleted.
+
+   Closed by the option `close, commit, push, merge into main and push, deploy`, on the branch
+   `grooming-questions-look-as-planning-ones`:
+   https://github.com/blitzarx1/tf/compare/grooming-questions-look-as-planning-ones?expand=1
+
+</details>
+
+## [done] how a session ends is a setting of the project
+`1798630442` `cli` `skill` `session`\
+`>1798630500`\
+`54c43574-22fb-4a48-9b70-949be325a843` `@c5874fa`
+
+The options at the end of a session should be configurable in the setup of a project, as a custom
+skill.
+
+* `tf config` prints and sets the settings of the nearest project: the branch rule, whether push,
+  merge and deploy are offered, the commands of the deploy, own instructions.
+* They are kept in one file, a custom skill of the project that tf writes:
+  `.claude/skills/tf-<project>-settings/SKILL.md`.
+
+<details><summary>A</summary>
+
+A: Original wording: finalization option should be configurable in project setup as custom skills
+
+A: `tf config` prints and writes the settings of a project, kept in the custom skill
+   `tf-<project>-settings`: the branch, push, merge and deploy as `offer` or `never`, the deploy
+   commands and own instructions. Committed in c5874fa.
+
+   Closed by the option `close, commit, push, merge into main and push, deploy`, on the branch
+   `grooming-questions-look-as-planning-ones`:
+   https://github.com/blitzarx1/tf/compare/grooming-questions-look-as-planning-ones?expand=1
+
+</details>
+
+## [done] titles of 50 chars, ranked links, a still form
+`1798634327` `wizard` `live` `git` `cli` `format`\
+`<1796929839` `<1798628750` `<1798650746` `<1798656622` `<1798656623` `<1798656624`\
+`54c43574-22fb-4a48-9b70-949be325a843` `@0bc1471`
+
+1. A title has at most 50 characters, as a commit title: the title of the task is then a perfect fit
+   for the title of the commit, and the description is the seed of the commit message. The cli
+   refuses a longer one from an agent, what a model says is cut at a word, and the owner sees a
+   counter and may still create.
+2. The model advises at most 5 links, ordered by its confidence, which is shown as a percentage.
+3. The advice of links is not limited by the chosen type: any kind of link may be advised for any
+   type of task.
+4. The form does not jump when links are advised or taken out: it has a sane fixed size, with
+   placeholders and texts that instruct in them. The same holds for the whole UI there is now:
+   nothing shakes, it is minimalistic, and what is clicked has a fixed place.
+
+The existing titles of this project, of closed tasks too, are also reworked to at most 50
+characters.
+
+<details><summary>A</summary>
+
+A: Original wording: wizard titles up to 50 chars, five ranked links without type limit, fixed-size
+   form
+
+   1. service model limitiations in new task wizard: title - 50 chars max, like commit title. it
+      makes the task title to be perfect fit for commit title, and description to be taken as seed
+      for commit msg.
+   2. advice max 5 links ordered by confidence level, and show the confidence level.
+   3. links selection should not be limited by chosen type, any link type could be adviced.
+   4. i dont like jiggling of the form when new links are adviced or deleted. the form should be
+      sane fixed size with some placeholders, and instructional texts in them. This should be
+      applied to any ui we have now. no shaking and jiggling ui, should be miniamlistic with fixed
+      locations of actionable elements.
+
+   in this task also refactor existing titles to be 50 chars max
+
+A: The cli refuses a title of an agent over 50 characters, the window lists up to five links with
+   their percentage and keeps its size, and what comes by itself moves no button. Committed in
+   0bc1471.
+
+   363 older titles of this file were shortened once, by a script that is not in the repository; the
+   old ones are in git. The words of the draft 1798446252 went from its title to its description.
+
+   Closed by the option `close, commit, push, merge into main and push, deploy`, on the branch
+   `grooming-questions-look-as-planning-ones`:
+   https://github.com/blitzarx1/tf/compare/grooming-questions-look-as-planning-ones?expand=1
+
+</details>
+
+## [done] grooming questions look as planning ones
+`1798637889` `session` `live` `grooming` `dynamic-plan-mode`\
+`<1798551116` `<1798191988` `<1798625557` `<1798656620` `<1798656621`\
+`54c43574-22fb-4a48-9b70-949be325a843` `@ba9bfb7`
+
+Answering the questions of a session that grooms works as in a session that plans: they are shown in
+the same style and in the same place, the full view of the session, and not on the session card.
+
+* The questions are the ones of the plan of the session, by the same code: dashed cards, `awaiting
+  answer`, the options in the right bar, `change the answer`.
+* The session card has a short line only; the result and its buttons are in the full view.
+
+<details><summary>A</summary>
+
+A: Original wording: questions answered in a grooming session are shown like those in a planning
+   session, in the full session view
+
+   questions answering mechainc in session which is in grooming stage should be the same as in
+   session which is in planning stage - meaning they should be displayed in the same style and in
+   the same place (in full session view, not is session card)
+
+A: The questions of a grooming are questions of the plan of its session, drawn and answered by the
+   same code; the session card has one line. Committed in ba9bfb7; what follows the form in the view
+   of a session was drawn over it, corrected in 07fe7a0.
+
+   Closed by the option `close, commit, push, merge into main and push, deploy`, on the branch
+   `grooming-questions-look-as-planning-ones`:
+   https://github.com/blitzarx1/tf/compare/grooming-questions-look-as-planning-ones?expand=1
+
+</details>
+
+## [done] what should this session build?
+`1798656625` `!question` `live` `cli`\
+`^1798626961`
+
+1798630500, the configuration of an existing project: tf has no project settings today, and the
+drafts 1798626961 (`tf init from the ui`) and 1798630442 (finalization options as custom skills)
+both wait for them. What should this session build? (from ^1798626961)
+
+* Settings form, how sessions end first: A form `configure` for a registered project: which end
+  options are offered (merge, deploy and its commands), the branch rule, own instructions. tf writes
+  them as a custom skill of the project. It also does 1798630442, and `tf init from the ui` later
+  reuses the form.
+* The same with tf init from the ui: Also the draft 1798626961: seeding a new place with the same
+  form. It pulls in 1798626722 (codegraph), which blocks it, so it is much larger.
+* Leave it for a session of its own: This session does the two other tasks. This draft is only
+  written clearly and linked with 1798626961 and 1798630442.
+
+<details><summary>C</summary>
+
+C: Settings form, how sessions end first
+
+</details>
+
+## [done] which ones are shortened?
+`1798656624` `!question` `wizard` `live` `git` `cli` `format`\
+`^1796929839`
+
+1798634327: 372 of the 509 titles in this `tf.md` have more than 50 characters (13 of them open or
+in the backlog). Which ones are shortened? (from ^1796929839)
+
+* All of this project, closed ones too: A one-time rework by the agent, 366 of them open to you as a
+  list before they are written. The old title stays in git, not in a note.
+* Only open and backlog: 13 titles plus the drafts of this session. The history stays as it was
+  written.
+* All registered projects: Also the `tf.md` of the other 14 projects, closed tasks too. These files
+  are in other repositories, with commits of their own.
+
+<details><summary>C</summary>
+
+C: All of this project, closed ones too
+
+</details>
+
+## [done] how hard is the limit of 50 characters?
+`1798656623` `!question` `wizard` `live` `git` `cli` `format`\
+`^1796929839`
+
+1798634327: how hard is the limit of 50 characters? (from ^1796929839)
+
+* Hard for agents, soft for you: The cli refuses a longer title from an agent (`tf new --agent`, `tf
+  prepare`, `tf plan add`), and what a model says is cut at a word. The form shows a counter that
+  turns orange over 50, and you may still create: the grooming shortens it.
+* Hard everywhere: The field takes no more than 50 characters, and `tf new` of yours refuses a
+  longer title too.
+* Only the model: Only the prompts and the answers of the service model keep to 50; the cli and the
+  form check nothing.
+
+<details><summary>C</summary>
+
+C: Hard for agents, soft for you
+
+</details>
+
+## [done] how is the confidence of an advised link shown?
+`1798656622` `!question` `wizard` `live` `git` `cli` `format`\
+`^1798628750`
+
+1798634327: how is the confidence of an advised link shown? (from ^1798628750)
+
+* A percentage: `82%` before each link, the highest first. A small model's numbers are rough, but
+  they give a strict order.
+* A word: `high`, `medium` or `low` before each link, the highest first; equal ones in the order the
+  model said them.
+
+<details><summary>C</summary>
+
+C: A percentage
+
+</details>
+
+## [done] how should the questions of a grooming look?
+`1798656621` `!question` `session` `live` `grooming` `dynamic-plan-mode`\
+`^1798551116`
+
+1798637889: a planning session puts each question as a dashed card in the graph, lists it in the
+session as `awaiting answer`, and a click opens it in the right bar with its options and your own
+words. How should the questions of a grooming look? (from ^1798551116)
+
+* Exactly so, by the same code: They become questions of the session as in planning: dashed cards,
+  `awaiting answer`, options in the right bar, `change the answer`. `groom again with the answers`
+  sends all the answers at once.
+* Only in the session view, no cards: The full session view lists them with the options in the style
+  of planning; nothing is added to the graph.
+
+<details><summary>C</summary>
+
+C: Exactly so, by the same code
+
+</details>
+
+## [done] what stays on the session card of a grooming?
+`1798656620` `!question` `session` `live` `grooming` `dynamic-plan-mode`\
+`^1798551116`
+
+1798637889: what stays on the session card in the left bar while a grooming waits for you? (from
+^1798551116)
+
+* A short line and the way to the view: `groom · 2 of 3 questions await your answer`; a click on the
+  card opens the full view, which has the title, the text, the links, the questions and the buttons
+  `groom again`, `accept as is`, `discard`.
+* Everything but the questions: The card keeps the title, the text, the links and the buttons; only
+  the questions move to the full view.
+
+<details><summary>C</summary>
+
+C: A short line and the way to the view
+
+</details>
+
+## [done] groom again with answers by default, link the task
 `1798625557` `grooming` `live` `skill`\
 `<1798551116`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@5f89abd` `@e99307e`
@@ -317,7 +548,7 @@ A: a grooming has `groom again with the answers` and `accept as is` in one row, 
 
 </details>
 
-## [done] possibility to continue a conversation in an ended session
+## [done] continue the conversation of an ended session
 `1798635384` `session` `live` `skill`\
 `<1798625135` `<1798546033` `<1798650747`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@cae967b`
@@ -349,7 +580,7 @@ A: the conversation of an ended session goes on, on the page (under its log) and
 
 </details>
 
-## [done] remove the matched control from the filters of the live page
+## [done] remove the matched control from the filters
 `1798638085` `filters` `live` `wizard` `ilayer`\
 `<1798637190` `<1798633627`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@0832181`
@@ -390,7 +621,7 @@ A: the matched control is gone: a filter only fades what does not match, and the
 
 </details>
 
-## [done] the window of a new task opens with the cursor in the description, and its title stands below it
+## [done] the new task window starts with the description
 `1798650746` `wizard` `live`\
 `<1798628750`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@3c274a8`
@@ -446,7 +677,7 @@ A: the live page shows the account of Claude Code, and logs in and out.
 
 </details>
 
-## [done] remove the play icon from the plan button everywhere
+## [done] remove the play icon from the plan button
 `1798640930` `live`\
 `<1798202515`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@de6adbb`
@@ -468,7 +699,7 @@ A: the plan button says `plan`, with no icon.
 
 </details>
 
-## [done] a task reference in any view is a link that shows the task card on hover
+## [done] a task reference is a link with a hover card
 `1798641091` `live` `graph`\
 `<1798195584` `<1798188590`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@b77fba7` `@e99307e`
@@ -495,7 +726,7 @@ A: every known id of a task is a link in all views, also in markdown, and the po
 
 </details>
 
-## [done] a per-project queue for implementing planned tasks, at most 10 long, where the owner chooses after planning whether to implement now or queue the task
+## [done] a queue of planned tasks for each project
 `1798642701` `dynamic-plan-mode` `live` `session`\
 `<1798225695` `<1798204223` `<1798650748` `<1798626267`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@c24d2e2` `@e99307e`
@@ -538,7 +769,7 @@ A: a project has a queue of at most 10 plans, which start one after the other.
 
 </details>
 
-## [done] a failed session is not final: the owner can continue or restart it
+## [done] a failed session can be continued or restarted
 `1798626267` `session` `live` `cli`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@b21c572`
 
@@ -574,7 +805,7 @@ A: a session whose agent failed keeps its tasks and its approved plan, and is co
 
 </details>
 
-## [done] remove the limit of N generations from the focus, so the flat graph and the layer show every generation
+## [done] a focus shows every generation, without a limit
 `1798644556` `graph` `ilayer` `live`\
 `<1798444410` `<1798447445` `<1798464932` `<1798464256`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@68b4105`
@@ -602,7 +833,7 @@ A: a focus shows every generation of its tasks; the limit and its slider are gon
 
 </details>
 
-## [done] the base layer always shows the `all` chip in the layers row, and every chip shows how many tasks its level has
+## [done] the layers row has `all` and the task counts
 `1798645323` `ilayer` `live` `filters`\
 `<1798637190`\
 `4990c8fd-332c-47ff-a426-3a3fb37d208c` `@736f944`
@@ -637,7 +868,7 @@ A: the base is always in the list of the levels as `all`, and each level shows i
 
 </details>
 
-## [done] for 1798642701, the queue: what should happen to the next queued plans of a project when the implementation that runs fails?
+## [done] what happens to the queue when a plan fails?
 `1798650748` `!question` `dynamic-plan-mode` `live` `session`\
 `^1798642701`
 
@@ -656,7 +887,7 @@ C: The queue pauses (Recommended)
 
 </details>
 
-## [done] for 1798635384: when you write to an ended session on the live page, what may the agent that answers do while the session stays ended?
+## [done] what may an agent do in an ended session?
 `1798650747` `!question` `session` `live` `skill`\
 `^1798635384`
 
@@ -676,7 +907,7 @@ C: Everything, as in a terminal
 
 </details>
 
-## [done] make the sidebars almost monochrome, with color kept for links
+## [done] almost monochrome sidebars, colour for links only
 `1798642395` `live` `filters`\
 `<1798032174` `<1798539524` `<1797430363` `<1798539523` `<1798550445` `<1798202457`
 `<1798637190`\
@@ -728,7 +959,7 @@ A: Both bars are drawn with a quiet palette of `live/src/theme.rs`: a colour is 
 
 </details>
 
-## [done] an implemented task shows `implement` as `skipped` once it is closed
+## [done] a closed task shows `implement` as `skipped`
 `1798645014` `!bug` `session` `live`\
 `^1798628144`\
 `24785777-89b9-4a1d-b7ff-3632f7d99a38` `@74fc087`
@@ -755,7 +986,7 @@ A: the stage `implement` of a task becomes `done` when its session closes the ta
 
 </details>
 
-## [done] task shows its lifecycle with the session links of each stage in which it was performed
+## [done] a task shows its lifecycle with session links
 `1798641788` `session` `live`\
 `<1798625384` `<1798628144` `<1798625135`\
 `24785777-89b9-4a1d-b7ff-3632f7d99a38` `@6c5d506`
@@ -810,7 +1041,7 @@ A: a task lists under each of its four stages all the sessions that did it, the 
 
 </details>
 
-## [done] the history of the sessions bar has only the sessions that finalized or whose tasks went on in a later session, the others stand in the blocks `groomed`, `planned` and `implemented`
+## [done] blocks for groomed, planned, implemented sessions
 `1798625384` `session` `live`\
 `<1798628144` `<1798625135` `>1798641788`\
 `24785777-89b9-4a1d-b7ff-3632f7d99a38` `@6c5d506`
@@ -845,7 +1076,7 @@ A: the sessions bar has the ended sessions by the last stage they completed, and
 
 </details>
 
-## [done] interaction layers shown as an ordered horizontal list of filter chips, where a click goes to a level and deletes all levels above it, and a click with ctrl starts a new branch
+## [done] interaction layers as a row of filter chips
 `1798637190` `live` `filters` `graph` `ilayer`\
 `<1798633627` `<1798641104` `<1798464256` `<1798641109` `<1798641110` `<1798641111`\
 `16304d5f-f062-4948-9c2d-72ba6f7c22f6` `@8dfd461`
@@ -915,7 +1146,7 @@ A: The levels are rows of chips over the graph, with at most 3 branches.
 
 </details>
 
-## [done] filters that work as "or" are confirmed together and make one interaction level
+## [done] filters joined by "or" make one level together
 `1798641104` `live` `filters` `ilayer`\
 `<1798633627` `<1798641107`\
 `16304d5f-f062-4948-9c2d-72ba6f7c22f6` `@90212b9`
@@ -940,7 +1171,7 @@ A: The picks of the filters are a preview until `apply` or enter makes one level
 
 </details>
 
-## [done] focus, search and filters stack up as interaction levels, with esc going one level back and a click on empty space returning to the base level
+## [done] focus, search and filters stack up as levels
 `1798633627` `live` `graph` `filters`\
 `<1798464256` `<1798633314` `<1798641105` `<1798641106` `<1798641108` `<1798641112`\
 `16304d5f-f062-4948-9c2d-72ba6f7c22f6` `@53cd8a4`
@@ -1040,7 +1271,7 @@ C: Plan all three together
 
 </details>
 
-## [done] after a click with ctrl on a lower layer in 1798637190, when does the new branch get its row?
+## [done] when does a new branch of layers get its row?
 `1798641111` `!question` `live` `filters` `graph` `ilayer`\
 `^1798637190`
 
@@ -1059,7 +1290,7 @@ C: When its first new level opens (Recommended)
 
 </details>
 
-## [done] in 1798637190, what do esc and a click on empty space do to the layers they leave?
+## [done] what do esc and empty space do to the layers?
 `1798641110` `!question` `live` `filters` `graph` `ilayer`\
 `^1798633627`
 
@@ -1079,7 +1310,7 @@ C: Both delete the layers they leave (Recommended)
 
 </details>
 
-## [done] where should the rows of layers of 1798637190 stand on the page?
+## [done] where do the rows of layers stand on the page?
 `1798641109` `!question` `live` `filters` `graph` `ilayer`\
 `^1798637190`
 
@@ -1099,7 +1330,7 @@ C: Over the top of the graph (Recommended)
 
 </details>
 
-## [done] did you press `end` (or `discard`) on the card of that session?
+## [done] did you press `end` on the card of that session?
 `1798641108` `!question` `live` `graph` `filters`\
 `^1798637190`
 
@@ -1117,7 +1348,7 @@ C: It is ended now (Recommended)
 
 </details>
 
-## [done] for p1: how does the owner confirm the picked values (chips of a row, days of the time, tags, projects)?
+## [done] how does the owner confirm the picked values?
 `1798641107` `!question` `live` `filters` `ilayer`\
 `^1798633627`
 
@@ -1138,7 +1369,7 @@ C: Enter, or a button `apply` (Recommended)
 
 </details>
 
-## [done] what is that in the levels of 1798633627, whose base is the whole set of tasks?
+## [done] what is that in the levels over all the tasks?
 `1798641106` `!question` `live` `graph` `filters`\
 `^1798628750`
 
@@ -1160,7 +1391,7 @@ C: Only a look of the base (Recommended)
 
 </details>
 
-## [done] in 1798633627, what happens when you focus something that is not in the current level, such as a session card or a task link in a bar?
+## [done] what does a focus outside the current level do?
 `1798641105` `!question` `live` `graph` `filters`\
 `^1798633627`
 
@@ -1182,7 +1413,7 @@ C: A new branch from the base (Recommended)
 
 </details>
 
-## [done] session stats show the skills a session used, custom ones marked, in a collapsible block
+## [done] session stats show the skills a session used
 `1798630464` `session` `skill` `live`\
 `<1798637203` `<1797258750` `<1798637205` `<1798637207`\
 `09ac52d0-509a-4cc0-8dbe-71557564e2c6` `@c6bfa35`
@@ -1221,7 +1452,7 @@ A: the stats are one folded block with a row for each skill, and the page rememb
 
 </details>
 
-## [done] one universal way to show progress in the task view and in the session view
+## [done] one way to show progress for tasks and sessions
 `1798628144` `live` `session`\
 `<1798625135` `<1798637208` `<1798637209`\
 `09ac52d0-509a-4cc0-8dbe-71557564e2c6` `@fd82dab`
@@ -1254,7 +1485,7 @@ A: the session view, the task view and the card draw the same stages, with the s
 
 </details>
 
-## [done] attach a session to the tasks it grooms, the same way tasks are attached to a session
+## [done] attach a session to the tasks it grooms
 `1798625135` `session` `live` `skill` `context`\
 `<1798629292` `<1798637210` `<1798637211` `<1798637212` `<1798637213`\
 `09ac52d0-509a-4cc0-8dbe-71557564e2c6` `@e1023af`
@@ -1317,7 +1548,7 @@ A: one session goes with its tasks from the grooming to the deploy, and only the
 
 </details>
 
-## [done] a custom skill is a skill of Claude Code too, named `tf-<project>-<name>`
+## [done] a custom skill is a skill of Claude Code too
 `1798637203` `skill` `cli` `docs`\
 `<1797258750` `<1797603645` `<1798637204` `<1798637206`\
 `09ac52d0-509a-4cc0-8dbe-71557564e2c6` `@3b240e6`
@@ -1339,7 +1570,7 @@ A: a custom skill is a skill of Claude Code, `.claude/skills/tf-<project>-<name>
 
 </details>
 
-## [done] when a saved plan starts, or you pick another model for the implementation, does the agent go on in the conversation that planned it?
+## [done] does a saved plan go on in its conversation?
 `1798637213` `!question` `session` `live` `skill` `context`\
 `^1798546883`
 
@@ -1364,7 +1595,7 @@ C: One card, you choose (Recommended)
 
 </details>
 
-## [done] with one session for all of them, how do you accept the results?
+## [done] how do you accept the results of one session?
 `1798637212` `!question` `session` `live` `skill` `context`\
 `^1798551116`
 
@@ -1384,7 +1615,7 @@ C: Each task by itself (Recommended)
 
 </details>
 
-## [done] what about tasks that the plan of the session itself creates, and open blockers it has to do first?
+## [done] what about new tasks and open blockers of a plan?
 `1798637211` `!question` `session` `live` `skill` `context`\
 `^1798546033`
 
@@ -1426,7 +1657,7 @@ C: When you end or discard it (Recommended)
 
 </details>
 
-## [done] where do the steps inside the implementation phase come from?
+## [done] where do the steps of an implementation come from?
 `1798637209` `!question` `live` `session`\
 `^1797436173`
 
@@ -1447,7 +1678,7 @@ C: A `## Steps` list in the plan (Recommended)
 
 </details>
 
-## [done] how should the progress look, in the task view and in the session view?
+## [done] how should the progress look in both views?
 `1798637208` `!question` `live` `session`\
 `^1798628144`
 
@@ -1564,7 +1795,7 @@ C: tf passes the folder (Recommended)
 
 </details>
 
-## [done] save the draft of a new task when its window closes, and offer the last 5 drafts when it opens
+## [done] keep the last 5 unfinished tasks of the window
 `1798634001` `wizard` `live`\
 `<1798625804` `<1798551078` `<1798020751` `<1798634575` `<1798634576`\
 `bb8263f7-47d9-411a-996a-59fed66e413f` `@268ed25`
@@ -1602,7 +1833,7 @@ A: A window `new task` that closes with a text in it is kept, and the next one o
 
 </details>
 
-## [done] search and other filters focus the matched tasks, with a sane debounce
+## [done] search and filters focus the matched tasks
 `1798633314` `filters` `live` `graph`\
 `<1798464256` `<1798448138` `<1798561911` `<1798032174` `<1798034365` `<1798020976` `<1798634577`
 `<1798634578` `<1798634579`\
@@ -1641,7 +1872,7 @@ A: A filter lifts the tasks it finds into the layer of a focus once it rests for
 
 </details>
 
-## [done] for 1798633314: what should happen to the matched tasks once the filter rests?
+## [done] what happens to the matches once a filter rests?
 `1798634579` `!question` `filters` `live` `graph`\
 `^1798034365`
 
@@ -1663,7 +1894,7 @@ C: Lift them, no selection (Recommended)
 
 </details>
 
-## [done] for 1798633314: how long should the filter rest after the last change before the matched tasks are focused?
+## [done] how long does a filter rest before the focus?
 `1798634578` `!question` `filters` `live` `graph`\
 `^1798633314`
 
@@ -1682,7 +1913,7 @@ C: 300 ms (Recommended)
 
 </details>
 
-## [done] for 1798633314: where should the view go when the last filter is cleared?
+## [done] where does the view go when no filter is left?
 `1798634577` `!question` `filters` `live` `graph`\
 `^1798020976`
 
@@ -1699,7 +1930,7 @@ C: Back to where it was (Recommended)
 
 </details>
 
-## [done] for 1798634001: where should the unfinished tasks of the window be kept, and with what?
+## [done] where are the unfinished tasks kept?
 `1798634576` `!question` `wizard` `live`\
 `^1798551078`
 
@@ -1719,7 +1950,7 @@ C: On disk, with images
 
 </details>
 
-## [done] for 1798634001: when should a draft leave the list of the last 5?
+## [done] when does a draft leave the last 5?
 `1798634575` `!question` `wizard` `live`\
 `^1798551078`
 
@@ -1739,7 +1970,7 @@ C: when created or pushed out, no time limit. works like stack with possibility 
 
 </details>
 
-## [done] the service model proposes the title, the tags and the links of a new task from its description
+## [done] a model proposes title, tags and links of a task
 `1798628750` `wizard` `live`\
 `<1798626750` `<1798551078` `<1798551116` `<1798629294` `<1798629295`\
 `4ef642d5-7681-425e-8cdb-12f7ac9a6372` `@ddf3297`
@@ -1784,7 +2015,7 @@ A: The new hook `propose` (point `typing`) proposes the title, the tags and the 
 
 </details>
 
-## [done] planning a draft grooms it first, as the first step of its session
+## [done] planning a draft grooms it first
 `1798627621` `session` `grooming` `live`\
 `<1798551116` `<1798555857` `>1798625135`\
 `4ef642d5-7681-425e-8cdb-12f7ac9a6372` `@bf68b4b`
@@ -1819,7 +2050,7 @@ A: A draft that is planned is groomed by the hook `groom` while its agent starts
 
 </details>
 
-## [done] the presets of the time filter can be combined, instead of working like radio buttons
+## [done] the presets of the time filter can be combined
 `1798627836` `filters` `live`\
 `<1798446574` `<1798464065` `<1798629293`\
 `4ef642d5-7681-425e-8cdb-12f7ac9a6372` `@6c087f5`
@@ -1853,7 +2084,7 @@ A: The chips of the time filter are switches of their own, and a task passes whe
 
 </details>
 
-## [done] for 1798628750: which other logic that proposes links should go?
+## [done] which other logic that proposes links should go?
 `1798629295` `!question` `wizard` `live`\
 `^1798627846`
 
@@ -1877,7 +2108,7 @@ C: Only in the window
 
 </details>
 
-## [done] for 1798628750: how do the proposals of the model land in the window `new task`?
+## [done] how do the proposals land in the new task window?
 `1798629294` `!question` `wizard` `live`\
 `^1798551078`
 
@@ -1943,7 +2174,7 @@ C: Leave it out (Recommended)
 
 </details>
 
-## [done] a draft or a backlog task can be edited on the live page, and a todo can be groomed again
+## [done] edit a draft on the page, groom a todo again
 `1798627345` `grooming` `live` `cli`\
 `<1798551116` `<1798627845`\
 `6384ebc9-ddf0-4de7-8d9f-34446d6b0508` `@4b9c9b4`
@@ -1984,7 +2215,7 @@ A: The details of a draft and of a backlog task have `edit`, the ones of a todo 
 
 </details>
 
-## [done] the new task window lets the owner link the task to other tasks
+## [done] link a new task to other tasks in its window
 `1798626750` `live` `wizard`\
 `<1798551078` `<1798627846` `<1798627847`\
 `6384ebc9-ddf0-4de7-8d9f-34446d6b0508` `@bbc3bae`
@@ -2035,7 +2266,7 @@ C: All three (Recommended)
 
 </details>
 
-## [done] what does the link input offer before you type anything?
+## [done] what does the link input offer before you type?
 `1798627846` `!question` `live` `wizard`\
 `^1798551078`
 
@@ -2071,7 +2302,7 @@ C: i forgot about baclklog... backlog should be treated as draft is.
 
 </details>
 
-## [done] drag and drop of images onto the new task modal window to attach them
+## [done] drop images onto the new task window
 `1798620611` `wizard` `live`\
 `<1798627226` `<1798551078`\
 `ca7bd49c-6b05-4c37-94ae-7bc57e4de0ef` `@562ba13`
@@ -2109,7 +2340,7 @@ A: PNG, JPEG, GIF and WebP files dropped on the open window `new task` are attac
 
 </details>
 
-## [done] grooming should consider the task type as well and propose a change when it does not fit
+## [done] grooming considers the task type
 `1798625841` `grooming` `format`\
 `<1798551116` `<1798211266`\
 `ca7bd49c-6b05-4c37-94ae-7bc57e4de0ef` `@afd7809`
@@ -2141,7 +2372,7 @@ A: Grooming reads the type of the task and suggests another one, with a reason, 
 
 </details>
 
-## [done] the new task modal lets the owner select the type of the task
+## [done] select the type of the task in its window
 `1798625804` `live` `wizard`\
 `<1798551078` `<1798211266`\
 `ca7bd49c-6b05-4c37-94ae-7bc57e4de0ef` `@00b77cc`
@@ -2194,7 +2425,7 @@ C: link to open picture with a preview on hover in popup
 
 </details>
 
-## [done] remove what hands a play to a terminal or to an existing session, with the command tf session wait
+## [done] remove `tf session wait` and the plays it served
 `1798621197` `live` `cli` `skill`\
 `<1798620753`\
 `6e694153-cc6d-4e24-9752-916314030c44` `@ca0b174`
@@ -2229,7 +2460,7 @@ A: Done in ca0b174. A play always starts a new session in the background, one in
 
 </details>
 
-## [done] planning a task always starts a new background session, with no session choice
+## [done] planning always starts a new background session
 `1798620753` `session` `live`\
 `<1798453063` `<1798546033` `<1798620480` `<1798621198` `<1798621199`\
 `3e70f567-e1b4-4772-b22d-4406486db9a1` `@3cf41bf`
@@ -2262,7 +2493,7 @@ A: Done in 3cf41bf. The list of `plan` has only the models, and a click on one s
 
 </details>
 
-## [done] let the owner choose the model that does the grooming
+## [done] the owner chooses the model of the grooming
 `1798620480` `live` `session`\
 `<1798551116` `<1798555856` `<1798551078` `<1798621200` `<1798621201`\
 `3e70f567-e1b4-4772-b22d-4406486db9a1` `@6f081cf`
@@ -2290,7 +2521,7 @@ A: Done in 6f081cf. A click on `groom` opens the list of the models, and a click
 
 </details>
 
-## [done] how should you pick the model after a click on `groom`?
+## [done] how do you pick the model after `groom`?
 `1798621201` `!question` `live` `session`\
 `^1798562922`
 
@@ -2312,7 +2543,7 @@ C: A list opens, a click on a model starts
 
 </details>
 
-## [done] where else should the model of a grooming be selectable, beside the `groom` button?
+## [done] where else is the grooming model selectable?
 `1798621200` `!question` `live` `session`\
 `^1798551116`
 
@@ -2370,7 +2601,7 @@ C: A click on a model starts (Recommended)
 
 </details>
 
-## [done] a wizard that guides the owner step by step through creating a task
+## [done] a wizard guides the owner through a new task
 `1798551078` `live`\
 `<1798561911` `<1798203764` `<1798551116` `<1797603642` `<1796993935` `<1798618916`
 `<1798618917` `<1798618918`\
@@ -2436,7 +2667,7 @@ C: preselected, defined by the project area occupied most on the user screen in 
 
 </details>
 
-## [done] for 1798551078: what does the last step of the wizard offer?
+## [done] what does the last step of the wizard offer?
 `1798618917` `!question` `cli`\
 `^1798551078`
 
@@ -2456,7 +2687,7 @@ C: create, or create and groom (Recommended)
 
 </details>
 
-## [done] for 1798551078: where does the wizard open, and how?
+## [done] where does the wizard open, and how?
 `1798618916` `!question` `cli`\
 `^1798561911`
 
@@ -2476,7 +2707,7 @@ C: center of the page, overlay. key - Ctrl+n. the wizard is just one modal windo
 
 </details>
 
-## [done] live: one overlay search for the filters and one for the sessions, with `:p` and `:t` modes
+## [done] live: one overlay search for tasks and sessions
 `1798561911` `live`\
 `<1797432834` `<1798189435` `<1798203607` `<1798565302` `<1798565303`\
 `86f46c86-5a56-4ed3-9e98-3798018a6bcc` `@99bfa2e`
@@ -2524,7 +2755,7 @@ A: `/` opens the search of the tasks over the right bar, `ctrl+/` the one of the
 
 </details>
 
-## [done] where do the values you chose (texts, tags, projects) show once the overlay is closed?
+## [done] where do chosen values show without the overlay?
 `1798565303` `!question` `live`\
 `^1798203607`
 
@@ -2545,7 +2776,7 @@ C: Chips in the bar (Recommended)
 
 </details>
 
-## [done] for 1798561911: where on the page does the overlay input open?
+## [done] where on the page does the overlay input open?
 `1798565302` `!question` `live`\
 `^1798561911`
 
@@ -2564,7 +2795,7 @@ C: On top of its bar (Recommended)
 
 </details>
 
-## [done] a groom button prepares a draft or refreshes a backlog task, as a session state of its own
+## [done] a groom button prepares drafts and backlog tasks
 `1798551116` `live` `session` `cli` `skill`\
 `<1798555857` `<1798546877` `<1798548819` `<1798203871` `<1798562920` `<1798562921` `<1798562922`\
 `4ab0c6c0-95b8-4874-bd7f-ac47ea560913` `@236b462`
@@ -2647,7 +2878,7 @@ C: The small service model
 
 </details>
 
-## [done] what may happen to a backlog task when you accept its grooming?
+## [done] what may a grooming do to a backlog task?
 `1798562921` `!question` `live` `session` `cli` `skill`\
 `^1798551116`
 
@@ -2668,7 +2899,7 @@ C: I choose at the acceptance (Recommended)
 
 </details>
 
-## [done] may a draft still be planned without grooming it first?
+## [done] may a draft be planned without grooming it first?
 `1798562920` `!question` `live` `session` `cli` `skill`\
 `^1798555857`
 
@@ -2687,7 +2918,7 @@ C: Yes, both buttons (Recommended)
 
 </details>
 
-## [done] the model picked in the list of plan is dropped without a word when a terminal takes the play
+## [done] a terminal that takes a play drops the model
 `1798561577` `!bug` `live` `cli`\
 `<1798546364` `^1798555856`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@85ed8c2`
@@ -2724,7 +2955,7 @@ A: The cause: the live can only set the model of an agent it starts, but the row
 
 </details>
 
-## [done] tf recommends the model for the planning and for the implementation of a task
+## [done] tf recommends models to plan and to implement
 `1798548819` `live` `cli` `session`\
 `<1798555856` `<1798555857` `<1798555858` `<1798546877`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@37c1a8a`
@@ -2768,7 +2999,7 @@ A: Done in 37c1a8a. The hook `models` (Haiku) recommends a model at `groom` and 
 
 </details>
 
-## [done] pre-planning is a step of its own in the life of a session, with a point for session hooks
+## [done] pre-planning is a step of its own in a session
 `1798555857` `session` `live` `cli`\
 `<1798546877` `<1798555860` `<1798555861`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@489f839`
@@ -2793,7 +3024,7 @@ A: Done in 489f839. The step is the point `groom` of the session hooks. It runs 
 
 </details>
 
-## [done] the owner picks the model that plans and the model that implements
+## [done] the owner picks the models to plan and implement
 `1798555856` `live` `cli` `session`\
 `<1798204223` `<1797603623` `<1798546033` `<1798555859`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@038799d`
@@ -2815,7 +3046,7 @@ A: Done in 038799d. The list of `plan` always opens, with a row of models on top
 
 </details>
 
-## [done] the statistics of a session show the use of the service model as a block of its own
+## [done] session statistics show the service model apart
 `1798555858` `live` `cli` `session`\
 `<1798546877` `<1798462187`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@910415e`
@@ -2839,7 +3070,7 @@ A: Done in 910415e. The statistics have a fourth block, `service`, with its mode
 
 </details>
 
-## [done] for p2: when does the service model look at a task and recommend the model for its planning?
+## [done] when does the service model recommend a model?
 `1798555861` `!question` `session` `live` `cli`\
 `^1798546877`
 
@@ -2863,7 +3094,7 @@ C: When you press plan (Recommended)
 
 </details>
 
-## [done] for p2: what does the pre-planning give besides the size of the task and the recommended model?
+## [done] what else does the pre-planning give?
 `1798555860` `!question` `session` `live` `cli`\
 `^1798203871`
 
@@ -2905,7 +3136,7 @@ C: A new agent reads the plan (Recommended)
 
 </details>
 
-## [done] the counters of the header stand in a row right under the logo
+## [done] the header counters stand under the logo
 `1798550783` `live`\
 `<1798550445` `<1798546861` `<1798550784`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@a622be2`
@@ -2947,7 +3178,7 @@ C: The counters themselves
 
 </details>
 
-## [done] the header of the page is quieter: a neutral symbol switches the theme, links in place of buttons, the counters stand at the right
+## [done] a quieter header of the page
 `1798550445` `live`\
 `<1798546861` `<1798542625` `<1798202457`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@a0b5f8e`
@@ -2974,7 +3205,7 @@ A: Done in a0b5f8e. A grey sun or moon under the logo switches the theme; `check
 
 </details>
 
-## [done] the time of the version, the title first on a session card, and `finalizing` while a session ends
+## [done] version time, card title first, `finalizing`
 `1798549208` `session` `live` `cli`\
 `<1798542625` `<1798545992` `<1798195587` `<1798549655`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@f45e882`
@@ -3013,7 +3244,7 @@ A: Done in f45e882.
 
 </details>
 
-## [done] the header of the page counts the sessions that plan, are planned and implement
+## [done] the header counts the sessions by phase
 `1798546861` `session` `live`\
 `<1797437626` `<1798545992` `<1798549656`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@cce5e32` `@f45e882`
@@ -3036,7 +3267,7 @@ A: Done in cce5e32. Three dots with a number stand beside the logo: planning (bl
 
 </details>
 
-## [done] a terminal session that works is faded in the list of `plan` and takes no tasks
+## [done] a busy terminal session is faded in `plan`
 `1798546364` `session` `live` `cli`\
 `<1798453063` `<1798546033`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@940003c`
@@ -3105,7 +3336,7 @@ C: When the version was committed
 
 </details>
 
-## [done] a session that starts from a play on the page has an empty log: its log counts to the session before it
+## [done] a session started from a play has an empty log
 `1798547487` `live` `cli`\
 `<1798195586` `<1798547488` `<1798547489`\
 `9ac8fe99-5aaa-44f7-8172-8f1328eddc1e` `@60d2979`
@@ -3130,7 +3361,7 @@ A: A play that ends a `tf session wait` is a word of the owner in the log now, s
 
 </details>
 
-## [done] new tasks are planned and implemented in an existing session, an ended one included
+## [done] plan new tasks in an existing or ended session
 `1798546033` `session` `live` `cli` `skill`\
 `<1798545992` `<1797603623` `<1797437626` `<1798453990` `<1798453063` `<1798546878` `<1798546882`
 `<1798546883`\
@@ -3166,7 +3397,7 @@ A: Done in f0e50ed. An ended session runs again on its card, with one log and th
 
 </details>
 
-## [done] a session has a title and a summary, kept true by a session hook while the session runs
+## [done] a session has a title and a summary
 `1798545992` `session` `live` `cli`\
 `<1797436173` `<1798546877` `<1798546879` `<1798546880` `<1798546881`\
 `6085d6c0-c37f-4228-8273-a67ffd00413b` `@40a2546`
@@ -3196,7 +3427,7 @@ A: Done in 40a2546. The hook `title` writes the title and the summary; an answer
 
 </details>
 
-## [done] session hooks: tf runs a predefined agent call at the points of a session
+## [done] session hooks: agent calls at points of a session
 `1798546877` `session` `live` `cli`\
 `<1798191989` `<1798195586`\
 `6085d6c0-c37f-4228-8273-a67ffd00413b` `@319a0bd`
@@ -3265,7 +3496,7 @@ C: Yes, once after the deploy (Recommended)
 
 </details>
 
-## [done] the live page shows the version of tf and updates it on a click
+## [done] the page shows the version of tf and updates it
 `1798542625` `live` `cli` `install`\
 `<1797413707` `<1797347620` `<1798546286` `<1798546287`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@3485df7`
@@ -3305,7 +3536,7 @@ A: The row under the logo shows the version of tf: green for a stable one (three
 
 </details>
 
-## [done] what should happen to an ended session when you send new tasks to it?
+## [done] what happens to an ended session with new tasks?
 `1798546883` `!question` `session` `live` `cli` `skill`\
 `^1798469387`
 
@@ -3350,7 +3581,7 @@ C: in the list of plan, and for saved plans, and also when task selected or mult
 
 </details>
 
-## [done] how do we make sure that the agent really updates the title and the summary at the three points (planning starts, planning ends, implementation ends)?
+## [done] how is the session title surely updated?
 `1798546881` `!question` `session` `live` `cli`\
 `^1797436173`
 
@@ -3453,7 +3684,7 @@ C: only when click, `check for updates` (button near version)
 
 </details>
 
-## [done] what should the button do while such an agent is planning?
+## [done] what does the button do while an agent plans?
 `1798546286` `!question` `live` `cli` `install`\
 `^1797603642`
 
@@ -3474,7 +3705,7 @@ C: Install, and restart when no agent plans (Recommended)
 
 </details>
 
-## [done] a session ends after everything the owner chose is done, the deploy included
+## [done] a session ends after all that the owner chose
 `1798542937` `!bug` `skill`\
 `<1798540236` `^1798540236`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@45c66fb`
@@ -3502,7 +3733,7 @@ A: `tf session end` is the last action, after the pushes and the deploy (`tf-fol
 
 </details>
 
-## [done] an agent that starts its session with another first task has two sessions on the page
+## [done] an agent with another first task has two sessions
 `1798542938` `!bug` `live` `cli`\
 `<1797843336` `^1797843336`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@624beae`
@@ -3528,7 +3759,7 @@ A: An agent has one running session. When it starts again with one of its tasks,
 
 </details>
 
-## [done] the live page stops following the server without a sign: answered questions stay open on it
+## [done] the page stops following the server without a sign
 `1798542939` `!bug` `live` `cli` `dynamic-plan-mode`\
 `<1798191989` `^1797368579`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@624beae`
@@ -3563,7 +3794,7 @@ A: The page notices a lost or silent stream, opens it again and loads what it mi
 
 </details>
 
-## [done] the title of a cancelled task is struck through on its card in the explorer
+## [done] a cancelled task has a struck title on its card
 `1798540564` `live`\
 `<1798539523`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@127a416`
@@ -3588,7 +3819,7 @@ A: The title of a cancelled task is struck through on its card in the explorer, 
 
 </details>
 
-## [done] a session can end with a deploy, and the options that are dangerous say so
+## [done] a session can end with a deploy, marked as danger
 `1798540236` `skill` `live`\
 `<1798195587` `<1797370162` `<1794560898` `<1798541815`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@93ea142`
@@ -3701,7 +3932,7 @@ C: instead of number lets do enum: low, medium, high. and do the corresponding h
 
 </details>
 
-## [done] how should the priority order the trees of a project in the tree view?
+## [done] how does the priority order the trees?
 `1798541817` `!question` `format` `live` `cli` `graph`\
 `^1798444596`
 
@@ -3737,7 +3968,7 @@ C: The concept and its implementation (Recommended)
 
 </details>
 
-## [done] which mark does each option at the end of a session get?
+## [done] which mark does each end option get?
 `1798541815` `!question` `skill` `live`\
 `^1798195587`
 
@@ -3758,7 +3989,7 @@ C: Merge is a warning, deploy is a danger (Recommended)
 
 </details>
 
-## [done] with `low`, `medium`, `high`, does the priority change which task `tf 1` takes first?
+## [done] does the priority change which task `tf 1` takes?
 `1798541814` `!question` `format` `live` `cli` `graph`\
 `^1796901675`
 
@@ -3779,7 +4010,7 @@ C: Yes, and the cli moves the task in the file (Recommended)
 
 </details>
 
-## [done] a task in the session card looks as its card in the explorer: one mark for a closed task, the same badge of the type
+## [done] a task looks the same on both kinds of cards
 `1798539523` `live`\
 `<1798462066` `<1798467778` `<1798539524` `<1798539525`\
 `0f54596d-b3d6-49ed-8d08-c84e36053eaa` `@3edb09d`
@@ -3808,7 +4039,7 @@ A: A task looks the same in the session card and in the explorer.
 
 </details>
 
-## [done] how should a resolved task look in the session card?
+## [done] how does a resolved task look on the session card?
 `1798539525` `!question` `live`\
 `^1798539523`
 
@@ -3829,7 +4060,7 @@ C: ✔ for done, strike for rip (Recommended)
 
 </details>
 
-## [done] where should that badge replace the pill with the whole word?
+## [done] where does that badge replace the word?
 `1798539524` `!question` `live`\
 `^1798467778`
 
@@ -3850,7 +4081,7 @@ C: Every link to a task (Recommended)
 
 </details>
 
-## [done] after `start implementation` on the page a terminal session works in the auto mode, never in the manual one
+## [done] a started implementation works in the auto mode
 `1798469573` `!bug` `live` `cli` `dynamic-plan-mode`\
 `<1798191993` `<1798492087` `^1798191993`\
 `cd3dc46a-648a-4498-8329-7ff16373e5b8` `@909d5d1`
@@ -3891,7 +4122,7 @@ A: `start implementation` on the page always puts a terminal session in the auto
 
 </details>
 
-## [rip] ~~the agent loads the commits and the session of a finished task when that saves tokens (written twice)~~
+## [rip] ~~load commits, session of a finished task (twice)~~
 `1798469408` `context` `cli` `skill`\
 `<1798466932` `<1798492088`
 
@@ -3928,7 +4159,7 @@ C: Cancel it as a duplicate (Recommended)
 
 </details>
 
-## [done] where should tf enforce "plan or auto, nothing in between"?
+## [done] where does tf enforce "plan or auto"?
 `1798492087` `!question` `live` `cli` `dynamic-plan-mode`\
 `^1798191993`
 
@@ -3947,7 +4178,7 @@ C: At the approval on the page (Recommended)
 
 </details>
 
-## [done] an answered question can be answered again while its plan is still being made
+## [done] an answer can be changed while the plan is made
 `1798469384` `dynamic-plan-mode` `live` `cli` `skill`\
 `<1798191992` `<1798191989`\
 `5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@85f4dc9`
@@ -3972,7 +4203,7 @@ A: An answered question has the button `change the answer` until the plan is app
 
 </details>
 
-## [done] the agent loads the commits and the session of a finished task when that saves tokens
+## [done] load the commits and session of a finished task
 `1798466932` `context` `cli` `skill`\
 `<1798206057` `<1798195585` `<1798035981` `<1798469387`\
 `5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@3ce787e`
@@ -4003,7 +4234,7 @@ A: The new command `tf work <id>` says what was done for a finished task.
 
 </details>
 
-## [done] a card in the explorer shows the time of its task in place of the id, with an icon that copies the id
+## [done] a card shows its time and an icon to copy the id
 `1798467778` `live`\
 `<1798469385`\
 `5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@2527a7c` `@459c1af`
@@ -4034,7 +4265,7 @@ A: A card shows the time of its task in UTC, an icon that copies the id, and one
 
 </details>
 
-## [done] the fuzzy search matches within one word of a tag and one sentence of a title or a description
+## [done] fuzzy search within one word or one sentence
 `1798468373` `live` `cli`\
 `<1798188273` `<1798206057` `<1798469386`\
 `5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@bf50ad4`
@@ -4063,7 +4294,7 @@ A: Each typed word matches, letters in order, inside one word, and all of them i
 
 </details>
 
-## [done] the log of a session shows only the `tf` calls of the agent, each explained, with its goal
+## [done] the session log shows only `tf` calls, explained
 `1798465390` `!bug` `live` `cli` `skill`\
 `<1798450328` `<1798469388` `^1798450328`\
 `5b1ea6d9-ce43-4b9e-8aa3-7fb1abcdea42` `@79ffaea` `@2b63e19`
@@ -4107,7 +4338,7 @@ A: The log shows only the `tf` calls of the agent, each explained in words, with
 
 </details>
 
-## [done] what should the log show as the output of a `tf` call in such a mixed script?
+## [done] what is the output of `tf` in a mixed script?
 `1798469388` `!question` `live` `cli` `skill`\
 `^1798450328`
 
@@ -4130,7 +4361,7 @@ C: Calls only, tf run alone (Recommended)
 
 </details>
 
-## [done] task 1798466932 (commits and sessions as context): what should the agent load of a finished task?
+## [done] what does the agent load of a finished task?
 `1798469387` `!question` `context` `cli` `skill`\
 `^1798195585`
 
@@ -4192,10 +4423,10 @@ C: can u make the 1 letter type? job -> j, question -> q, bug -> b. keep colors 
 
 </details>
 
-## [rip] ~~when cycling links with up and down arrows during naviation the order cycling should match the relative socket location of the link what we see on the screen. now it has some different order which make it non-intuitive~~
+## [rip] ~~arrow keys cycle links in their screen order~~
 `1798465705`
 
-## [done] the buttons on the links that leave the view are removed
+## [done] remove the buttons on links that leave the view
 `1798467659` `live` `graph`\
 `<1798447446` `<1798447447`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@2d851a8`
@@ -4217,7 +4448,7 @@ A: The two buttons on a link that leaves the view are gone, with the file `live/
 
 </details>
 
-## [done] a hover lights the whole cones of the task by default, and ctrl has no part in it
+## [done] a hover lights the whole cones by default
 `1798467658` `live` `graph`\
 `<1798464593` `<1798195584`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@d0bfb49` `@ccc618a`
@@ -4255,7 +4486,7 @@ A: Follow-up: a selection and a focus light their whole cones too, whatever the 
 
 </details>
 
-## [done] the navigation with the arrow keys and tab is removed
+## [done] remove the navigation with arrow keys and tab
 `1798467657` `live` `graph`\
 `<1798462691` `<1798467660`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@7be86b7`
@@ -4280,7 +4511,7 @@ A: The arrow keys and tab do nothing in the graph any more: the walk along the l
 
 </details>
 
-## [done] what should happen to the draft 1798465705, when the key navigation it is about is removed?
+## [done] what happens to the draft about key navigation?
 `1798467660` `!question` `live` `graph`\
 `^1798462691`
 
@@ -4300,7 +4531,7 @@ C: Cancel it (Recommended)
 
 </details>
 
-## [done] a session whose plan was dropped leaves the page at the end of the turn
+## [done] a session with a dropped plan leaves the page
 `1798466968` `!bug` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798209371` `^1798191988`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@cfdabd7`
@@ -4333,7 +4564,7 @@ A: The live hears the end of a turn in plan mode (the `Stop` hook). A session wi
 
 </details>
 
-## [done] the card of a clicked session has the golden border also when the session has no tasks
+## [done] a clicked session has the golden border always
 `1798466967` `!bug` `live`\
 `<1798191991` `^1798449059`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@8b3c270`
@@ -4360,7 +4591,7 @@ A: A clicked session with no task has the golden border too. Esc and `r` take it
 
 </details>
 
-## [done] the change between the focused and the unfocused graph is smooth and animated
+## [done] an animated change into and out of a focus
 `1798464917` `live` `graph`\
 `<1798464256`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@a05c26b`
@@ -4389,7 +4620,7 @@ A: The cards rise, land and move from one focus to the next in half a second. A 
 
 </details>
 
-## [done] the lifted layer can be panned and zoomed without losing the focus
+## [done] pan and zoom the lifted layer, keeping the focus
 `1798464918` `live` `graph`\
 `<1798464256`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@991a9be`
@@ -4411,7 +4642,7 @@ A: A pan, the wheel and a pinch keep the focus, and space fits the layer. Esc an
 
 </details>
 
-## [done] a focus lifts its tasks to a layer above the graph, with a compact tree of their own
+## [done] a focus lifts its tasks to a layer of their own
 `1798464256` `live` `graph`\
 `<1798444410` `<1798030828` `<1798462691`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@522dfc7`
@@ -4457,7 +4688,7 @@ A: A focus lifts its tasks and their generations into a layer above the shaded g
 
 </details>
 
-## [done] a hover with ctrl lights the whole cones of the task, whatever the filters say
+## [done] a hover with ctrl lights the whole cones
 `1798464593` `live` `graph`\
 `<1798195584`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@d4af6ee`
@@ -4483,7 +4714,7 @@ A: With ctrl, the whole cones of the hovered task are lit, also the tasks a filt
 
 </details>
 
-## [done] the time filter has a preset `last 3d`, and the page opens with it
+## [done] the page opens with the preset `last 3d`
 `1798464065` `live`\
 `<1798446574`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@9d76060`
@@ -4508,7 +4739,7 @@ A: The time filter has the preset `last 3d` (today and the two days before it, i
 
 </details>
 
-## [done] with the switch on `match`, what should ctrl on a task do with the tasks of its cones that are not drawn?
+## [done] what does ctrl do with tasks that are not drawn?
 `1798464935` `!question` `live` `graph`\
 `>1798464593` `^1798195584`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b`
@@ -4527,7 +4758,7 @@ C: Light only what is drawn
 
 </details>
 
-## [done] in the lifted layer, what brings the cards back to the ground?
+## [done] what brings the lifted cards back to the ground?
 `1798464934` `!question` `live` `graph`\
 `>1798464918` `^1798030828`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b`
@@ -4545,7 +4776,7 @@ C: Esc or a click beside the cards (Recommended)
 
 </details>
 
-## [done] how should the layer place its cards, so that they stand close to each other?
+## [done] how does the layer place its cards close?
 `1798464933` `!question` `live` `graph`\
 `>1798464256` `^1798447445`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b`
@@ -4566,7 +4797,7 @@ C: A tree of the layer alone (Recommended)
 
 </details>
 
-## [done] which tasks go up into the layer, when a filter leaves out part of the cones of the focused task?
+## [done] which tasks go up when a filter hides some?
 `1798464932` `!question` `live` `graph`\
 `>1798464256` `^1798444410`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b`
@@ -4587,7 +4818,7 @@ C: All N generations, others faded (Recommended)
 
 </details>
 
-## [done] when the page opens with `last 3d` on, what happens to the older tasks?
+## [done] what happens to older tasks with `last 3d` on?
 `1798464931` `!question` `live`\
 `>1798464065` `^1798446574`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b`
@@ -4606,7 +4837,7 @@ C: Faded (Recommended)
 
 </details>
 
-## [done] a question that came from the task it unblocks stands as a root in the tree layout
+## [done] a question stands as a root in the tree layout
 `1798463098` `!bug` `live` `graph`\
 `<1798463887` `^1798462064`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@68302fa`
@@ -4640,7 +4871,7 @@ A: A question that came from the task it unblocks stands one column before that 
 
 </details>
 
-## [done] the arrow keys and tab walk the links from the focused or selected task
+## [done] the arrow keys and tab walk the links of a task
 `1798462691` `live` `graph`\
 `<1797500702` `<1798447446` `<1798463885`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@06b36f9`
@@ -4683,7 +4914,7 @@ A: `←` and `→` choose the side, `↑` and `↓` the link (golden), a double 
 
 </details>
 
-## [done] the statistics of a session show the usage it added in dollars, by model
+## [done] session statistics show the dollars by model
 `1798462187` `live` `cli`\
 `<1798453733` `<1798463884` `<1798463886`\
 `66aab257-6cd7-4315-b758-6284bfa64f5b` `@ce64878`
@@ -4763,7 +4994,7 @@ C: What the session added (Recommended)
 
 </details>
 
-## [done] what happens to the others when a double tap goes from the active one along a link?
+## [done] what does a double tap do to the other cards?
 `1798463885` `!question` `live` `graph`\
 `^1797500702`
 
@@ -4805,7 +5036,7 @@ C: Models under each row (Recommended)
 
 </details>
 
-## [done] the type of a task is a filled badge on its card, so a question is as easy to see as a bug
+## [done] the type of a task is a filled badge on its card
 `1798462066` `live` `graph`\
 `<1798211266`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@794b525`
@@ -4824,7 +5055,7 @@ A: A bug, a question and a job have a filled badge in the corner of the card, an
 
 </details>
 
-## [done] the live page draws the link `caused by` apart from the links that block, the same while a plan is made and after it
+## [done] the page draws `caused by` apart from blockers
 `1798462064` `live` `graph`\
 `<1798462063`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@b389f07`
@@ -4842,7 +5073,7 @@ A: The page draws `^` as a dashed wire in the color of the type, a question betw
 
 </details>
 
-## [done] a question and a bug name the task they came from, with a link of its own: `^123`, caused by
+## [done] a link `^123` names the task one came from
 `1798462063` `format` `cli` `skill`\
 `<1798450499` `<1796901675` `<1798462067` `<1798462068` `<1798462069`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@0b02fd1`
@@ -4866,7 +5097,7 @@ A: `^123` in the links of a task says that it came from task 123; it orders noth
 
 </details>
 
-## [done] the answers given to a background agent while it plans are not written to `tf.md`
+## [done] answers to a background agent are not written
 `1798462065` `!bug` `live` `cli` `dynamic-plan-mode`\
 `^1798450499`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@7b2dd7a`
@@ -4905,7 +5136,7 @@ C: Both links
 
 </details>
 
-## [done] what should happen to the links that exist: 33 question tasks (29 here, 4 in swaps) and 15 bugs?
+## [done] what happens to the links that exist?
 `1798462068` `!question` `format` `cli` `skill`\
 `^1798462063`
 
@@ -4940,7 +5171,7 @@ C: Any task, used for two (Recommended)
 
 </details>
 
-## [done] the log of a session shows every `tf` command of the agent, with its output folded
+## [done] the session log shows every `tf` command, folded
 `1798450328` `live` `cli`\
 `<1798195586` `<1798206514`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@a6c8069`
@@ -4972,7 +5203,7 @@ A: The log of a session lists every command of the agent that runs `tf`, with th
 
 </details>
 
-## [done] the answered questions of a plan are kept in `tf.md` as question tasks, not as a note
+## [done] answered questions are kept as question tasks
 `1798450499` `live` `cli` `format` `skill` `dynamic-plan-mode`\
 `<1798191992` `<1798194427` `<1798211266` `<1798450331`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@cc6a521`
@@ -5014,7 +5245,7 @@ A: `tf plan commit` writes every answered question as a `[done]` `!question` tas
 
 </details>
 
-## [done] a session shows its tokens and its run time: total, planning and implementation
+## [done] a session shows its tokens and its run time
 `1798453733` `live` `cli`\
 `<1798195586`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@a6c8069`
@@ -5048,7 +5279,7 @@ A: The session card has a line such as `12m · 1.9M tokens`; the session view ha
 
 </details>
 
-## [done] `plan` offers the open terminal sessions, the last used first, and focuses the new session at once
+## [done] `plan` offers open terminals, last used first
 `1798453063` `live` `cli` `skill`\
 `<1797603623` `<1798225696` `<1798450330`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@a7b9659`
@@ -5084,7 +5315,7 @@ A: A click on `plan` lists the terminal sessions that wait for work, the last us
 
 </details>
 
-## [done] the resume command of a session opens a second agent beside the one the live runs
+## [done] the resume command opens a second agent
 `1798453990` `!bug` `live` `cli`\
 `<1797843336` `<1798209370` `<1798450329` `^1798035982`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@06ae085`
@@ -5130,7 +5361,7 @@ A: The page copies `tf resume <session>`, and only one agent has the conversatio
 
 </details>
 
-## [done] the type filter of the live page has a chip for the plain `task`
+## [done] the type filter has a chip for a plain `task`
 `1798450531` `live`\
 `<1798203506` `<1798211266`\
 `f77d8a78-4e96-4783-b49f-37146e8d2035` `@99c913a`
@@ -5153,7 +5384,7 @@ A: The row of the types in the filter starts with a chip `task`: a plain task, w
 
 </details>
 
-## [done] how should a session of the live open in your terminal?
+## [done] how does a live session open in your terminal?
 `1798450329` `!question` `live` `cli`\
 `^1798035982`
 
@@ -5167,7 +5398,7 @@ C: Hand over to terminal (Recommended)
 
 </details>
 
-## [done] what should a click on `plan` do when terminal sessions are open?
+## [done] what does `plan` do when terminals are open?
 `1798450330` `!question` `live` `cli` `skill`\
 `^1797603623`
 
@@ -5181,7 +5412,7 @@ C: List, last used on top (Recommended)
 
 </details>
 
-## [done] which answered questions of the notes become `!question` tasks?
+## [done] which answered questions become `!question` tasks?
 `1798450331` `!question` `live` `cli` `format` `skill` `dynamic-plan-mode`\
 `^1798036576`
 
@@ -5195,7 +5426,7 @@ C: Both projects (Recommended)
 
 </details>
 
-## [done] live: a graph of the tags, with the description and the number of tasks of each
+## [done] live: a graph of the tags
 `1798450581` `live` `graph`\
 `<1798449930` `<1798203764` `<1798450582` `<1798450583` `<1798450584` `<1798450585` `<1798450586`\
 `a993a36e-22d7-4d0e-a8e0-1f3ae4593832` `@fe41360`
@@ -5261,7 +5492,7 @@ C: A tree per project (Recommended)
 
 </details>
 
-## [done] which tasks does the number on a tag count, and what do the filters do in the tags graph?
+## [done] which tasks does the number on a tag count?
 `1798450584` `!question` `live` `graph`\
 `^1798450581`
 
@@ -5274,7 +5505,7 @@ C: Only the filtered tasks
 
 </details>
 
-## [done] in which column of the tags graph does a tag stand?
+## [done] in which column of the graph does a tag stand?
 `1798450585` `!question` `live` `graph`\
 `^1798450581`
 
@@ -5288,7 +5519,7 @@ C: Longest chain
 
 </details>
 
-## [done] do two tags connect when both tasks of a link have both of them?
+## [done] do tags connect when both tasks have both?
 `1798450586` `!question` `live` `graph`\
 `^1798450581`
 
@@ -5301,7 +5532,7 @@ C: No, only a change of area (Recommended)
 
 </details>
 
-## [done] every tag has a description of 10 to 30 words, kept true by the agent and found by the search
+## [done] every tag has a description of 10 to 30 words
 `1798449930` `format` `cli` `skill` `live`\
 `<1797427479` `<1798206057` `<1798449931` `<1798449932`\
 `8a109bd4-ea3e-4b42-8f82-a2b95982d939` `@c74948d`
@@ -5357,7 +5588,7 @@ C: `.tf/tags.md` (Recommended)
 
 </details>
 
-## [done] how strict is the cli when an agent gives a task a tag that has no description?
+## [done] how strict is the cli about undescribed tags?
 `1798449932` `!question` `format` `cli` `skill` `live`\
 `^1797417985`
 
@@ -5371,7 +5602,7 @@ C: Print and remind (Recommended)
 
 </details>
 
-## [done] the link under the task counts says the reverse of what it should
+## [done] the link under the task counts says the reverse
 `1798449378` `!bug` `live`\
 `^1798448138`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@e2786dc`
@@ -5401,7 +5632,7 @@ A: The link names what a click draws: `matched` while every task is drawn, `all`
 
 </details>
 
-## [done] the card of a focused session has the border of a focus
+## [done] a focused session has the border of a focus
 `1798449059` `live`\
 `<1798191991`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@a9004d0`
@@ -5431,7 +5662,7 @@ A: The card of a focused session has the golden border of its tasks, and loses i
 
 </details>
 
-## [done] the switch between all and matched tasks is a link under the task counts
+## [done] a link switches between all and matched tasks
 `1798448138` `live`\
 `<1798023786`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@d025dbb`
@@ -5460,7 +5691,7 @@ A: The row with `all` and `match` is gone. A link under the task counts says `al
 
 </details>
 
-## [done] the time filter has preset chips: today, yesterday, last 7d, last 30d
+## [done] the time filter has preset chips
 `1798446574` `live`\
 `<1798229089` `<1798446575` `<1798446576`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@c5fbcdc`
@@ -5491,7 +5722,7 @@ A: The chips `today`, `yesterday`, `last 7d` and `last 30d` stand under the inte
 
 </details>
 
-## [done] which days do the presets `last week` and `last month` cover?
+## [done] which days do `last week` and `last month` cover?
 `1798446575` `!question` `live`\
 `^1798446574`
 
@@ -5515,7 +5746,7 @@ C: everything in utc. all times should be in utc in all intefaces
 
 </details>
 
-## [done] the times in the log of a session are in UTC, as every time tf shows
+## [done] the times in the session log are in UTC
 `1798448981` `live`\
 `<1798195586`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@d1c6d6e`
@@ -5542,7 +5773,7 @@ A: The times in the log of a session are in UTC, and every time ends with `UTC`,
 
 </details>
 
-## [done] a link that leaves the view has a button that scales to the full cones, and both keep the focus
+## [done] a link button scales to the full cones
 `1798447447` `live` `graph`\
 `<1798447446`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@e953c32`
@@ -5571,7 +5802,7 @@ A: Beside the arrow, a button with crossed arrows scales the view to the full up
 
 </details>
 
-## [done] a link that leaves the view has an arrow button that scales to its hidden task
+## [done] a link button scales to its hidden task
 `1798447446` `live` `graph`\
 `<1798447445`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@e953c32`
@@ -5607,7 +5838,7 @@ A: A link of a focused or selected task whose other card is out of the view has 
 
 </details>
 
-## [done] a generation of a focus is a column of the tree, not a link
+## [done] a generation of a focus is a column, not a link
 `1798447445` `!bug` `live` `graph`\
 `<1798447448` `<1798447449` `^1798444410`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@509d93e`
@@ -5666,7 +5897,7 @@ C: Focused or selected (Recommended)
 
 </details>
 
-## [done] a focused session loses its focus when its status changes
+## [done] a session loses its focus when its status changes
 `1798445672` `!bug` `live` `dynamic-plan-mode`\
 `<1798444828` `^1798191991`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@a77c21c`
@@ -5770,7 +6001,7 @@ A: When the card of a focused task moves, the view flies to it again.
 
 </details>
 
-## [done] the trees of a project are ordered by their root, the newest first
+## [done] trees are ordered by their root, the newest first
 `1798444596` `live` `graph`\
 `<1798207082` `<1798444411` `<1798444412`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
@@ -5806,7 +6037,7 @@ A: The trees of a project go by their root, the newest first, in the first layou
 
 </details>
 
-## [done] a focus shows three generations on each side of the task
+## [done] a focus shows three generations on each side
 `1798444410` `live` `graph`\
 `<1798030828`\
 `da69465b-410b-4d0b-a06c-79348db05b3a` `@055b4e0`
@@ -5850,7 +6081,7 @@ C: Leftmost task (Recommended)
 
 </details>
 
-## [done] when does the new order apply to trees that already have a place?
+## [done] when does the new order apply to placed trees?
 `1798444412` `!question` `live` `graph`\
 `^1798207082`
 
@@ -5863,7 +6094,7 @@ C: Always (Recommended)
 
 </details>
 
-## [done] should the view fly back to a focused task you moved away from by hand?
+## [done] does the view fly back after you move away?
 `1798444413` `!question` `live` `graph`\
 `^1798444828`
 
@@ -5877,7 +6108,7 @@ C: lets not follow in this case, just leave the task selected and not focused. w
 
 </details>
 
-## [done] highlight the current syntax of tf.md in the emacs config
+## [done] highlight the syntax of tf.md in emacs
 `1798444276` `emacs` `format`\
 `<1798110404` `<1798211266` `<1798035981` `<1798195585` `<1798444277` `<1798444278`\
 `621409bd-73f3-4673-88d2-5d0eb6657a6c`
@@ -5909,7 +6140,7 @@ A: `~/.config/emacs/init.el` highlights the current syntax of `tf.md`: the statu
 
 </details>
 
-## [done] where should the task for the emacs highlighting be written?
+## [done] where does the emacs highlighting task go?
 `1798444277` `!question` `emacs` `format`\
 `^1798444276`
 
@@ -5923,7 +6154,7 @@ C: dev/tf (Recommended)
 
 </details>
 
-## [done] what happens to the uncommitted changes of the emacs `init.el`?
+## [done] what happens to the open changes of `init.el`?
 `1798444278` `!question` `emacs` `format`\
 `^1798444276`
 
@@ -5937,7 +6168,7 @@ C: Commit them first (Recommended)
 
 </details>
 
-## [done] the live server resets a request it refuses, and two of its tests fail now and then
+## [done] the server resets a request that it refuses
 `1798239619` `!bug` `cli` `live`\
 `<1797603623`\
 `ba92928d-3836-4207-bdb8-f31c929da8a3` `@4c5ec82`
@@ -5966,7 +6197,7 @@ A: Done in 4c5ec82 on the branch `live-refusals-and-unstable-tests`: the server 
 
 </details>
 
-## [done] a `tf plan` command with `-` says what is wrong when the live view has no plan of the session
+## [done] `tf plan` with `-` says why there is no plan
 `1798239620` `!bug` `cli` `dynamic-plan-mode`\
 `^1798036576`\
 `ba92928d-3836-4207-bdb8-f31c929da8a3` `@70e328d`
@@ -5990,7 +6221,7 @@ A: Done in 70e328d on the branch `live-refusals-and-unstable-tests`: every `tf p
 
 </details>
 
-## [done] a plan saved with `save as plan` looks like a hook error in the terminal
+## [done] `save as plan` looks like a hook error
 `1798229480` `!bug` `cli` `dynamic-plan-mode`\
 `^1798225694`\
 `ba92928d-3836-4207-bdb8-f31c929da8a3` `@cbf48b8`
@@ -6022,7 +6253,7 @@ A: Done in cbf48b8 on the branch `saved-plan-is-no-hook-error`: both texts of th
 
 </details>
 
-## [done] live: a time range filter of the tasks, two sliders in one row
+## [done] live: a time range filter with two sliders
 `1798229089` `live`\
 `<1798023786` `<1798203506` `<1798034365`\
 `c9155fc1-13ec-4831-9214-7bff409f1e40` `@e38d928`
@@ -6059,7 +6290,7 @@ A: Done in e38d928 on the branch `live-time-range-filter`: the row `time` with t
 
 </details>
 
-## [done] a plan can be saved and implemented later, as an alternative to `start implementation`
+## [done] a plan can be saved and implemented later
 `1798204223` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798225696` `<1798225697` `<1798204224` `<1798204225` `<1798204226` `<1798204227`\
 `d898c9eb-01d0-4e96-89c0-700573231648`
@@ -6126,7 +6357,7 @@ A: Done, as the five tasks behind it: `planning` and `planned`, `save as plan`, 
 
 </details>
 
-## [done] what happens to proposed tasks and reworked drafts when you press `save as plan`?
+## [done] what does `save as plan` do with the proposals?
 `1798204224` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
 `^1798020751`
 
@@ -6140,7 +6371,7 @@ C: Write tasks at save (Recommended)
 
 </details>
 
-## [done] how should two implementations in the same repository be kept apart?
+## [done] how are two implementations kept apart?
 `1798204225` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
 `^1797498943`
 
@@ -6167,7 +6398,7 @@ C: Different tasks only (Recommended)
 
 </details>
 
-## [done] how far should the session go after you approve the plan of `save as plan`?
+## [done] how far does `save as plan` go?
 `1798204227` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
 `^1798204223`
 
@@ -6180,7 +6411,7 @@ C: All of it (Recommended)
 
 </details>
 
-## [done] the skills say what tf gives an agent and how to use it instead of loading everything
+## [done] the skills say what tf gives an agent
 `1798225697` `skill` `docs` `context`\
 `<1798206057` `<1798225695`\
 `d898c9eb-01d0-4e96-89c0-700573231648` `@85e0761`
@@ -6198,7 +6429,7 @@ A: Done in 85e0761: the section `what tf gives you` in the shipped skill `tf`, a
 
 </details>
 
-## [done] implementations run in parallel only when their tasks and open cones do not meet, plans always
+## [done] implementations go parallel only when tasks differ
 `1798225696` `live` `cli` `skill` `graph`\
 `<1798225695` `<1797603750`\
 `d898c9eb-01d0-4e96-89c0-700573231648` `@57b9b8c`
@@ -6220,7 +6451,7 @@ A: Done in 57b9b8c: a play starts its own agent when a session runs in the proje
 
 </details>
 
-## [done] `start implementation` of a saved plan starts an agent on it, refused when a task of it was changed
+## [done] `start implementation` of a saved plan
 `1798225695` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798225694`\
 `d898c9eb-01d0-4e96-89c0-700573231648` `@f460c59`
@@ -6242,7 +6473,7 @@ A: Done in f460c59: `start implementation` of a saved plan starts an agent with 
 
 </details>
 
-## [done] `save as plan` keeps an approved plan in the store, in the section `planned` of the sessions bar
+## [done] `save as plan` keeps an approved plan in the store
 `1798225694` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798225693` `<1798191993` `<1798020751`\
 `d898c9eb-01d0-4e96-89c0-700573231648` `@d2685b9`
@@ -6264,7 +6495,7 @@ A: Done in d2685b9: `save as plan` writes the tasks to `tf.md` and keeps the tex
 
 </details>
 
-## [done] the live says `planning` for what a session plans now, `planned` is kept for saved plans
+## [done] `planned` is kept for saved plans only
 `1798225693` `live` `dynamic-plan-mode`\
 `<1798191990`\
 `d898c9eb-01d0-4e96-89c0-700573231648` `@3d7a3c2`
@@ -6282,7 +6513,7 @@ A: Done in 3d7a3c2: the cards a plan proposes are `planning` (sky), `planned` (p
 
 </details>
 
-## [done] the agent loads its context step by step with the `tf` cli, from the cones of its tasks outwards
+## [done] the agent loads its context step by step
 `1798206057` `context` `cli` `skill`\
 `<1798188273` `<1796901684`\
 `d898c9eb-01d0-4e96-89c0-700573231648` `@c30107f`
@@ -6344,7 +6575,7 @@ A: Done in c30107f: `tf context <id>... [--level cones|tags|project|all] [--limi
 
 </details>
 
-## [done] live: the `plan` button is not shown where it can not be used
+## [done] live: hide `plan` where it can not be used
 `1798209308` `live`\
 `<1798202515`\
 `fd3afaee-01e7-4e96-94df-0440d4ab06b2` `@beca92f`
@@ -6368,7 +6599,7 @@ A: The `plan` button is not drawn where it can plan nothing; the line with the r
 
 </details>
 
-## [done] the type of a task is lost when its status changes: status and type are separate header properties
+## [done] status and type are separate header properties
 `1798211266` `!bug` `format` `cli` `live` `skill`\
 `<1798110404` `<1798203506` `<1798211267` `<1798211268` `<1798211269` `<1798211270` `^1797952707`\
 `fd3afaee-01e7-4e96-94df-0440d4ab06b2` `@24195c8`
@@ -6424,7 +6655,7 @@ C: Chip `!bug` after the id (Recommended)
 
 </details>
 
-## [done] what happens to jobs when the heading holds only the status?
+## [done] what happens to jobs with a status-only heading?
 `1798211268` `!question` `format` `cli` `live` `skill`\
 `^1798110404`
 
@@ -6436,7 +6667,7 @@ C: Job becomes a type too
 
 </details>
 
-## [done] how does a card on the live page show a bug, given that one card has one colour?
+## [done] how does a card on the page show a bug?
 `1798211269` `!question` `format` `cli` `live` `skill`\
 `^1798211266`
 
@@ -6448,7 +6679,7 @@ C: Status colour, red bug mark (Recommended)
 
 </details>
 
-## [done] do the 8 closed tasks that lost their type get it back?
+## [done] do closed tasks that lost their type get it back?
 `1798211270` `!question` `format` `cli` `live` `skill`\
 `^1798211266`
 
@@ -6462,7 +6693,7 @@ C: Yes, these 8 (Recommended)
 
 </details>
 
-## [done] panning the graph is slow since the areas behind the trees of a project
+## [done] panning is slow since the areas behind trees
 `1798210868` `!bug` `live` `graph`\
 `<1797603641` `^1798203764`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@7726dd9`
@@ -6495,7 +6726,7 @@ A: Panning is fast again: an area is painted once in a frame, not ten times.
 
 </details>
 
-## [done] a plan that ends with no approval asked is sent back to the model, and every question has options
+## [done] a plan with no approval is sent back to the model
 `1798209371` `!bug` `cli` `skill` `dynamic-plan-mode`\
 `<1798191989`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@f64f04d`
@@ -6523,7 +6754,7 @@ A: A turn that ends in plan mode with no approval asked is sent back to the mode
 
 </details>
 
-## [done] an agent the live started asks with options and waits for `start implementation` on the page
+## [done] a live agent asks and waits on the page
 `1798209370` `!bug` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798191989` `<1798191993` `<1798209372` `<1798209373` `^1797603623`\
 `1b2ec6c6-799e-4f33-83bd-5e4c59bb388b` `@f64f04d`
@@ -6558,7 +6789,7 @@ A: A background agent asks with options, and its plan has `start implementation`
 
 </details>
 
-## [done] how should a background agent do the work after `start implementation`?
+## [done] how does a background agent start the work?
 `1798209372` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
 `^1797603623`
 
@@ -6571,7 +6802,7 @@ C: Background, auto mode (Recommended)
 
 </details>
 
-## [done] how long should a background agent wait for your answer or approval on the page?
+## [done] how long does a background agent wait for you?
 `1798209373` `!question` `live` `cli` `skill` `dynamic-plan-mode`\
 `^1798191989`
 
@@ -6585,7 +6816,7 @@ C: Until I answer (Recommended)
 
 </details>
 
-## [done] a switch from `or` to `and` makes the details bar grow without end
+## [done] `or` to `and` makes the details bar grow
 `1798207713` `!bug` `live`\
 `<1798196485` `^1798203607`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@d4cbb5f`
@@ -6619,7 +6850,7 @@ A: Both bars keep their width whatever the switches say and whatever is in them.
 
 </details>
 
-## [done] the trees of one project do not stand together in the tree view when a layout is stored
+## [done] the trees of one project do not stand together
 `1798207082` `!bug` `live` `graph`\
 `<1798203764` `^1798203301`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@6299545`
@@ -6651,7 +6882,7 @@ A: The trees of a project always stand together in the tree view, with one area 
 
 </details>
 
-## [done] the log of the session view is a collapsible section
+## [done] the log of the session view is collapsible
 `1798206514` `live`\
 `<1798202626`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@258c92f`
@@ -6674,7 +6905,7 @@ A: The log of the session view folds with a click on its header, as the plan doe
 
 </details>
 
-## [done] a light and a dark theme of the live page, with a switch
+## [done] a light and a dark theme of the live page
 `1798202457` `live`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@d8dea73` `@672b57a`
 
@@ -6702,7 +6933,7 @@ A: The page has a light and a dark theme, with a button in the logo row; dark is
 
 </details>
 
-## [done] a draft is reworked on the live page as soon as the planning starts, and written at the approval
+## [done] a draft is reworked on the page while planning
 `1798205358` `live` `cli` `skill` `dynamic-plan-mode`\
 `<1798203871` `<1798191988`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@75e31b3`
@@ -6732,7 +6963,7 @@ A: `tf plan prepare` shows the reworked draft in its tree while the planning goe
 
 </details>
 
-## [done] the tree view shows an area behind the trees of each project
+## [done] an area behind the trees of each project
 `1798203764` `live` `graph`\
 `<1798203301` `<1797603641`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@35780d3`
@@ -6787,7 +7018,7 @@ A: The trees are ordered by project, and a new tree goes under the last one of i
 
 </details>
 
-## [done] every search box takes several values, with a switch between OR and AND
+## [done] search boxes take several values, OR or AND
 `1798203607` `live`\
 `<1798032174` `<1798035614`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@4aa6413`
@@ -6817,7 +7048,7 @@ A: Every search box takes several values and has a switch between `or` and `and`
 
 </details>
 
-## [done] the filter chips have one row for the status and one for the type
+## [done] filter chips: a row for status, a row for type
 `1798203506` `live`\
 `<1797511887`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@5436642`
@@ -6866,7 +7097,7 @@ A: The button of the task view says `plan`, also for several tasks (`plan 3 of 5
 
 </details>
 
-## [done] the title is the first line of the task view, with the button right under it
+## [done] the title is the first line of the task view
 `1798202493` `live`\
 `<1798032728`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@a3176c3`
@@ -6891,7 +7122,7 @@ A: The title is the first line of the task view, with the button right under it.
 
 </details>
 
-## [done] `tf prepare` reworks the title and the description of a draft and keeps the original wording in a note
+## [done] `tf prepare` reworks a draft, keeps its wording
 `1798203871` `cli` `skill`\
 `<1797417985`\
 `449f2d1c-c2df-4b1c-8f58-b11c2e677ed4` `@4450973` `@fda3f2a` `@d8e1e59`
@@ -6920,7 +7151,7 @@ A: `tf prepare` rewrites a draft and keeps the original wording in an `A:` note.
 
 </details>
 
-## [done] due to log not visible or some late change i do not see options to finish the session in the session view
+## [done] no end options in the session view
 `1798202746` `!bug` `live`\
 `^1798195587`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@46f3071`
@@ -6942,7 +7173,7 @@ A: The options that end a session stay on top of the session view while the rest
 
 </details>
 
-## [done] log is not visible on the session view. maybe add scroll to the view?
+## [done] the log is not visible in the session view
 `1798202626` `!bug` `live`\
 `^1798195586`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@46f3071`
@@ -6969,7 +7200,7 @@ A: The log of a session takes 70% of the height of the view, whatever the length
 
 </details>
 
-## [done] `tf live restart` cli command as shortcut to tf live stop, tf live
+## [done] `tf live restart` as a shortcut
 `1798202036` `cli` `live`\
 `<1797603642` `<1798020751`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@72def71`
@@ -6997,7 +7228,7 @@ A: `tf live restart [--port <n>] [--no-open]` stops the live and starts a new on
 
 </details>
 
-## [rip] ~~cli command `tf --<help_me_with_the_name>` optional parameter which runs tf ignring metada. the effect like running tf on clea install~~
+## [rip] ~~an option of tf that ignores the metadata~~
 `1798202113`
 
 <details><summary>A</summary>
@@ -7007,7 +7238,7 @@ A: Cancelled by the owner while it was planned ("lets skip the tf --clean implem
 
 </details>
 
-## [done] by default details side bar should open on the 1/3 of the available screen
+## [done] the details bar opens on 1/3 of the screen
 `1798196485` `live`\
 `<1797437626`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@ae1e658`
@@ -7025,7 +7256,7 @@ A: The details bar opens at a third of the width of the page instead of a fixed 
 
 </details>
 
-## [done] a hover shows the card selected without ctrl; ctrl only lights its cones and fades the rest
+## [done] a hover selects a card without ctrl
 `1798195584` `live`\
 `<1798194428`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@f9fb3c9`
@@ -7052,7 +7283,7 @@ A: A hover makes the card look selected and previews it in the right bar with no
 
 </details>
 
-## [done] the commits of a task are chips beside its session id, shown in the task view and on the session card
+## [done] the commits of a task are chips by its session id
 `1798195585` `live` `cli` `format` `skill`\
 `<1798035981`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@f9fb3c9`
@@ -7079,7 +7310,7 @@ A: `tf done <id> --commit <ref>` writes the short hash git gives as a chip `@<ha
 
 </details>
 
-## [done] the session view shows the log of the session: what the owner and the agent said, the plan and the answers, kept after the implementation starts
+## [done] the session view shows the log of the session
 `1798195586` `live` `cli`\
 `<1798020751` `<1797437626` `<1798191989`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@f9fb3c9`
@@ -7108,7 +7339,7 @@ A: The session view shows the log: the messages of the owner and the agent, the 
 
 </details>
 
-## [done] the end of a session is chosen on the session card: the options of the agent, or words of the owner
+## [done] choose the end of a session on its card
 `1798195587` `live` `cli` `skill`\
 `<1798191993` `<1798191992` `<1794560723`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6` `@f9fb3c9`
@@ -7134,7 +7365,7 @@ A: The agent asks with the header `End session`; the session card and the sessio
 
 </details>
 
-## [done] an agent waits for the live and reconnects to it in silence
+## [done] an agent reconnects to the live in silence
 `1798194429` `cli` `skill`\
 `<1798191989` `<1797502008`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
@@ -7166,7 +7397,7 @@ A: `tf session wait` waits until a play comes and connects again every 2 seconds
 
 </details>
 
-## [done] the hovers of the live act only while ctrl is pressed
+## [done] the hovers act only while ctrl is pressed
 `1798194428` `live`\
 `<1798190024` `<1798191991`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
@@ -7194,7 +7425,7 @@ A: The hovers of a card, of a task link and of a session card act only while ctr
 
 </details>
 
-## [done] a question of a plan is a leaf of the tree of its task
+## [done] a question of a plan is a leaf of its task
 `1798194427` `live` `skill` `dynamic-plan-mode`\
 `<1798191990` `<1798191992`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
@@ -7224,7 +7455,7 @@ A: A question hangs after the task its text names (`p2` or an id), else after th
 
 </details>
 
-## [done] the `in progress` highlight of the live is fuchsia, gold is only for the focus
+## [done] `in progress` is fuchsia, gold is the focus
 `1798193537` `live`\
 `<1798035984` `<1798191991`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
@@ -7249,7 +7480,7 @@ A: `in progress` and `implementing` are fuchsia, `rgb(232, 70, 239)`; a test kee
 
 </details>
 
-## [done] the task cards of the live say no `new` and no `in progress`; the comparison to the default branch is removed
+## [done] cards say no `new` and no `in progress`
 `1798193536` `live` `cli`\
 `<1797436167` `<1798035984`\
 `f08ed356-9d5d-4452-b5a2-eaf83d088bd6`
@@ -7321,7 +7552,7 @@ A: The whole flow works: checked on the page of a scratch live, and with a real 
 
 </details>
 
-## [done] a start implementation button in the session card approves the plan
+## [done] a start implementation button approves the plan
 `1798191993` `live` `cli` `dynamic-plan-mode`\
 `<1798191989`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7341,7 +7572,7 @@ A: A plan that waits has `start implementation`, `keep planning` with a text, an
 
 </details>
 
-## [done] a question card awaits its answer; the sidebar offers its options and a free answer, sent to the model
+## [done] a question card is answered in the sidebar
 `1798191992` `live` `cli` `dynamic-plan-mode`\
 `<1798191989` `<1798191990`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7358,7 +7589,7 @@ A: A question card says `awaiting answer`; its details have the options, a field
 
 </details>
 
-## [done] a click on a session card multifocuses its tasks, a hover multiselects them, planned cards included
+## [done] a click on a session card focuses its tasks
 `1798191991` `live` `dynamic-plan-mode`\
 `<1798191990` `<1798190024` `<1798023534`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7374,7 +7605,7 @@ A: A click on a session card focuses all its tasks and flies to them, a hover gi
 
 </details>
 
-## [done] planned tasks and questions are dashed cards in the explorer, selectable and focusable
+## [done] planned tasks and questions are dashed cards
 `1798191990` `live` `dynamic-plan-mode`\
 `<1798036576`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7390,7 +7621,7 @@ A: What a plan proposes and asks is a card with a dashed border, selected, focus
 
 </details>
 
-## [done] claude code hooks tell the live when a session plans and hand it its questions and its plan approval
+## [done] hooks bring the questions and plans to the live
 `1798191989` `cli` `skill` `dynamic-plan-mode`\
 `<1798036576` `<1797603623`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7413,7 +7644,7 @@ A: Claude Code runs `tf hook` by itself: a session in plan mode has its card at 
 
 </details>
 
-## [done] fit to screen fits the selection or focus with its lit cones
+## [done] fit to screen fits the selection or the focus
 `1798190023` `live`\
 `<1798023534` `<1797497321`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7430,7 +7661,7 @@ A: Space and the `fit` box fit the selected or focused tasks with their lit cone
 
 </details>
 
-## [done] hovering a card in the explorer lights it like a link and previews it in the right sidebar
+## [done] a hovered card lights up and is previewed
 `1798190024` `live`\
 `<1798188590`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7450,7 +7681,7 @@ A: The card under the pointer looks like a hovered link (white border, its cones
 
 </details>
 
-## [done] search by project in the sessions bar of the live page
+## [done] search by project in the sessions bar
 `1798189435` `live`\
 `<1798035614` `<1798032174`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7465,7 +7696,7 @@ A: The sessions bar has a `search project` box under its text box (the picker of
 
 </details>
 
-## [done] hovering over task link should select it in the explorer while the hover is active
+## [done] hovering a task link selects it in the explorer
 `1798188590` `live`\
 `<1798023534`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7479,7 +7710,7 @@ A: The pointer on a task link (of a session, of the details, of a multiselect) a
 
 </details>
 
-## [done] all search fields for texts in sessions or tasks should do the fuzzy-search approach
+## [done] all searches of tasks and sessions are fuzzy
 `1798188273` `live`\
 `<1798035614` `<1798032174`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7551,7 +7782,7 @@ A: Done on the branch `tree-redraw-and-no-emoji-pics`, merged into `main` and pu
 
 </details>
 
-## [done] single tree redraw and reorder in global context if needed
+## [done] single tree redraw and reorder if needed
 `1798113799` `live` `graph`\
 `<1798020976` `<1798034365`\
 `ce8655f0-ebd7-4073-93c8-e5f9b2ef44df`
@@ -7573,7 +7804,7 @@ A: Done on the branch `tree-redraw-and-no-emoji-pics`, merged into `main` and pu
 
 </details>
 
-## [done] remove the `blocked by` and `unblocks` filters of the live page
+## [done] remove the filters `blocked by` and `unblocks`
 `1798058165` `live`\
 `<1797511887` `<1798032174`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7604,7 +7835,7 @@ A: The left bar has a search box that hides the sessions that do not match: goal
 
 </details>
 
-## [done] an `in progress` state, only in the live, with the session id
+## [done] an `in progress` state with the session id
 `1798035984` `live` `cli`\
 `<1798035981` `<1798035982` `<1797511887`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7622,7 +7853,7 @@ A: Committed in c73b3bf and a test fix on the branch `only-claude-is-supported`.
 
 </details>
 
-## [done] the live knows the Claude session of every session; a click on it in the session card copies the resume command
+## [done] a click on a session copies its resume command
 `1798035982` `live` `cli`\
 `<1798035977` `<1797843336` `<1798020751`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7642,7 +7873,7 @@ A: Committed in 29b7fae on the branch `only-claude-is-supported`. Needs once, by
 
 </details>
 
-## [done] the session id of the agent is a property of a done task
+## [done] a done task has the session id of its agent
 `1798035981` `format` `cli` `skill` `docs`\
 `<1798035977` `<1796901673` `>1796901683`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7660,7 +7891,7 @@ A: Committed in c6aab13 on the branch `only-claude-is-supported`. `tf done` writ
 
 </details>
 
-## [done] only Claude is supported: Codex, the agent profiles and `tf agent` go
+## [done] only Claude is supported
 `1798035977` `cli` `live` `skill` `install` `docs`\
 `<1797603623` `<1797498247` `<1797499521`\
 `d746a8bc-01a1-4548-94b5-e74de1e25e00`
@@ -7682,7 +7913,7 @@ A: Committed in 0d235ae on the branch `only-claude-is-supported`; the owner chos
 
 </details>
 
-## [rip] ~~the live view shows how the tasks close and what gets unblocked~~
+## [rip] ~~the live view shows how the tasks close~~
 `1797368583` `live` `graph` `git`\
 `<1797368576` `<1797368578` `<1797368579`
 
@@ -7694,7 +7925,7 @@ is an overlay: only the default branch turns a task into ✅.
   never drawn;
 * a task that a close unblocks is highlighted for a moment.
 
-## [done] do not save selection and focus if any filter changes
+## [done] drop selection and focus when a filter changes
 `1798034365` `live`\
 `<1798032728` `<1798032174`
 
@@ -7736,7 +7967,7 @@ A: A change of any filter drops the selection and the focus.
 
 </details>
 
-## [done] remove selected from the first row and the functionality
+## [done] remove selected from the first row
 `1798034364` `live`\
 `<1798023786` `<1798032174`
 
@@ -7761,7 +7992,7 @@ A: The chip `selected` is removed: the first row of the filters is the switch `a
 
 </details>
 
-## [done] highlight tags and paths in the task view the same way they are highlighted on task card (chips) in explorer
+## [done] tags and paths are chips in the task view too
 `1798032728` `live`\
 `<1797432445` `<1797603641` `<1798032174`
 
@@ -7809,7 +8040,7 @@ A: Follow-up: a click on a chip of the details now drops the selection, and the 
 
 </details>
 
-## [done] search fields should work as filters fading everything which is not matching them
+## [done] search fields fade everything that does not match
 `1798032174` `live`\
 `<1798023786` `<1798023534`
 
@@ -7947,7 +8178,7 @@ A: The flight of a focus has two steps of half a second each, in place of the th
 
 </details>
 
-## [done] trigger focus on task by clicking the blocks and blocked by tasks in the task view on the right side bar
+## [done] a click on a linked task focuses it
 `1798030224` `live` `graph`\
 `<1798023534` `<1797502013`
 
@@ -7981,7 +8212,7 @@ A: A click on a task link of the right bar focuses the task: it is selected, its
 
 </details>
 
-## [done] animated layout change for focusing the task from session card on click
+## [done] animated layout change for a focus from a card
 `1798023534` `live` `graph`\
 `<1798020976` `<1797437626` `<1798020620`
 
@@ -8195,7 +8426,7 @@ A: The pin is removed from the live page.
 
 </details>
 
-## [done] when tasks are removed from the explorer buffer, the arrows stays
+## [done] the arrows stay when tasks are removed
 `1798020602` `live` `graph`\
 `<1797438620`
 
@@ -8217,7 +8448,7 @@ A: No arrow stays when the last card leaves the tree.
 
 </details>
 
-## [done] `tf new` should behave like queue and not stack. it should put the new task at the end of the todo list. add optional param like --first to put the new task first
+## [done] `tf new` puts the task at the end of the todo list
 `1798021182` `cli` `skill`\
 `<1797414389` `<1797500774`
 
@@ -8240,7 +8471,7 @@ A: `tf new` is a queue: a new task goes last of its group, and `--first` puts it
 
 </details>
 
-## [done] if task is planned by session it is locked and can not be `played`
+## [done] a planned task is locked and can not be played
 `1797603750` `live` `cli` `skill`\
 `<1797607924` `<1797843336` `<1797502014`
 
@@ -8304,7 +8535,7 @@ A: Only an open task is played: ⬜, 🐞, ❔ and 🌱, the set `tf -t` takes. 
 
 </details>
 
-## [done] working in the agent session after copying it from the live ui, creates separate session in live ui and original one to stall
+## [done] a copied agent session appears twice in the live
 `1797843336` `live` `cli` `skill`\
 `<1797603623`
 
@@ -8387,7 +8618,7 @@ A: A bug is the pic 🐞: an open task, picked by `tf <n>`, `tf list`, `--next` 
 
 </details>
 
-## [done] live: the pin is a mode of its own, a `pinned` tab beside `tree` and `areas`
+## [done] live: the pin is a mode of its own, a `pinned` tab
 `1797948805` `live` `graph`\
 `<1797850132`
 
@@ -8499,7 +8730,7 @@ A: The live page pins one task: on top of every filter only its two cones and th
 
 </details>
 
-## [done] the live starts its agent with the `PATH` of the owner's login shell, whoever started the server
+## [done] the live starts agents with the owner's `PATH`
 `1797840340` `live` `cli`\
 `<1797603623`
 
@@ -8545,7 +8776,7 @@ A: The server of `tf live` now starts its agent with the `PATH` of the owner's l
 
 </details>
 
-## [done] the live orchestrator starts a background agent in plan mode for a play no agent listens for, and gives the command to resume it
+## [done] the live starts a background agent for a play
 `1797603623` `live` `cli` `skill`\
 `<1797603642` `<1797502008`
 
@@ -8628,7 +8859,7 @@ A: The server of `tf live` now places every play by rule and starts an agent whe
 
 </details>
 
-## [done] live: a project search and project halos in the area plot
+## [done] live: project search and project halos
 `1797603641` `live` `graph`\
 `<1797603642` `<1797427479` `<1797438833`
 
@@ -8676,7 +8907,7 @@ A: The filters have a project box under the tag box, and the areas view draws a 
 
 </details>
 
-## [done] one detached `tf live` for every project and session, with a `project` property of the tasks
+## [done] one detached `tf live` for all projects
 `1797603642` `live` `cli` `skill`\
 `<1797603643` `<1797510750` `<1797436173` `<1797436167`
 
@@ -8730,7 +8961,7 @@ A: One `tf live` now serves every registered `.tf` and every agent; the owner ch
 
 </details>
 
-## [done] links join tasks of different projects: `tf deps`, `tf list`, `tf done` and `tf new` read every registered `.tf`
+## [done] links join tasks of different projects
 `1797603643` `cli` `format` `skill`\
 `<1797603644`
 
@@ -8771,7 +9002,7 @@ A: a `<id` or `>id` chip may name a task of any registered `.tf`; the cli builds
 
 </details>
 
-## [done] `tf list --all` and `--root` read the tasks of other projects
+## [done] `tf list --all` and `--root` read other projects
 `1797603644` `cli` `skill`\
 `<1797603645`
 
@@ -8802,7 +9033,7 @@ A: `tf list --all` and `tf list --root <path>` read the tasks of other registere
 
 </details>
 
-## [done] `~/.tf` keeps an index of every `.tf`: `tf init` registers, `tf sync` finds the others, `tf roots` lists them, the cli picks the `.tf` from the index
+## [done] `~/.tf` keeps an index of every `.tf`
 `1797603645` `cli` `skill`
 
 The owner's words: "root `.tf` in other words `~/.tf` knows about other `.tf` in the file system. We
@@ -8858,7 +9089,7 @@ A: Follow-up: the owner chose "merge into `main` and push" for the six tasks of 
 
 </details>
 
-## [done] live: remove the session mode (a click on a session shows only its tasks)
+## [done] live: remove the session mode
 `1797512757` `live`\
 `<1797436173` `<1797437626`
 
@@ -8882,7 +9113,7 @@ A: the session mode is removed from the live page.
 
 </details>
 
-## [done] live: filter chips in groups: match / blocked by, unblocks / draft, todo, backlog, done, rip, job
+## [done] live: filter chips in groups
 `1797511887` `live`\
 `<1797448354` `<1797438252`
 
@@ -8917,7 +9148,7 @@ A: The live panel has `all` above the search inputs and three groups of chips, o
 
 </details>
 
-## [done] `tf live stop` stops the live server of the project, `--all` stops all of them
+## [done] `tf live stop` stops the live server
 `1797510750` `cli` `live`\
 `<1797368579`
 
@@ -8936,7 +9167,7 @@ A: `tf live stop` stops the live of the project, `tf live stop --all` stops ever
 
 </details>
 
-## [done] pressing r in live mode should reset the view, not do the replay animation
+## [done] pressing r resets the view, with no replay
 `1797506427` `live`\
 `<1797426917`
 
@@ -8952,7 +9183,7 @@ A: `r` resets the view: stops a replay, lays the cards out again and fits the vi
 
 </details>
 
-## [done] pressing space multiple times makes task card blinking, while arrows are not blinking. can we make task cards not blink
+## [done] pressing space many times makes cards blink
 `1797506428` `live`\
 `<1797497321`
 
@@ -8966,7 +9197,7 @@ A: Space fits the view without hiding the cards.
 
 </details>
 
-## [done] `/tf` opens the live view (tab `tf <project path>`) and waits for the prompt or play; `tf <n>` works tasks and opens it too
+## [done] `/tf` opens the live view and waits
 `1797504406` `cli` `skill` `live`\
 `<1797501167` `<1797502008` `<1797502013`
 
@@ -9001,7 +9232,7 @@ A: Done: the drop button, `DROPS` and `take_drops` are gone from the page; the s
 
 </details>
 
-## [done] the details of a multiselect: a play button plans all the picked tasks in the running session
+## [done] a play button plans all the picked tasks
 `1797502013` `live` `skill`\
 `<1797502008` `<1797500702`
 
@@ -9019,7 +9250,7 @@ A: Done: with several tasks picked the details list them with one `▶ play`; on
 
 </details>
 
-## [done] a play button in the details of the selected task: the running session picks it and plans its implementation
+## [done] a play button plans the selected task
 `1797502008` `live` `cli` `skill`\
 `<1797501167`
 
@@ -9037,7 +9268,7 @@ A: Done: `▶ play` in the details sends `POST /play`; `tf session wait [--timeo
 
 </details>
 
-## [done] `tf new` should have --batch option which will accept several titles divided by spaces and no description
+## [done] `tf new --batch` takes several titles
 `1797500774` `cli`
 
 <details><summary>A</summary>
@@ -9051,7 +9282,7 @@ A: Done: `tf new --batch <title>...` makes one task of each quoted title, with n
 
 </details>
 
-## [done] we should start session as the firs action in tf mode - even before enabling plan mode. it will allow us to select the task in live mode which will be touched by the session
+## [done] start the session before the plan mode
 `1797501167` `skill` `cli` `live`\
 `<1797500702` `<1797436167` `<1797498943`
 
@@ -9080,7 +9311,7 @@ A: Done: ctrl, cmd or shift click multiselects; the union of the cones is highli
 
 </details>
 
-## [done] tf update installs the Codex prompt as the installer does
+## [done] tf update installs the Codex prompt
 `1797499521` `cli` `install`\
 `<1797498247`
 
@@ -9102,7 +9333,7 @@ A: `tf update` now installs the Codex prompt `~/.codex/prompts/tf.md`, as the in
 
 </details>
 
-## [done] one branch per session: all the tasks of a session are worked on the same branch
+## [done] one branch per session
 `1797498943` `skill` `git`\
 `<1797498153`
 
@@ -9122,7 +9353,7 @@ A: One branch per session: the session branch is made by the first task that cha
 
 </details>
 
-## [done] not all tf.md will be on remote, some uthers would have it only locally
+## [done] some tf.md are only local, not on a remote
 `1797497223` `live` `git` `cli`\
 `<1797436167`
 
@@ -9222,7 +9453,7 @@ A: After the first `tf` the session is a tf session: the agent judges every late
 
 </details>
 
-## [done] the cli lists, filters and orders the tasks of `tf.md`
+## [done] the cli lists, filters and orders the tasks
 `1796901684` `cli`\
 `<1796916238` `<1796901673` `<1796993935` `<1797342879` `<1796901675` `<1796916243` `<1794579957`
 `>1796901683` `>1796916239` `>1796916240`
@@ -9264,7 +9495,7 @@ A: `tf list` filters and orders tasks, shows editor locations and finds the firs
 
 </details>
 
-## [done] live: a click on a card does not move it even while the button is down
+## [done] live: a click never moves a card
 `1797450683` `live`\
 `<1797448355`
 
@@ -9299,7 +9530,7 @@ A: Follow-up: the live panel now starts with the chips `todo` and `backlog` on, 
 
 </details>
 
-## [done] live: the filter chip all shows every task and switches the other chips off
+## [done] live: the filter chip all shows every task
 `1797448354` `live`\
 `<1797438621` `<1797438252`
 
@@ -9316,7 +9547,7 @@ A: The panel has a first chip `all`, on by default, with the other chips off. It
 
 </details>
 
-## [done] live: a click on a task node does not move it nor reset the pan and zoom
+## [done] live: a click moves no node and keeps the view
 `1797448355` `live`
 
 1. clicking on a task node should not move it. because right now the click moves the task center to
@@ -9338,7 +9569,7 @@ A: A click on a card leaves it in place and keeps pan and zoom: the card now kee
 
 </details>
 
-## [done] live: the areas view repels the tasks that lack the tag out of an area (alien push)
+## [done] live: areas repel the tasks that lack the tag
 `1797438833` `live` `graph`\
 `<1797427479`
 
@@ -9381,7 +9612,7 @@ A: A `job` chip after `rip`, on by default. Committed in 76927d0 on the branch
 
 </details>
 
-## [done] live: a filter chip patches the graph in place, the layout is not reset
+## [done] live: a filter chip does not reset the layout
 `1797438620` `live`\
 `<1797438252`
 
@@ -9398,7 +9629,7 @@ A: A filter, search or tag change now patches the graph in place (`grow()`) when
 
 </details>
 
-## [done] live: the closed and only-found checkboxes become filter chips: match, todo, backlog, done, rip
+## [done] live: the checkboxes become filter chips
 `1797438252` `live`\
 `<1797414517` `<1797436167`
 
@@ -9419,7 +9650,7 @@ A: The panel has five filter chips, `match`, `todo`, `backlog`, `done`, `rip`, i
 
 </details>
 
-## [done] live: the ended sessions stay in a history, in a left sidebar; both bars hide
+## [done] live: ended sessions stay in a history
 `1797437626` `live` `cli`\
 `<1797436173`
 
@@ -9447,7 +9678,7 @@ A: the ended sessions stay in a history, in a left sidebar; both bars hide.
 
 </details>
 
-## [done] live: the title of a card gives its last line to the tag chips
+## [done] live: the last title line is for the tag chips
 `1797437217` `live`\
 `<1797432445`
 
@@ -9473,7 +9704,7 @@ A: The title of a card now gets only the rows that fit above the chip row, and t
 
 </details>
 
-## [done] a session: the agent hands the task list of its plan to the running tf live
+## [done] the agent hands its task list to the live
 `1797436173` `live` `cli` `skill`\
 `<1797436167` `<1797368579`
 
@@ -9531,7 +9762,7 @@ A: sessions connect the agent to the running `tf live`.
 
 </details>
 
-## [done] tf live draws the tf.md on disk and marks a closed task merged only when it is on main
+## [done] tf live draws the tf.md on disk
 `1797436167` `live` `cli` `git`\
 `<1797368578` `<1797368579`
 
@@ -9565,7 +9796,7 @@ A: `tf live` draws the `tf.md` on the disk; `merged` and `unmerged` are against 
 
 </details>
 
-## [done] the agent links the done tasks a task directly depends on, one level only
+## [done] the agent links the done tasks it depends on
 `1797433175` `skill` `graph`
 
 now the agent is not linking tasks blocked by if the candidate is done. I think we need to include
@@ -9624,7 +9855,7 @@ A: Each card shows its tags as small chips in the tag colour, in a row at the bo
 
 </details>
 
-## [done] live: the counters move from the logo line to the filter block
+## [done] live: the counters move to the filter block
 `1797432240` `live`\
 `<1797414517`
 
@@ -9643,7 +9874,7 @@ A: The counters now stand on their own line under the `closed` / `only found` ch
 
 </details>
 
-## [done] as every task's id is timestamp we can show animation of the tasks and links creation
+## [done] animate how the tasks and links were created
 `1797426917` `live`\
 `<1797368579`
 
@@ -9762,7 +9993,7 @@ A: Follow-up: the mark is redrawn in a formal pixel style and coloured gold.
 
 </details>
 
-## [done] live: a tagged-areas view, a force layout with attraction by shared tag
+## [done] live: a tagged-areas view
 `1797427479` `live` `graph`\
 `<1797427477`
 
@@ -9826,7 +10057,7 @@ A: Follow-up: "show the areas" off also switches the pull by a shared tag off, l
 
 </details>
 
-## [done] live: collapsible view settings for the dependency tree
+## [done] live: collapsible view settings for the tree
 `1797427477` `live` `graph`
 
 Owner's words: now we have dependency tree view. lets add some collapsed visualization settings,
@@ -9849,7 +10080,7 @@ A: The side panel has a collapsed "view settings" section for the tree.
 
 </details>
 
-## [done] the shaft of a live wire ends at the base of its arrowhead
+## [done] the shaft of a live wire ends at its arrowhead
 `1797426428` `live` `graph`\
 `<1797426425`
 
@@ -9863,7 +10094,7 @@ A: The shaft ends at the base of the head, 1.6 head sizes back from the tip alon
 
 </details>
 
-## [done] the arrowheads of the live graph scale with the zoom
+## [done] the arrowheads scale with the zoom
 `1797426425` `live` `graph`
 
 The arrows of the links on the zoom-out go upper and upper; they are not scaled with the graph. They
@@ -9886,7 +10117,7 @@ A: Follow-up: the wires were offset from the cards by a fixed amount, not by a z
 
 </details>
 
-## [done] the mouse wheel zooms the live graph without a modifier key
+## [done] the mouse wheel zooms without a modifier key
 `1797426131` `live`\
 `<1797368584`
 
@@ -9909,7 +10140,7 @@ A: The plain mouse wheel zooms the live graph around the pointer.
 
 </details>
 
-## [done] live: a link whose route is not found is drawn as a straight line through the cards
+## [done] live: a link with no route crosses the cards
 `1797425424` `live`\
 `<1797417986`
 
@@ -9958,7 +10189,7 @@ A: Follow-up: the wires are built, not searched, so a drag does not lag; a "rese
 
 </details>
 
-## [done] live: the title in the right bar is a header of the body
+## [done] live: the title in the right bar is a header
 `1797425161` `live`\
 `<1797417988`
 
@@ -9977,7 +10208,7 @@ A: The title of the task leaves the meta of the right bar and is the `#` header 
 
 </details>
 
-## [done] `tf new` marks a human task as a draft; the agent tags it in its plan
+## [done] `tf new` marks a human task as a draft
 `1797417985` `cli` `skill`\
 `<1797368575`
 
@@ -10010,7 +10241,7 @@ A: `tf new` without `--agent` writes a 🌱 draft, with it a ⬜ task; `-t` only
 
 </details>
 
-## [done] live: arrows go round the cards on a micro-scheme layout
+## [done] live: arrows go round the cards
 `1797417986` `live`
 
 Owner's words: can we use a custom drawing layer for arrows to make them avoid the task blocks and
@@ -10042,7 +10273,7 @@ A: Search also looks in the description (not in the notes). Committed in 3c521d9
 
 </details>
 
-## [done] live: the details panel shows the description and the notes collapsed
+## [done] live: details show description, notes collapsed
 `1797417988` `live`
 
 Owner's words: show the task description and the collapsed follow-ups and comments in the right bar
@@ -10056,7 +10287,7 @@ A: The panel shows the description as markdown and the `C:`/`A:` notes collapsed
 
 </details>
 
-## [done] `tf new` should create new task and put it as the FIRST in todo section, not last as it does now
+## [done] `tf new` puts the task first in the todo section
 `1797414389` `cli`\
 `<1797368575`
 
@@ -10124,7 +10355,7 @@ A: Follow-up: typing in the search box no longer flashes the screen.
 
 </details>
 
-## [done] live mode search shoul have filter checkbox to hide the tasks which are not highlighted by the search
+## [done] live search can hide what does not match
 `1797414517` `live`\
 `<1797368584`
 
@@ -10144,7 +10375,7 @@ A: live search has a checkbox that hides the tasks the search does not find.
 
 </details>
 
-## [done] `tf update` should check version before doing update. if version is the lates do not do the update
+## [done] `tf update` checks the version first
 `1797413707` `cli` `install`\
 `<1797246482` `<1797347620`
 
@@ -10170,7 +10401,7 @@ A: `tf update` checks the version first and does nothing when tf is the latest.
 
 </details>
 
-## [done] live: controls in the page: pan to the cone, dim the rest, click a task to show it
+## [done] live: pan to the cone, dim the rest, click a task
 `1797368584` `live` `graph`\
 `<1797368579`
 
@@ -10185,7 +10416,7 @@ A: done with the follow-up of task 1797368579: click a task to light its cone an
 
 </details>
 
-## [done] `tf live`: a local server for the live graph of `tf.md`
+## [done] `tf live`: a local server for the live graph
 `1797368579` `live` `graph`\
 `<1797368577` `<1797368578` `>1797368580` `>1797368583`
 
@@ -10234,7 +10465,7 @@ A: `tf live` serves the live graph of `tf.md` on `127.0.0.1`.
 
 </details>
 
-## [done] `tf.md` is read from a git ref, not from the checkout
+## [done] `tf.md` is read from a git ref
 `1797368578` `git` `cli`\
 `>1797368579` `>1797368581`
 
@@ -10306,7 +10537,7 @@ A: `tf update` and `install.sh` show their progress.
 
 </details>
 
-## [done] rule 10 of tf lets the owner choose a merge to the default branch
+## [done] the owner may choose a merge to the default branch
 `1797370162` `git` `skill`\
 `>1797368581`
 
@@ -10383,7 +10614,7 @@ A: the live ui is built into the tf binary.
 
 </details>
 
-## [done] the live ui crate: an egui app that draws the task graph with egui_graphs
+## [done] the live ui crate draws the task graph with egui
 `1797368576` `live` `graph`\
 `>1797368577`
 
@@ -10426,7 +10657,7 @@ A: the live ui crate `live/` draws the task graph with `egui_graphs`.
 
 </details>
 
-## [done] `tf new` keeps the markdown of the description and sets the links and the state
+## [done] `tf new` keeps markdown, sets links and state
 `1797368575` `cli`\
 `<1796993935`
 
@@ -10488,7 +10719,7 @@ A: `tf version` prints the version baked into the binary; the `VERSION` file is 
 
 </details>
 
-## [done] tf deps: a human layout with -H, the arrow ->, no above/below markers
+## [done] tf deps: a human layout with -H
 `1797346422` `cli`\
 `<1797342879`
 
@@ -10544,7 +10775,7 @@ A: `tf deps` has the human layout `-H` (`--human`), the arrow `->` and `...` ins
 
 </details>
 
-## [done] the agents of this project keep three values in mind: deterministic, approachable, local
+## [done] the agents keep three core values in mind
 `1797343881` `docs`
 
 modify projects agents instructions.
@@ -10575,7 +10806,7 @@ A: The three values are in `AGENTS.md` (`## core values`), in the `README.md` (`
 
 </details>
 
-## [done] tf deps replaces tf chain: the upper cone of a task
+## [done] tf deps replaces tf chain
 `1797342879` `cli`\
 `<1797340778`
 
@@ -10604,7 +10835,7 @@ A: `tf deps <id> [-f] [-r] [-v] [-t]` replaces `tf chain`.
 
 </details>
 
-## [done] tf chain: one line, states, current mark, flags -r and -v
+## [done] tf chain: one line, states, flags -r and -v
 `1797340778` `cli`\
 `<1797321893`
 
@@ -10629,7 +10860,7 @@ A: `tf chain <id> [-f] [-r] [-v]` prints both chains on one line in the order of
 
 </details>
 
-## [done] `tf new <task title> -t <space separated list of tags> -d <optional task description>`
+## [done] `tf new` takes a title, tags and a description
 `1796993935` `cli`\
 `<1796916238`
 
@@ -10690,7 +10921,7 @@ A: Follow-up: a worktree is now only for work that spans several repositories.
 
 </details>
 
-## [done] `tf chain <task_id>` cli command, shows full dependency chain for task_id
+## [done] `tf chain` shows the dependency chain of a task
 `1797321893` `cli`
 
 By default shows chain for tasks in status todo or backlog (open tasks).
@@ -10784,7 +11015,7 @@ A: Custom skills are in: a `.tf` may hold `skill/<name>/SKILL.md`, and `tf` find
 
 </details>
 
-## [done] cleanup: pre-1.0 policy, migration scripts, agent setup compatibility
+## [done] cleanup: pre-1.0 policy, migrations, agent setup
 `1797251042` `docs` `skill`
 
 cleanup task:
@@ -10819,7 +11050,7 @@ A: Done on the branch `cleanup-pre-1-0-policy-migration-scripts-agent-setup-comp
 
 </details>
 
-## [done] implement `tf update`, the built-in replacement of update.sh
+## [done] `tf update` replaces update.sh
 `1797246482` `cli`\
 `<1796916238`
 
@@ -10844,7 +11075,7 @@ A: Done: `tf update` is a cli command (`cli/src/update.rs`) that replaces `updat
 
 </details>
 
-## [done] `tf init` starts the new `tf.md` with a completed task that explains tf
+## [done] `tf init` writes a task that explains tf
 `1797245528` `cli`\
 `<1796916238`
 
@@ -10884,7 +11115,7 @@ A: Follow-up: the skills now give the merge request link after a push, and tie a
 
 </details>
 
-## [done] the cli starts in Rust: the binary `.tf/bin/tf` and the command `tf init`
+## [done] the cli starts in Rust, with `tf init`
 `1796916238` `cli`\
 `>1796901684` `>1796916239` `>1796916241` `>1796916242`
 
@@ -10958,7 +11189,7 @@ A: Follow-up: `install.sh` always reports the shell startup file and its other e
 
 </details>
 
-## [done] can the cli replace the skills, or how do the two live together
+## [done] can the cli replace the skills?
 `1796916243` `!question` `cli` `skill`\
 `>1796916239`
 
@@ -10996,7 +11227,7 @@ A: The cli replaces the mechanical half of the skills, not the agent half.
 
 </details>
 
-## [done] two kinds of job: a script job with its script in `.tf/.jobs`, and an agent job
+## [done] two kinds of job: a script job and an agent job
 `1796901682` `jobs`\
 `<1796901678` `>1796901681` `>1796916241`
 
@@ -11063,7 +11294,7 @@ A: The rules of both kinds of job are in the skill `tf-job` (new section "Create
 
 </details>
 
-## [done] a project path starts with `/` and stays inside the home folder of its `.tf`
+## [done] a project path starts with `/`, inside its home
 `1796979494` `skill`
 
 Project path can start only from `/` and should represent relative path from current .tf to the
@@ -11088,7 +11319,7 @@ A: A project path now starts with `/` and stays inside the home folder of its `.
 
 </details>
 
-## [done] the description of a task has no `D:` label: it is the body text outside the fold
+## [done] the description of a task has no `D:` label
 `1796932324` `format`\
 `>1796901683`
 
@@ -11185,7 +11416,7 @@ A: The migration is done: all 12 `tf.md` files under `~/` (221 tasks) are in the
 
 </details>
 
-## [done] new `tf.md` format: state pics, header lines of chips and hanging body fields
+## [done] new `tf.md` format: pics, chips, body fields
 `1796901673` `format`\
 `<1796893624` `<1796901674` `>1796901684` `>1796901675` `>1796901676` `>1796901678`
 
@@ -11378,7 +11609,7 @@ A: The format is written down in `skill/base.md`, the template `tf.md` and `READ
 
 </details>
 
-## [done] remove epics, types and the priority: the graph of links orders the work
+## [done] links order the work, no epics and priorities
 `1796901675` `format`\
 `<1796901673` `>1796901678` `>1796901685`
 
@@ -11502,7 +11733,7 @@ A: `skill/SKILL.md`, `tf-task`, `tf-followup` and `tf-job` read and write the ne
 
 </details>
 
-## [done] the meaning of `<` and `>` in `README.md`, with examples
+## [done] the meaning of `<` and `>` in `README.md`
 `1796901685` `format`\
 `<1796901675`
 
@@ -11549,7 +11780,7 @@ A: `README.md` has a new `## Links` section: the meaning of `<` and `>`, the rul
 
 </details>
 
-## [rip] ~~does the 3-column hang of a body field render as plain markdown~~
+## [rip] ~~does the hang of a field render as markdown~~
 `1796901674` `format`\
 `>1796901673`
 
@@ -11589,7 +11820,7 @@ A: Cancelled by the owner: the markdown-it check above is enough, the rest is no
 
 </details>
 
-## [done] use markdown grammar and file extension for tasks instead of custom grammar and extension
+## [done] use markdown for tasks, not a custom grammar
 `1796893624` `format`\
 `>1796901673`
 
@@ -11647,7 +11878,7 @@ A: Follow-up: 12 task files are migrated to `tf.md`; the migration is applied.
 
 </details>
 
-## [done] `/tf <task description in natural language>` should create task in `tasks.tfmd` and implement in 1 go
+## [done] `/tf <description>` creates and implements a task
 `1796826931` `skill`
 
 This new approach make the task creation process frictionless in fully agentic DX.
@@ -11719,7 +11950,7 @@ A: Project-local `.tf` is implemented in the tf repo; the migration of your task
 
 </details>
 
-## [done] `tf-ts-mode-update` should also do `package-vc-upgrade tf-ts-mode`
+## [done] `tf-ts-mode-update` upgrades the package too
 `1796721974` `emacs`
 
 <details><summary>A · A</summary>
@@ -11756,7 +11987,7 @@ A: Follow-up: running `C-c C-u` created `~/.emacs.d/`, which made Emacs ignore
 
 </details>
 
-## [done] split large agent.md for tf skill into set of separate prefixed skills: `tf-task`, `tf-epic`, `tf-agentic-follow-up`, `tf-job`, `tf-update` etc ...
+## [done] split the large agent.md into prefixed skills
 `1796373042` `skill`
 
 First we need to come to the aggreemenf on the list of skills.
@@ -11784,7 +12015,7 @@ A: The skill is split into `tf` and five sub-skills. Committed in 3e6676e and pu
 
 </details>
 
-## [done] stop decrementing counter for epics, it should be static
+## [done] stop decrementing the counter of epics
 `1795819205` `epic` `format`
 
 <details><summary>A</summary>
@@ -11804,7 +12035,7 @@ A: `[<n>]` of a split epic is now the number of its tasks and never changes. Com
 
 </details>
 
-## [done] reorder tasks sections: after `# todo` section should follow `# done` section
+## [done] the section `# done` follows `# todo`
 `1796387139` `format`
 
 <details><summary>A</summary>
@@ -11820,7 +12051,7 @@ A: The section order is now `# todo`, `# done`, `# backlog`, `# jobs`. Committed
 
 </details>
 
-## [done] emacs freezes on `M-.` while cursor over project path in `/` header property
+## [done] emacs freezes on `M-.` over a project path
 `1795689778` `emacs`
 
 There is alos a permission request appers to allow emacs access other projects folder. But
@@ -11883,7 +12114,7 @@ A: Worktrees are named by task id and `R :` and `summary.tfmd` are gone. Committ
 
 </details>
 
-## [done] pressing `M-.` over the project path should navigate to the project
+## [done] `M-.` over a project path goes to the project
 `1795690107` `emacs`
 
 <details><summary>A</summary>
@@ -11985,7 +12216,7 @@ A: A project `.tf` (home folder is a git repository) no longer uses `.tf-worktre
 
 </details>
 
-## [done] do explicit requirement to push the changes only to the feature branch
+## [done] push the changes only to the feature branch
 `1795435729` `git` `skill`
 
 No pushes to main are allowed except explicit task requirement.
@@ -12014,7 +12245,7 @@ A: `base.md` now forbids pushing to the default branch unless the task explicitl
 
 </details>
 
-## [done] add body prop `L :` which for list of linked tasks by id
+## [done] add the body prop `L :` for linked tasks
 `1795012660` `format`\
 `<1794906029`
 
@@ -12209,7 +12440,7 @@ A: The grammar installed in Emacs predates the `R :` task, so `tf-ts-mode` could
 
 </details>
 
-## [done] fix the vertical limit visual for triple quote block
+## [done] fix the vertical limit of a triple quote block
 `1794908780` `emacs`
 
 Check the current `tasks.tfmd` the task with id `1794834219` has 2 issues regarding
@@ -12276,7 +12507,7 @@ A: `R :` is a new last body field of a task: a list of `path:line` references, w
 
 </details>
 
-## [rip] ~~install.sh copies extra files which it has not copied before~~
+## [rip] ~~install.sh copies extra files~~
 `1794900072` `install`
 
 Check why the latest version of `install.sh` stopped removing directories like emacs or
@@ -12289,7 +12520,7 @@ A: Cancelled by the owner: no leftover files were found in `~/dev/.tf` or any in
 
 </details>
 
-## [done] hide ``` block content not only horizontaly, but also vertically if it exceeds 10 lines
+## [done] hide lines after the 10th of a ``` block
 `1794835017` `emacs`
 
 When the cursor is not on the ``` block or its content, the content should be hidden in
@@ -12305,7 +12536,7 @@ A: Fenced blocks past `tf-ts-mode-max-block-lines` (default 10, nil disables) fo
 
 </details>
 
-## [done] discard `root` in favor of `closest-root` approach; dynamic hierarchy tree
+## [done] discard `root` in favor of `closest-root`
 `1794834432` `skill`
 
 We should allow user to have `.tf` folder on any level.
@@ -12511,7 +12742,7 @@ A: Done: `## projects` in `base.md` describes the multi-project source managemen
 
 </details>
 
-## [done] `tf migrate <dir>` merges nested `.tf` folders into the root `.tf`
+## [done] `tf migrate <dir>` merges nested `.tf` folders
 `1794826814` `skill`\
 `>1794820364`
 
@@ -12655,7 +12886,7 @@ A: Done: `tf-ts-mode` knows the `/ :` header line.
 
 </details>
 
-## [done] add the `/ :` header property to `base.md` and the tree-sitter grammar
+## [done] add the `/ :` property to `base.md` and grammar
 `1794826809` `format` `emacs`\
 `>1794820364`
 
@@ -12782,7 +13013,7 @@ A: Split into 7 tasks, in dependency order, all tagged `e1794820364`:
 
 </details>
 
-## [done] `/tf` command when the first item in todo was a job has not started in plan mode
+## [done] `/tf` does not start a job in plan mode
 `1794581802` `skill` `jobs`\
 `<1794578833`
 
@@ -12808,7 +13039,7 @@ A: Done: every execution plan is now made in plan mode, auto mode included.
 
 </details>
 
-## [done] hihglighting of task body section: replace stripe up to 100th line with stripe over the block type
+## [done] highlight a task body by its block type
 `1794581362` `emacs`
 
 The highlight for `A :` and `C :` should only highlight from the beginigs of line up to
@@ -12833,7 +13064,7 @@ A: Done: the `C :`, `A :` and `J :` highlight covers only the label, from the li
 
 </details>
 
-## [done] new `/tf` parameters `-t`, `-j` which accepts either id or natural language description of a task in `# todo` or job in `# jobs`
+## [done] `/tf -t` and `-j` take an id or a description
 `1794580486` `skill`\
 `<1794579957`
 
@@ -12941,7 +13172,7 @@ A: Follow-up: `C-c C-j` in Emacs adds a `J : ` field from a template with `Param
 
 </details>
 
-## [done] change bug type highlighting from red font to pastel red background highlight, for consistency with other highighting we have in the project
+## [done] highlight the bug type with a pastel background
 `1794561251` `emacs`
 
 <details><summary>A</summary>
@@ -12956,7 +13187,7 @@ A: Done: `tf-ts-bug-face` is a pastel red background on the `b` of a `; b` line.
 
 </details>
 
-## [done] include in agents followups the instructions for deployment (where applicable) or important notes the user should be aware of
+## [done] follow-ups include the deployment and notes
 `1794560898` `skill`
 
 <details><summary>A · A</summary>
@@ -12977,7 +13208,7 @@ A: Follow-up: "deploy" is meant broadly, not just a release to prod or test.
 
 </details>
 
-## [done] explicit ask to edit `tasks.tfmd` after agent thinks he finished the work on the task
+## [done] ask before the agent edits `tasks.tfmd`
 `1794560723` `skill`
 
 We need this to provide the promised opportunity to be able to plan agents next moves
@@ -13061,7 +13292,7 @@ A: Follow-up: committed and pushed to `main` in 014cd4c.
 
 </details>
 
-## [done] epic subtasks id should be real and not just increment of parent id
+## [done] epic subtasks have real ids
 `1794219793` `epic`
 
 Right now when epic is splitted into subtask each subtask gets id as increment of parent
@@ -13149,7 +13380,7 @@ A: Done: `base.md` (`skill/` and `.tf/skill/`, copies in `.claude/skills/tf` and
 
 </details>
 
-## [done] do not use symlink for referencing skills, copy the folder to destinations
+## [done] copy the skill folders instead of symlinks
 `1794212954` `install`
 
 <details><summary>A · A</summary>
@@ -13165,7 +13396,7 @@ A: Follow-up: `update.sh` prints a status line per destination (`created`, `upda
 
 </details>
 
-## [done] agent comments and follow ups in task body should be `A :`
+## [done] agent comments and follow-ups are `A :`
 `1793372522` `format`
 
 Right now agents uses plain `C :` body prop for leaving comments and follow ups. It should
@@ -13242,7 +13473,7 @@ C: Done: reshaped with the owner. A split epic is `- [<n>]`, <n> = open subtasks
 
 </details>
 
-## [done] bug task type should be highlighted as red letter `b`
+## [done] the bug type is a red letter `b`
 `1793356148` `emacs`
 
 <details><summary>C</summary>
@@ -13252,7 +13483,7 @@ C: Done: `tf-ts-bug-face` (error colour, bold) on the `b` of a `; b` line; the `
 
 </details>
 
-## [done] background color should highlight full tripple quote block
+## [done] a background color for the whole quote block
 `1793355894` `emacs`
 
 Right now highlight spreads only on text and stops after 100th column.
@@ -13338,7 +13569,7 @@ When cursor in on the ref, show full line without hiding after 100th column.
 
 Same highlight as for tripple quotes block.
 
-## [done] remove # tags and # commands section from the `tasks.tfmd` file
+## [done] remove # tags and # commands from `tasks.tfmd`
 `1793289049` `format`
 
 We do not need these sections as they are no use:
@@ -13560,7 +13791,7 @@ C: Split into `advance task stage in emacs` and `run update.sh from emacs`, both
 
 </details>
 
-## [done] implement ts grammar and indentation and keybindings for emacs
+## [done] a ts grammar, indentation and keys for emacs
 `1796929844` `emacs`\
 `<1796929846`
 
@@ -13611,7 +13842,7 @@ C: `tree-sitter-tfmd/`: `grammar.js` (line based, no extras; sections, tasks, st
 
 </details>
 
-## [done] maybe still consider using own format, for example `.tfmd`: `tf.md` -> `tasks.tfmd`
+## [done] consider an own format, `tf.md` -> `tasks.tfmd`
 `1796929845` `format`
 
 `.tfmd` expresses the main name and markdown association as the grammar is simmilar
@@ -13624,7 +13855,7 @@ C: Decided to use custome tree-sitter grammar to support `.tfmd` extension
 
 </details>
 
-## [done] how treesitter helps in tokens colorization and creating your own mode
+## [done] how does treesitter help to color the tokens
 `1796929846` `emacs`
 
 Can we implement our own treesitter grammar to add color-mode and indendation styles?
@@ -13642,7 +13873,7 @@ C: Yes. Write `grammar.js` (sections, task headers, separators, fields) and gene
 
 </details>
 
-## [done] install should not add .tf to .gitignore, fix readme as well;
+## [done] install does not add .tf to .gitignore
 `1796929847` `install` `docs`
 
 <details><summary>C</summary>
@@ -13751,7 +13982,7 @@ C: Header is the title, then optional `! <0-100>` (default 50, higher is more ur
 
 </details>
 
-## [done] thought out better integration with markdown features
+## [done] better integration with markdown features
 `1796929853` `format`
 
 Consider the following:
@@ -13824,7 +14055,7 @@ C: `.tf/VERSION` is generated by install.sh and update.sh from the clone's git: 
 
 </details>
 
-## [done] possibility for user-defined custom comands in section # commands
+## [done] user-defined commands in the section # commands
 `1796929857` `skill`
 
 User may want to create custom commands, or some plugins (in the future)
@@ -13844,7 +14075,7 @@ C: New `# commands` section in tf.md: entries `- tf <name> <args>` + `D : `. for
 
 </details>
 
-## [done] extract # info section to separate file, called format.md
+## [done] extract the # info section to format.md
 `1796929858` `format` `docs`
 
 This will easen the update process and will not litter in tf.md file
@@ -13860,7 +14091,7 @@ C: `# info` is now `.tf/format.md`; tf.md is flat: `# todo`, `# backlog`, `# don
 
 </details>
 
-## [done] add command `tf <integer>` which allows to plan implementation of several tasks from the # todo section
+## [done] `tf <integer>` plans several tasks
 `1796929859` `skill`
 
 <details><summary>C</summary>
@@ -13872,7 +14103,7 @@ C: Added `tf <n>`: AGENTS.md section "Working several items" (first n open `## t
 
 </details>
 
-## [done] add command `tf migrate` which accepts path and transforms user previous task tracker to .tf
+## [done] `tf migrate` transforms a previous tracker
 `1796929860` `skill`
 
 If path is a we need to iterate through all files, infer the format and fill tf.md with
@@ -13893,7 +14124,7 @@ C: Added `tf migrate <path>`: AGENTS.md section "Migrating a tracker" (file or f
 
 </details>
 
-## [done] lets be more markdown friednly and use `~[ ] <title>~` for cancelled tasks
+## [done] use `~[ ] <title>~` for cancelled tasks
 `1796929861` `format`
 
 There are no install yet, so we can freely change # info section, making sure the
@@ -13908,7 +14139,7 @@ C: States are now `[ ]` not done, `[x]` done (was `[v]`), `~~[ ] <title>~~` canc
 
 </details>
 
-## [done] remove command tf new, as it is not needed, as the ideology is user manages new tasks himself either in todod or backglog section being aware of context around
+## [done] remove the command tf new
 `1796929862` `skill`
 
 Make sure the references to it are removed from other files
@@ -13936,7 +14167,7 @@ C: tf.md now has `# tasks` (owner's: `## todo`, `## backlog`, `## done`, `## cus
 
 </details>
 
-## [done] use in the README.md: `Agents control plane`, `While agent works you plan next moves`
+## [done] the slogans of the README.md
 `1796929864` `docs`
 
 <details><summary>C</summary>
@@ -13946,7 +14177,7 @@ C: Tagline now starts with "Agents control plane:"; added the line "While the ag
 
 </details>
 
-## [todo] convert the task files of a folder tree to the format of `base.md`
+## [todo] convert the task files of a tree to `base.md`
 `1796901681` `!job` `jobs`\
 `<1796901680` `<1796901682`
 
