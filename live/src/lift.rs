@@ -1,4 +1,4 @@
-//! The layer a focus lifts above the graph: the focused tasks and their generations in a tree of
+//! The layer a focus lifts above the graph: the focused tasks and their whole cones in a tree of
 //! their own, so that they stand close to each other however far apart they are in the graph, the
 //! ground. Pure functions: which tasks go up and where their cards stand. The same input gives the
 //! same places. The page draws the ground, a shade over it and the layer (`App::raise`).
@@ -11,13 +11,7 @@ use crate::focus::{ease, PHASE_SECS};
 use crate::model::{self, Input};
 use crate::tree;
 use eframe::egui::{Pos2, Vec2};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
-/// The tasks that go up: the focused ones and those at most `n` links from one of them.
-pub fn members(input: &Input, focus: &BTreeSet<u64>, n: usize) -> HashSet<u64> {
-    let near = focus.iter().flat_map(|id| model::near(input, *id, n));
-    near.collect()
-}
+use std::collections::{BTreeMap, HashMap};
 
 /// The places of the cards of `layer` (the lifted tasks and the links between them): each tree in
 /// levels from left to right, a blocker as close to the first task it blocks as the links let it,
@@ -178,6 +172,7 @@ impl Motion {
 mod tests {
     use super::*;
     use eframe::egui::pos2;
+    use std::collections::BTreeSet;
 
     fn on_ground(at: Pos2) -> Spot {
         Spot {
@@ -248,15 +243,15 @@ mod tests {
         serde_json::from_str(&json).unwrap()
     }
 
-    /// The layer of `focus` with `n` generations; on the ground each task is in a column of its id.
-    fn lifted(all: &Input, focus: &[u64], n: usize) -> HashMap<u64, Pos2> {
+    /// The layer of `focus`; on the ground each task is in a column of its id.
+    fn lifted(all: &Input, focus: &[u64]) -> HashMap<u64, Pos2> {
         let ground: HashMap<u64, Pos2> = all
             .nodes
             .iter()
             .map(|t| (t.id, pos2(t.id as f32 * STEP.x, 0.0)))
             .collect();
         let focus = BTreeSet::from_iter(focus.iter().copied());
-        let layer = model::only(all, &members(all, &focus, n));
+        let layer = model::only(all, &model::cones(all, &focus));
         let mut at = places(&layer, &ground, STEP);
         let fixed = focus.iter().map(|id| (*id, ground[id])).collect();
         anchor(&mut at, &fixed);
@@ -271,23 +266,23 @@ mod tests {
     }
 
     #[test]
-    fn a_blocker_many_columns_away_stands_one_column_from_the_focused_task() {
-        let at = lifted(&chain(), &[8], 2);
+    fn every_generation_is_there_and_a_column_apart() {
+        let at = lifted(&chain(), &[8]);
         let mut ids: Vec<u64> = at.keys().copied().collect();
         ids.sort_unstable();
-        assert_eq!(ids, [1, 6, 7, 8]);
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 8]);
         // the focused card does not move
         assert_eq!(at[&8], pos2(800.0, 0.0));
-        assert_eq!((at[&7].x, at[&1].x, at[&6].x), (700.0, 700.0, 600.0));
-        assert!(at[&7].y != at[&1].y);
-        assert_eq!(at, lifted(&chain(), &[8], 2), "the same every time");
+        assert_eq!((at[&7].x, at[&6].x), (700.0, 600.0));
+        assert!(at[&1].x < at[&2].x, "it is left of all it blocks");
+        assert_eq!(at, lifted(&chain(), &[8]), "the same every time");
     }
 
     #[test]
     fn a_blocker_stands_left_of_all_it_blocks_and_no_two_cards_meet() {
         // 1 blocks 2 and 4, 2 blocks 3, 3 blocks 4, 5 blocks 4 only
         let all = input(&[1, 2, 3, 4, 5], &[(1, 2), (2, 3), (3, 4), (1, 4), (5, 4)]);
-        let at = lifted(&all, &[4], 3);
+        let at = lifted(&all, &[4]);
         for (a, b) in &all.edges {
             assert!(at[a].x < at[b].x, "{a} {b}");
         }
@@ -303,16 +298,11 @@ mod tests {
     #[test]
     fn trees_go_one_under_the_other_and_their_middle_stays() {
         let all = input(&[1, 2, 3, 4], &[(1, 2), (3, 4)]);
-        let at = lifted(&all, &[2, 4], 1);
+        let at = lifted(&all, &[2, 4]);
         assert_eq!(at.len(), 4);
         // the columns start together
         assert_eq!((at[&1].x, at[&2].x), (at[&3].x, at[&4].x));
         assert_eq!((at[&4].y - at[&2].y).abs(), 1.5 * STEP.y);
         assert_eq!(at[&2].lerp(at[&4], 0.5), pos2(300.0, 0.0));
-    }
-
-    #[test]
-    fn a_task_that_is_not_there_lifts_nothing() {
-        assert!(members(&chain(), &BTreeSet::from([99]), 3).is_empty());
     }
 }

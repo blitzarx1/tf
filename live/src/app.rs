@@ -5,7 +5,7 @@
 //! the base; a click
 //! on a task named in a bar (of a session card on the left; in the details on the right, a task
 //! it is linked to or a picked one), or a click of the middle button on a card, focuses the
-//! task: it is selected, its card and its generations go up to a layer of their own above the
+//! task: it is selected, its card and its whole cones go up to a layer of their own above the
 //! graph (`lift`), and the view flies to it (`focus`). A focus, a search and a filter each open a level
 //! that works only with the tasks of the level below (`levels`); each open level is a layer. A click on a session card does it with
 //! all its tasks at once, and a hover of it gives them the look of a selection. What an agent
@@ -538,9 +538,9 @@ pub struct App {
     filters: Filters,
     /// The levels a focus, a search and the filters opened.
     levels: Levels,
-    /// What the tasks of the levels were counted for: the update of the tasks, the generations of a
+    /// What the tasks of the levels were counted for: the update of the tasks and
     /// focus and the day.
-    levels_for: (u64, usize, u64),
+    levels_for: (u64, u64),
     /// The last days the page opens with, a look of the base and no level: the older tasks fade while
     /// nothing is picked there. None once the owner switched it off.
     look: Option<model::Span>,
@@ -608,8 +608,6 @@ pub struct App {
     eye: Option<Frame>,
     /// What the page says over the graph, and until when.
     notice: Option<(&'static str, f64)>,
-    /// How many generations on each side of the focused task the flight zooms in on.
-    focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
     /// The window that creates a task.
@@ -791,7 +789,7 @@ impl App {
             gradient: true,
             filters: Filters::default(),
             levels: Levels::default(),
-            levels_for: (0, focus::GENERATIONS, 0),
+            levels_for: (0, 0),
             look: None,
             axis: None,
             session_text: Pick::default(),
@@ -821,7 +819,6 @@ impl App {
             focus_at: BTreeMap::new(),
             focus_of: BTreeSet::new(),
             flight: None,
-            focus_gens: focus::GENERATIONS,
             way: Way::default(),
             eye: None,
             notice: None,
@@ -1746,15 +1743,14 @@ impl App {
         self.left(now);
     }
 
-    /// Counts the tasks of the levels again when the tasks, the generations of a focus or the day changed.
+    /// Counts the tasks of the levels again when the tasks or the day changed.
     fn count_levels(&mut self) {
-        let key = (self.updates, self.focus_gens, now_secs() / 86400);
+        let key = (self.updates, now_secs() / 86400);
         if std::mem::replace(&mut self.levels_for, key) == key {
             return;
         }
         let was = self.levels.top().cloned();
-        self.levels
-            .refresh(&self.input, now_secs(), self.focus_gens);
+        self.levels.refresh(&self.input, now_secs());
         let filter = |l: &levels::Level| matches!(l.by, levels::By::Filter(_));
         self.way.changed |= match (&was, self.levels.top()) {
             (Some(was), Some(top)) => filter(top) && was.set != top.set,
@@ -2268,7 +2264,7 @@ impl App {
     }
 
     /// The bounds a flight goes by: of the focused tasks, which must be on the screen first, and of
-    /// these with their generations (the layer), which the view is fitted to. While the cards wait
+    /// these with their cones (the layer), which the view is fitted to. While the cards wait
     /// to go up the focused ones are where they wait. None when nothing of it is drawn.
     fn flight_bounds(&self) -> Option<(egui::Rect, egui::Rect)> {
         let cards = self.cards();
@@ -3549,11 +3545,6 @@ impl App {
                 .on_hover_text("lay the cards out again and fit the view (key `r`)")
                 .clicked();
         });
-        ui.add(egui::Slider::new(&mut self.focus_gens, 1..=30).text("focus generations each side"))
-            .on_hover_text(
-                "a click on a task of a session card flies the view to it: how many links away \
-                 from the task the view zooms in on",
-            );
         if reset {
             self.reset_layout(true);
         }
@@ -10149,39 +10140,42 @@ mod tests {
     }
 
     #[test]
-    fn a_focus_lifts_its_generations_and_the_view_goes_to_all_of_them() {
+    fn a_focus_lifts_every_generation_and_the_view_goes_to_all_of_them() {
         let mut app = chain();
         let ground = spots(&app.graph);
-        // 1 is one link from 8 and seven columns away, on both ways
         app.focus_on(8, 0.0);
         app.raise(0.0);
-        assert_eq!(lifted(&app), BTreeSet::from([1, 5, 6, 7, 8]));
+        assert_eq!(lifted(&app), BTreeSet::from_iter(1..=8));
         let at = ends(&app);
         let column = app.settings.card_w + app.settings.level_gap;
         assert_eq!(at[&8], ground[&8]);
-        assert!((at[&8].0 - at[&1].0 - column).abs() < 0.1);
+        assert!((at[&8].0 - at[&7].0 - column).abs() < 0.1);
         let (task, all) = app.flight_bounds().unwrap();
         assert_eq!(inside(&app, task), BTreeSet::from([8]));
         assert_eq!(inside(&app, all), lifted(&app));
         // a focus inside the level has only what is there
         app.focus_on(1, 0.0);
         app.raise(0.0);
-        assert_eq!((app.lifts.len(), lifted(&app)), (2, BTreeSet::from([1, 8])));
+        assert_eq!(
+            (app.lifts.len(), lifted(&app)),
+            (2, BTreeSet::from_iter(1..=8))
+        );
         app.levels.base();
         app.focus_on(1, 0.0);
         app.raise(0.0);
-        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3, 4, 8]));
-        // the slider makes the layer smaller, and the view goes to it
-        app.flight = None;
-        app.focus_gens = 1;
-        app.raise(3.0);
-        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 8]));
-        assert_eq!(app.flight, Some(Flight::new(3.0)));
-        // every task of a session is there, with its own generations
+        assert_eq!(lifted(&app), BTreeSet::from_iter(1..=8));
+        // the cones only: 4 and 5 are in none of 6, once the chain is cut there
+        app.input.edges = vec![(1, 2), (2, 3), (6, 7), (7, 8)];
+        app.updates += 1;
         app.levels.base();
-        assert!(app.open_focus(BTreeSet::from([1, 5]), None, 4.0));
+        app.focus_on(7, 0.0);
+        app.raise(3.0);
+        assert_eq!(lifted(&app), BTreeSet::from([6, 7, 8]));
+        // every task of a session is there, with its own cones
+        app.levels.base();
+        assert!(app.open_focus(BTreeSet::from([1, 7]), None, 4.0));
         app.raise(4.0);
-        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 4, 5, 6, 8]));
+        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3, 6, 7, 8]));
         // the areas have the same layer, the tags and a replay have none
         app.view = View::Areas;
         app.raise(5.0);
@@ -10211,7 +10205,7 @@ mod tests {
         app.focus_on(8, 0.0);
         frame(&mut app, &ctx, Vec::new());
         frame(&mut app, &ctx, Vec::new());
-        assert_eq!(lifted(&app).len(), 5);
+        assert_eq!(lifted(&app).len(), 8);
         assert_eq!(
             (kept(&app), spots(&app.graph)),
             (before.clone(), ground.clone())
@@ -10229,6 +10223,8 @@ mod tests {
     fn the_cards_rise_move_and_land_and_then_nothing_moves() {
         let ctx = egui::Context::default();
         let mut app = chain();
+        app.input.edges = vec![(1, 2), (1, 8)];
+        app.updates += 1;
         keep(&mut app);
         for i in 0..3 {
             press(&mut app, &ctx, f64::from(i) * 0.1, &[]);
@@ -10266,7 +10262,8 @@ mod tests {
         assert!(app.motion.is_none() && app.air(1.9).is_empty() && app.ghosts.is_empty());
         assert_eq!(app.shade(1.9), 0.0);
         // from a focus to one outside of it the shade stays, and what is in both moves
-        app.focus_gens = 2;
+        app.input.edges = vec![(1, 2), (1, 3), (5, 3), (5, 6)];
+        app.updates += 1;
         app.focus_on(1, 3.0);
         run(&mut app, 3.0, 5.0);
         assert!(app.motion.is_none());
@@ -10441,6 +10438,8 @@ mod tests {
     fn a_search_on_a_focus_is_a_level_above_it_and_esc_goes_down_one_by_one() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
+        app.input.edges.retain(|e| *e != (4, 5));
+        app.updates += 1;
         app.focus_on(8, 1.0);
         draw(&mut app, &ctx, 1.0, 3.0);
         let focus = BTreeSet::from([1, 5, 6, 7, 8]);
@@ -11038,7 +11037,6 @@ mod tests {
     #[test]
     fn a_focus_selects_its_task_and_outlives_the_selection() {
         let mut app = app(FOUR);
-        assert_eq!(app.focus_gens, 3, "on each side");
         app.focus_on(2, 5.0);
         app.hold_focus();
         assert_eq!((one(&app), app.selected), (Some(2), Some(2)));

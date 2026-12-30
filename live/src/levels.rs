@@ -6,7 +6,6 @@
 //! each update (`Levels::refresh`), so a new task joins the levels it belongs to. This module has no
 //! state of the page and draws nothing: the same calls give the same levels.
 
-use crate::lift;
 use crate::model::{self, Chips, Facet, Input, Presets, Span, Values};
 use std::collections::{BTreeSet, HashSet};
 
@@ -82,7 +81,7 @@ pub struct Level {
 }
 
 impl Level {
-    /// The tasks the level is about: the focused ones without their generations, or all that a
+    /// The tasks the level is about: the focused ones without their cones, or all that a
     /// filter found.
     pub fn up(&self) -> BTreeSet<u64> {
         match &self.by {
@@ -100,11 +99,11 @@ impl Level {
 pub struct Full;
 
 /// The tasks of a level made by `by` on the level `below` (the base with None).
-fn tasks(by: &By, input: &Input, below: Option<&HashSet<u64>>, generations: usize) -> HashSet<u64> {
+fn tasks(by: &By, input: &Input, below: Option<&HashSet<u64>>) -> HashSet<u64> {
     match by {
         By::Filter(cut) => cut.pass(input, below),
         By::Focus { ids, .. } => {
-            let mut set = lift::members(input, ids, generations);
+            let mut set = model::cones(input, ids);
             set.retain(|id| below.is_none_or(|b| b.contains(id)));
             set
         }
@@ -138,8 +137,6 @@ pub struct Levels {
     branches: Vec<Branch>,
     /// The first branch is the current one; else the page is at the base with no branch.
     current: bool,
-    /// How many generations on each side of its tasks a focus has.
-    generations: usize,
     /// Counts the changes.
     pub changes: u64,
 }
@@ -180,7 +177,7 @@ impl Levels {
         if below.len() >= DEPTH {
             return Err(Full);
         }
-        let set = tasks(&by, input, self.data(), self.generations);
+        let set = tasks(&by, input, self.data());
         let level = Level { by, set };
         match self.branches.first_mut().filter(|_| self.current) {
             Some(b) if b.at == b.levels.len() => {
@@ -236,7 +233,7 @@ impl Levels {
         if !outside {
             return self.open(by, input);
         }
-        let set = tasks(&by, input, None, self.generations);
+        let set = tasks(&by, input, None);
         let only_a_focus =
             |b: &Branch| matches!(&b.levels[..], [l] if matches!(l.by, By::Focus { .. }));
         if self.branches.first().is_some_and(only_a_focus) {
@@ -370,8 +367,7 @@ impl Levels {
 
     /// Counts the tasks of every level again. A focus whose tasks are all gone closes, with the levels
     /// above it.
-    pub fn refresh(&mut self, input: &Input, now: u64, generations: usize) {
-        self.generations = generations;
+    pub fn refresh(&mut self, input: &Input, now: u64) {
         self.changes += 1;
         let there: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
         for b in &mut self.branches {
@@ -382,7 +378,7 @@ impl Levels {
                     By::Focus { ids, .. } => ids.retain(|id| there.contains(id)),
                     By::Filter(cut) => *cut = std::mem::take(cut).at(now),
                 }
-                l.set = tasks(&l.by, input, below.as_ref(), generations);
+                l.set = tasks(&l.by, input, below.as_ref());
                 if matches!(l.by, By::Focus { .. }) && l.up().is_empty() {
                     stays = i;
                     break;
@@ -401,7 +397,7 @@ impl Levels {
 mod tests {
     use super::*;
 
-    /// 1 to 6 in a chain, 7 and 8 alone; the even ones are bugs, 1 to 4 are open.
+    /// 1 to 3 and 4 to 6 in a chain each, 7 and 8 alone; the even ones are bugs, 1 to 4 are open.
     fn input() -> Input {
         let node = |i: u64| {
             let state = if i < 5 { "todo" } else { "done" };
@@ -410,15 +406,12 @@ mod tests {
         };
         let nodes: Vec<String> = (1..=8).map(node).collect();
         let nodes = nodes.join(",");
-        let json = format!(r#"{{"nodes":[{nodes}],"edges":[[1,2],[2,3],[3,4],[4,5],[5,6]]}}"#);
+        let json = format!(r#"{{"nodes":[{nodes}],"edges":[[1,2],[2,3],[4,5],[5,6]]}}"#);
         serde_json::from_str(&json).unwrap()
     }
 
     fn levels() -> Levels {
-        Levels {
-            generations: 1,
-            ..Default::default()
-        }
+        Levels::default()
     }
 
     fn text(q: &str) -> By {
@@ -469,7 +462,7 @@ mod tests {
         l.down();
         assert_eq!(data(&l), None);
         assert!(l.is_empty());
-        // a focus on a filter has only the generations that passed it
+        // a focus on a filter has only the tasks that passed it
         l.open(By::Filter(bugs()), &input()).unwrap();
         focus(&mut l, &[2]);
         assert_eq!(data(&l), set(&[2]));
@@ -519,10 +512,13 @@ mod tests {
         focus(&mut l, &[2]);
         focus(&mut l, &[2]);
         assert_eq!(l.shown().len(), 1, "the same focus is no new level");
-        focus(&mut l, &[3]);
+        let mut wide = input();
+        wide.edges.push((1, 4));
+        l.focus(BTreeSet::from([1]), None, &wide).unwrap();
+        assert_eq!(l.shown().len(), 2);
         assert_eq!(
             data(&l),
-            set(&[2, 3]),
+            set(&[1, 2, 3]),
             "inside: 4 is not in the level below"
         );
         focus(&mut l, &[7]);
@@ -651,12 +647,13 @@ mod tests {
         l.open(By::Filter(bugs()), &input()).unwrap();
         let mut next = input();
         next.edges.push((8, 2));
-        l.refresh(&next, 0, 1);
+        l.refresh(&next, 0);
         assert_eq!(data(&l), set(&[2, 8]), "it joins both levels");
-        l.refresh(&next, 0, 2);
-        assert_eq!(data(&l), set(&[2, 4, 8]), "a generation more");
+        next.edges.push((4, 1));
+        l.refresh(&next, 0);
+        assert_eq!(data(&l), set(&[2, 4, 8]), "a blocker of a blocker too");
         next.nodes.retain(|t| t.id != 2);
-        l.refresh(&next, 0, 1);
+        l.refresh(&next, 0);
         assert_eq!(data(&l), None);
         assert!(l.is_empty(), "the focus and what is above it close");
     }
@@ -670,7 +667,7 @@ mod tests {
         };
         let mut l = levels();
         l.open(By::Filter(cut.at(9 * DAY)), &input()).unwrap();
-        l.refresh(&input(), 20 * DAY, 1);
+        l.refresh(&input(), 20 * DAY);
         let span = l.cuts().next().unwrap().1.span;
         assert_eq!(span, Presets::opening().span(20 * DAY));
     }
@@ -684,7 +681,7 @@ mod tests {
             assert_eq!((id, claude), (9, "c"));
             Some((10, "c".into(), BTreeSet::from([2, 7])))
         });
-        l.refresh(&input(), 0, 1);
+        l.refresh(&input(), 0);
         assert_eq!((l.shown().len(), data(&l)), (1, set(&[1, 2, 3, 7])));
         l.follow(|_, _| None);
         let By::Focus { ids, session } = &l.top().unwrap().by else {

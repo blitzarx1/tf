@@ -1436,16 +1436,6 @@ pub fn order(input: &Input) -> Vec<(u64, u64)> {
     out
 }
 
-/// The tasks the task `id` came from, and the ones that came from it.
-fn kin(input: &Input, id: u64) -> impl Iterator<Item = u64> + '_ {
-    let causes = input.causes.iter();
-    causes.filter_map(move |(a, b)| match (*a == id, *b == id) {
-        (true, false) => Some(*b),
-        (false, true) => Some(*a),
-        _ => None,
-    })
-}
-
 /// The card a question stands before: the first proposal (by its key) or task (by its id) its text
 /// names, else the goal of the session when it is a task, else the first proposal.
 fn asked_of(
@@ -1631,57 +1621,37 @@ pub fn label(t: &Task, title_chars: usize) -> String {
 /// task itself: plain reachability along the edges, nothing of the rules of tf. Where it came from and
 /// what came from it are one step: further on is no work of this task.
 pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
-    let mut out = HashSet::from([id]);
+    cones(input, &BTreeSet::from([id]))
+}
+
+/// The union of the cones of `ids`: what a multiselect highlights and a focus lifts. One walk each way,
+/// however many tasks it starts from.
+pub fn cones(input: &Input, ids: &BTreeSet<u64>) -> HashSet<u64> {
+    let mut out: HashSet<u64> = ids.iter().copied().collect();
     for forward in [true, false] {
-        let mut stack = vec![id];
-        let mut seen = HashSet::from([id]);
+        let mut next: HashMap<u64, Vec<u64>> = HashMap::new();
+        for (a, b) in &input.edges {
+            let (from, to) = if forward { (a, b) } else { (b, a) };
+            next.entry(*from).or_default().push(*to);
+        }
+        let mut stack: Vec<u64> = ids.iter().copied().collect();
+        let mut seen: HashSet<u64> = ids.iter().copied().collect();
         while let Some(at) = stack.pop() {
-            for (a, b) in &input.edges {
-                let (from, to) = if forward { (a, b) } else { (b, a) };
-                if *from == at && seen.insert(*to) {
+            for to in next.get(&at).into_iter().flatten() {
+                if seen.insert(*to) {
                     stack.push(*to);
                 }
             }
         }
         out.extend(seen);
     }
-    out.extend(kin(input, id));
-    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
-    out.retain(|t| known.contains(t));
-    out
-}
-
-/// The union of the cones of `ids`: what a multiselect highlights.
-pub fn cones(input: &Input, ids: &BTreeSet<u64>) -> HashSet<u64> {
-    ids.iter().flat_map(|&id| cone(input, id)).collect()
-}
-
-/// The task `id` and the tasks at most `n` links from it, up its blockers and down what it blocks
-/// (the tasks `input` holds only): its cone cut at the `n`th generation.
-pub fn near(input: &Input, id: u64, n: usize) -> HashSet<u64> {
-    let mut out = HashSet::from([id]);
-    for forward in [true, false] {
-        let mut seen = HashSet::from([id]);
-        let mut generation = vec![id];
-        for _ in 0..n {
-            let mut next = Vec::new();
-            for at in &generation {
-                for (a, b) in &input.edges {
-                    let (from, to) = if forward { (a, b) } else { (b, a) };
-                    if from == at && seen.insert(*to) {
-                        next.push(*to);
-                    }
-                }
-            }
-            if next.is_empty() {
-                break;
-            }
-            generation = next;
+    for (a, b) in &input.causes {
+        if ids.contains(a) {
+            out.insert(*b);
         }
-        out.extend(seen);
-    }
-    if n > 0 {
-        out.extend(kin(input, id));
+        if ids.contains(b) {
+            out.insert(*a);
+        }
     }
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     out.retain(|t| known.contains(t));
@@ -2780,8 +2750,7 @@ mod tests {
         // one step, and from the task itself only
         assert_eq!(cone(&i, 1), HashSet::from([1, 2]));
         assert_eq!(cone(&i, 2), HashSet::from([1, 2, 3]));
-        assert_eq!(near(&i, 3, 1), HashSet::from([2, 3, 4]));
-        assert_eq!(near(&i, 3, 0), HashSet::from([3]));
+        assert_eq!(cone(&i, 3), HashSet::from([2, 3, 4]));
         assert_eq!(only(&i, &HashSet::from([2, 3])).causes, [(2, 3)]);
     }
 
@@ -3515,7 +3484,7 @@ mod tests {
     }
 
     #[test]
-    fn near_is_the_cone_cut_at_a_generation() {
+    fn the_cones_have_every_generation_each_way_from_every_start() {
         let mut i = input();
         // 1 -> 2 -> 3 -> 4 -> 5, and 6 -> 3; 7 is alone; 99 is not a task
         i.edges = vec![(1, 2), (2, 3), (3, 4), (4, 5), (6, 3), (5, 99)];
@@ -3525,14 +3494,15 @@ mod tests {
                 ..i.nodes[0].clone()
             })
             .collect();
-        assert_eq!(near(&i, 3, 0), HashSet::from([3]));
-        assert_eq!(near(&i, 3, 1), HashSet::from([2, 3, 4, 6]));
-        assert_eq!(near(&i, 3, 2), HashSet::from([1, 2, 3, 4, 5, 6]));
-        // far enough it is the whole cone, and no more
-        assert_eq!(near(&i, 3, 10), cone(&i, 3));
-        // a generation goes one way: 6 blocks 3, it is not one link from 2
-        assert_eq!(near(&i, 2, 1), HashSet::from([1, 2, 3]));
-        assert_eq!(near(&i, 7, 10), HashSet::from([7]));
+        assert_eq!(cone(&i, 3), HashSet::from([1, 2, 3, 4, 5, 6]));
+        // it goes one way at a time: 6 blocks 3, and is in no cone of 2
+        assert_eq!(cone(&i, 2), HashSet::from([1, 2, 3, 4, 5]));
+        assert_eq!(cone(&i, 7), HashSet::from([7]));
+        assert!(cone(&i, 98).is_empty(), "a task that is not there");
+        // of several it is the union, also when one is in the cone of another
+        let of = |ids: &[u64]| cones(&i, &ids.iter().copied().collect());
+        assert_eq!(of(&[1, 6, 7]), HashSet::from([1, 2, 3, 4, 5, 6, 7]));
+        assert_eq!(of(&[1, 2]), &cone(&i, 1) | &cone(&i, 2));
     }
 
     #[test]

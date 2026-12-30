@@ -377,8 +377,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   keeps only the sessions of the chosen projects or tags; a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by`, `blocks`, `caused by` and `caused`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
-  selected, its card has a golden border, and it goes up to a layer above the graph with its cones up
-  to 3 generations on each side (the slider `focus generations each side` of `visual` changes the 3).
+  selected, its card has a golden border, and it goes up to a layer above the graph with its whole
+  cones: every task that blocks it and every one it blocks, however many links away.
   The layer has a tree layout of its own, so these tasks stand close to each other however many
   columns are between them in the graph, which lies under it in a shade. A focus shows them whatever the
   chips say, but only what the level below has (see the levels below). The layer is laid out anew for each focus, and its cards cannot be dragged;

@@ -4,9 +4,8 @@
 //!
 //! 1. `Out`: the view zooms out where it stands, until the card of the task is on the screen. A
 //!    task that is there already leaves nothing to do.
-//! 2. `Cones`: the view is fitted to the task and its cones, up to some generations (the layer
-//!    they are lifted to, `lift`): it zooms in
-//!    or out, and pans to their middle, so that they take the room of the screen.
+//! 2. `Cones`: the view is fitted to the task and its whole cones (the layer they are
+//!    lifted to, `lift`): it zooms in or out, and pans to their middle, so that they take the room of the screen.
 //!
 //! This module is the maths of it, with no page: the frame of the view is a function of the
 //! frame the flight started on, the frames it goes to and the time. The page gives the places of
@@ -16,9 +15,6 @@ use eframe::egui::{Pos2, Rect, Vec2};
 
 /// How long a phase takes, in seconds.
 pub const PHASE_SECS: f64 = 0.5;
-/// How many generations on each side of the task a focus lifts and the last phase zooms in on, by
-/// default.
-pub const GENERATIONS: usize = 3;
 /// The free room a fit leaves around the cards, both sides together, in points.
 const MARGIN: f32 = 80.0;
 /// A fit never zooms out further than this.
@@ -89,7 +85,7 @@ fn zoom_around(on: Pos2, bounds: Rect, size: Vec2) -> f32 {
 
 /// The frames the two phases of a flight go to, in their order, in a graph of `size`: `start` is
 /// the frame the flight started on, `task` the card of the task (the bounds of them all, for the
-/// tasks of a session) and `close` the bounds of the task with its cones up to the generations asked for. The first keeps the middle of `start`
+/// tasks of a session) and `close` the bounds of the task with its cones. The first keeps the middle of `start`
 /// and zooms out as far as the card asks, not at all when it is on the screen, so it only zooms;
 /// the second is the fit of `close`, zoomed in at most to `max_zoom`.
 pub fn targets(start: Frame, task: Rect, close: Rect, size: Vec2, max_zoom: f32) -> [Frame; 2] {
