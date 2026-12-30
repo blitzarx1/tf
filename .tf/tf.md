@@ -308,32 +308,6 @@ A: Original wording: a task reference in any view shows only its id; it should b
 
 </details>
 
-## [todo] make the sidebars almost monochrome, with color kept for links
-`1798642395` `live` `filters`\
-`<1798032174` `<1798539524` `<1797430363`
-
-The left and the right sidebar of the live page are too colorful now. Make their look more silent:
-almost everything in both of them becomes monochrome.
-
-* Links keep the link color.
-* Active chips are shown by font weight and a background fill, not by a color of their own.
-* Fading sets apart what is less important or not active.
-* The colors that carry a meaning, like the type badges (`b`, `q`, `j`) and the states of the tasks,
-  become monochrome too. They are told apart by letter, weight and fill.
-* The `tf` mark in the header stays gold (`#ffdd33`), as the one gold accent.
-* Everything else stays almost monochrome.
-
-<details><summary>A</summary>
-
-A: Original wording: make the sidebar ui almost monochrome, keeping links in link color and showing
-   active chips by weight, background and fading
-
-   make the sidebars ui more silent. now it is too colorful. make it almost monochrome, keeping
-   links as link color and using font weight, background filling ffor active chips, and fading. but
-   keeping everything almost monochrome
-
-</details>
-
 ## [todo] a per-project queue for implementing planned tasks, at most 10 long, where the owner chooses after planning whether to implement now or queue the task
 `1798642701` `dynamic-plan-mode` `live` `session`\
 `<1798225695` `<1798204223`
@@ -385,6 +359,40 @@ A: Original wording: remove the limit of N generations from the focused state of
    keep it, on the layer and remove this N generation limit
 
 </details>
+
+## [todo] the base layer always shows the `all` chip in the layers row, and every chip shows how many tasks its level has
+`1798645323` `ilayer` `live` `filters`\
+`<1798637190`
+
+Two changes to the row of interaction layers on the live page, which came with 1798637190:
+
+1. The base layer always shows the `all` chip in the layers row. The row is always there, with `all`
+   alone when nothing else is open.
+2. The chips of the row show counters: how many tasks there are on each level. The `all` chip of the
+   base layer has its counter too.
+
+A level can also show tasks that are there only because of their links, so its counter gives both
+numbers: the tasks that match, and all the tasks of the level.
+
+The base layer never has filters of its own: every filter opens a level above the base. So its chip
+is always `all`.
+
+<details><summary>A</summary>
+
+A: Original wording: the base layer always shows the `all` chip in the layers row, and the chips
+   show counters of tasks per level
+
+   1. base layer should always show the `all` chip in layers row
+   2. chips should show counters, how many tasks on each level
+
+</details>
+
+## [draft] finalization option decided in planning, not asked at the end of implementation
+`1798647610` `dynamic-plan-mode` `session`\
+`<1798642701` `<1798630442` `<1798191988` `<1798204223` `<1798195587`
+
+finalization opption should be decided in planning, to not interrupt implementation queue by asking
+user to choose the finalization option at the end of implementation
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -517,6 +525,58 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] make the sidebars almost monochrome, with color kept for links
+`1798642395` `live` `filters`\
+`<1798032174` `<1798539524` `<1797430363` `<1798539523` `<1798550445` `<1798202457`
+`<1798637190`\
+`d086cfd2-e8cd-4bd2-8a69-94a069c67431` `@bf37158`
+
+The left and the right sidebar of the live page are too colorful now. Make their look more silent:
+almost everything in both of them becomes monochrome.
+
+* Links keep the link color.
+* Active chips are shown by font weight and a background fill, not by a color of their own.
+* Fading sets apart what is less important or not active.
+* The colors that carry a meaning, like the type badges (`b`, `q`, `j`) and the states of the tasks,
+  become monochrome too. They are told apart by letter, weight and fill.
+* The `tf` mark in the header stays gold (`#ffdd33`), as the one gold accent.
+* Everything else stays almost monochrome.
+
+<details><summary>A · A · A</summary>
+
+A: Original wording: make the sidebar ui almost monochrome, keeping links in link color and showing
+   active chips by weight, background and fading
+
+   make the sidebars ui more silent. now it is too colorful. make it almost monochrome, keeping
+   links as link color and using font weight, background filling ffor active chips, and fading. but
+   keeping everything almost monochrome
+
+A: The answers of the owner to the questions of the plan, which the live server lost by a restart:
+   * weight: add the font Ubuntu Medium, for egui ships Ubuntu Light only;
+   * danger: `[warning]`, `[danger]`, failed steps and agents, and error texts keep their color; all
+     else is monochrome;
+   * the focused session card: a lighter fill and a bright neutral border, no gold; the cards in the
+     graph keep the gold;
+   * other work: touch nothing while another session has uncommitted work in the same files, wait
+     for its commit and branch from it.
+
+   Worked on the branch `quiet-sidebars`, from `main` with the work of 1798641788 merged.
+
+A: Both bars are drawn with a quiet palette of `live/src/theme.rs`: a colour is left only to the
+   `tf` mark, the links, a warning, a danger and a failure.
+
+   Other than planned:
+
+   * the light theme has a darker fill in the bars, for the planned one hardly showed;
+   * the check of a done task is painted: the browser drew `✔` as a grey emoji;
+   * the row of the stages on a card is a little tighter, so that it stays on one line.
+
+   Committed in bf37158 on the branch `quiet-sidebars`. The owner chose: close, commit, push, merge
+   into `main` and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/quiet-sidebars?expand=1
+
+</details>
 
 ## [done] an implemented task shows `implement` as `skipped` once it is closed
 `1798645014` `!bug` `session` `live`\
