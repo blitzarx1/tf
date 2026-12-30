@@ -1560,6 +1560,27 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     }
 }
 
+/// The text of a task without its images, and the images: the name and the file of each. An image is a line
+/// `![<name>](images/<file>)`, outside of a code block.
+pub fn images(text: &str) -> (String, Vec<(String, String)>) {
+    let one = |l: &str| {
+        let (name, file) = l.trim().strip_prefix("![")?.split_once("](images/")?;
+        let file = file.strip_suffix(')')?;
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
+        let good = !file.is_empty() && file.chars().all(plain);
+        good.then(|| (name.to_string(), file.to_string()))
+    };
+    let (mut rest, mut images, mut code) = (Vec::new(), Vec::new(), false);
+    for l in text.lines() {
+        code ^= l.trim_start().starts_with("```");
+        match one(l).filter(|_| !code) {
+            Some(image) => images.push(image),
+            None => rest.push(l),
+        }
+    }
+    (rest.join("\n").trim_end().to_string(), images)
+}
+
 /// The tasks of `ids` that may be groomed, in the word of the live, as they are picked.
 pub fn groomable(input: &Input, ids: &[u64]) -> Vec<u64> {
     let may = |id: &u64| input.nodes.iter().any(|t| t.id == *id && t.groom);
@@ -3225,5 +3246,20 @@ mod tests {
         };
         assert_eq!(of.what(), ["x  ×2", "y"]);
         assert_eq!(of.lines(), "tf a\ntf b\ntf a -v");
+    }
+
+    #[test]
+    fn the_images_of_a_text_are_apart_from_it_but_in_a_code_block() {
+        let (text, all) = images("why\n\n![a b](images/17-1.png)\n\nmore");
+        assert_eq!(text, "why\n\n\nmore");
+        assert_eq!(all, [("a b".to_string(), "17-1.png".to_string())]);
+        for other in [
+            "```\n![a](images/17-1.png)\n```",
+            "![a](https://x.y/z.png)",
+            "![a](images/../tf.md)",
+            "see ![a](images/17-1.png)",
+        ] {
+            assert_eq!(images(other), (other.to_string(), vec![]));
+        }
     }
 }

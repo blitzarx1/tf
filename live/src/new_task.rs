@@ -1,9 +1,9 @@
 //! The window that creates a task: one modal in the middle of the page with the project, the type, the
-//! title, the description and the tags. It is opened with ctrl+n or by the link in the right bar, and the server has
+//! title, the description, the tags and the images that are dropped on the page while it is open. It is opened with ctrl+n or by the link in the right bar, and the server has
 //! `tf new` write what it sends. The project is there from the start: the one whose area takes the most of
 //! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
 
-use crate::app::{chip, fit, flat_input, groom_model_row, hover, plain_chip, NAMES};
+use crate::app::{chip, fit, flat_input, groom_model_row, hover, plain_chip, send, Msg, NAMES};
 use crate::model::{self, Input, Kind, Tag};
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
@@ -28,6 +28,49 @@ enum Field {
     Tags,
 }
 
+/// The most bytes of one image, and of all of them: the limits of the server (`images` of the cli).
+const MOST: usize = 10 * 1024 * 1024;
+const MOST_ALL: usize = 30 * 1024 * 1024;
+
+/// An image that was dropped on the window.
+pub struct Image {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Whether `bytes` start as a PNG, a JPEG, a GIF or a WebP does. The server looks again, and names the file by it.
+fn is_image(bytes: &[u8]) -> bool {
+    let webp = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP");
+    let starts: [&[u8]; 4] = [b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"];
+    webp || starts.iter().any(|s| bytes.starts_with(s))
+}
+
+/// Reads a dropped file for the window `round`; what is in it comes as `Msg::Dropped`. A browser reads it while
+/// the page goes on.
+fn read(file: egui::DroppedFileHandle, round: u64, ctx: &egui::Context) {
+    let name = file.path().file_name().map(|n| n.to_string_lossy());
+    let name = name.unwrap_or_default().into_owned();
+    #[cfg(target_arch = "wasm32")]
+    {
+        let ctx = ctx.clone();
+        // a large file is not read at all
+        let size = file.web_file().map_or(0.0, |f| f.size());
+        wasm_bindgen_futures::spawn_local(async move {
+            let bytes = match size > MOST as f64 {
+                true => Err("it is larger than 10 MB".to_string()),
+                false => file.bytes_async().await,
+            };
+            send(Msg::Dropped(round, name, bytes));
+            ctx.request_repaint();
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        send(Msg::Dropped(round, name, file.bytes()));
+        ctx.request_repaint();
+    }
+}
+
 #[derive(Default)]
 pub struct NewTask {
     pub stage: Stage,
@@ -37,6 +80,11 @@ pub struct NewTask {
     pub title: String,
     pub desc: String,
     pub tags: Vec<String>,
+    pub images: Vec<Image>,
+    /// How many dropped files are read now, and the number of the task that is typed: a file that was dropped for
+    /// an earlier one is not for this one.
+    reading: usize,
+    round: u64,
     /// The id of the model for `create and groom`; empty for the one of the hook.
     pub groom_model: String,
     /// What is typed in the inputs of the project and of the tags.
@@ -310,9 +358,69 @@ impl NewTask {
         });
     }
 
-    /// The request of the task as it is typed.
-    fn body(&self, groom: bool) -> String {
-        serde_json::json!({
+    /// Takes the files that were dropped on the page, while the window waits for the owner.
+    fn drops(&mut self, ctx: &egui::Context) {
+        let files = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        if self.stage != Stage::Open || files.is_empty() {
+            return;
+        }
+        self.why.clear();
+        for file in files {
+            self.reading += 1;
+            read(file, self.round, ctx);
+        }
+    }
+
+    /// A file that was dropped for the task `round` is read: an image is attached, any other one is refused.
+    pub fn dropped(&mut self, round: u64, name: String, bytes: Result<Vec<u8>, String>) {
+        if round != self.round {
+            return;
+        }
+        self.reading = self.reading.saturating_sub(1);
+        let all: usize = self.images.iter().map(|i| i.bytes.len()).sum();
+        let bytes = bytes.and_then(|b| match b.len() {
+            n if n > MOST => Err("it is larger than 10 MB".into()),
+            _ if !is_image(&b) => Err("it is no PNG, JPEG, GIF or WebP image".into()),
+            n if all + n > MOST_ALL => Err("the images are larger than 30 MB together".into()),
+            _ => Ok(b),
+        });
+        match bytes {
+            Ok(bytes) => self.images.push(Image { name, bytes }),
+            Err(why) => {
+                let gap = if self.why.is_empty() { "" } else { "\n" };
+                self.why += &format!("{gap}`{name}` is not attached: {why}");
+            }
+        }
+    }
+
+    /// The images as chips, where a click takes one out, and where to drop one.
+    fn images_ui(&mut self, ui: &mut egui::Ui) {
+        let over = ui.input(|i| !i.raw.hovered_files.is_empty());
+        let mut out = None;
+        ui.horizontal_wrapped(|ui| {
+            for (i, image) in self.images.iter().enumerate() {
+                let c = chip(&format!("{} ×", image.name), colors().teal);
+                let size = image.bytes.len().div_ceil(1024);
+                if hover(ui.add(c), &format!("{size} KB: a click takes it out")).clicked() {
+                    out = Some(i);
+                }
+            }
+            let (text, color) = match (over, self.reading) {
+                (true, _) => ("drop images here", colors().gold),
+                (_, 0) => ("drop PNG, JPEG, GIF or WebP files here", colors().muted),
+                _ => ("reading …", colors().muted),
+            };
+            ui.label(RichText::new(text).small().color(color));
+        });
+        if let Some(i) = out {
+            self.images.remove(i);
+        }
+    }
+
+    /// The request of the task as it is typed: a line of JSON, then the bytes of the images.
+    fn body(&self, groom: bool) -> Vec<u8> {
+        let image = |i: &Image| serde_json::json!({"name": i.name, "size": i.bytes.len()});
+        let head = serde_json::json!({
             "root": self.root,
             "type": self.kind.name(),
             "title": self.title.trim(),
@@ -320,13 +428,20 @@ impl NewTask {
             "tags": self.tags,
             "groom": groom,
             "model": self.groom_model,
-        })
-        .to_string()
+            "images": self.images.iter().map(image).collect::<Vec<_>>(),
+        });
+        let mut out = head.to_string().into_bytes();
+        out.push(b'\n');
+        for i in &self.images {
+            out.extend_from_slice(&i.bytes);
+        }
+        out
     }
 
     /// Draws the window while it is open. Returns the request when the owner creates the task. No key gets
     /// past it to the page.
-    pub fn ui(&mut self, ctx: &egui::Context, input: &Input) -> Option<String> {
+    pub fn ui(&mut self, ctx: &egui::Context, input: &Input) -> Option<Vec<u8>> {
+        self.drops(ctx);
         if !matches!(self.stage, Stage::Open | Stage::Sent) {
             return None;
         }
@@ -385,6 +500,8 @@ impl NewTask {
                     }
                     label(ui, "tags");
                     self.pick_ui(ui, Field::Tags, input);
+                    label(ui, "images");
+                    self.images_ui(ui);
                 });
             });
             if !self.why.is_empty() {
@@ -442,12 +559,16 @@ impl NewTask {
     }
 
     fn ready(&self) -> bool {
-        self.stage == Stage::Open && !self.title.trim().is_empty() && !self.root.is_empty()
+        let typed = !self.title.trim().is_empty() && !self.root.is_empty();
+        self.stage == Stage::Open && typed && self.reading == 0
     }
 
     /// The task is written: the window closes and is empty the next time.
     pub fn created(&mut self) {
-        *self = NewTask::default();
+        *self = NewTask {
+            round: self.round + 1,
+            ..NewTask::default()
+        };
     }
 
     /// The task is not written: the window stays, with all that was typed.
@@ -513,6 +634,40 @@ mod tests {
         let got = named(&[("b", at(0.0, 30.0)), ("a", at(40.0, 30.0))]);
         assert_eq!(got.as_deref(), Some("a"));
         assert_eq!(named(&[("a", at(200.0, 30.0))]), None);
+    }
+
+    #[test]
+    fn a_dropped_image_is_attached_and_any_other_file_is_refused() {
+        let png = |n: usize| [b"\x89PNG\r\n\x1a\n".to_vec(), vec![0; n]].concat();
+        let mut w = NewTask::default();
+        (w.stage, w.title, w.root, w.reading) = (Stage::Open, "x".into(), "a".into(), 4);
+        w.dropped(0, "a.png".into(), Ok(png(1)));
+        assert!(!w.ready(), "it waits for the files that are read");
+        w.dropped(0, "b.txt".into(), Ok(b"text".to_vec()));
+        w.dropped(0, "c.png".into(), Ok(png(MOST)));
+        w.dropped(0, "d.png".into(), Err("gone".into()));
+        assert!(w.ready() && w.images.len() == 1);
+        for part in ["`b.txt` is not attached: it is no PNG", "10 MB", "gone"] {
+            assert!(w.why.contains(part), "{}", w.why);
+        }
+        // the bytes come after the line of the text
+        let body = w.body(false);
+        let at = body.iter().position(|b| *b == b'\n').unwrap();
+        let head: serde_json::Value = serde_json::from_slice(&body[..at]).unwrap();
+        assert_eq!(
+            head["images"],
+            serde_json::json!([{"name": "a.png", "size": 9}])
+        );
+        assert_eq!(body[at + 1..], png(1));
+        // a file for a task that is created already is not for the next one
+        w.created();
+        w.dropped(0, "late.png".into(), Ok(png(1)));
+        assert!(w.images.is_empty());
+        for _ in 0..4 {
+            w.dropped(1, "e.png".into(), Ok(png(MOST - 8)));
+        }
+        assert_eq!(w.images.len(), 3);
+        assert!(w.why.contains("30 MB"));
     }
 
     #[test]

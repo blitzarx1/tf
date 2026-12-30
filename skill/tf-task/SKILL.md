@@ -53,7 +53,8 @@ the first step of its plan, before the code is read, is the preparation:
 * the title and the description, reworked: a draft is typed in a hurry, so the plan shows a clear
   title (one sentence, lowercase start) and a description that says what is wanted and why, in
   full. They say what the owner said, better: nothing is added that the owner did not ask for, and
-  what is unclear is a question of the plan, not a guess. A draft often has only one of the two: a
+  what is unclear is a question of the plan, not a guess. The lines of its images
+  (`![<name>](images/<file>)`) stay as they are; open the files, they are a part of what the owner said. A draft often has only one of the two: a
   description is made from a long title, which gets short, and a title that says nothing is made
   from the description;
 * the first mapping, never left out: the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the

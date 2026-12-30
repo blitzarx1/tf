@@ -199,6 +199,11 @@ Inline code goes in single backticks, on one line. A code block is three backtic
 line, the code lines 4 columns deeper than the fence, and three backticks again, all at the column
 where the text starts (column 0 in the description, column 3 in a field).
 
+An image of a task is a file in `images/` beside its `tf.md`. The description links to it with a line of its own,
+`![<name>](images/<file>)`, a paragraph by itself. The window `new task` of the live page writes both. An agent
+that works the task opens the file (the path is relative to the folder of `tf.md`), and one that rewrites the
+description keeps these lines.
+
 An example with every status and type:
 
 ```
@@ -376,7 +381,7 @@ Steps:
 A `.tf` is a folder `.tf` with a `tf.md` in it. Its `home folder` is the folder that contains
 it, and it serves the file tree of that folder: a project has its own `.tf` (`<project>/.tf`), and
 `$HOME/.tf` is the one whose home folder is `$HOME`. A project `.tf` holds `tf.md`,
-`tags.md` (`## tags`) and, if the owner wants, `skill/` (`## custom skills`).
+`tags.md` (`## tags`), `images/` (`## task body`) and, if the owner wants, `skill/` (`## custom skills`).
 The service files of tf (`skill/`, `bin/`), the index and the worktrees live in `$HOME/.tf`
 only.
 

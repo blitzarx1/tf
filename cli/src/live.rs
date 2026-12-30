@@ -21,6 +21,7 @@
 use crate::claude::{self, Work};
 use crate::groom::{self, Advice, For, Groom, Groomed, Guess};
 use crate::hook::{self, Event, Reply};
+use crate::images;
 use crate::index;
 use crate::live_assets;
 use crate::live_update::{self, Update};
@@ -2201,6 +2202,9 @@ impl State {
                 !before.contains(x) && of(x).is_none_or(|o| !o.blocked_by.contains(&goal))
             });
             links.cause.retain(|x| !t.causes.contains(x));
+            if whole {
+                all.desc = images::keep(&t.description(), &all.desc);
+            }
         }
         Some(all)
     }
@@ -4073,7 +4077,8 @@ fn accept(shared: &Shared, goal: u64, to: &str) -> Result<String, String> {
     done.map(|()| "ok".to_string())
 }
 
-/// The task the owner typed in the window of the page: the body of `POST /new`, a JSON object.
+/// The task the owner typed in the window of the page: the first line of the body of `POST /new`, a JSON object.
+/// The bytes of its images follow, one after the other.
 struct Typed {
     /// The project, by its label (`index::label`).
     root: String,
@@ -4085,6 +4090,8 @@ struct Typed {
     groom: bool,
     /// The model of the grooming (`groom_model`).
     model: String,
+    /// The names and the sizes of the images.
+    images: Vec<(String, usize)>,
 }
 
 impl Typed {
@@ -4092,7 +4099,13 @@ impl Typed {
         let v: serde_json::Value = serde_json::from_str(body).ok()?;
         let text = |name: &str| v[name].as_str().map(str::to_string);
         let tags = v["tags"].as_array().into_iter().flatten();
+        let images = v["images"].as_array().into_iter().flatten();
+        let image = |i: &serde_json::Value| {
+            let size = usize::try_from(i["size"].as_u64()?).ok()?;
+            Some((i["name"].as_str()?.to_string(), size))
+        };
         Some(Typed {
+            images: images.map(image).collect::<Option<_>>()?,
             root: text("root")?,
             title: text("title")?,
             desc: text("desc").unwrap_or_default(),
@@ -4113,7 +4126,7 @@ impl Typed {
 }
 
 /// The arguments of `tf new` for a typed task. Without `--agent`, so it is a draft, but for a job.
-fn new_args(t: &Typed, desc: &str) -> Result<Vec<String>, String> {
+fn new_args(t: &Typed, described: bool) -> Result<Vec<String>, String> {
     let title = t.title.trim();
     if title.is_empty() || title.contains(['\n', '\r']) {
         return Err("the title is one non-empty line".into());
@@ -4140,18 +4153,22 @@ fn new_args(t: &Typed, desc: &str) -> Result<Vec<String>, String> {
         args.push("-t".into());
         args.extend(t.tags.iter().cloned());
     }
-    if !desc.is_empty() {
+    if described {
         args.extend(["-d", "-"].map(String::from));
     }
     Ok(args)
 }
 
 /// `POST /new`: has `tf new` write the task the owner typed, a draft (a job is none). Says `task <id>`, and with `groom` on
-/// the next line `session <id>`, or why it is not groomed. The state is not locked while `tf` runs.
-fn new_task(shared: &Shared, body: &str) -> Result<String, String> {
-    let t = Typed::parse(body).ok_or("the body is no task")?;
-    let desc = groom::safe(&t.desc);
-    let args = new_args(&t, &desc)?;
+/// the next line `session <id>`, or why it is not groomed. Its images are stored beside the `tf.md`, and its
+/// description links to them; when `tf` fails they are gone again. The state is not locked while `tf` runs.
+fn new_task(shared: &Shared, body: &[u8]) -> Result<String, String> {
+    let line = body.iter().position(|b| *b == b'\n').unwrap_or(body.len());
+    let (head, rest) = body.split_at(line);
+    let t = Typed::parse(&String::from_utf8_lossy(head)).ok_or("the body is no task")?;
+    let images = images::split(t.images.clone(), rest.get(1..).unwrap_or_default())?;
+    let mut desc = groom::safe(&t.desc);
+    let args = new_args(&t, !desc.is_empty() || !images.is_empty())?;
     let model = groom_model(&t.model)?;
     let st = shared.state.lock().unwrap();
     let home = st.home.clone();
@@ -4161,7 +4178,14 @@ fn new_task(shared: &Shared, body: &str) -> Result<String, String> {
     let tf = st.starter.tf.clone();
     drop(st);
     let root = root.ok_or_else(|| format!("no registered project `{}`", t.root))?;
-    let said = run_tf(&tf, home.as_deref(), &root, &args, &desc)?;
+    let (stored, lines) = images::store(&root, &images, now())?;
+    for line in lines {
+        // a paragraph each: lines of one would be joined
+        let gap = if desc.is_empty() { "" } else { "\n\n" };
+        desc.push_str(&format!("{gap}{line}"));
+    }
+    let said = run_tf(&tf, home.as_deref(), &root, &args, &desc);
+    let said = said.inspect_err(|_| images::remove(&stored))?;
     let id = said.lines().find_map(|l| l.strip_prefix("created "));
     let id: u64 = id
         .and_then(|i| i.trim().parse().ok())
@@ -4334,7 +4358,7 @@ pub(crate) struct Shared {
 fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io::Result<()> {
     write!(
         s,
-        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
         body.len()
     )?;
     s.write_all(body)
@@ -4382,6 +4406,9 @@ const PAGE_ENDS: &str = "the page ends only the session of an agent the live sta
 
 /// The largest body a request may carry: a list of ids, never more.
 const MAX_BODY: usize = 64 * 1024;
+
+/// The largest new task: its text and its images.
+const MAX_NEW: usize = MAX_BODY + images::MOST_ALL;
 
 /// The largest layout a page may send at once: a line for every card of both tabs.
 const MAX_LAYOUT: usize = 4 * 1024 * 1024;
@@ -5020,17 +5047,19 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         || path == "/changes"
     {
         // a hook carries the text of a plan
-        let most = if ["/layout", "/hook", "/host"].contains(&path) {
-            MAX_LAYOUT
-        } else {
-            MAX_BODY
+        let most = match path {
+            "/layout" | "/hook" | "/host" => MAX_LAYOUT,
+            "/new" => MAX_NEW,
+            _ => MAX_BODY,
         };
         if length > most {
             return respond(&mut s, "413 Payload Too Large", "text/plain", b"too large");
         }
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body)?;
-        let body = String::from_utf8_lossy(&body);
+        let mut bytes = vec![0; length];
+        reader.read_exact(&mut bytes)?;
+        // the images of a new task are no text
+        let text = if path == "/new" { &[][..] } else { &bytes };
+        let body = String::from_utf8_lossy(text);
         return match path {
             "/play" => play(&mut s, shared, method, query, &body),
             "/groom" => {
@@ -5051,7 +5080,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             "/resume" => resume(&mut s, shared, method, body.trim()),
             "/new" => {
                 let said = match method {
-                    "POST" => new_task(shared, &body),
+                    "POST" => new_task(shared, &bytes),
                     _ => Err("POST only".into()),
                 };
                 match said {
@@ -5100,6 +5129,14 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         let why = b"GET only";
         return refuse(&mut s, reader, length, "405 Method Not Allowed", why);
     }
+    if let Some((id, file, ctype)) = image_of(path) {
+        let root = shared.state.lock().unwrap().owner(id).map(PathBuf::from);
+        let image = root.and_then(|r| std::fs::read(images::path(&r, file)).ok());
+        return match image {
+            Some(bytes) => respond(&mut s, "200 OK", ctype, &bytes),
+            None => respond(&mut s, "404 Not Found", "text/plain", b"no such image"),
+        };
+    }
     match path {
         "/" | "/index.html" => respond(
             &mut s,
@@ -5120,6 +5157,12 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         "/events" => events(&mut s, shared),
         _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
     }
+}
+
+/// The task, the file and the content type of `/image/<task>/<file>`.
+fn image_of(path: &str) -> Option<(u64, &str, &'static str)> {
+    let (id, file) = path.strip_prefix("/image/")?.split_once('/')?;
+    Some((id.parse().ok()?, file, images::content_type(file)?))
 }
 
 /// The goal of `/session/<goal>/log`.
@@ -7930,6 +7973,65 @@ mod tests {
             json.contains("\"model\":\"claude-sonnet-5-6\",\"verdict\""),
             "{json}"
         );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_images_of_a_typed_task_are_stored_linked_and_served() {
+        use std::os::unix::fs::PermissionsExt;
+        let png = crate::images::tests::PNG;
+        let (home, port) = groomer("images");
+        let writes = "#!/bin/sh\ncat > ../desc\n[ -f ../broken ] && { echo 'tf new: no room' >&2; exit 1; }\nprintf '\\n## [draft] typed\\n`60`\\n' >> .tf/tf.md\necho 'created 60'\n";
+        std::fs::write(home.join("tf"), writes).unwrap();
+        let exec = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(home.join("tf"), exec).unwrap();
+        let send = |desc: &str, size: usize, bytes: &[u8]| {
+            let head = serde_json::json!({"root": "dev/b", "title": "x", "desc": desc,
+                "images": [{"name": "a shot.png", "size": size}]});
+            let body = [head.to_string().as_bytes(), b"\n", bytes].concat();
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let head = format!(
+                "POST /new HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            s.write_all(&[head.as_bytes(), &body].concat()).unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            out
+        };
+        let stored = || {
+            let all = std::fs::read_dir(home.join("dev/b/.tf/images"));
+            let all = all.into_iter().flatten().flatten();
+            let names = all.map(|f| f.file_name().into_string().unwrap());
+            names.collect::<Vec<String>>()
+        };
+        // nothing is left of a task that is not written
+        assert!(send("", 4, b"text").contains("no PNG, JPEG, GIF or WebP"));
+        assert!(send("", 99, png).contains("not complete"));
+        std::fs::write(home.join("dev/broken"), "").unwrap();
+        assert!(send("", png.len(), png).ends_with("no room"));
+        assert_eq!(stored(), Vec::<String>::new());
+        std::fs::remove_file(home.join("dev/broken")).unwrap();
+        // the text first, then the image; an image alone is a description too
+        let said = send("why", png.len(), png);
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        let file = stored().pop().unwrap();
+        let line = format!("![a shot.png](images/{file})");
+        let desc = || std::fs::read_to_string(home.join("dev/desc")).unwrap();
+        assert_eq!(desc(), format!("why\n\n{line}"));
+        let got = get(port, &format!("/image/60/{file}"));
+        assert!(got.starts_with("HTTP/1.1 200") && got.contains("Content-Type: image/png"));
+        assert!(got.contains("nosniff") && got.ends_with("rest"));
+        for bad in [
+            format!("/image/99/{file}"),
+            format!("/image/10/{file}"),
+            "/image/60/1-1.png".to_string(),
+            "/image/60/../tf.md".to_string(),
+        ] {
+            assert!(get(port, &bad).starts_with("HTTP/1.1 404"), "{bad}");
+        }
+        send("", png.len(), png);
+        assert!(desc().starts_with("![a shot.png](images/"));
         std::fs::remove_dir_all(home).unwrap();
     }
 

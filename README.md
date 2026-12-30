@@ -405,7 +405,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   type: enter takes the first name, `↑` and `↓` choose another, a click takes one, and a tag the project does not
   have yet is offered as `new tag`. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
   view goes to it; `create and groom` starts its grooming too, with the model picked over the buttons. A job is open at
-  once, and is not groomed. Esc closes the window and keeps what you
+  once, and is not groomed. PNG, JPEG, GIF and WebP files dropped on the page while the window is open are attached (10 MB each,
+  30 MB together): the server copies them to `images/` beside that `tf.md`, and the description links to them. The view of
+  a task shows them as links: a click opens the image in a new tab, and the pointer on one previews it. Esc closes the window and keeps what you
   typed for the next time. On macOS the key is control, not cmd; on Windows and Linux most browsers keep
   ctrl+n for a new window, so use the link there.
   The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the

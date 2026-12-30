@@ -101,10 +101,16 @@ mod web {
         serde_json::to_string(&crate::app::take_play()).unwrap_or_else(|_| "null".into())
     }
 
-    /// The task the owner created in the window, the body of `POST /new`, or an empty string.
+    /// The task the owner created in the window, the body of `POST /new`, or nothing.
     #[wasm_bindgen]
-    pub fn take_new() -> String {
+    pub fn take_new() -> Vec<u8> {
         crate::app::take_new().unwrap_or_default()
+    }
+
+    /// The image to show beside the pointer as JSON `[url, x, y]`, else `null`.
+    #[wasm_bindgen]
+    pub fn wants_preview() -> String {
+        serde_json::to_string(&crate::app::wants_preview()).unwrap_or_else(|_| "null".into())
     }
 
     /// What the server said to a new task: its id, or with `ok` false why there is none.

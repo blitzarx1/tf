@@ -5,6 +5,7 @@ mod explain;
 mod groom;
 mod hook;
 mod host;
+mod images;
 mod index;
 mod init;
 mod list;

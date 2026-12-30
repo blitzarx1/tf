@@ -9,13 +9,16 @@
       canvas { width: 100vw; height: 100vh; display: block; outline: none; }
       #lost { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); padding: 4px 12px;
         border-radius: 6px; background: #b3261e; color: #fff; font: 13px sans-serif; }
+      #preview { position: fixed; max-width: min(480px, 45vw); max-height: min(360px, 45vh); pointer-events: none;
+        border: 1px solid #888; border-radius: 6px; background: #1b1b1b; }
     </style>
   </head>
   <body>
     <canvas id="tf_live"></canvas>
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
+    <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -122,7 +125,7 @@
       // the window of a new task: the server writes it, or says why not, and the page shows either
       setInterval(async () => {
         const body = take_new();
-        if (!body) return;
+        if (!body.length) return;
         try {
           const said = await fetch("new", { method: "POST", body });
           created(said.ok, await said.text());
@@ -130,6 +133,23 @@
           created(false, "the live does not answer: look whether the task is there before you create it again");
         }
       }, 100);
+      // the image whose link the pointer is on, beside the pointer: on the side that has more room
+      const preview = document.getElementById("preview");
+      let previewed = "null";
+      setInterval(() => {
+        const want = wants_preview();
+        if (want === previewed) return;
+        previewed = want;
+        preview.hidden = want === "null";
+        if (preview.hidden) return;
+        const [url, x, y] = JSON.parse(want);
+        if (preview.getAttribute("src") !== url) preview.src = url;
+        const [right, low] = [x > innerWidth / 2, y > innerHeight / 2];
+        preview.style.left = right ? "auto" : `${x + 16}px`;
+        preview.style.right = right ? `${innerWidth - x + 16}px` : "auto";
+        preview.style.top = low ? "auto" : `${y + 16}px`;
+        preview.style.bottom = low ? `${innerHeight - y + 16}px` : "auto";
+      }, 50);
       // a task is groomed: what the owner types goes before the acceptance, so one request at a time, and
       // nothing more of a task after one that was refused
       let grooming = Promise.resolve();

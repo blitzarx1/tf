@@ -65,6 +65,8 @@ pub enum Msg {
     GroomRefused(u64, String),
     /// What the server said to a new task: the lines `task <id>` and `session <id>`, or why there is none.
     Created(Result<String, String>),
+    /// What is in a file that was dropped on the window of a new task: the number of the task and the name.
+    Dropped(u64, String, Result<Vec<u8>, String>),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -82,7 +84,9 @@ thread_local! {
     static GROOMING: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static PLAY: RefCell<Option<(Vec<u64>, String)>> = const { RefCell::new(None) };
     /// The task typed in the window, as the body of a request; the page sends it to the server.
-    static NEW: RefCell<Option<String>> = const { RefCell::new(None) };
+    static NEW: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    /// The image whose link the pointer is on, its url and the pointer: the page shows it there.
+    static PREVIEW: RefCell<Option<(String, f32, f32)>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
     static UPDATE: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -150,8 +154,13 @@ pub fn take_play() -> Option<(Vec<u64>, String)> {
 }
 
 /// The task the owner created in the window, if any since the last call: the body of `POST /new`.
-pub fn take_new() -> Option<String> {
+pub fn take_new() -> Option<Vec<u8>> {
     NEW.with(|n| n.borrow_mut().take())
+}
+
+/// The image the page shows beside the pointer now: its url, and the pointer in points of the browser.
+pub fn wants_preview() -> Option<(String, f32, f32)> {
+    PREVIEW.with(|p| p.borrow().clone())
 }
 
 /// What the owner did to the plans since the last call, in order.
@@ -738,6 +747,7 @@ impl App {
                     self.groom_refused = Some((goal, why)).filter(|r| !r.1.is_empty())
                 }
                 Msg::Created(said) => self.created(said),
+                Msg::Dropped(n, name, bytes) => self.new_task.dropped(n, name, bytes),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -4568,7 +4578,9 @@ impl App {
                 // the text of the task comes after the links
                 ui.add_space(8.0);
                 ui.separator();
-                CommonMarkViewer::new().show(ui, &mut self.markdown, &body);
+                let (text, images) = model::images(&body);
+                CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+                images_ui(ui, id, &images);
                 for (i, n) in notes.iter().enumerate() {
                     let who = if n.k == "C" { "C  owner" } else { "A  agent" };
                     let first = n.text.lines().next().unwrap_or("");
@@ -4578,7 +4590,9 @@ impl App {
                         .id_salt((id, i))
                         .default_open(false)
                         .show(ui, |ui| {
-                            CommonMarkViewer::new().show(ui, &mut self.markdown, &n.text);
+                            let (text, images) = model::images(&n.text);
+                            CommonMarkViewer::new().show(ui, &mut self.markdown, &text);
+                            images_ui(ui, id, &images);
                         });
                 }
             });
@@ -5305,6 +5319,7 @@ impl eframe::App for App {
         self.link_hover.set(None);
         self.link_preview.set(None);
         self.session_hover.set(None);
+        PREVIEW.with(|p| p.take());
         let writes = ui.ctx().egui_wants_keyboard_input() || self.new_task.is_open();
         TYPING.with(|t| t.set(writes));
         self.new_task_ui(ui.ctx());
@@ -6209,6 +6224,22 @@ pub(crate) fn chip(text: &str, color: Color32) -> egui::Button<'static> {
     .small()
 }
 
+/// The images of the task `id` as links, the name and the file of each: a click opens one in a new tab, and the
+/// page shows the one under the pointer (`wants_preview`).
+fn images_ui(ui: &mut egui::Ui, id: u64, images: &[(String, String)]) {
+    for (name, file) in images {
+        let url = format!("image/{id}/{file}");
+        let link = ui.link(name);
+        if link.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(&url));
+        }
+        if let Some(at) = link.hover_pos() {
+            let at = at * ui.ctx().zoom_factor();
+            PREVIEW.with(|p| *p.borrow_mut() = Some((url, at.x, at.y)));
+        }
+    }
+}
+
 /// A chip that may be chosen and is not.
 pub(crate) fn plain_chip(text: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(text.to_string()).size(12.0))
@@ -6727,9 +6758,9 @@ mod tests {
         assert_eq!(app.new_task.kind, model::Kind::Task);
         app.new_task.kind = model::Kind::Bug;
         frame(&mut app, &ctx, vec![create()]);
-        let body: serde_json::Value = serde_json::from_str(&take_new().unwrap()).unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&take_new().unwrap()).unwrap();
         let want = serde_json::json!({"root": "dev/a", "type": "bug", "title": "[r/ x", "desc": "why",
-            "tags": ["docs"], "groom": false, "model": ""});
+            "tags": ["docs"], "groom": false, "model": "", "images": []});
         assert_eq!(body, want);
         // it is sent once
         frame(&mut app, &ctx, vec![create()]);
@@ -6753,6 +6784,62 @@ mod tests {
         app.apply(serde_json::from_str(&more).unwrap());
         frame(&mut app, &ctx, vec![]);
         assert_eq!(app.selected, Some(9));
+    }
+
+    #[test]
+    fn a_file_dropped_on_the_open_window_is_attached_and_one_dropped_on_the_page_is_not() {
+        #[derive(Debug)]
+        struct File;
+        impl egui::DroppedFile for File {
+            fn path(&self) -> &std::path::Path {
+                std::path::Path::new("shot.gif")
+            }
+            fn bytes(&self) -> Result<Vec<u8>, String> {
+                Ok(b"GIF89a".to_vec())
+            }
+        }
+        let ctx = egui::Context::default();
+        let mut app = app(ROOTS);
+        let drop_one = |app: &mut App| {
+            let size = egui::vec2(1600.0, 900.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                dropped_files: vec![std::sync::Arc::new(File)],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
+            });
+            out.textures_delta.clear();
+            frame(app, &ctx, vec![]);
+        };
+        drop_one(&mut app);
+        ctrl_n(&mut app, &ctx);
+        assert!(app.new_task.images.is_empty());
+        drop_one(&mut app);
+        let names: Vec<&str> = app
+            .new_task
+            .images
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect();
+        assert_eq!(names, ["shot.gif"]);
+        // esc keeps it
+        hit(&mut app, &ctx, egui::Key::Escape);
+        assert_eq!(app.new_task.images.len(), 1);
+    }
+
+    #[test]
+    fn an_image_of_a_task_is_a_link_and_not_a_part_of_its_text() {
+        let mut app = app(
+            r#"{"nodes":[{"id":7,"title":"a","state":"todo","body":"why\n\n![a shot](images/17-1.png)"}]}"#,
+        );
+        app.selected = Some(7);
+        let text = drawn_text(|ui| app.panel(ui));
+        assert!(text.contains("why") && text.contains("a shot"), "{text}");
+        assert!(!text.contains("17-1.png"), "{text}");
+        let link = drawn_text(|ui| images_ui(ui, 7, &[("a shot".into(), "17-1.png".into())]));
+        assert_eq!(link.trim(), "a shot");
     }
 
     #[test]
