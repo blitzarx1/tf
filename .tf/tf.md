@@ -47,72 +47,6 @@ tasks tab show what it is showing now.
 ## [draft] focus works across tabs
 `1798621693` `workspaces`
 
-## [todo] make regrooming with answers the default and let grooming link the task into a tree
-`1798625557` `grooming` `live` `skill`\
-`<1798551116`
-
-Two improvements to grooming: a clear choice between accepting and regrooming, and links that are
-really created.
-
-**Accept or groom again**
-
-- "Accept" and "groom again with answers" are on the same level, side by side.
-- The wording is explicit that accepting is not regrooming.
-- Grooming again with the answers is the preferred choice by default and is the green button.
-- "Accept as is" keeps the answers in the description, but the task is not groomed again.
-- When there are no answers to send, because nothing was asked or nothing was answered, "accept as
-  is" is the green button.
-
-**Links**
-
-- Grooming also creates the links "blocked by" and "blocks". During the last grooms no links were
-  created.
-- For obvious cases a new task always finds its tree: grooming links it to the tasks it clearly
-  belongs with, so that it does not stand alone.
-- Done tasks count as well: grooming may link a new task to a task that is already done, when that
-  is its obvious tree.
-
-<details><summary>A</summary>
-
-A: Original wording: grooming improvements
-
-   accept and groom again with answers should be on the same level and be explicit, that accepting
-   is not regrooming.
-
-   Regrooming with answers should be preferred by default and should be a green button, accept as is
-   keeps answers in the description, but not regroomed
-
-   Grooming should also create linlks blocked by and blocks. During last grooms no links were
-   created. Please make sure that for obvious cases there is always a tree found for new task.
-
-</details>
-
-## [todo] a failed session is not final: the owner can continue or restart it
-`1798626267` `session` `live` `cli`
-
-A session that failed must not be in a terminal state. Today a failure is the end of it, and the
-owner has no way to go on from there.
-
-Wanted: every failed session, whatever the failure was, gives the owner options for what to do next:
-
-- **continue**: go on with the failed session in its own conversation. It is offered only when that
-  conversation can be resumed;
-- **restart**: start a new conversation on top of the same work. What the failed session left behind
-  is kept: its branch, its worktree and its changes. It is offered for every failed session.
-
-Both options are given in two places:
-
-- on the live page;
-- as a `tf` command.
-
-<details><summary>A</summary>
-
-A: Original wording: failed session should not be terminal state
-
-   give some options to continue or restart
-
-</details>
-
 ## [draft] optional codegraph usage
 `1798626722` `context` `codegraph`
 
@@ -186,28 +120,6 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [todo] possibility to continue a conversation in an ended session
-`1798635384` `session` `live` `skill`\
-`<1798625135` `<1798546033`
-
-The owner can continue the conversation in a session that has already ended.
-
-- The owner can do it in both places: on the live page and in the terminal.
-- The conversation goes on in the same session, with what was said and done in it before.
-- While the owner only talks and no task is created, the session stays ended. It runs again only
-  when a new task is to be handled.
-- The conversation can lead to new tasks and bugs. Each is created as a draft attached to this
-  session, and the owner chooses when it is planned.
-- These tasks and bugs are handled later in this same session as well.
-
-<details><summary>A</summary>
-
-A: Original wording: possibility to continue conversation in ended session, it can cause creation of
-   new tasks, bugs which will be attached to the session and will be handled later in this sesison
-   as well
-
-</details>
-
 ## [draft] questions answered in a grooming session are shown like those in a planning session, in the full session view
 `1798637889` `session` `live` `grooming`\
 `<1798551116`
@@ -215,177 +127,6 @@ A: Original wording: possibility to continue conversation in ended session, it c
 questions answering mechainc in session which is in grooming stage should be the same as in session
 which is in planning stage - meaning they should be displayed in the same style and in the same
 place (in full session view, not is session card)
-
-## [todo] remove the matched control from the filters of the live page
-`1798638085` `filters` `live` `wizard` `ilayer`\
-`<1798637190` `<1798633627`
-
-Remove the matched filter functionality from the live page. It is not needed any more: the new
-interaction levels give the same result.
-
-- Only the matched control in the filters goes.
-- Filters and search still focus what they match.
-
-**Split into its own task**
-
-The change of the window that creates a task is not part of this task. It becomes a task of its own
-that waits for nothing, with this text:
-
-- Move the title below the description, into the area where the service model helps with the
-  filling.
-- When the window opens, the description is focused and has the cursor inside, ready to type.
-
-<details><summary>A</summary>
-
-A: Original wording: remove matched filter functionality and move title after description in the new
-   task modal
-
-   1. remove matched filter functionality. we can achieve the same result with new our interaction
-      levels.
-
-   2. move title after description in task creation modal, putting it in the area where service
-      model helps filling. when madal is opened the description should be focused and have cursor
-      inside ready to type
-
-</details>
-
-## [todo] log in to and out of claude from the live page
-`1798638996` `live` `cli` `session`\
-`<1797840340`
-
-The owner wants to do `claude` login and logout in the UI, on the live page.
-
-- **Place:** one fixed place on the page that is always visible, maybe near the tf logo, in a status
-  area.
-- **State and account:** the status area shows whether `claude` is logged in, and which `claude`
-  account is used.
-- **Login:** start the login of `claude` from the live page. The page offers only the login with a
-  Claude subscription account.
-- **Logout:** log `claude` out from the live page. When sessions are running, the page warns the
-  owner and asks for confirmation first. After the confirmation tf leaves the running sessions
-  alone: the warning only says that they may fail.
-
-<details><summary>A</summary>
-
-A: Original wording: possibility to do claude login and logout in the ui
-
-   possibility to do claude login/logout in the ui
-
-</details>
-
-## [todo] remove the play icon from the plan button everywhere
-`1798640930` `live`\
-`<1798202515`
-
-Remove the play icon from every plan button on the live page: the button of the task view and the
-button of a multiselect (`plan 3 of 5 tasks`).
-
-The button was renamed to `plan` in 1798202515, so its label now says what a click does. The icon is
-still there and adds nothing to that.
-
-<details><summary>A</summary>
-
-A: Original wording: remove the play icon on the plan button everywhere
-
-</details>
-
-## [todo] a task reference in any view is a link that shows the task card on hover
-`1798641091` `live` `graph`\
-`<1798195584` `<1798188590`
-
-Wherever a task is referred to, in any view, it shows only its id. It should be a link instead, and
-hovering over the link should show the task card.
-
-A click on the link keeps what it does today.
-
-<details><summary>A</summary>
-
-A: Original wording: a task reference in any view shows only its id; it should be a link that shows
-   the task card on hover
-
-   referring to a task in ANY view now shows only id. i want it to be link and to shouw task card on
-   hover over the link
-
-</details>
-
-## [todo] a per-project queue for implementing planned tasks, at most 10 long, where the owner chooses after planning whether to implement now or queue the task
-`1798642701` `dynamic-plan-mode` `live` `session`\
-`<1798225695` `<1798204223`
-
-After a task is planned, the owner chooses whether to implement it now or queue it for
-implementation.
-
-- The queue is per project.
-- Its purpose is to regulate the parallel planning and implementation of tasks in one project.
-- It makes the order of implementation transparent.
-- The queue holds at most 10 tasks. When it already holds 10, queuing is refused, and the owner can
-  only implement now or keep the plan saved.
-- Queuing a task reuses the existing "save as plan and implement later" functionality.
-- The next queued task starts automatically when the previous implementation ends, in the order the
-  tasks were queued.
-
-<details><summary>A</summary>
-
-A: Original wording: a per-project queue for implementation of planned tasks, at most 10 long,
-   chosen after planning instead of starting at once
-
-   per project queue for implementation:
-
-   after task is planned, choose implement now or queue for implementation. this can regulate the
-   parallel planning and implementation of tasks in 1 project. makes implementation order
-   transparent. queue size id 10 max when queued for implementaiton reuses 'save as plan and
-   implement later functionalit'
-
-</details>
-
-## [todo] remove the limit of N generations from the focus, so the flat graph and the layer show every generation
-`1798644556` `graph` `ilayer` `live`\
-`<1798444410` `<1798447445` `<1798464932` `<1798464256`
-
-When the focused state of the interaction layer is shown, it clips the data above the Nth
-generation.
-
-The owner thinks that data should be kept on the layer, and the limit of N generations should be
-removed from the focused state.
-
-Decision from the owner: the flat graph and the layer both show every generation, with no limit.
-
-<details><summary>A</summary>
-
-A: Original wording: remove the limit of N generations from the focused state of the interaction
-   layer, keeping all its data on the layer
-
-   when we display the ilayer focused state clips data above Nth generations, i thinks we should
-   keep it, on the layer and remove this N generation limit
-
-</details>
-
-## [todo] the base layer always shows the `all` chip in the layers row, and every chip shows how many tasks its level has
-`1798645323` `ilayer` `live` `filters`\
-`<1798637190`
-
-Two changes to the row of interaction layers on the live page, which came with 1798637190:
-
-1. The base layer always shows the `all` chip in the layers row. The row is always there, with `all`
-   alone when nothing else is open.
-2. The chips of the row show counters: how many tasks there are on each level. The `all` chip of the
-   base layer has its counter too.
-
-A level can also show tasks that are there only because of their links, so its counter gives both
-numbers: the tasks that match, and all the tasks of the level.
-
-The base layer never has filters of its own: every filter opens a level above the base. So its chip
-is always `all`.
-
-<details><summary>A</summary>
-
-A: Original wording: the base layer always shows the `all` chip in the layers row, and the chips
-   show counters of tasks per level
-
-   1. base layer should always show the `all` chip in layers row
-   2. chips should show counters, how many tasks on each level
-
-</details>
 
 ## [draft] finalization option decided in planning, not asked at the end of implementation
 `1798647610` `dynamic-plan-mode` `session`\
@@ -525,6 +266,415 @@ one and pushes it; then it updates the local default branch with `git fetch orig
 A rebase, a merge, a cherry-pick or a detached HEAD in progress is a state that is not the state
 of the work. The cli detects it (the files in `.git`) and the live view keeps the last consistent
 picture until it ends, saying so on the page.
+
+## [done] make regrooming with answers the default and let grooming link the task into a tree
+`1798625557` `grooming` `live` `skill`\
+`<1798551116`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@5f89abd` `@e99307e`
+
+Two improvements to grooming: a clear choice between accepting and regrooming, and links that are
+really created.
+
+**Accept or groom again**
+
+- "Accept" and "groom again with answers" are on the same level, side by side.
+- The wording is explicit that accepting is not regrooming.
+- Grooming again with the answers is the preferred choice by default and is the green button.
+- "Accept as is" keeps the answers in the description, but the task is not groomed again.
+- When there are no answers to send, because nothing was asked or nothing was answered, "accept as
+  is" is the green button.
+
+**Links**
+
+- Grooming also creates the links "blocked by" and "blocks". During the last grooms no links were
+  created.
+- For obvious cases a new task always finds its tree: grooming links it to the tasks it clearly
+  belongs with, so that it does not stand alone.
+- Done tasks count as well: grooming may link a new task to a task that is already done, when that
+  is its obvious tree.
+
+<details><summary>A · A</summary>
+
+A: Original wording: grooming improvements
+
+   accept and groom again with answers should be on the same level and be explicit, that accepting
+   is not regrooming.
+
+   Regrooming with answers should be preferred by default and should be a green button, accept as is
+   keeps answers in the description, but not regroomed
+
+   Grooming should also create linlks blocked by and blocks. During last grooms no links were
+   created. Please make sure that for obvious cases there is always a tree found for new task.
+
+A: a grooming has `groom again with the answers` and `accept as is` in one row, and proposes links.
+
+   * with an answer or words to send the first is the main button, else the second;
+   * the small model now reads the beginning of the text of the eight closest tasks, and goes through each for a
+     link. Tried on three real drafts: each got links with their reasons.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] possibility to continue a conversation in an ended session
+`1798635384` `session` `live` `skill`\
+`<1798625135` `<1798546033` `<1798650747`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@cae967b`
+
+The owner can continue the conversation in a session that has already ended.
+
+- The owner can do it in both places: on the live page and in the terminal.
+- The conversation goes on in the same session, with what was said and done in it before.
+- While the owner only talks and no task is created, the session stays ended. It runs again only
+  when a new task is to be handled.
+- The conversation can lead to new tasks and bugs. Each is created as a draft attached to this
+  session, and the owner chooses when it is planned.
+- These tasks and bugs are handled later in this same session as well.
+
+<details><summary>A · A</summary>
+
+A: Original wording: possibility to continue conversation in ended session, it can cause creation of
+   new tasks, bugs which will be attached to the session and will be handled later in this sesison
+   as well
+
+A: the conversation of an ended session goes on, on the page (under its log) and in the terminal.
+
+   * the session stays ended, and what is said is in its log;
+   * the agent may do everything, as in a terminal; while it answers no plan starts in that repository;
+   * the drafts written in it are attached to the session, and the owner starts their planning.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] remove the matched control from the filters of the live page
+`1798638085` `filters` `live` `wizard` `ilayer`\
+`<1798637190` `<1798633627`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@0832181`
+
+Remove the matched filter functionality from the live page. It is not needed any more: the new
+interaction levels give the same result.
+
+- Only the matched control in the filters goes.
+- Filters and search still focus what they match.
+
+**Split into its own task**
+
+The change of the window that creates a task is not part of this task. It becomes a task of its own
+that waits for nothing, with this text:
+
+- Move the title below the description, into the area where the service model helps with the
+  filling.
+- When the window opens, the description is focused and has the cursor inside, ready to type.
+
+<details><summary>A · A</summary>
+
+A: Original wording: remove matched filter functionality and move title after description in the new
+   task modal
+
+   1. remove matched filter functionality. we can achieve the same result with new our interaction
+      levels.
+
+   2. move title after description in task creation modal, putting it in the area where service
+      model helps filling. when madal is opened the description should be focused and have cursor
+      inside ready to type
+
+A: the matched control is gone: a filter only fades what does not match, and the page has one graph.
+
+   The move of the title is 1798650746.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] the window of a new task opens with the cursor in the description, and its title stands below it
+`1798650746` `wizard` `live`\
+`<1798628750`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@3c274a8`
+
+Split from 1798638085.
+
+- Move the title below the description, into the area where the service model helps with the
+  filling.
+- When the window opens, the description is focused and has the cursor inside, ready to type.
+
+<details><summary>A</summary>
+
+A: the window of a new task opens with the cursor in the description, and its title stands below it.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] log in to and out of claude from the live page
+`1798638996` `live` `cli` `session`\
+`<1797840340`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@be86c57`
+
+The owner wants to do `claude` login and logout in the UI, on the live page.
+
+- **Place:** one fixed place on the page that is always visible, maybe near the tf logo, in a status
+  area.
+- **State and account:** the status area shows whether `claude` is logged in, and which `claude`
+  account is used.
+- **Login:** start the login of `claude` from the live page. The page offers only the login with a
+  Claude subscription account.
+- **Logout:** log `claude` out from the live page. When sessions are running, the page warns the
+  owner and asks for confirmation first. After the confirmation tf leaves the running sessions
+  alone: the warning only says that they may fail.
+
+<details><summary>A · A</summary>
+
+A: Original wording: possibility to do claude login and logout in the ui
+
+   possibility to do claude login/logout in the ui
+
+A: the live page shows the account of Claude Code, and logs in and out.
+
+   It is a line under the version, and a dot beside the button of the right bar when that is closed. The logout
+   asks once more when sessions run. The email is in no log and not in `.tf.db`.
+
+   Note: the real login and logout were not tried, for they log out every agent of the machine; they were tested
+   with a fake `claude`.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] remove the play icon from the plan button everywhere
+`1798640930` `live`\
+`<1798202515`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@de6adbb`
+
+Remove the play icon from every plan button on the live page: the button of the task view and the
+button of a multiselect (`plan 3 of 5 tasks`).
+
+The button was renamed to `plan` in 1798202515, so its label now says what a click does. The icon is
+still there and adds nothing to that.
+
+<details><summary>A · A</summary>
+
+A: Original wording: remove the play icon on the plan button everywhere
+
+A: the plan button says `plan`, with no icon.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] a task reference in any view is a link that shows the task card on hover
+`1798641091` `live` `graph`\
+`<1798195584` `<1798188590`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@b77fba7` `@e99307e`
+
+Wherever a task is referred to, in any view, it shows only its id. It should be a link instead, and
+hovering over the link should show the task card.
+
+A click on the link keeps what it does today.
+
+<details><summary>A · A</summary>
+
+A: Original wording: a task reference in any view shows only its id; it should be a link that shows
+   the task card on hover
+
+   referring to a task in ANY view now shows only id. i want it to be link and to shouw task card on
+   hover over the link
+
+A: every known id of a task is a link in all views, also in markdown, and the pointer on it shows its card.
+
+   A click focuses the task, as before.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] a per-project queue for implementing planned tasks, at most 10 long, where the owner chooses after planning whether to implement now or queue the task
+`1798642701` `dynamic-plan-mode` `live` `session`\
+`<1798225695` `<1798204223` `<1798650748` `<1798626267`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@c24d2e2` `@e99307e`
+
+After a task is planned, the owner chooses whether to implement it now or queue it for
+implementation.
+
+- The queue is per project.
+- Its purpose is to regulate the parallel planning and implementation of tasks in one project.
+- It makes the order of implementation transparent.
+- The queue holds at most 10 tasks. When it already holds 10, queuing is refused, and the owner can
+  only implement now or keep the plan saved.
+- Queuing a task reuses the existing "save as plan and implement later" functionality.
+- The next queued task starts automatically when the previous implementation ends, in the order the
+  tasks were queued.
+
+<details><summary>A · A</summary>
+
+A: Original wording: a per-project queue for implementation of planned tasks, at most 10 long,
+   chosen after planning instead of starting at once
+
+   per project queue for implementation:
+
+   after task is planned, choose implement now or queue for implementation. this can regulate the
+   parallel planning and implementation of tasks in 1 project. makes implementation order
+   transparent. queue size id 10 max when queued for implementaiton reuses 'save as plan and
+   implement later functionalit'
+
+A: a project has a queue of at most 10 plans, which start one after the other.
+
+   * `queue` stands beside `start implementation` and on a saved plan; the queue is kept over a restart;
+   * it pauses at a failed implementation until that session is continued, restarted or ended;
+   * a plan that is outdated when its turn comes goes back to the saved ones, with the reason.
+
+   Note: the next plan starts when the session before it has ended, so its question `End session` still waits
+   for the owner. 1798647610 is about that.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] a failed session is not final: the owner can continue or restart it
+`1798626267` `session` `live` `cli`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@b21c572`
+
+A session that failed must not be in a terminal state. Today a failure is the end of it, and the
+owner has no way to go on from there.
+
+Wanted: every failed session, whatever the failure was, gives the owner options for what to do next:
+
+- **continue**: go on with the failed session in its own conversation. It is offered only when that
+  conversation can be resumed;
+- **restart**: start a new conversation on top of the same work. What the failed session left behind
+  is kept: its branch, its worktree and its changes. It is offered for every failed session.
+
+Both options are given in two places:
+
+- on the live page;
+- as a `tf` command.
+
+<details><summary>A · A</summary>
+
+A: Original wording: failed session should not be terminal state
+
+   give some options to continue or restart
+
+A: a session whose agent failed keeps its tasks and its approved plan, and is continued or restarted.
+
+   * `continue` goes on in its conversation, `restart` starts a fresh agent with the plan, else plans again;
+   * both are on the card and in the cli (`tf session continue|restart <goal>`);
+   * the branch and the number of files not committed are kept, and `tf plan show` prints them first.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] remove the limit of N generations from the focus, so the flat graph and the layer show every generation
+`1798644556` `graph` `ilayer` `live`\
+`<1798444410` `<1798447445` `<1798464932` `<1798464256`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@68b4105`
+
+When the focused state of the interaction layer is shown, it clips the data above the Nth
+generation.
+
+The owner thinks that data should be kept on the layer, and the limit of N generations should be
+removed from the focused state.
+
+Decision from the owner: the flat graph and the layer both show every generation, with no limit.
+
+<details><summary>A · A</summary>
+
+A: Original wording: remove the limit of N generations from the focused state of the interaction
+   layer, keeping all its data on the layer
+
+   when we display the ilayer focused state clips data above Nth generations, i thinks we should
+   keep it, on the layer and remove this N generation limit
+
+A: a focus shows every generation of its tasks; the limit and its slider are gone.
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] the base layer always shows the `all` chip in the layers row, and every chip shows how many tasks its level has
+`1798645323` `ilayer` `live` `filters`\
+`<1798637190`\
+`4990c8fd-332c-47ff-a426-3a3fb37d208c` `@736f944`
+
+Two changes to the row of interaction layers on the live page, which came with 1798637190:
+
+1. The base layer always shows the `all` chip in the layers row. The row is always there, with `all`
+   alone when nothing else is open.
+2. The chips of the row show counters: how many tasks there are on each level. The `all` chip of the
+   base layer has its counter too.
+
+A level can also show tasks that are there only because of their links, so its counter gives both
+numbers: the tasks that match, and all the tasks of the level.
+
+The base layer never has filters of its own: every filter opens a level above the base. So its chip
+is always `all`.
+
+<details><summary>A · A</summary>
+
+A: Original wording: the base layer always shows the `all` chip in the layers row, and the chips
+   show counters of tasks per level
+
+   1. base layer should always show the `all` chip in layers row
+   2. chips should show counters, how many tasks on each level
+
+A: the base is always in the list of the levels as `all`, and each level shows its counter.
+
+   `all 509`, a focus `1 of 13` (its own tasks of all it shows), a filter `9` (it draws only its matches).
+
+   Branch `remove-the-play-icon-from-the-plan-button`, merged into `main` and deployed, as the owner chose:
+   https://github.com/blitzarx1/tf/compare/remove-the-play-icon-from-the-plan-button?expand=1
+
+</details>
+
+## [done] for 1798642701, the queue: what should happen to the next queued plans of a project when the implementation that runs fails?
+`1798650748` `!question` `dynamic-plan-mode` `live` `session`\
+`^1798642701`
+
+For 1798642701, the queue: what should happen to the next queued plans of a project when the
+implementation that runs fails? A failed agent may leave its branch and uncommitted changes in the
+repository. (from ^1798642701)
+
+* The queue pauses (Recommended): Nothing starts until you continue, restart or end the failed
+  session. The queue says which session it waits for. No plan starts on top of half-done changes.
+* The next one starts: The queue goes on at once. It never stands still, but the next agent may find
+  the changes of the failed one in the working tree.
+
+<details><summary>C</summary>
+
+C: The queue pauses (Recommended)
+
+</details>
+
+## [done] for 1798635384: when you write to an ended session on the live page, what may the agent that answers do while the session stays ended?
+`1798650747` `!question` `session` `live` `skill`\
+`^1798635384`
+
+For 1798635384: when you write to an ended session on the live page, what may the agent that answers
+do while the session stays ended? (from ^1798635384)
+
+* Read and create drafts (Recommended): It reads the code and the tasks, answers, and writes new
+  tasks and bugs as drafts of this session. It cannot edit files or commit: changes go through a
+  plan.
+* Everything, as in a terminal: It may also edit files and commit in the auto mode. Small fixes are
+  quick, but work happens in an ended session with no task and no plan, and may collide with another
+  implementation.
+
+<details><summary>C</summary>
+
+C: Everything, as in a terminal
+
+</details>
 
 ## [done] make the sidebars almost monochrome, with color kept for links
 `1798642395` `live` `filters`\
