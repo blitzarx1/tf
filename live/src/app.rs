@@ -1,23 +1,24 @@
 //! The egui app: the graph in the middle, the details of a task in a panel on the right.
 //!
 //! A card is in one of four states (`model::Look`): focused, selected, lit (the normal one) or
-//! faded. A click on a task selects it, a click on the background clears the selection; a click
+//! faded. A click on a task selects it, a click on the background clears the selection and goes to
+//! the base; a click
 //! on a task named in a bar (of a session card on the left; in the details on the right, a task
 //! it is linked to or a picked one), or a click of the middle button on a card, focuses the
 //! task: it is selected, its card and its generations go up to a layer of their own above the
-//! graph (`lift`), and the view flies to it (`focus`). A click on a session card does it with
+//! graph (`lift`), and the view flies to it (`focus`). A focus, a search and a filter each open a level
+//! that works only with the tasks of the level below (`levels`); each open level is a layer. A click on a session card does it with
 //! all its tasks at once, and a hover of it gives them the look of a selection. What an agent
 //! proposes and asks in plan mode is a card with a dashed border among the others
 //! (`model::with_plans`): no task yet, but selected, focused and searched as one.
 //! What is lit while the rest is faded: the highlight sent by the cli (`set_highlight`) while it
 //! is not empty, else the whole cones of what is selected, focused or hovered, whatever the
 //! filters say, else the filtered set (what the search and the chips let through). Only the switch
-//! to the filtered set hides tasks of a cone. A selection and a focus are transient: a change of
-//! any filter drops them (`drop_picks`); a task picked after it is drawn and has its own look
+//! to the filtered set hides tasks of a cone. A selection is transient: a change of
+//! any filter drops it (`drop_picks`) and closes no level; a task picked after it is drawn and has its own look
 //! whatever the filters say. The link under the task counts is a switch of what is drawn,
 //! every task or only the filtered set; it names what a click draws. In the details the tags and the paths of the
-//! task are chips, as on its card: a click on one makes it the only tag, or the only project, of
-//! the search, and so drops the selection. The tabs `tree` and `areas` draw the tasks in their
+//! task are chips, as on its card: a click on one opens a level of it, and drops the selection. The tabs `tree` and `areas` draw the tasks in their
 //! layout; the tab `tags` draws the graph of the tags of the filtered set (`tags`), with a graph,
 //! a selection and a hover of its own, and leaves the ones of the tasks as they are. The page only draws: the tasks to show and their order come from the cli.
 //!
@@ -32,9 +33,10 @@ use crate::areas;
 use crate::card;
 use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
+use crate::levels::{self, Cut, Levels};
 use crate::lift::{self, Motion, Spot};
 use crate::memory;
-use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
+use crate::model::{self, Facet, Input, TaskGraph, View, TITLE_CHARS};
 use crate::new_task::{self, Ask, NewTask, Stage};
 use crate::progress;
 use crate::route;
@@ -329,9 +331,8 @@ struct Replay {
 /// tasks (None: every card).
 type FitKey = (Vec<(u64, i32, i32)>, Option<Vec<u64>>);
 
-/// The filters, to tell when one of them changes: the texts of the search, the tags, the
-/// projects, what is drawn, the chips of the states and the interval of time.
-type FilterKey = (Values, Values, Values, Show, model::Chips, model::Span);
+/// The filters, to tell when one of them changes, and what is drawn.
+type FilterKey = (Cut, Show);
 
 /// Which tasks the page draws: the link under the task counts switches it. Among the drawn tasks the filters fade the ones they leave out.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -376,8 +377,8 @@ impl Pick {
     }
 }
 
-/// The filters: the search, the chips and the interval of time. The tabs `tree` and `areas` share
-/// them.
+/// The filters the owner picked and that opened no level yet: the search, the chips and the interval of
+/// time. They are a preview on the tasks of the open level. The tabs `tree` and `areas` share them.
 #[derive(Default)]
 struct Filters {
     /// The texts of the search.
@@ -397,86 +398,76 @@ struct Filters {
 }
 
 impl Filters {
-    /// The filters as one value: it changes when one of them does. The same search typed
-    /// another way (spaces around it, another case) is no change.
-    fn key(&self) -> FilterKey {
-        (
-            self.text.texts(),
-            self.tags.names(),
-            self.projects.names(),
-            self.show,
-            self.chips,
-            self.span,
-        )
-    }
-}
-
-/// What the owner set of the filters: the texts, the tags, the projects, the chips, and the presets of the time
-/// or, with none on, its interval. Not the interval of a preset, which moves at midnight by itself, and not what
-/// becomes of the tasks that are left out: neither is a filter the owner changed.
-type Asked = (
-    Values,
-    Values,
-    Values,
-    model::Chips,
-    model::Presets,
-    model::Span,
-);
-
-impl Filters {
-    fn asked(&self) -> Asked {
-        let span = match self.presets.any() {
-            true => model::Span::default(),
-            false => self.span,
+    /// The filters as one value. The same search typed another way (spaces around it, another case)
+    /// is no change.
+    fn cut(&self) -> Cut {
+        let cut = Cut {
+            texts: self.text.texts(),
+            tags: self.tags.names(),
+            projects: self.projects.names(),
+            chips: self.chips,
+            presets: self.presets,
+            span: self.span,
         };
-        (
-            self.text.texts(),
-            self.tags.names(),
-            self.projects.names(),
-            self.chips,
-            self.presets,
-            span,
-        )
+        cut.at(now_secs())
+    }
+
+    /// It changes when a filter does.
+    fn key(&self) -> FilterKey {
+        (self.cut(), self.show)
+    }
+
+    /// Nothing is picked any more. What is drawn stays.
+    fn clear(&mut self) {
+        *self = Filters {
+            show: self.show,
+            ..Default::default()
+        };
+    }
+
+    /// The values of a level are picks again, beside the ones that are there.
+    fn put(&mut self, cut: Cut) {
+        let values = [
+            (&mut self.text, &cut.texts),
+            (&mut self.tags, &cut.tags),
+            (&mut self.projects, &cut.projects),
+        ];
+        for (pick, of) in values {
+            pick.sel.extend(of.of().iter().cloned());
+            pick.all |= of.all();
+        }
+        self.chips = self.chips.plus(cut.chips);
+        if cut.uses(Facet::Time) {
+            (self.presets, self.span) = (cut.presets, cut.span);
+        }
     }
 }
 
-/// How long the filters rest before the tasks they let through are focused, in seconds.
+/// How long the filters rest before they open a level, in seconds.
 const FILTER_REST: f64 = 0.3;
 
-/// The focus of the filters: the tasks they let through, lifted as a focus lifts its tasks. It is no selection:
-/// nothing is picked by it.
+/// How long the page says why no level opened, in seconds.
+const NOTICE_SECS: f64 = 3.0;
+
+/// The way of the view between the levels, and the rest of a filter before it opens one.
 #[derive(Default)]
-struct Matches {
-    /// The lifted tasks; empty while the filters are as the page opened, let every task through or find none,
-    /// and once the owner ended it.
-    set: BTreeSet<u64>,
-    /// It is on: the set follows the updates of the tasks.
-    on: bool,
-    /// What the filters were when they were last looked at, and what the page opened with.
-    asked: Asked,
-    rest: Asked,
+struct Way {
+    /// What the filters were when they were last looked at.
+    asked: Cut,
     /// When the change of the filters has rested.
     due: Option<f64>,
-    /// The update of the tasks the set was counted for.
-    updates: u64,
-    /// The view before the filters moved it, while the owner has not moved it by hand.
+    /// The view at the base before the first level moved it, while the owner has not moved it by hand.
     before: Option<Frame>,
     /// The flight goes back to that view.
     homing: bool,
-    /// The view followed these tasks in the last frame, not the ones of a focus (`App::follow`).
-    led: bool,
+    /// An update changed the tasks of the open level, or closed it.
+    changed: bool,
 }
 
-impl Matches {
+impl Way {
     /// The view is where the owner wants it: there is none to go back to.
     fn stay(&mut self) {
         (self.before, self.homing) = (None, false);
-    }
-
-    /// The cards go down until the next change of a filter.
-    fn end(&mut self) {
-        self.set.clear();
-        self.on = false;
     }
 }
 
@@ -559,8 +550,16 @@ pub struct App {
     areas: areas::Params,
     /// Draw the areas with edges that fade out, so that they fuse into each other.
     gradient: bool,
-    /// The filters of what is drawn.
+    /// The filters that opened no level yet.
     filters: Filters,
+    /// The levels a focus, a search and the filters opened.
+    levels: Levels,
+    /// What the tasks of the levels were counted for: the update of the tasks, the generations of a
+    /// focus and the day.
+    levels_for: (u64, usize, u64),
+    /// The last days the page opens with, a look of the base and no level: the older tasks fade while
+    /// nothing is picked there. None once the owner switched it off.
+    look: Option<model::Span>,
     /// The times of the first and the last task the page has got: the axis of the time filter. It
     /// only widens, for the server leaves the closed tasks out when none of them can pass.
     axis: Option<(u64, u64)>,
@@ -595,7 +594,7 @@ pub struct App {
     session_focus: Option<u64>,
     /// The Claude Code session of that session, by which it is found when its id changes.
     session_claude: String,
-    /// The owner ended the focus of that session with Esc or `r`: its tasks are only selected.
+    /// The owner left the level of that session: its tasks are only selected.
     session_landed: bool,
     /// The owner has moved the view by hand since the last flight: it does not follow the focus.
     held: bool,
@@ -614,16 +613,17 @@ pub struct App {
     selected: Option<u64>,
     /// The tasks of a multiselect (ctrl, cmd or shift click); empty while one task is selected.
     multi: BTreeSet<u64>,
-    /// The focused tasks: the one a link or a middle click named, or the ones of the session whose
-    /// card was clicked. They are focused while they are the selection and the owner does not take
-    /// the view in the hand.
-    focus: BTreeSet<u64>,
-    /// Where the cards of the focus were in the last frame: when one moves, the view follows.
+    /// Where the cards of the open level were in the last frame: when one moves, the view follows.
     focus_at: BTreeMap<u64, egui::Pos2>,
+    /// The tasks these cards were of.
+    focus_of: BTreeSet<u64>,
     /// The flight of the view to the focused tasks, while it runs.
     flight: Option<Flight>,
-    /// The tasks the filters let through, in focus while no task or session is.
-    matches: Matches,
+    way: Way,
+    /// The view of the page in this frame.
+    eye: Option<Frame>,
+    /// What the page says over the graph, and until when.
+    notice: Option<(&'static str, f64)>,
     /// How many generations on each side of the focused task the flight zooms in on.
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
@@ -675,8 +675,8 @@ pub struct App {
     /// again whatever the positions are (an empty list is the positions of a graph with no card).
     wires: Vec<route::Wire>,
     wires_for: Option<Vec<(u64, i32, i32)>>,
-    /// The layer of the focus above the graph, when there is one.
-    lift: Option<Lift>,
+    /// The layers of the open levels above the graph, the lowest first.
+    lifts: Vec<Lift>,
     /// The way of the cards to the layer, inside it, or back to the ground, while they move.
     motion: Option<Motion>,
     /// The cards that were in the layer when the motion began: a task that is not drawn on the ground
@@ -694,15 +694,16 @@ struct TagView {
     graph: TaskGraph,
     /// The areas of the projects behind them.
     areas: Vec<(String, egui::Rect)>,
-    /// What it was built for: the update of the data, the filters and the geometry of the cards.
-    built_for: Option<(u64, FilterKey, Settings)>,
+    /// What it was built for: the update of the data, the filters, the change of the levels and the geometry
+    /// of the cards.
+    built_for: Option<(u64, FilterKey, u64, Settings)>,
     /// The tag that was clicked, and the one under the pointer as of the last frame, each by its
     /// project and its name: the ids change with the filters.
     selected: Option<(String, String)>,
     hover: Option<(String, String)>,
 }
 
-/// The layer a focus lifts above the graph (`lift`).
+/// The layer a level lifts above the graph (`lift`).
 struct Lift {
     /// What it was made for.
     key: LiftKey,
@@ -717,9 +718,38 @@ struct Lift {
 #[derive(Clone, PartialEq)]
 struct LiftKey {
     updates: u64,
-    focus: BTreeSet<u64>,
-    generations: usize,
+    /// The tasks the level is about (`levels::Level::up`).
+    up: BTreeSet<u64>,
+    /// Every task of it that is drawn.
+    members: HashSet<u64>,
     settings: Settings,
+}
+
+/// The cards of a layer, for the ones on their way down.
+fn cards_of(l: &Lift) -> HashMap<u64, card::Card> {
+    let nodes = l.graph.nodes_iter();
+    nodes
+        .map(|(_, n)| (n.payload().0, card::Card::from(n.props().clone())))
+        .collect()
+}
+
+/// No card of `graph` is under the pointer any more: another layer is over it.
+fn unhover(graph: &mut TaskGraph) {
+    if let Some(i) = graph.hovered_node() {
+        if let Some(n) = graph.node_mut(i) {
+            n.set_hovered(false);
+        }
+        graph.set_hovered_node(None);
+    }
+}
+
+/// The rectangle around the cards that stand at `at`, with some room.
+fn around(at: &HashMap<u64, egui::Pos2>) -> egui::Rect {
+    let size = egui::Vec2::from(card::size());
+    let card = |p: &egui::Pos2| egui::Rect::from_center_size(*p, size);
+    let all = at.values().map(card);
+    all.fold(egui::Rect::NOTHING, |a, b| a.union(b))
+        .expand(28.0)
 }
 
 /// The drawn cards, each once, are the tasks of `want`, whatever their order.
@@ -756,14 +786,9 @@ impl App {
         app
     }
 
-    /// The filters the page opens with, at the time `now`. They are no change of a filter: nothing
-    /// is picked yet that one would drop.
+    /// The look the page opens with, at the time `now`.
     fn open_filters(&mut self, now: u64) {
-        self.filters.presets = model::Presets::opening();
-        self.filters.span = self.filters.presets.span(now);
-        self.filtered_by = self.filters.key();
-        self.matches.rest = self.filters.asked();
-        self.matches.asked = self.matches.rest.clone();
+        self.look = Some(model::Presets::opening().span(now));
     }
 
     /// The app before the first graph; it needs no egui context.
@@ -781,6 +806,9 @@ impl App {
             areas: areas::Params::default(),
             gradient: true,
             filters: Filters::default(),
+            levels: Levels::default(),
+            levels_for: (0, focus::GENERATIONS, 0),
+            look: None,
             axis: None,
             session_text: Pick::default(),
             session_projects: Pick::default(),
@@ -806,11 +834,13 @@ impl App {
             filtered_by: FilterKey::default(),
             selected: None,
             multi: BTreeSet::new(),
-            focus: BTreeSet::new(),
             focus_at: BTreeMap::new(),
+            focus_of: BTreeSet::new(),
             flight: None,
             focus_gens: focus::GENERATIONS,
-            matches: Matches::default(),
+            way: Way::default(),
+            eye: None,
+            notice: None,
             published: BTreeSet::new(),
             new_task: NewTask::default(),
             new_id: None,
@@ -833,7 +863,7 @@ impl App {
             markdown: CommonMarkCache::default(),
             wires: Vec::new(),
             wires_for: None,
-            lift: None,
+            lifts: Vec::new(),
             motion: None,
             ghosts: HashMap::new(),
             unlaid: false,
@@ -1061,16 +1091,18 @@ impl App {
         model::relabel(&mut self.graph, &shown, self.settings.title_chars);
     }
 
-    /// The filtered set: the tasks of the states whose chips are on (of any state when none is),
-    /// made in the interval of time, that the search finds when there is one.
+    /// The filtered set: the tasks of the open level that the picks let through. At the base with no pick
+    /// it is the look of the opening, while it is on.
     fn filtered(&self) -> HashSet<u64> {
-        let mut set = model::by_state(&self.input, self.filters.chips);
-        set.retain(|id| self.filters.span.holds(*id));
-        if self.searching() {
-            let found = self.found();
-            set.retain(|id| found.contains(id));
+        let cut = self.filters.cut();
+        let data = self.levels.data();
+        match self.look.filter(|_| cut.is_empty() && data.is_none()) {
+            Some(span) => {
+                let ids = self.input.nodes.iter().map(|t| t.id);
+                ids.filter(|id| span.holds(*id)).collect()
+            }
+            None => cut.pass(&self.input, data),
         }
-        set
     }
 
     /// The tasks drawn, by the switch: every task (`Show::All`), or the filtered set (`Show::Match`). A
@@ -1105,7 +1137,8 @@ impl App {
         }
         self.view = next;
         // the layer of a focus is made again from the ground of this tab
-        (self.lift, self.motion) = (None, None);
+        self.lifts.clear();
+        self.motion = None;
         if next == View::Tags {
             // no card of a task is there to be replayed, held or hovered
             self.replay = None;
@@ -1116,7 +1149,7 @@ impl App {
         self.wires_for = None;
         self.flight = None;
         // each tab has a view of its own
-        self.matches.stay();
+        self.way.stay();
         self.focus_at.clear();
         // the collapsed settings of the new tab start closed
         self.epoch += 1;
@@ -1135,12 +1168,14 @@ impl App {
     }
 
     /// Whether the closed tasks are asked for: the server gives them only then. With every
-    /// task drawn they are, and with a pick, whose cones go through the closed ones too; else the
-    /// chips say whether a closed one can pass.
+    /// task drawn they are, with a pick, whose cones go through the closed ones too, and with a level, for
+    /// the ones of any branch are counted again at each update; else the chips say whether a closed one
+    /// can pass.
     fn asks_all(&self) -> bool {
         self.filters.show != Show::Match
             || self.filters.chips.may_show_closed()
             || !self.picks().is_empty()
+            || !self.levels.is_empty()
     }
 
     /// A change of the drawn set (a filter, a search, a replay, new tasks) is made in the graph in
@@ -1529,7 +1564,7 @@ impl App {
             let mut meta = MetadataFrame::new(None).load(ui);
             meta.pan -= 2.0 * (corner - was);
             meta.save(ui);
-            if let Some(before) = &mut self.matches.before {
+            if let Some(before) = &mut self.way.before {
                 before.pan -= corner - was;
             }
         }
@@ -1596,7 +1631,7 @@ impl App {
             return self.tag(&v.selected).map(|n| v.tags.near(n.id));
         }
         let picks = self.picks();
-        if picks.is_empty() || self.lift.is_some() {
+        if picks.is_empty() || !self.lifts.is_empty() {
             return None;
         }
         Some(model::cones(&self.input, &picks))
@@ -1620,14 +1655,155 @@ impl App {
     }
 
     /// Focuses the task `id`: it is the selection, its card is the focused one, and the view
-    /// starts its flight to it at the time `now` of the page.
+    /// starts its flight to it at the time `now` of the page. A task that is not there is not focused.
     fn focus_on(&mut self, id: u64, now: f64) {
+        if !self.input.nodes.iter().any(|t| t.id == id) {
+            return;
+        }
         self.show_tasks();
-        self.multi.clear();
-        self.selected = Some(id);
-        self.focus = BTreeSet::from([id]);
-        self.session_focus = None;
-        self.fly(now);
+        if self.open_focus(BTreeSet::from([id]), None, now) {
+            self.multi.clear();
+            self.selected = Some(id);
+            self.session_focus = None;
+        }
+    }
+
+    /// Opens the level of a focus, or flies to it again when it is open; the picks of the filters go.
+    /// Returns false when there are too many levels.
+    fn open_focus(&mut self, ids: BTreeSet<u64>, session: Option<(u64, String)>, now: f64) -> bool {
+        self.count_levels();
+        let base = self.levels.data().is_none();
+        let opened = self.levels.focus(ids, session, &self.input);
+        if self.opened(opened, base, now) {
+            self.filters.clear();
+            self.filtered_by = self.filters.key();
+            return true;
+        }
+        false
+    }
+
+    /// Opens the level of the filter `cut`.
+    fn open_filter(&mut self, cut: Cut, now: f64) -> bool {
+        self.count_levels();
+        let base = self.levels.data().is_none();
+        if cut.pass(&self.input, self.levels.data()).is_empty() {
+            self.notice = Some(("nothing matches in this level", now + NOTICE_SECS));
+            return false;
+        }
+        let opened = self.levels.open(levels::By::Filter(cut), &self.input);
+        self.opened(opened, base, now)
+    }
+
+    /// A level was opened, from the base when `base` is true: the view flies to it. When there are too
+    /// many the page says so.
+    fn opened(&mut self, opened: Result<(), levels::Full>, base: bool, now: f64) -> bool {
+        if opened.is_err() {
+            let text = "10 levels are the limit: go down one first";
+            self.notice = Some((text, now + NOTICE_SECS));
+            return false;
+        }
+        self.way.homing = false;
+        if self.view != View::Tags {
+            if base && self.way.before.is_none() {
+                self.way.before = self.eye;
+            }
+            self.fly(now);
+        }
+        true
+    }
+
+    /// The picks of the filters become a level. Nothing to pick, or nothing found, opens none.
+    fn confirm(&mut self, now: f64) -> bool {
+        self.way.due = None;
+        let cut = self.filters.cut();
+        if cut.is_empty() || !self.open_filter(cut, now) {
+            return false;
+        }
+        self.filters.clear();
+        true
+    }
+
+    /// Another level is open after one was closed: the view flies to it, or at the base back to where it
+    /// was before the first level.
+    fn left(&mut self, now: f64) {
+        self.way.homing = false;
+        if self.view == View::Tags {
+            return;
+        }
+        if self.levels.data().is_some() {
+            self.fly(now);
+        } else if self.way.before.is_some() {
+            self.fly(now);
+            self.way.homing = true;
+        } else {
+            self.flight = None;
+        }
+    }
+
+    /// Esc: the picks of the filters go first, then the open level. A clicked session with no card has no
+    /// level, and is in focus until then.
+    fn step_down(&mut self, now: f64) {
+        if !self.filters.cut().is_empty() {
+            self.filters.clear();
+        } else if self.levels.data().is_some() {
+            self.levels.down();
+            self.session_landed = true;
+            self.left(now);
+        } else {
+            self.session_landed = true;
+        }
+    }
+
+    /// To the base, with no pick of the filters.
+    fn go_base(&mut self, now: f64) {
+        self.filters.clear();
+        self.session_landed = true;
+        if self.levels.data().is_some() {
+            self.levels.base();
+            self.left(now);
+        }
+    }
+
+    /// The filter of the level `depth` is changed: its values are picks again, on the level below it.
+    fn reopen(&mut self, depth: usize, now: f64) {
+        let cut = self.levels.reopen(depth);
+        self.filters.put(cut);
+        self.left(now);
+    }
+
+    /// Counts the tasks of the levels again when the tasks, the generations of a focus or the day changed.
+    fn count_levels(&mut self) {
+        let key = (self.updates, self.focus_gens, now_secs() / 86400);
+        if std::mem::replace(&mut self.levels_for, key) == key {
+            return;
+        }
+        let was = self.levels.top().cloned();
+        self.levels
+            .refresh(&self.input, now_secs(), self.focus_gens);
+        let filter = |l: &levels::Level| matches!(l.by, levels::By::Filter(_));
+        self.way.changed |= match (&was, self.levels.top()) {
+            (Some(was), Some(top)) => filter(top) && was.set != top.set,
+            // between the proposals and the tasks of a clicked session there is no card for a moment
+            (Some(_), None) => self.session_focus.is_none() || self.session_landed,
+            _ => false,
+        };
+    }
+
+    /// The tasks in focus: the ones the open level focuses, none when a filter opened it.
+    fn focus(&self) -> &BTreeSet<u64> {
+        static NONE: BTreeSet<u64> = BTreeSet::new();
+        match self.levels.top().map(|l| &l.by) {
+            Some(levels::By::Focus { ids, .. }) => ids,
+            _ => &NONE,
+        }
+    }
+
+    /// The session whose tasks the open level focuses.
+    fn level_session(&self) -> Option<u64> {
+        match self.levels.top().map(|l| &l.by) {
+            Some(levels::By::Focus { session, .. }) => session.as_ref().map(|s| s.0),
+            _ => None,
+        }
     }
 
     /// A task has no card in the tab `tags`: the tree opens for a focus.
@@ -1649,48 +1825,67 @@ impl App {
     fn focus_session(&mut self, id: u64, now: f64) {
         self.show_tasks();
         self.session_landed = false;
-        self.pick_session(id);
-        self.fly(now);
-        if self.focus.is_empty() {
-            self.flight = None;
+        let cards = self.session_cards(id);
+        // one with no card has no level: it is only the clicked one
+        let session = (id, self.claude_of(id));
+        if cards.is_empty() || self.open_focus(cards, Some(session), now) {
+            self.pick_session(id);
         }
     }
 
-    /// The cards of the session `id` become the selection and the focus.
+    fn claude_of(&self, id: u64) -> String {
+        self.session(id).map_or(String::new(), |s| s.claude.clone())
+    }
+
+    /// The cards of the session `id` become the selection.
     fn pick_session(&mut self, id: u64) {
         let cards = self.session_cards(id);
         // one task is the plain selection, as after a click
         self.selected = cards.first().copied().filter(|_| cards.len() == 1);
         self.multi = if cards.len() > 1 {
-            cards.clone()
+            cards
         } else {
             BTreeSet::new()
         };
-        self.focus = cards;
         self.session_focus = Some(id);
-        self.session_claude = self.session(id).map_or(String::new(), |s| s.claude.clone());
+        self.session_claude = self.claude_of(id);
     }
 
-    /// The session of the card that was clicked goes on: what it adds joins the selection, and the
-    /// focus unless the owner ended it, with no flight. One whose id is gone may have got its
-    /// goal, and with it another id (`successor`); else the focus ends.
+    /// The sessions in the levels go on, and so does the one of the card that was clicked: what it adds
+    /// joins the selection, and its level unless the owner left it, with no flight. One whose id is gone may
+    /// have got its goal, and with it another id (`successor`); else its tasks stay in focus without it.
     fn follow_session(&mut self) {
+        let mut levels = std::mem::take(&mut self.levels);
+        levels.follow(|id, claude| {
+            let id = self.goes_on(id, claude)?;
+            Some((id, self.claude_of(id), self.session_cards(id)))
+        });
+        self.levels = levels;
+        self.count_levels();
         let Some(id) = self.session_focus else { return };
-        let there = self.session(id).map(|s| s.id);
-        let Some(id) = there.or_else(|| self.successor()) else {
+        let Some(id) = self.goes_on(id, &self.session_claude) else {
             self.session_focus = None;
             return;
         };
         self.pick_session(id);
-        if self.session_landed {
-            self.focus.clear();
+        let cards = self.session_cards(id);
+        if !self.session_landed && !cards.is_empty() && self.level_session() != Some(id) {
+            // too many levels: it is only selected
+            let session = Some((id, self.claude_of(id)));
+            self.session_landed = self.levels.focus(cards, session, &self.input).is_err();
         }
     }
 
-    /// The session that took the place of the clicked one, whose id is gone: the last running one
+    /// The id of the session `id` now, or of the one that took its place.
+    fn goes_on(&self, id: u64, claude: &str) -> Option<u64> {
+        let there = self.session(id).map(|s| s.id);
+        there.or_else(|| self.successor(claude))
+    }
+
+    /// The session that took the place of one whose id is gone: the last running one
     /// of the same Claude Code session, else its saved plan. One of the history is other work.
-    fn successor(&self) -> Option<u64> {
-        let same = |s: &&model::Session| !s.claude.is_empty() && s.claude == self.session_claude;
+    fn successor(&self, claude: &str) -> Option<u64> {
+        let same = |s: &&model::Session| !s.claude.is_empty() && s.claude == claude;
         let running = self.input.sessions.iter().rfind(same);
         let next = running.or_else(|| self.input.planned.iter().rfind(same));
         next.map(|s| s.id)
@@ -1701,14 +1896,13 @@ impl App {
         all.find(|s| s.id == id)
     }
 
-    /// The session in focus: the clicked one, while the view holds on to its tasks. One with no
-    /// card has nothing to hold on to: it is in focus until the owner ends that (`end_focus`). It is
+    /// The session in focus: the one whose tasks the open level focuses. A clicked one with no
+    /// card has no level: it is in focus until the owner ends that (`step_down`). It is
     /// the one `session` finds: another of the history may have its id.
     fn focused_session(&self) -> Option<&model::Session> {
-        let id = self.session_focus?;
-        let bare = || !self.session_landed && self.session_cards(id).is_empty();
-        let focused = !self.focus.is_empty() || bare();
-        self.session(id).filter(|_| focused)
+        let bare = |id: &u64| !self.session_landed && self.session_cards(*id).is_empty();
+        let clicked = || self.session_focus.filter(bare);
+        self.session(self.level_session().or_else(clicked)?)
     }
 
     /// The cards of the session `id`; none for one the page does not know.
@@ -1717,137 +1911,97 @@ impl App {
             .map_or(BTreeSet::new(), |s| model::session_cards(&self.input, s))
     }
 
-    /// The tasks are focused while they are the selection: when the selection changes, the focus
-    /// and its flight end. So does the clicked session, whose summary outlives a focus the owner
-    /// ended with Esc.
+    /// The clicked session has the right bar while its tasks are the selection. A level with no task has
+    /// nothing to fly to.
     fn hold_focus(&mut self) {
         let picks = self.picks();
-        if picks != self.focus && !self.focus.is_empty() {
-            self.focus.clear();
-            self.flight = None;
-        }
         let other = |id| self.session_cards(id) != picks;
         if self.session_focus.is_some_and(other) {
             self.session_focus = None;
         }
-        if self.lifted().0.is_empty() && !self.matches.homing {
+        if self.lifted().is_empty() && !self.way.homing {
             self.flight = None;
         }
     }
 
-    /// The tasks that are lifted, and how many generations go up with them: the focus, else the tasks the filters
-    /// let through, which go alone.
-    fn lifted(&self) -> (&BTreeSet<u64>, usize) {
-        match self.focus.is_empty() {
-            true => (&self.matches.set, 0),
-            false => (&self.focus, self.focus_gens),
-        }
+    /// The tasks the open level is about; none at the base.
+    fn lifted(&self) -> BTreeSet<u64> {
+        self.levels.top().map(|l| l.up()).unwrap_or_default()
     }
 
-    /// Focuses the tasks the filters let through once a change of them has rested, at the time `now` with the
-    /// page at `view`. With the filters as the page opened, or with none, the view goes back to where it was. An
-    /// update of the tasks changes the set at once. Returns how long the change still has to rest.
-    fn settle(&mut self, now: f64, view: Frame) -> Option<f64> {
-        let tasks = self.view != View::Tags;
-        let asked = self.filters.asked();
-        let m = &mut self.matches;
-        if asked != m.asked {
-            (m.asked, m.due, m.homing) = (asked, Some(now + FILTER_REST), false);
-            if tasks {
-                m.before.get_or_insert(view);
-            }
-        } else if m.homing && self.flight.is_none() {
+    /// Opens the level of the filters once a change of them has rested, at the time `now`. A text waits for
+    /// the enter. The view follows a level that an update changed. Returns how long the change still has to
+    /// rest.
+    fn settle(&mut self, now: f64) -> Option<f64> {
+        if self.way.homing && self.flight.is_none() {
             // something else ended the way back
-            m.stay();
+            self.way.stay();
         }
-        if let Some(left) = m.due.map(|due| due - now).filter(|left| *left > 0.0) {
+        if std::mem::take(&mut self.way.changed) && !self.held {
+            self.left(now);
+        }
+        let asked = Cut {
+            texts: Values::default(),
+            ..self.filters.cut()
+        };
+        if asked != self.way.asked {
+            self.way.due = (!asked.is_empty()).then_some(now + FILTER_REST);
+            self.way.asked = asked;
+        }
+        let left = self.way.due? - now;
+        if left > 0.0 {
             return Some(left);
         }
-        let rested = m.due.take().is_some();
-        if !rested && !(m.on && m.updates != self.updates) {
-            return None;
-        }
-        let found: BTreeSet<u64> = self.filtered().into_iter().collect();
-        let all = found.len() == self.input.nodes.len();
-        let free = self.focus.is_empty();
-        let m = &mut self.matches;
-        m.updates = self.updates;
-        if rested && (all || m.asked == m.rest) {
-            m.end();
-            if m.before.is_some() && free && tasks {
-                m.homing = true;
-                self.fly(now);
-            } else {
-                m.stay();
-            }
-            return None;
-        }
-        let changed = m.set != found;
-        (m.on, m.set) = (true, found);
-        let goes = rested || changed && !self.held;
-        if goes && free && tasks && !self.matches.set.is_empty() {
-            self.fly(now);
-        }
+        self.confirm(now);
         None
+    }
+
+    /// Esc and `r`, when nothing else takes the keys: one level down, and to the base. Esc in a replay ends
+    /// only that.
+    fn level_keys(&mut self, ctx: &egui::Context) {
+        let (now, esc, reset) = ctx.input(|i| {
+            let reset = i.key_pressed(egui::Key::R) && !i.modifiers.any();
+            (i.time, i.key_pressed(egui::Key::Escape), reset)
+        });
+        if esc && self.replay.is_none() {
+            self.step_down(now);
+            ctx.request_repaint();
+        }
+        if reset {
+            // the view is fitted, not taken back
+            self.way.stay();
+            self.go_base(now);
+            ctx.request_repaint();
+        }
     }
 
     /// The owner takes the view in the hand: the wheel or a pinch over the graph (a drag of the
     /// canvas does it too, see `ui`) end the flight where it is, and from then on the view does not
-    /// follow the focus (`held`). Space ends the flight too, for it fits the view; Esc and `r` end
-    /// the focus (`end_focus`). A press only ends the flight: it may take a card, which does not
-    /// move the view.
+    /// follow the open level (`held`). Space ends the flight too, for it fits the view. A press only ends
+    /// the flight: it may take a card, which does not move the view.
     fn take_view(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        let focused = !self.focus.is_empty() || self.focused_session().is_some();
-        let m = &self.matches;
-        if !focused && m.set.is_empty() && m.before.is_none() {
+        if self.levels.data().is_none() && self.way.before.is_none() {
             return;
         }
         let typed = ui.ctx().egui_wants_keyboard_input();
-        let key = |k| !typed && ui.input(|i| i.key_pressed(k));
+        let space = !typed && ui.input(|i| i.key_pressed(egui::Key::Space));
         let (press, zoom) = ui.input(|i| {
             let over = i.pointer.hover_pos().is_some_and(|p| rect.contains(p));
             let zoom = i.smooth_scroll_delta != egui::Vec2::ZERO || i.zoom_delta() != 1.0;
             (over && i.pointer.any_pressed(), over && zoom)
         });
-        let space = key(egui::Key::Space);
         if press || zoom || space {
             self.flight = None;
-            if zoom || space || self.matches.homing {
-                self.matches.stay();
+            if zoom || space || self.way.homing {
+                self.way.stay();
             }
         }
         if zoom || space {
             self.held = zoom;
         }
-        let reset = key(egui::Key::R);
-        // Esc in a replay ends only that
-        let esc = key(egui::Key::Escape) && self.replay.is_none();
-        if reset || esc {
-            self.flight = None;
-            self.end_focus(ui.ctx());
-        }
-        // a focus goes first, and the tasks of the filters come back
-        if reset || esc && !focused {
-            self.matches.end();
-            ui.ctx().request_repaint();
-        }
-        if reset || esc && self.matches.homing {
-            self.matches.stay();
-        }
     }
 
-    /// The focused tasks are only selected from now on: the view does not follow them any more.
-    fn end_focus(&mut self, ctx: &egui::Context) {
-        if !self.focus.is_empty() || self.focused_session().is_some() {
-            self.focus.clear();
-            self.session_landed = true;
-            self.flight = None;
-            // the golden border goes with the next frame
-            ctx.request_repaint();
-        }
-    }
-
-    /// The view follows the focused tasks: when the card of one has moved since the last frame
+    /// The view follows the tasks of the open level: when the card of one has moved since the last frame
     /// (the trees went in another order, a link came), or none of the cards is left and others are
     /// there (the proposals of a session became tasks), a flight to them starts at the time `now`.
     /// Not to a card in the hand, not on the ground of the areas and in a replay, where the cards move all the
@@ -1855,17 +2009,23 @@ impl App {
     /// view by hand.
     fn follow(&mut self, now: f64) {
         // the places stay noted while a session has no card, between its proposals and its tasks
-        let led = self.focus.is_empty();
-        if led && self.matches.set.is_empty() {
+        let ids = self.lifted();
+        if ids.is_empty() {
             return;
         }
         // other tasks are followed now: they did not move
-        if self.matches.led != led {
-            self.matches.led = led;
+        let was = std::mem::replace(&mut self.focus_of, ids);
+        let ids = &self.focus_of;
+        if !was.is_empty()
+            && self
+                .input
+                .nodes
+                .iter()
+                .any(|t| was.contains(&t.id) && !ids.contains(&t.id))
+        {
             self.focus_at.clear();
         }
         let cards = self.cards().into_iter();
-        let ids = self.lifted().0;
         let at: BTreeMap<u64, egui::Pos2> = cards
             .filter(|(id, _)| ids.contains(id))
             .map(|(id, card)| (id, card.center()))
@@ -1877,7 +2037,7 @@ impl App {
             .any(|(id, p)| was.get(id).is_some_and(|w| w.distance(*p) > 0.5));
         let others = !was.is_empty() && !was.keys().any(|id| self.focus_at.contains_key(id));
         // the cards of a layer stand still in both tabs, the ones of the areas do not
-        let still = (self.lift.is_some() || self.view == View::Tree)
+        let still = (!self.lifts.is_empty() || self.view == View::Tree)
             && self.replay.is_none()
             && self.grab.is_none();
         if (moved || others) && still && !self.fit && !self.held {
@@ -1885,60 +2045,60 @@ impl App {
         }
     }
 
-    /// Makes the layer of the focus, or takes it away with the focus. It is made again when what it
-    /// depends on changes; then the focused cards stay where they are, and a new focus starts from
-    /// their places on the ground. The ground, `graph`, never changes by it. A replay has no layer,
+    /// Makes the layers of the open levels, or takes them away with the levels. One is made again when what
+    /// it depends on changes; then its cards stay where they are, and a new one starts from
+    /// their places on what is under it. The ground, `graph`, never changes by it. A replay has no layer,
     /// and the first layout of the ground comes before one.
     fn raise(&mut self, now: f64) {
         if self.view == View::Tags || self.replay.is_some() || self.unlaid {
-            (self.lift, self.motion) = (None, None);
+            self.lifts.clear();
+            self.motion = None;
         } else {
-            self.make_layer(now);
+            self.count_levels();
+            self.make_layers(now);
         }
         self.move_cards(now);
     }
 
-    /// The part of `raise` that makes the layer or takes it away, with the motion between the two.
-    fn make_layer(&mut self, now: f64) {
-        let (up, generations) = self.lifted();
-        if up.is_empty() {
-            return self.land(now);
+    /// What the layers of the open levels depend on, the lowest first. A level with nothing drawn has no
+    /// layer, and neither have the ones above it.
+    fn lift_keys(&self) -> Vec<LiftKey> {
+        let levels = self.levels.shown();
+        if levels.is_empty() {
+            return Vec::new();
         }
-        let up = up.clone();
-        let key = LiftKey {
+        // what the switch hides is not in a layer either
+        let shown = self.shown_ids();
+        let key = |l: &levels::Level| LiftKey {
             updates: self.updates,
-            focus: up.clone(),
-            generations,
+            up: l.up(),
+            members: l.set.intersection(&shown).copied().collect(),
             settings: self.settings.clone(),
         };
-        if self.lift.as_ref().is_some_and(|l| l.key == key) {
-            return;
-        }
-        let mut members = lift::members(&self.input, &up, generations);
-        // what the switch hides is not in the layer either
-        let shown = self.shown_ids();
-        members.retain(|id| shown.contains(id));
-        if members.is_empty() {
-            return self.land(now);
-        }
-        let layer = model::only(&self.input, &members);
-        let ground = self.ground();
+        let keys = levels.iter().map(key);
+        keys.take_while(|k| !k.members.is_empty()).collect()
+    }
+
+    /// The layer of `key` over cards that stand at `below`. The tasks it is about stay where they are in
+    /// the layer `was` that it takes the place of, else at their places below.
+    fn build_layer(
+        &self,
+        key: LiftKey,
+        was: Option<&Lift>,
+        below: &HashMap<u64, egui::Pos2>,
+    ) -> Lift {
+        let layer = model::only(&self.input, &key.members);
         let s = &self.settings;
         let step = egui::vec2(s.card_w + s.level_gap, s.card_h + s.row_gap);
-        let mut at = lift::places(&layer, &ground, step);
-        let (air, shade) = (self.air(now), self.shade(now));
-        let was = self.lift.take();
-        // the focused cards of the layer that was there, when it had one of them in focus too
+        let mut at = lift::places(&layer, below, step);
         let stay = |l: &Lift| -> HashMap<u64, egui::Pos2> {
-            let both = l.key.focus.intersection(&up);
+            let both = l.key.up.intersection(&key.up);
             both.filter_map(|id| Some((*id, *l.at.get(id)?))).collect()
         };
-        let mut fixed = was.as_ref().map(stay).unwrap_or_default();
-        // the tasks of the filters come back after a focus they had no part in: they may be out of sight
-        let lost = was.is_some() && fixed.is_empty() && self.picks().is_empty();
+        let mut fixed = was.map(stay).unwrap_or_default();
         if fixed.is_empty() {
-            let own = up.iter();
-            fixed = own.filter_map(|id| Some((*id, *ground.get(id)?))).collect();
+            let own = key.up.iter();
+            fixed = own.filter_map(|id| Some((*id, *below.get(id)?))).collect();
         }
         lift::anchor(&mut at, &fixed);
         let mut graph = model::build(&layer, self.settings.title_chars);
@@ -1952,53 +2112,84 @@ impl App {
             }
         }
         let cards = route_cards(&placed(&graph));
-        let wires = self.tree_wires(&cards, &members);
-        // the owner changed the picture of the layer: the view is fitted to it again
-        let same = |k: &LiftKey| k.updates == key.updates && k.focus == key.focus;
-        let changed = was.as_ref().is_some_and(|l| same(&l.key) && l.at != at);
-        // the same picture with other texts: the cards go on as they do
-        if was.as_ref().is_none_or(|l| l.at != at) {
-            self.motion = Some(Motion::new(&air, &at, &ground, shade));
-            self.keep_ghosts(was.as_ref());
-        }
-        self.lift = Some(Lift {
+        let wires = self.tree_wires(&cards, &key.members);
+        Lift {
             key,
             at,
             graph,
             wires,
-        });
-        // and so it is when the layer comes back with no flight of its own: after a change of tab,
-        // at the end of a replay
-        let back = (was.is_none() || lost) && self.flight.is_none();
-        if changed || back {
-            self.fly(now);
-        }
-        // the ground has no pointer over it while the layer is there
-        if let Some(i) = self.graph.hovered_node() {
-            if let Some(n) = self.graph.node_mut(i) {
-                n.set_hovered(false);
-            }
-            self.graph.set_hovered_node(None);
         }
     }
 
-    /// The focus is over: the cards of its layer go back to the ground, which has the page at once.
-    fn land(&mut self, now: f64) {
-        if self.lift.is_none() {
+    /// The part of `raise` that makes the layers or takes them away, with the motion to the top one.
+    fn make_layers(&mut self, now: f64) {
+        let keys = self.lift_keys();
+        if keys.iter().eq(self.lifts.iter().map(|l| &l.key)) {
             return;
         }
-        let none = HashMap::new();
-        let mut down = Motion::new(&self.air(now), &none, &none, self.shade(now));
-        down.start(now);
-        let was = self.lift.take();
-        self.keep_ghosts(was.as_ref());
-        self.motion = Some(down);
-    }
-
-    fn keep_ghosts(&mut self, was: Option<&Lift>) {
-        for (_, n) in was.iter().flat_map(|l| l.graph.nodes_iter()) {
-            let card = card::Card::from(n.props().clone());
-            self.ghosts.insert(n.payload().0, card);
+        let (mut air, shade) = (self.air(now), self.shade(now));
+        let old = std::mem::take(&mut self.lifts);
+        let (had, has) = (old.len(), keys.len());
+        // the layers that go, and the one that is on the top now, have their cards where they stand
+        for l in old.iter().skip(has.saturating_sub(1)).rev() {
+            for (id, at) in &l.at {
+                air.entry(*id).or_insert(Spot::up(*at));
+            }
+        }
+        let ghosts: HashMap<_, _> = old.iter().flat_map(cards_of).collect();
+        let top = old.last().map(|l| (l.key.clone(), l.at.clone()));
+        let ground = self.ground();
+        let mut same = true;
+        let mut old = old.into_iter();
+        for key in keys {
+            let was = old.next();
+            same &= was.as_ref().is_some_and(|l| l.key == key);
+            let lift = match was {
+                Some(was) if same => was,
+                was => {
+                    let below = self.lifts.last().map_or(&ground, |l| &l.at);
+                    self.build_layer(key, was.as_ref(), below)
+                }
+            };
+            self.lifts.push(lift);
+        }
+        // the graph under the top layer has no pointer over it
+        unhover(&mut self.graph);
+        if let Some((_, lower)) = self.lifts.split_last_mut() {
+            lower.iter_mut().for_each(|l| unhover(&mut l.graph));
+        }
+        let Some((last, lower)) = self.lifts.split_last() else {
+            // the cards go back to the ground, which has the page at once
+            let none = HashMap::new();
+            let mut down = Motion::new(&air, &none, &none, shade);
+            down.start(now);
+            (self.motion, self.ghosts) = (Some(down), ghosts);
+            return;
+        };
+        let moved = top.as_ref().is_none_or(|(_, at)| *at != last.at);
+        // the owner changed the picture of the layer: the view is fitted to it again
+        let changed = |k: &LiftKey| k.updates == last.key.updates && k.up == last.key.up;
+        let changed = moved && had == has && top.as_ref().is_some_and(|(k, _)| changed(k));
+        // the same picture with other texts: the cards go on as they do
+        if moved || had != has {
+            // a card that stays in a lower layer is there already
+            air.retain(|id, _| {
+                last.at.contains_key(id) || !lower.iter().any(|l| l.at.contains_key(id))
+            });
+            // the shade over the layer that is the top one no more begins; the one over the one that is
+            // the top one again was there
+            let shade = match had.cmp(&has) {
+                std::cmp::Ordering::Less if had > 0 => 0.0,
+                std::cmp::Ordering::Greater => 1.0,
+                _ => shade,
+            };
+            self.motion = Some(Motion::new(&air, &last.at, &self.rests(), shade));
+            self.ghosts = ghosts;
+        }
+        // and so it is when the layer comes back with no flight of its own: after a change of tab,
+        // at the end of a replay
+        if (changed || had == 0) && self.flight.is_none() {
+            self.fly(now);
         }
     }
 
@@ -2021,7 +2212,7 @@ impl App {
             self.ghosts.clear();
         }
         let seen = air.iter().map(|(id, s)| (*id, s.seen));
-        card::set_seen(match &mut self.lift {
+        card::set_seen(match self.lifts.last_mut() {
             Some(l) => {
                 let nodes = l.graph.nodes_iter().map(|(i, n)| (i, n.payload().0));
                 let nodes: Vec<_> = nodes.filter(|_| moved).collect();
@@ -2043,38 +2234,46 @@ impl App {
         nodes.map(|(_, n)| (n.payload().0, n.location())).collect()
     }
 
-    /// The cards that are not on the ground at the time `now`: the ones of the layer, and the ones
-    /// on their way down.
+    /// The places of the cards under the top layer: in the highest layer that has them, else on the ground.
+    fn rests(&self) -> HashMap<u64, egui::Pos2> {
+        let mut out = self.ground();
+        if let Some((_, lower)) = self.lifts.split_last() {
+            out.extend(lower.iter().flat_map(|l| &l.at));
+        }
+        out
+    }
+
+    /// The cards of the top layer at the time `now`, and the ones on their way down.
     fn air(&self, now: f64) -> BTreeMap<u64, Spot> {
-        match (&self.motion, &self.lift) {
-            (Some(m), _) => m.spots(&self.ground(), now),
+        match (&self.motion, self.lifts.last()) {
+            (Some(m), _) => m.spots(&self.rests(), now),
             (None, Some(l)) => l.at.iter().map(|(id, p)| (*id, Spot::up(*p))).collect(),
             (None, None) => BTreeMap::new(),
         }
     }
 
-    /// How dark the shade over the ground is, 0 to 1.
+    /// How dark the shade under the top layer is, 0 to 1.
     fn shade(&self, now: f64) -> f32 {
-        let still = if self.lift.is_some() { 1.0 } else { 0.0 };
+        let still = if self.lifts.is_empty() { 0.0 } else { 1.0 };
         self.motion.as_ref().map_or(still, |m| m.shade(now))
     }
 
     /// How much of the wires of the layer is seen: they are routed for the places the cards go to,
     /// and come when the cards are nearly there.
     fn wires_seen(&self, now: f64) -> f32 {
-        let part = self.motion.as_ref().filter(|_| self.lift.is_some());
+        let part = self.motion.as_ref().filter(|_| !self.lifts.is_empty());
         part.map_or(1.0, |m| ((m.part(now) - 0.6) / 0.4).clamp(0.0, 1.0))
     }
 
-    /// The graph the owner looks at and clicks: the layer of a focus, else the ground.
+    /// The graph the owner looks at and clicks: the top layer, else the ground.
     fn front(&self) -> &TaskGraph {
-        self.lift.as_ref().map_or(&self.graph, |l| &l.graph)
+        self.lifts.last().map_or(&self.graph, |l| &l.graph)
     }
 
     /// The places of the drawn cards on the canvas: of the tasks, or of the tags in their tab. With
     /// a layer it is the cards of the layer, where they stand when they do not move.
     fn cards(&self) -> HashMap<u64, egui::Rect> {
-        match (self.view, &self.lift) {
+        match (self.view, self.lifts.last()) {
             (View::Tags, _) => placed(&self.tag_view.graph),
             (_, None) => placed(&self.graph),
             (_, Some(l)) => {
@@ -2094,8 +2293,8 @@ impl App {
             let cards = ids.filter_map(|id| cards.get(id).copied());
             cards.reduce(|a, b| a.union(b))
         };
-        let (up, generations) = self.lifted();
-        let near = lift::members(&self.input, up, generations);
+        let up = self.lifted();
+        let near = self.levels.data()?;
         let waits = self.motion.as_ref().is_some_and(|m| m.waits());
         let task = if waits {
             of(&mut up.iter(), &placed(self.front()))
@@ -2112,10 +2311,10 @@ impl App {
         let Some(mut flight) = self.flight else {
             return;
         };
-        let home = self.matches.before.filter(|_| self.matches.homing);
+        let home = self.way.before.filter(|_| self.way.homing);
         // a new focus has no layer yet: the flight starts when it has
-        let up = self.lifted().0;
-        if home.is_none() && self.lift.as_ref().is_some_and(|l| l.key.focus != *up) {
+        let waits = |l: &Lift| l.key.up != self.lifted();
+        if home.is_none() && self.lifts.last().is_some_and(waits) && !self.lifted().is_empty() {
             ui.ctx().request_repaint();
             return;
         }
@@ -2141,7 +2340,7 @@ impl App {
         meta.save(ui);
         self.flight = (!over).then_some(flight);
         if over && home.is_some() {
-            self.matches.stay();
+            self.way.stay();
         }
         // the frames of the flight come one after another, with no input to wake the page
         ui.ctx().request_repaint();
@@ -2154,7 +2353,7 @@ impl App {
     /// Runs before the graph is shown; the `dragged` flag keeps the library from panning.
     /// A card of a layer stands where its layout says: it is not taken, and a drag pans the view.
     fn grab_card(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        if self.lift.is_some() && self.grab.is_none() {
+        if !self.lifts.is_empty() && self.grab.is_none() {
             return;
         }
         let (pointer, pressed, down) = ui.input(|i| {
@@ -2347,10 +2546,8 @@ impl App {
     }
 
     /// A click on a task: with `add` it toggles the task in the multiselect, else it is the one
-    /// selected.
+    /// selected. The open level stays.
     fn click(&mut self, id: u64, add: bool) {
-        // a click makes a plain selection, of the focused task too
-        self.focus.clear();
         self.session_focus = None;
         if !add {
             self.multi.clear();
@@ -2420,23 +2617,6 @@ impl App {
             PICK.with(|p| *p.borrow_mut() = Some(now.iter().copied().collect()));
             self.published = now;
         }
-    }
-
-    /// Is there a search, by text, by tags or by projects?
-    fn searching(&self) -> bool {
-        let f = &self.filters;
-        !f.text.texts().is_empty() || !f.tags.sel.is_empty() || !f.projects.sel.is_empty()
-    }
-
-    /// The tasks the search finds: the texts, the tags and the projects together.
-    fn found(&self) -> HashSet<u64> {
-        let f = &self.filters;
-        model::find(
-            &self.input,
-            &f.text.texts(),
-            &f.tags.names(),
-            &f.projects.names(),
-        )
     }
 
     /// The picks, the task of a hovered link and the ones of a hovered session card: the tasks that
@@ -2525,40 +2705,50 @@ impl App {
         (filtered.len() < self.input.nodes.len()).then_some(filtered)
     }
 
-    /// A click on a tag chip of the details: the tag is the only one of the search. The text of
-    /// the search, the projects and the other chips stay. It is a change of a filter, so the
-    /// selection goes (`drop_picks`).
-    fn filter_by_tag(&mut self, tag: String) {
-        let pick = &mut self.filters.tags;
-        pick.sel = BTreeSet::from([tag]);
-        pick.query.clear();
+    /// A click on a tag chip of the details: a level of this tag opens. It is one value, with nothing to pick
+    /// beside it. The selection goes.
+    fn filter_by_tag(&mut self, tag: String, now: f64) {
+        let tags = Values::new(BTreeSet::from([tag]), false);
+        let cut = Cut {
+            tags,
+            ..Default::default()
+        };
+        self.filter_by(cut, now);
     }
 
-    /// A click on a path chip of the details: the project is the only one of the search.
-    fn filter_by_project(&mut self, project: String) {
-        let pick = &mut self.filters.projects;
-        pick.sel = BTreeSet::from([project]);
-        pick.query.clear();
+    /// A click on a path chip of the details: a level of this project opens.
+    fn filter_by_project(&mut self, project: String, now: f64) {
+        let projects = Values::new(BTreeSet::from([project]), false);
+        let cut = Cut {
+            projects,
+            ..Default::default()
+        };
+        self.filter_by(cut, now);
     }
 
-    /// A selection and a focus are transient: a change of any filter (the text of the search,
+    fn filter_by(&mut self, cut: Cut, now: f64) {
+        if self.open_filter(cut, now) {
+            self.unpick();
+        }
+    }
+
+    /// A selection is transient: a change of any filter (the text of the search,
     /// the tags, the projects, a chip of the states, a slider of the time, what is
-    /// drawn) drops the selected task, the multiselect and the focus with its flight. A task
+    /// drawn) drops the selected task and the multiselect. It closes no level. A task
     /// picked after that stays until the next change.
     fn drop_picks(&mut self) {
         let key = self.filters.key();
-        if key == self.filtered_by {
-            return;
+        if key != self.filtered_by {
+            self.filtered_by = key;
+            self.unpick();
         }
-        self.filtered_by = key;
+    }
+
+    /// Nothing is selected any more.
+    fn unpick(&mut self) {
         self.tag_view.selected = None;
         self.selected = None;
         self.multi.clear();
-        // the flight to the tasks of the filters goes on, or its next one takes its place
-        if !self.focus.is_empty() || self.session_focus.is_some() {
-            self.flight = None;
-        }
-        self.focus.clear();
         self.session_focus = None;
     }
 
@@ -2589,12 +2779,12 @@ impl App {
     /// Colours the cards and marks the selected ones, by the state each is in.
     fn paint(&mut self) {
         let (lit, picks) = (self.lit(), self.marked());
-        let (input, focus) = (&self.input, &self.focus);
-        model::paint(&mut self.graph, input, focus, &picks, lit.as_ref());
-        if let Some(l) = &mut self.lift {
-            model::paint(&mut l.graph, input, focus, &picks, lit.as_ref());
+        let (input, focus) = (&self.input, self.focus().clone());
+        model::paint(&mut self.graph, input, &focus, &picks, lit.as_ref());
+        for l in &mut self.lifts {
+            model::paint(&mut l.graph, input, &focus, &picks, lit.as_ref());
         }
-        card::set_focused(self.focus.clone());
+        card::set_focused(focus);
         let waits = |t: &&model::Task| {
             let of = t.plan.as_ref();
             of.is_some_and(|p| p.awaits != model::Awaits::No)
@@ -2688,8 +2878,9 @@ impl App {
         out
     }
 
-    /// The shapes under the cards of a layer: the cards of the ground and its wires, then what is
-    /// over them (`air_shapes`). `meta` is the view the cards of the layer are drawn with.
+    /// The shapes under the cards of the top layer: the cards of the ground and its wires, the lower layers,
+    /// each over a shade of what is under it, then what is over them all (`air_shapes`). `meta` is the view
+    /// the cards of the layer are drawn with.
     fn ground_shapes(
         &self,
         ui: &egui::Ui,
@@ -2697,22 +2888,57 @@ impl App {
         meta: &MetadataFrame,
     ) -> Vec<egui::Shape> {
         let air = self.air(ui.input(|i| i.time));
+        let ground = self.ground();
+        let lower = self.lifts.split_last().map_or(&[][..], |(_, lower)| lower);
         let mut out = Vec::new();
-        on_canvas(ui, area, meta, |ctx| {
-            for (_, n) in self.graph.nodes_iter() {
-                if !air.contains_key(&n.payload().0) {
-                    let card = card::Card::from(n.props().clone());
-                    out.extend(card.shapes_at(n.location(), ctx));
+        for i in 0..=lower.len() {
+            // the ground, then the layers
+            let own = i.checked_sub(1).map(|i| &lower[i]);
+            let graph = own.map_or(&self.graph, |l| &l.graph);
+            let at = own.map_or(&ground, |l| &l.at);
+            // a card is drawn once, in the highest place it has
+            let above =
+                |id: &u64| air.contains_key(id) || lower[i..].iter().any(|l| l.at.contains_key(id));
+            on_canvas(ui, area, meta, |ctx| {
+                let size = egui::Vec2::from(card::size());
+                if let Some(l) = own {
+                    out.push(shade_of(area, 1.0));
+                    let below = i.checked_sub(2).map_or(&ground, |i| &lower[i].at);
+                    let left = l.at.keys().filter_map(|id| below.get(id));
+                    out.extend(left.filter_map(|p| cast(ctx, *p, 0.0, 0.5, 14.0)));
+                    out.extend(frame_of(ctx, &l.at, 1.0));
                 }
-            }
-        });
-        self.wire_shapes(&self.wires, meta, area, &mut out);
+                for (_, n) in graph.nodes_iter() {
+                    let id = n.payload().0;
+                    let Some(p) = at.get(&id).filter(|_| !above(&id)) else {
+                        continue;
+                    };
+                    let place = ctx.meta.canvas_to_screen_pos(*p);
+                    let place = egui::Rect::from_center_size(
+                        place,
+                        size * ctx.meta.canvas_to_screen_size(1.0),
+                    );
+                    if !area.intersects(place) {
+                        continue;
+                    }
+                    if own.is_some() {
+                        out.extend(cast(ctx, *p, 10.0, 1.0, 26.0));
+                        out.push(under(ctx, place, 1.0));
+                    }
+                    let card = card::Card::from(n.props().clone());
+                    out.extend(card.shapes_at(*p, ctx));
+                }
+            });
+            let wires = own.map_or(&self.wires, |l| &l.wires);
+            self.wire_shapes(wires, meta, area, &mut out);
+        }
         out.append(&mut self.air_shapes(ui, area, meta));
         out
     }
 
-    /// The shapes over the ground: the shade, the marks of the places the lifted cards left, the
-    /// cards that go down, and the shadows of the ones of the layer, which the graph view draws.
+    /// The shapes over the ground and the lower layers: the shade, the marks of the places the lifted cards
+    /// left, the frame of the top layer, the cards that go down, and the shadows of the ones of the layer,
+    /// which the graph view draws.
     fn air_shapes(
         &self,
         ui: &egui::Ui,
@@ -2720,38 +2946,30 @@ impl App {
         meta: &MetadataFrame,
     ) -> Vec<egui::Shape> {
         let now = ui.input(|i| i.time);
-        let (air, ground) = (self.air(now), self.ground());
-        let mut out = Vec::new();
+        let (air, below, shade) = (self.air(now), self.rests(), self.shade(now));
+        let mut out = vec![shade_of(area, shade)];
         on_canvas(ui, area, meta, |ctx| {
+            for (id, spot) in &air {
+                let left = below.get(id);
+                out.extend(left.and_then(|at| cast(ctx, *at, 0.0, 0.5 * spot.height, 14.0)));
+            }
+            if let Some(l) = self.lifts.last() {
+                out.extend(frame_of(ctx, &l.at, shade));
+            }
             let z = ctx.meta.canvas_to_screen_size(1.0);
             let size = egui::Vec2::from(card::size()) * z;
-            let round = egui::CornerRadius::same((6.0 * z).clamp(1.0, 30.0) as u8);
-            let card = |at| egui::Rect::from_center_size(ctx.meta.canvas_to_screen_pos(at), size);
-            let soft = |rect: egui::Rect, dark: f32, blur: f32| {
-                let color = colors().shadow.gamma_multiply(dark);
-                egui::epaint::RectShape::filled(rect, round, color).with_blur_width(blur * z)
-            };
-            let shade = GROUND_SHADE * self.shade(now);
-            let shade = colors().panel.gamma_multiply(shade);
-            out.push(egui::Shape::rect_filled(area, 0.0, shade));
-            for (id, spot) in &air {
-                if let Some(at) = ground.get(id) {
-                    out.push(soft(card(*at), 0.5 * spot.height, 14.0).into());
-                }
-            }
-            let up = |id: &u64| self.lift.as_ref().is_some_and(|l| l.at.contains_key(id));
+            let up = |id: &u64| self.lifts.last().is_some_and(|l| l.at.contains_key(id));
             // the ones that go down are under the ones of the layer
             let (layer, down): (Vec<_>, Vec<_>) = air.iter().partition(|(id, _)| up(id));
             for (id, spot) in down.into_iter().chain(layer) {
-                let at = card(spot.at);
-                if !ctx.painter.clip_rect().intersects(at) {
+                let place = ctx.meta.canvas_to_screen_pos(spot.at);
+                let place = egui::Rect::from_center_size(place, size);
+                if !ctx.painter.clip_rect().intersects(place) {
                     continue;
                 }
-                let fall = at.translate(egui::vec2(0.0, 10.0 * z * spot.height));
-                out.push(soft(fall, spot.height * spot.seen, 26.0).into());
-                // a faded card lets through what is under it: not the ground
-                let under = colors().panel.gamma_multiply(spot.height * spot.seen);
-                out.push(egui::Shape::rect_filled(at, round, under));
+                let there = spot.height * spot.seen;
+                out.extend(cast(ctx, spot.at, 10.0 * spot.height, there, 26.0));
+                out.push(under(ctx, place, there));
                 if up(id) {
                     continue;
                 }
@@ -2770,7 +2988,7 @@ impl App {
     fn draw_wires(&self, ui: &egui::Ui, area: egui::Rect, meta: &MetadataFrame) {
         let mut painter = ui.painter_at(area);
         let mut shapes = Vec::new();
-        let wires = self.lift.as_ref().map_or(&self.wires, |l| &l.wires);
+        let wires = self.lifts.last().map_or(&self.wires, |l| &l.wires);
         self.wire_shapes(wires, meta, area, &mut shapes);
         painter.multiply_opacity(self.wires_seen(ui.input(|i| i.time)));
         painter.extend(shapes);
@@ -2929,14 +3147,14 @@ impl App {
     fn names(&mut self, of: Of, by: By) -> Vec<(String, usize)> {
         let pick = self.pick(of, by);
         let (chosen, query) = (pick.sel.clone(), pick.query.clone());
-        let nodes = &self.input.nodes;
+        // the next level works with the tasks of the open one
+        let data = self.levels.data();
+        let nodes = self.input.nodes.iter();
+        let nodes = nodes.filter(|t| data.is_none_or(|d| d.contains(&t.id)));
         let (count, tags) = match (of, by) {
             (_, By::Text) => return Vec::new(),
-            (Of::Tasks, By::Projects) => (count(nodes.iter().flat_map(|t| &t.projects)), &[][..]),
-            (Of::Tasks, By::Tags) => (
-                count(nodes.iter().flat_map(|t| &t.tags)),
-                &self.input.tags[..],
-            ),
+            (Of::Tasks, By::Projects) => (count(nodes.flat_map(|t| &t.projects)), &[][..]),
+            (Of::Tasks, By::Tags) => (count(nodes.flat_map(|t| &t.tags)), &self.input.tags[..]),
             (Of::Sessions, By::Projects) => (session_counts(&self.input), &[][..]),
             (Of::Sessions, By::Tags) => (session_tag_counts(&self.input), &self.input.tags[..]),
         };
@@ -3053,7 +3271,7 @@ impl App {
                     }
                     let tags = self.input.tags.clone();
                     for by in [By::Text, By::Projects, By::Tags] {
-                        chips_ui(ui, self.pick(o.of, by), by, &tags);
+                        pick_ui(ui, self.pick(o.of, by), by, &tags);
                     }
                     if o.by == By::Text {
                         return;
@@ -3088,6 +3306,9 @@ impl App {
             let empty = self.pick(o.of, o.by).query.trim().is_empty();
             if empty && o.at.is_none() {
                 close = true;
+            } else if o.by == By::Text && o.of == Of::Tasks {
+                // it closes on the level it opened; a text that finds nothing stays to be changed
+                close = self.confirm(ctx.input(|i| i.time));
             } else if o.by == By::Text {
                 self.pick(o.of, o.by).take_text();
             } else {
@@ -4594,6 +4815,30 @@ impl App {
         );
     }
 
+    /// Why no level opened, over the top of the graph for a moment.
+    fn notice_ui(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        let now = ctx.input(|i| i.time);
+        let Some((text, until)) = self.notice else {
+            return;
+        };
+        if now >= until {
+            self.notice = None;
+            return;
+        }
+        egui::Area::new(egui::Id::unique("notice"))
+            .fixed_pos(rect.center_top() + egui::vec2(0.0, 8.0))
+            .pivot(egui::Align2::CENTER_TOP)
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    let text = RichText::new(text).color(colors().orange);
+                    ui.add(egui::Label::new(text).extend());
+                });
+            });
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+    }
+
     /// The tabs: `tree` draws the tasks as the dependency tree, `areas` pulled together by their
     /// tags and projects, and `tags` the tags themselves.
     fn tabs_ui(&mut self, ui: &mut egui::Ui) {
@@ -4642,9 +4887,14 @@ impl App {
         if values_ui(ui, "/", picks, &self.input.tags) {
             self.open_overlay(Of::Tasks);
         }
+        let now = ui.input(|i| i.time);
+        self.level_values_ui(ui, now);
         // one row says how far a task is, one what it is, one how much it is wanted: a task passes when
-        // all of them let it through
-        let c = &mut self.filters.chips;
+        // all of them let it through. A row has the picks, or the values of the level that has it
+        let cuts = self.levels.cuts();
+        let was = cuts.fold(self.filters.chips, |all, (_, cut)| all.plus(cut.chips));
+        let mut chips = was;
+        let c = &mut chips;
         let status = [
             (&mut c.draft, model::State::Draft),
             (&mut c.todo, model::State::Todo),
@@ -4672,9 +4922,14 @@ impl App {
         .map(|(on, p)| (on, p.name(), p.color()));
         chip_row(ui, "type", kind);
         chip_row(ui, "priority", priority);
+        for row in [Facet::Status, Facet::Kind, Facet::Priority] {
+            if chips.row(row) != was.row(row) {
+                self.free_row(row, now);
+                self.filters.chips = self.filters.chips.with_row(row, chips);
+            }
+        }
         if let Some(axis) = self.axis.filter(|(first, last)| first < last) {
-            let f = &mut self.filters;
-            time_row(ui, &mut f.span, &mut f.presets, axis, now_secs());
+            self.time_ui(ui, axis, now);
         }
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         if !of_tags {
@@ -4684,6 +4939,66 @@ impl App {
             View::Tree | View::Tags => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
         }
+    }
+
+    /// The row `row` is changed: when an open level has it, its values are picks again.
+    fn free_row(&mut self, row: Facet, now: f64) {
+        let mut cuts = self.levels.cuts();
+        let used = cuts.find(|(_, cut)| cut.uses(row)).map(|(depth, _)| depth);
+        drop(cuts);
+        if let Some(depth) = used {
+            self.reopen(depth, now);
+        }
+    }
+
+    /// The texts, the projects and the tags of the open levels, as chips; a click takes one out, and the
+    /// rest of its level are picks again.
+    fn level_values_ui(&mut self, ui: &mut egui::Ui, now: f64) {
+        let mut out = None;
+        for (depth, cut) in self.levels.cuts() {
+            let values = [
+                (By::Text, &cut.texts),
+                (By::Projects, &cut.projects),
+                (By::Tags, &cut.tags),
+            ];
+            for (by, of) in values {
+                if let Some(name) = chips_ui(ui, of.of(), of.all(), by, &self.input.tags) {
+                    out = Some((depth, by, name));
+                }
+            }
+        }
+        if let Some((depth, by, name)) = out {
+            self.reopen(depth, now);
+            self.pick(Of::Tasks, by).sel.remove(&name);
+        }
+    }
+
+    /// The row of the time: the interval of the level that has one, else the picked one, else the look the
+    /// page opens with. A click on the look takes it away; it is no pick.
+    fn time_ui(&mut self, ui: &mut egui::Ui, axis: (u64, u64), now: f64) {
+        let mut cuts = self.levels.cuts();
+        let level = cuts.find(|(_, cut)| cut.uses(Facet::Time));
+        let level = level.map(|(_, cut)| (cut.presets, cut.span));
+        drop(cuts);
+        let bare = self.levels.data().is_none() && self.filters.cut().is_empty();
+        let opening = model::Presets::opening();
+        let look = self.look.filter(|_| bare).map(|span| (opening, span));
+        let picked = (self.filters.presets, self.filters.span);
+        let was = level.or(look).unwrap_or(picked);
+        let (mut presets, mut span) = was;
+        time_row(ui, &mut span, &mut presets, axis, now_secs());
+        // the days of a preset go on by themselves
+        if presets == was.0 && (presets.any() || span == was.1) {
+            return;
+        }
+        self.free_row(Facet::Time, now);
+        if look.is_some() {
+            presets = presets.without(opening);
+            if !presets.any() && span == model::Span::default() {
+                self.look = None;
+            }
+        }
+        (self.filters.presets, self.filters.span) = (presets, span);
     }
 
     /// The switch of what is drawn, a link that names what a click draws. It is no filter: it says what becomes of the tasks
@@ -4948,10 +5263,10 @@ impl App {
             self.focus_session(id, ui.input(|i| i.time));
         }
         if let Some(tag) = by_tag {
-            self.filter_by_tag(tag);
+            self.filter_by_tag(tag, ui.input(|i| i.time));
         }
         if let Some(project) = by_project {
-            self.filter_by_project(project);
+            self.filter_by_project(project, ui.input(|i| i.time));
         }
     }
 }
@@ -5548,7 +5863,14 @@ impl App {
 
     /// Builds the graph of the tags again when the tasks, a filter or the geometry changed.
     fn build_tags(&mut self) {
-        let key = (self.updates, self.filters.key(), self.settings.clone());
+        self.count_levels();
+        let changes = self.levels.changes;
+        let key = (
+            self.updates,
+            self.filters.key(),
+            changes,
+            self.settings.clone(),
+        );
         if self.tag_view.built_for.as_ref() == Some(&key) {
             return;
         }
@@ -5633,6 +5955,7 @@ impl App {
         }
         self.keep_layout(ui, corner);
         self.bar_toggles(ui.ctx(), rect);
+        self.notice_ui(ui.ctx(), rect);
         self.route();
         let meta = MetadataFrame::new(None).load(ui);
         self.draw_wires(ui, rect, &meta);
@@ -5649,7 +5972,9 @@ impl App {
             v.selected = clicked;
             // the summary of a session leaves the right bar
             self.session_focus = None;
-            self.focus.clear();
+            if hover.is_none() {
+                self.go_base(ui.input(|i| i.time));
+            }
             ui.ctx().request_repaint();
         }
         if self.tag_view.hover != hover {
@@ -5697,6 +6022,10 @@ impl eframe::App for App {
         self.session_hover.set(None);
         PREVIEW.with(|p| p.take());
         let writes = ui.ctx().egui_wants_keyboard_input() || self.new_task.is_open();
+        let searches = self.overlay.is_some();
+        if let Some(look) = &mut self.look {
+            *look = model::Presets::opening().span(now_secs());
+        }
         TYPING.with(|t| t.set(writes));
         self.new_task_ui(ui.ctx());
         // `[` and `]` hide the bars, when no text field has the keyboard
@@ -5718,16 +6047,21 @@ impl eframe::App for App {
             .right_open
             .then(|| Self::details_bar(ui, |ui| self.panel(ui)));
         self.overlay_ui(ui.ctx(), left, right);
-        self.drop_picks();
         let meta = MetadataFrame::new(None).load(ui);
-        let view = Frame {
+        self.eye = Some(Frame {
             zoom: meta.zoom,
             pan: meta.pan,
-        };
-        if let Some(left) = self.settle(ui.input(|i| i.time), view) {
+        });
+        if !writes && !searches {
+            self.level_keys(ui.ctx());
+        }
+        self.drop_picks();
+        if let Some(left) = self.settle(ui.input(|i| i.time)) {
             let left = std::time::Duration::from_secs_f64(left);
             ui.ctx().request_repaint_after(left);
         }
+        // a level may have taken the filters
+        self.drop_picks();
         let shown = self.shown_session().filter(|s| s.log > 0);
         LOG.with(|l| l.set(shown.map(|s| (s.id, s.log))));
         // the closed tasks come from the server only when it is asked for them
@@ -5809,10 +6143,13 @@ impl eframe::App for App {
             let under = ui.painter_at(ui.max_rect()).add(egui::Shape::Noop);
             let out = show_graph(
                 ui,
-                self.lift.as_mut().map_or(&mut self.graph, |l| &mut l.graph),
+                match self.lifts.last_mut() {
+                    Some(l) => &mut l.graph,
+                    None => &mut self.graph,
+                },
             );
             let drawn = MetadataFrame::new(None).load(ui);
-            if self.lift.is_some() {
+            if !self.lifts.is_empty() {
                 let ground = self.ground_shapes(ui, out.response.rect, &drawn);
                 let painter = ui.painter_at(out.response.rect);
                 painter.set(under, egui::Shape::Vec(ground));
@@ -5830,7 +6167,7 @@ impl eframe::App for App {
             if self.grab.is_none() && out.response.drag_delta() != egui::Vec2::ZERO {
                 self.flight = None;
                 self.held = true;
-                self.matches.stay();
+                self.way.stay();
             }
             // the flight has the view while it runs: the `fit` box waits for its end
             if self.fit && self.flight.is_none() {
@@ -5847,11 +6184,12 @@ impl eframe::App for App {
             self.step_flight(ui, out.response.rect);
             self.keep_layout(ui, corner);
             self.bar_toggles(ui.ctx(), out.response.rect);
+            self.notice_ui(ui.ctx(), out.response.rect);
             self.route();
             self.draw_wires(ui, out.response.rect, &drawn);
             if self.motion.is_some() {
-                if self.lift.is_none() {
-                    // the focus is over: the cards that go down are above the ground and its wires
+                if self.lifts.is_empty() {
+                    // the levels are closed: the cards that go down are above the ground and its wires
                     let area = out.response.rect;
                     let air = self.air(ui.input(|i| i.time));
                     let seen = air.into_iter().map(|(id, s)| (id, s.seen));
@@ -5887,14 +6225,8 @@ impl eframe::App for App {
                 }
             }
             if !clicked && out.response.clicked() && card.is_none() {
-                // the first click beside the cards ends what is picked, the next one the focus of the filters
-                if self.picks().is_empty() && self.session_focus.is_none() {
-                    self.matches.end();
-                }
-                self.multi.clear();
-                self.selected = None;
-                self.focus.clear();
-                self.session_focus = None;
+                self.unpick();
+                self.go_base(ui.input(|i| i.time));
             }
             // a click of the middle button on a card focuses its task, also the focused one: the
             // view flies to it again
@@ -5933,6 +6265,51 @@ fn on_canvas(
         is_directed: true,
         meta: &on_page,
     });
+}
+
+/// The shade over all that is under a layer, `part` of it, 0 to 1.
+fn shade_of(area: egui::Rect, part: f32) -> egui::Shape {
+    let shade = colors().panel.gamma_multiply(GROUND_SHADE * part);
+    egui::Shape::rect_filled(area, 0.0, shade)
+}
+
+fn card_round(ctx: &DrawContext) -> egui::CornerRadius {
+    let z = ctx.meta.canvas_to_screen_size(1.0);
+    egui::CornerRadius::same((6.0 * z).clamp(1.0, 30.0) as u8)
+}
+
+/// The soft shadow of a card at `at`, `fall` under it; none out of the page.
+fn cast(ctx: &DrawContext, at: egui::Pos2, fall: f32, dark: f32, blur: f32) -> Option<egui::Shape> {
+    let z = ctx.meta.canvas_to_screen_size(1.0);
+    let at = ctx.meta.canvas_to_screen_pos(at) + egui::vec2(0.0, fall * z);
+    let rect = egui::Rect::from_center_size(at, egui::Vec2::from(card::size()) * z);
+    if !ctx.painter.clip_rect().intersects(rect.expand(blur * z)) {
+        return None;
+    }
+    let color = colors().shadow.gamma_multiply(dark);
+    let shape = egui::epaint::RectShape::filled(rect, card_round(ctx), color);
+    Some(shape.with_blur_width(blur * z).into())
+}
+
+/// What is under a card at `place`: a faded one lets it through, and not the ground.
+fn under(ctx: &DrawContext, place: egui::Rect, part: f32) -> egui::Shape {
+    egui::Shape::rect_filled(place, card_round(ctx), colors().panel.gamma_multiply(part))
+}
+
+/// The bounds of the layer whose cards stand at `at`: a sheet with a border, `part` of it seen.
+fn frame_of(ctx: &DrawContext, at: &HashMap<u64, egui::Pos2>, part: f32) -> Vec<egui::Shape> {
+    let z = ctx.meta.canvas_to_screen_size(1.0);
+    let sheet = around(at);
+    let on_page = |p| ctx.meta.canvas_to_screen_pos(p);
+    let sheet = egui::Rect::from_min_max(on_page(sheet.min), on_page(sheet.max));
+    let round = egui::CornerRadius::same((16.0 * z).clamp(2.0, 40.0) as u8);
+    let fill = colors().panel.gamma_multiply(0.55 * part);
+    let stroke = egui::Stroke::new(1.5, colors().wire.gamma_multiply(0.6 * part));
+    let inside = egui::StrokeKind::Inside;
+    vec![
+        egui::Shape::rect_filled(sheet, round, fill),
+        egui::epaint::RectShape::stroke(sheet, round, stroke, inside).into(),
+    ]
 }
 
 /// The cards of `graph` where they are on the canvas.
@@ -6417,17 +6794,23 @@ fn input_ui(ui: &mut egui::Ui, pick: &mut Pick, o: Overlay, id: egui::Id) -> egu
     row.inner
 }
 
-/// The values chosen in one mode of a search, as chips; a click takes one out. Between them stands
-/// how they go together. Nothing is drawn when there is none.
-fn chips_ui(ui: &mut egui::Ui, pick: &mut Pick, by: By, tags: &[model::Tag]) {
-    if pick.sel.is_empty() {
-        return;
+/// The values chosen in one mode of a search, as chips. Between them stands
+/// how they go together. Nothing is drawn when there is none. Returns the one that was clicked, to take it out.
+fn chips_ui(
+    ui: &mut egui::Ui,
+    values: &BTreeSet<String>,
+    all: bool,
+    by: By,
+    tags: &[model::Tag],
+) -> Option<String> {
+    if values.is_empty() {
+        return None;
     }
     let mut remove = None;
     ui.horizontal_wrapped(|ui| {
-        for (i, name) in pick.sel.iter().enumerate() {
+        for (i, name) in values.iter().enumerate() {
             if i > 0 {
-                let word = MODES[usize::from(pick.all)];
+                let word = MODES[usize::from(all)];
                 ui.label(RichText::new(word).small().weak());
             }
             let r = ui.add(chip(&format!("{name} ×"), by.color(name)));
@@ -6436,7 +6819,12 @@ fn chips_ui(ui: &mut egui::Ui, pick: &mut Pick, by: By, tags: &[model::Tag]) {
             }
         }
     });
-    if let Some(name) = remove {
+    remove
+}
+
+/// `chips_ui` of a box of a search.
+fn pick_ui(ui: &mut egui::Ui, pick: &mut Pick, by: By, tags: &[model::Tag]) {
+    if let Some(name) = chips_ui(ui, &pick.sel, pick.all, by, tags) {
         pick.sel.remove(&name);
     }
 }
@@ -6456,7 +6844,7 @@ fn values_ui(
             .clicked()
     });
     for (by, pick) in picks {
-        chips_ui(ui, pick, by, tags);
+        pick_ui(ui, pick, by, tags);
     }
     open.inner
 }
@@ -6771,8 +7159,8 @@ mod tests {
 
     /// The focused task, when there is one.
     fn one(app: &App) -> Option<u64> {
-        assert!(app.focus.len() < 2);
-        app.focus.first().copied()
+        assert!(app.focus().len() < 2);
+        app.focus().first().copied()
     }
 
     /// The ids of the tasks the page draws.
@@ -6859,22 +7247,24 @@ mod tests {
         // its cones are 1 and 3: 3 is done, and lit all the same
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-        // with only the matched ones drawn the cones the filters leave out are hidden, never the picked task
+        assert!(!app.filters.chips.todo, "a focus drops what was picked");
+        // with only the matched ones drawn it is the level that is drawn; the switch drops the
+        // selection and closes no level
         app.filters.show = Show::Match;
         app.drop_picks();
-        assert_eq!(one(&app), None);
+        assert_eq!((one(&app), app.selected), (Some(2), None));
         app.focus_on(2, 6.0);
-        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 4]));
+        assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3]));
         assert!(app.grow());
         app.drop_picks();
         assert_eq!((one(&app), app.selected), (Some(2), Some(2)));
     }
 
     #[test]
-    fn a_change_of_any_filter_drops_the_selection_the_multiselect_and_the_focus() {
+    fn a_change_of_any_filter_drops_the_selection_and_closes_no_level() {
         let mut app = app(FOUR);
-        let none = (None, BTreeSet::new(), None, None);
-        let picked = |app: &App| (app.selected, app.picks(), one(app), app.flight.clone());
+        let none = (None, BTreeSet::new(), None);
+        let picked = |app: &App| (app.selected, app.picks(), app.session_focus);
         // no filter changed: the picks stay
         app.click(2, false);
         app.click(4, true);
@@ -6907,28 +7297,23 @@ mod tests {
         app.filters.chips.done = true;
         app.drop_picks();
         assert_eq!(picked(&app), none);
-        // a tag and a project drop a focus and its flight
-        app.focus_on(1, 5.0);
-        app.filters.chips.bug = true;
-        app.drop_picks();
-        assert_eq!(picked(&app), none);
+        // a tag and a project do on a level too, and the level stays
         app.focus_on(1, 5.0);
         app.filters.tags.sel.insert("live".into());
         app.drop_picks();
-        assert_eq!(picked(&app), none);
+        assert_eq!((picked(&app), one(&app)), (none.clone(), Some(1)));
         app.focus_on(1, 5.0);
+        assert!(app.filters.cut().is_empty() && app.selected == Some(1));
         app.filters.projects.sel.insert("/live".into());
         app.drop_picks();
-        assert_eq!(picked(&app), none);
-        // the switch is a filter too, both ways
-        app.focus_on(1, 5.0);
-        app.filters.show = Show::Match;
-        app.drop_picks();
-        assert_eq!(picked(&app), none);
-        app.click(1, false);
-        app.filters.show = Show::All;
-        app.drop_picks();
-        assert_eq!(picked(&app), none);
+        assert_eq!((picked(&app), one(&app)), (none.clone(), Some(1)));
+        // the switch does it too, both ways
+        for show in [Show::Match, Show::All] {
+            app.click(1, false);
+            app.filters.show = show;
+            app.drop_picks();
+            assert_eq!(picked(&app), none);
+        }
         // what is typed in the box of the tags is no filter until a tag is chosen
         app.click(1, false);
         app.filters.tags.query = "cl".into();
@@ -7064,11 +7449,23 @@ mod tests {
         // the chip is on, and a click on it takes the limits off
         app.selected = None;
         let axis = (old, new);
-        click_text("last 3d", |ui| {
-            let f = &mut app.filters;
-            time_row(ui, &mut f.span, &mut f.presets, axis, now)
-        });
+        click_text("last 3d", |ui| app.time_ui(ui, axis, 0.0));
         assert_eq!(lit(&app), None);
+        assert!(app.look.is_none() && app.filters.cut().is_empty());
+        // another chip is a pick of its own, without the look
+        app.open_filters(now);
+        click_text("today", |ui| app.time_ui(ui, axis, 0.0));
+        assert_eq!(app.filters.presets.0, [true, false, false, false, false]);
+        // the look is back with no pick, and a level works on every task
+        app.filters.clear();
+        assert_eq!(lit(&app), Some(BTreeSet::from([new])));
+        let text = Values::texts(["a"].into_iter(), false);
+        let cut = Cut {
+            texts: text,
+            ..Default::default()
+        };
+        assert!(app.open_filter(cut, 0.0));
+        assert_eq!(lit(&app), Some(BTreeSet::from([old])));
     }
 
     #[test]
@@ -7620,18 +8017,26 @@ mod tests {
     }
 
     #[test]
-    fn enter_keeps_a_text_or_takes_a_name_and_closes_the_empty_input() {
+    fn enter_opens_a_level_of_a_text_or_takes_a_name_and_closes_the_empty_input() {
         let ctx = egui::Context::default();
         let mut app = app(TAGS);
         frame(&mut app, &ctx, vec![]);
         slash(&mut app, &ctx);
         // the text and the enter of one frame go together
         let enter = key_with(egui::Key::Enter, egui::Modifiers::NONE);
-        frame(&mut app, &ctx, vec![typed("One"), enter]);
-        assert_eq!(app.filters.text.sel, BTreeSet::from(["one".to_string()]));
-        assert!(app.filters.text.query.is_empty());
-        // the input waits for the next: the closest name is taken with no arrow
+        frame(&mut app, &ctx, vec![typed("Zzz"), enter.clone()]);
+        assert_eq!(
+            (app.filters.text.query.as_str(), open(&app).is_some()),
+            ("Zzz", true)
+        );
+        assert!(app.notice.is_some() && app.levels.is_empty());
+        app.filters.text.query.clear();
         frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![typed("B"), enter]);
+        assert!(open(&app).is_none() && app.filters.cut().is_empty());
+        assert_eq!(app.levels.data(), Some(&HashSet::from([2])));
+        // in the empty input for the tags the closest name is taken with no arrow
+        slash(&mut app, &ctx);
         frame(&mut app, &ctx, vec![typed(":t")]);
         frame(&mut app, &ctx, vec![typed("lis")]);
         hit(&mut app, &ctx, egui::Key::Enter);
@@ -7707,31 +8112,22 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_a_chip_of_the_details_makes_it_the_only_one_of_its_search() {
-        let mut app = app(FOUR);
+    fn a_click_on_a_chip_of_the_details_opens_a_level_of_it() {
+        let mut app = app(TAGS);
         app.click(2, false);
-        app.filters.text.query = "b".into();
-        app.filters.chips.bug = true;
-        app.filters.tags.sel = BTreeSet::from(["cli".to_string(), "docs".to_string()]);
-        app.filters.tags.query = "li".into();
-        app.filter_by_tag("live".into());
-        // the chosen tags are replaced, nothing is typed any more
-        assert_eq!(app.filters.tags.sel, BTreeSet::from(["live".to_string()]));
-        assert!(app.filters.tags.query.is_empty());
-        // the rest of the filters stays
-        assert_eq!(app.filters.text.query, "b");
-        assert!(app.filters.chips.bug && app.filters.projects.sel.is_empty());
-        // it is a change of a filter: the selection is dropped, and the details close
-        app.drop_picks();
+        app.filter_by_tag("live".into(), 1.0);
+        assert_eq!(app.levels.data(), Some(&HashSet::from([1, 2])));
         assert_eq!(app.selected, None);
-        // the same for a path, and the tags stay
-        app.filters.projects.sel = BTreeSet::from(["/cli".to_string()]);
-        app.filter_by_project("/live".into());
-        assert_eq!(
-            app.filters.projects.sel,
-            BTreeSet::from(["/live".to_string()])
-        );
-        assert_eq!(app.filters.tags.sel, BTreeSet::from(["live".to_string()]));
+        app.filter_by_project("/y".into(), 2.0);
+        assert_eq!(app.levels.data(), Some(&HashSet::from([2])));
+        // one that finds nothing there opens nothing, and the page says so
+        app.click(2, false);
+        app.filter_by_project("/x".into(), 3.0);
+        assert_eq!((app.levels.shown().len(), app.selected), (2, Some(2)));
+        assert!(app.notice.is_some());
+        // the chips of the levels are in the bar: a click takes the first back, with the one above
+        click_text("live ×", |ui| app.filters_ui(ui));
+        assert!(app.levels.is_empty() && app.filters.cut().is_empty());
     }
 
     /// A session of the goal 1 with the task 2 that plans: it proposes p1 (after 2), p2 (after p1)
@@ -8523,13 +8919,13 @@ mod tests {
         app.played("session 1\ndev/a: started claude\n");
         assert!(!drawn_text(|ui| app.panel(ui)).contains("a session has that task"));
         app.focus_played(1.0);
-        assert!(app.focus.is_empty());
+        assert!(app.focus().is_empty());
         let sent =
             r#"{"id":1,"sent":true,"claude":"aaaaaaaa-1","tasks":[{"id":1,"status":"pending"}]}"#;
         app.input.sessions = vec![serde_json::from_str(sent).unwrap()];
         app.focus_played(2.0);
         assert_eq!((app.session_focus, app.play_goal), (Some(1), None));
-        assert_eq!(app.focus, BTreeSet::from([1]));
+        assert_eq!(*app.focus(), BTreeSet::from([1]));
     }
 
     #[test]
@@ -9192,9 +9588,9 @@ mod tests {
         assert_eq!(one(&app), Some(p1));
         // the search finds it by its title, never by the digits of its id
         app.filters.text.query = "second".into();
-        assert_eq!(app.found(), HashSet::from([p2]));
+        assert_eq!(app.filtered(), HashSet::from([p2]));
         app.filters.text.query = "4503".into();
-        assert!(app.found().is_empty());
+        assert!(app.filtered().is_empty());
     }
 
     #[test]
@@ -9207,14 +9603,14 @@ mod tests {
         assert_eq!(app.marked(), BTreeSet::from([1, 2, 4, c + 2, c + 3, c + 4]));
         assert_eq!(app.shown_session().map(|s| s.id), Some(1));
         assert_eq!(app.picks(), BTreeSet::from([4]));
-        assert!(app.focus.is_empty());
+        assert!(app.focus().is_empty());
         app.session_hover.set(None);
         assert_eq!(app.marked(), BTreeSet::from([4]));
         // the click: they are the selection and the focus, and the view flies
         app.focus_session(1, 5.0);
         app.hold_focus();
         let all = BTreeSet::from([1, 2, c + 2, c + 3, c + 4]);
-        assert_eq!((&app.focus, app.picks()), (&all, all.clone()));
+        assert_eq!((app.focus(), app.picks()), (&all, all.clone()));
         assert_eq!(app.flight, Some(Flight::new(5.0)));
         assert_eq!(
             lit(&app),
@@ -9225,10 +9621,10 @@ mod tests {
         app.card_hover = Some(4);
         assert!(app.shown_session().is_none());
         app.card_hover = None;
-        // a click on a task ends it
+        // a click on a task takes the bar, and the level stays
         app.click(2, false);
         app.hold_focus();
-        assert!(app.focus.is_empty() && app.shown_session().is_none());
+        assert!(*app.focus() == all && app.shown_session().is_none());
     }
 
     #[test]
@@ -9276,15 +9672,15 @@ mod tests {
                 assert_eq!(texts, plain, "no text moves");
             }
             // Esc ends the focus and keeps the summary
-            app.end_focus(&egui::Context::default());
+            app.step_down(1.0);
             app.hold_focus();
             assert!(app.shown_session().is_some());
             assert_eq!(bar(&mut app).0, 0);
-            // so does a click on another task
+            // a click on another task leaves the level
             app.focus_session(3, 2.0);
             app.click(1, false);
             app.hold_focus();
-            assert_eq!(bar(&mut app).0, 0);
+            assert_eq!(bar(&mut app).0, 1);
         }
     }
 
@@ -9299,12 +9695,12 @@ mod tests {
         next.plans[0].proposals[2].declined = false;
         app.apply(next);
         app.hold_focus();
-        assert!(app.focus.contains(&(model::TRANSIENT + 6)));
+        assert!(app.focus().contains(&(model::TRANSIENT + 6)));
         assert_eq!(app.flight, None);
         // the session is gone: so is the focus
         app.apply(serde_json::from_str(TWO).unwrap());
         app.hold_focus();
-        assert!(app.session_focus.is_none() && app.focus.len() < 3);
+        assert!(app.session_focus.is_none() && app.focus().len() < 3);
     }
 
     #[test]
@@ -9345,7 +9741,7 @@ mod tests {
         app.follow(10.0);
         assert_eq!(app.flight, None, "in the hand");
         // a task that is only selected is not followed
-        app.end_focus(&egui::Context::default());
+        app.step_down(1.0);
         app.hold_focus();
         assert_eq!((app.selected, one(&app)), (Some(1), None));
         move_to(&mut app, 1200.0);
@@ -9393,7 +9789,7 @@ mod tests {
 
     /// The tasks of the layer.
     fn lifted(app: &App) -> BTreeSet<u64> {
-        let l = app.lift.as_ref();
+        let l = app.lifts.last();
         l.map_or(BTreeSet::new(), |l| l.at.keys().copied().collect())
     }
 
@@ -9426,6 +9822,11 @@ mod tests {
         let (task, all) = app.flight_bounds().unwrap();
         assert_eq!(inside(&app, task), BTreeSet::from([8]));
         assert_eq!(inside(&app, all), lifted(&app));
+        // a focus inside the level has only what is there
+        app.focus_on(1, 0.0);
+        app.raise(0.0);
+        assert_eq!((app.lifts.len(), lifted(&app)), (2, BTreeSet::from([1, 8])));
+        app.levels.base();
         app.focus_on(1, 0.0);
         app.raise(0.0);
         assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3, 4, 8]));
@@ -9436,7 +9837,8 @@ mod tests {
         assert_eq!(lifted(&app), BTreeSet::from([1, 2, 8]));
         assert_eq!(app.flight, Some(Flight::new(3.0)));
         // every task of a session is there, with its own generations
-        app.focus = BTreeSet::from([1, 5]);
+        app.levels.base();
+        assert!(app.open_focus(BTreeSet::from([1, 5]), None, 4.0));
         app.raise(4.0);
         assert_eq!(lifted(&app), BTreeSet::from([1, 2, 4, 5, 6, 8]));
         // the areas have the same layer, the tags and a replay have none
@@ -9445,11 +9847,12 @@ mod tests {
         assert_eq!(lifted(&app).len(), 6);
         app.view = View::Tags;
         app.raise(6.0);
-        assert!(app.lift.is_none());
+        assert!(app.lifts.is_empty());
         app.view = View::Tree;
-        app.focus = BTreeSet::from([99]);
+        app.levels.base();
+        app.focus_on(99, 7.0);
         app.raise(7.0);
-        assert!(app.lift.is_none());
+        assert!(app.lifts.is_empty());
         assert_eq!(app.flight_bounds(), None);
         assert_eq!(spots(&app.graph), ground, "the ground never moves");
     }
@@ -9474,7 +9877,10 @@ mod tests {
         );
         app.click(3, false);
         frame(&mut app, &ctx, Vec::new());
-        assert!(app.lift.is_none());
+        assert_eq!(app.lifts.len(), 1, "a click leaves the level");
+        app.step_down(1.0);
+        frame(&mut app, &ctx, Vec::new());
+        assert!(app.lifts.is_empty());
         assert_eq!((kept(&app), spots(&app.graph)), (before, ground));
     }
 
@@ -9507,7 +9913,7 @@ mod tests {
         // cut in the middle by Esc: from there they go down, and the ground has the page
         press(&mut app, &ctx, 1.26, &[egui::Key::Escape]);
         press(&mut app, &ctx, 1.27, &[]);
-        assert!(app.lift.is_none() && app.motion.is_some());
+        assert!(app.lifts.is_empty() && app.motion.is_some());
         let air = app.air(1.27);
         assert!(between(
             ground[&8],
@@ -9518,18 +9924,19 @@ mod tests {
         press(&mut app, &ctx, 1.9, &[]);
         assert!(app.motion.is_none() && app.air(1.9).is_empty() && app.ghosts.is_empty());
         assert_eq!(app.shade(1.9), 0.0);
-        // from a focus to the next one the shade stays, and what is in both moves
+        // from a focus to one outside of it the shade stays, and what is in both moves
+        app.focus_gens = 2;
         app.focus_on(1, 3.0);
         run(&mut app, 3.0, 5.0);
         assert!(app.motion.is_none());
         assert_eq!(spots(app.front()), ends(&app));
         assert_eq!(app.wires_seen(5.0), 1.0);
         let first = ends(&app);
-        app.focus_on(8, 5.0);
+        app.focus_on(5, 5.0);
         press(&mut app, &ctx, 5.0, &[]);
-        assert_eq!(app.shade(5.0), 1.0);
+        assert_eq!((app.shade(5.0), app.lifts.len()), (1.0, 1));
         let start = app.air(5.0);
-        assert_eq!((start[&1].at.x, start[&1].height), (first[&1].0, 1.0));
+        assert_eq!((start[&3].at.x, start[&3].height), (first[&3].0, 1.0));
         assert_eq!((start[&6].at.x, start[&6].height), (ground[&6].0, 0.0));
         assert!(
             start.contains_key(&2) && !lifted(&app).contains(&2),
@@ -9561,7 +9968,7 @@ mod tests {
         for (view, from) in [(View::Areas, 30), (View::Tags, 70), (View::Tree, 110)] {
             app.set_view(view);
             run(&mut app, from, from + 1);
-            assert_eq!(app.lift.is_some(), view != View::Tags);
+            assert_eq!(!app.lifts.is_empty(), view != View::Tags);
             if view == View::Tags {
                 continue;
             }
@@ -9580,23 +9987,21 @@ mod tests {
     }
 
     #[test]
-    fn a_layer_is_lit_whatever_the_filters_say_and_has_only_what_is_drawn() {
-        for (show, up) in [(Show::All, vec![1, 2, 3]), (Show::Match, vec![1, 3])] {
+    fn a_layer_has_only_what_is_drawn() {
+        for (show, up) in [(Show::All, vec![1, 2, 3]), (Show::Match, vec![1])] {
             let mut app = app(FOUR);
             app.filters.show = show;
-            // 1 matches as a todo task, 3 only by being focused
+            app.focus_on(3, 0.0);
+            app.unpick();
+            // a preview on the level: 1 is the only todo task of it
             app.filters.chips.todo = true;
             app.filtered_by = app.filters.key();
             app.grow();
-            app.focus_on(3, 0.0);
-            app.grow();
             app.raise(0.0);
             assert_eq!(lifted(&app), BTreeSet::from_iter(up), "{show:?}");
-            // through 2, which is not drawn
+            assert_eq!(lit(&app), Some(BTreeSet::from([1])));
+            // the closed tasks of the level are asked for
             assert!(app.asks_all());
-            assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-            let (_, all) = app.flight_bounds().unwrap();
-            assert_eq!(inside(&app, all), lifted(&app));
         }
     }
 
@@ -9616,45 +10021,51 @@ mod tests {
         app
     }
 
+    /// The page is drawn whole: every card of the top layer is on the screen.
+    fn in_sight(app: &App) -> bool {
+        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
+        app.cards().values().all(|card| {
+            let at = card.center().to_vec2() * zoom + egui::vec2(x, y);
+            page.contains(at.to_pos2())
+        })
+    }
+
     #[test]
-    fn the_tasks_of_a_filter_are_lifted_once_it_rests_and_nothing_is_picked() {
+    fn a_filter_opens_a_level_once_it_rests_and_nothing_is_picked() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
-        app.filters.text.query = "t".into();
+        app.filters.chips.todo = true;
         press(&mut app, &ctx, 1.0, &[]);
         press(&mut app, &ctx, 1.29, &[]);
-        assert!(app.matches.set.is_empty() && app.lift.is_none());
-        // a key starts the wait again, and the fading does not wait
-        app.filters.text.query = "t8".into();
+        assert!(app.levels.is_empty() && app.lifts.is_empty());
+        // another chip starts the wait again, and the fading does not wait
+        app.filters.chips.bug = true;
         press(&mut app, &ctx, 1.29, &[]);
         assert_eq!(lit(&app), Some(BTreeSet::from([8])));
         press(&mut app, &ctx, 1.58, &[]);
-        assert!(app.lift.is_none());
+        assert!(app.lifts.is_empty());
         press(&mut app, &ctx, 1.6, &[]);
         // only the found one, with none of its neighbours
         assert_eq!(lifted(&app), BTreeSet::from([8]));
-        assert!(app.flight.is_some());
-        assert!(app.picks().is_empty() && app.published.is_empty() && app.focus.is_empty());
+        assert!(app.flight.is_some() && app.filters.cut().is_empty());
+        assert!(app.picks().is_empty() && app.published.is_empty() && app.focus().is_empty());
         draw(&mut app, &ctx, 1.65, 3.5);
-        assert!(app.flight.is_none() && app.motion.is_none());
-        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
-        let at = app.cards()[&8].center().to_vec2() * zoom + egui::vec2(x, y);
-        let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
-        assert!(page.contains(at.to_pos2()), "{at:?}");
+        assert!(app.flight.is_none() && app.motion.is_none() && in_sight(&app));
         // the switch of what is drawn is no filter: the layer stays
         app.filters.show = Show::Match;
         draw(&mut app, &ctx, 3.5, 4.5);
         assert_eq!(lifted(&app), BTreeSet::from([8]));
-        // a filter that finds nothing lifts nothing, and the view stays
+        // a text waits for the enter, and one that finds nothing opens nothing
         let frame = app.layout.of(View::Tree).frame;
         app.filters.text.query = "zzz".into();
         draw(&mut app, &ctx, 5.0, 7.0);
-        assert!(app.lift.is_none() && app.flight.is_none());
+        assert!(app.levels.shown().len() == 1 && app.flight.is_none());
         assert_eq!(app.layout.of(View::Tree).frame, frame);
     }
 
     #[test]
-    fn the_view_goes_back_when_the_filter_is_cleared_unless_the_owner_moved_it() {
+    fn the_view_goes_back_at_the_base_unless_the_owner_moved_it() {
         for moved in [false, true] {
             let ctx = egui::Context::default();
             let mut app = filtered_page(&ctx);
@@ -9665,11 +10076,15 @@ mod tests {
             let there = frame(&app);
             assert_ne!(was, there);
             if moved {
-                app.matches.stay();
+                app.way.stay();
             }
+            // the chip in the bar is the one of the level: a click takes the level back
+            press(&mut app, &ctx, 3.9, &[]);
+            app.free_row(Facet::Kind, 4.0);
+            assert!(app.filters.chips.bug, "its value is a pick again");
             app.filters.chips.bug = false;
             draw(&mut app, &ctx, 4.0, 6.0);
-            assert!(app.lift.is_none() && app.flight.is_none() && !app.matches.homing);
+            assert!(app.lifts.is_empty() && app.flight.is_none() && !app.way.homing);
             let want = if moved { there } else { was };
             let got = frame(&app);
             let far = |a: f32, b: f32| (a - b).abs() > 0.5;
@@ -9681,38 +10096,88 @@ mod tests {
     }
 
     #[test]
-    fn the_filter_the_page_opens_with_focuses_nothing_nor_does_midnight() {
+    fn the_look_the_page_opens_with_is_no_level_nor_does_midnight_open_one() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
         app.open_filters(1_798_600_000);
         draw(&mut app, &ctx, 1.0, 2.0);
-        // the interval of the preset goes on by itself
-        app.filters.span = app.filters.presets.span(1_798_600_000 + 86400);
+        // the interval goes on by itself
+        app.open_filters(1_798_600_000 + 86400);
         draw(&mut app, &ctx, 2.0, 3.0);
-        assert!(app.matches.due.is_none() && !app.matches.on && app.lift.is_none());
-        assert!(app.matches.before.is_none());
+        assert!(app.way.due.is_none() && app.levels.is_empty() && app.lifts.is_empty());
+        assert!(app.way.before.is_none());
     }
 
     #[test]
-    fn a_focus_goes_before_the_tasks_of_the_filter_and_esc_ends_one_after_the_other() {
+    fn a_search_on_a_focus_is_a_level_above_it_and_esc_goes_down_one_by_one() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
-        app.filters.text.query = "t8".into();
+        app.focus_on(8, 1.0);
         draw(&mut app, &ctx, 1.0, 3.0);
-        app.focus_on(8, 3.0);
+        let focus = BTreeSet::from([1, 5, 6, 7, 8]);
+        assert_eq!(lifted(&app), focus);
+        let first = ends(&app);
+        // a preview looks only in the focused tree: 2 is not there
+        slash(&mut app, &ctx);
+        frame(&mut app, &ctx, vec![typed("t")]);
+        assert_eq!(lit(&app), Some(focus.clone()));
+        assert_eq!(app.levels.shown().len(), 1);
+        frame(&mut app, &ctx, vec![typed("6")]);
+        press(&mut app, &ctx, 4.0, &[egui::Key::Enter]);
+        draw(&mut app, &ctx, 4.05, 6.0);
+        assert_eq!((app.levels.shown().len(), app.lifts.len()), (2, 2));
+        assert_eq!(lifted(&app), BTreeSet::from([6]));
+        assert_eq!(ends(&app)[&6], first[&6], "it stays where it was");
+        assert!(app.overlay.is_none() && in_sight(&app));
+        // a preview goes before the level
+        app.filters.text.query = "zzz".into();
+        press(&mut app, &ctx, 6.05, &[egui::Key::Escape]);
+        assert!(app.filters.cut().is_empty() && app.levels.shown().len() == 2);
+        press(&mut app, &ctx, 6.1, &[egui::Key::Escape]);
+        draw(&mut app, &ctx, 6.15, 8.0);
+        assert_eq!((lifted(&app), ends(&app)), (focus, first));
+        assert_eq!(one(&app), Some(8));
+        assert!(app.motion.is_none() && in_sight(&app));
+        press(&mut app, &ctx, 8.05, &[egui::Key::Escape]);
+        draw(&mut app, &ctx, 8.1, 10.0);
+        assert!(app.levels.is_empty() && app.lifts.is_empty());
+    }
+
+    #[test]
+    fn a_click_on_empty_space_goes_to_the_base_from_any_level() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.focus_on(8, 1.0);
+        draw(&mut app, &ctx, 1.0, 3.0);
+        app.focus_on(7, 3.0);
         draw(&mut app, &ctx, 3.0, 5.0);
-        assert!(lifted(&app).len() > 1, "with its generations");
-        press(&mut app, &ctx, 5.0, &[egui::Key::Escape]);
-        draw(&mut app, &ctx, 5.05, 7.0);
-        assert_eq!(lifted(&app), BTreeSet::from([8]));
-        app.selected = None;
-        press(&mut app, &ctx, 7.05, &[egui::Key::Escape]);
-        draw(&mut app, &ctx, 7.1, 9.0);
-        assert!(app.lift.is_none() && app.searching());
-        // the next change lifts again
-        app.filters.text.query = "t7".into();
-        draw(&mut app, &ctx, 9.0, 11.0);
-        assert_eq!(lifted(&app), BTreeSet::from([7]));
+        assert_eq!(app.lifts.len(), 2);
+        click_at(&mut app, &ctx, egui::pos2(800.0, 870.0));
+        assert!(app.levels.is_empty() && app.lifts.is_empty() && app.picks().is_empty());
+    }
+
+    #[test]
+    fn at_the_tenth_level_nothing_opens_and_the_page_says_so() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        let cut = |app: &App| Cut {
+            texts: Values::texts(["t"].into_iter(), false),
+            ..app.filters.cut()
+        };
+        for i in 0..levels::DEPTH {
+            assert!(app.open_filter(cut(&app), i as f64), "{i}");
+        }
+        assert!(!app.open_filter(cut(&app), 20.0));
+        app.focus_on(8, 20.0);
+        assert_eq!(
+            (app.levels.shown().len(), app.selected),
+            (levels::DEPTH, None)
+        );
+        let text = "10 levels are the limit: go down one first";
+        press(&mut app, &ctx, 20.1, &[]);
+        assert_eq!(app.notice.unwrap().0, text);
+        press(&mut app, &ctx, 23.1, &[]);
+        assert!(app.notice.is_none());
     }
 
     #[test]
@@ -9869,8 +10334,14 @@ mod tests {
             }
             frame(&mut app, &ctx, Vec::new());
             assert_eq!((one(&app), app.selected), left, "{name}");
-            assert_eq!(app.flight, None, "{name}");
-            assert_eq!(app.lift.is_some(), left.0.is_some(), "{name}");
+            // to the base the view goes back by itself, but with `r`, which fits it
+            let home = ["esc", "click"].contains(&name);
+            assert_eq!(
+                (app.flight.is_some(), app.way.homing),
+                (home, home),
+                "{name}"
+            );
+            assert_eq!(!app.lifts.is_empty(), left.0.is_some(), "{name}");
             assert_eq!(app.held, ["pan", "wheel"].contains(&name), "{name}");
             // a new focus takes the view again
             app.focus_on(1, 0.0);
@@ -9937,24 +10408,24 @@ mod tests {
                 with_session(&mut app, &session_in("sessions", c, "", ""), c, true);
                 app.focus_session(c, 1.0);
                 app.follow(1.0);
-                assert_eq!(app.focus, BTreeSet::from([c + 2]));
+                assert_eq!(*app.focus(), BTreeSet::from([c + 2]));
                 app.flight = None;
                 if pan {
-                    app.end_focus(&egui::Context::default());
+                    app.step_down(1.0);
                 }
                 // the plan is written: for a moment the session has no card
                 with_session(&mut app, &session_in("sessions", c, "", ""), c, false);
                 app.follow(2.0);
-                assert!(app.focus.is_empty() && app.shown_session().is_some());
+                assert!(app.focus().is_empty() && app.shown_session().is_some());
                 with_session(&mut app, &next, 3, false);
                 app.follow(3.0);
                 let tasks = BTreeSet::from([3, 4]);
                 assert_eq!(app.shown_session().map(|s| s.id), Some(3), "{name}");
                 assert_eq!(app.picks(), tasks, "{name}");
                 if pan {
-                    assert!(app.focus.is_empty() && app.flight.is_none(), "{name}");
+                    assert!(app.focus().is_empty() && app.flight.is_none(), "{name}");
                 } else {
-                    assert_eq!(app.focus, tasks, "{name}");
+                    assert_eq!(*app.focus(), tasks, "{name}");
                     assert_eq!(app.flight, Some(Flight::new(3.0)), "{name}");
                 }
             }
@@ -9965,7 +10436,7 @@ mod tests {
         app.focus_session(4, 1.0);
         with_session(&mut app, &session_in("sessions", 3, goal, ""), 3, false);
         assert_eq!(app.shown_session().map(|s| s.id), Some(3));
-        assert_eq!(app.focus, BTreeSet::from([3, 4]));
+        assert_eq!(*app.focus(), BTreeSet::from([3, 4]));
         // an ended session of the same conversation is other work
         let old = session_in("history", 1, r#"{"id":1}"#, r#","ended":5"#);
         with_session(&mut app, &old, 1, false);
@@ -9986,7 +10457,7 @@ mod tests {
         ] {
             with_session(&mut app, &next, 3, false);
             assert_eq!(app.shown_session().map(|s| s.id), Some(3), "{next}");
-            assert_eq!(app.focus, BTreeSet::from([3, 4]), "{next}");
+            assert_eq!(*app.focus(), BTreeSet::from([3, 4]), "{next}");
         }
     }
 
@@ -10000,7 +10471,7 @@ mod tests {
         let focused = |app: &App| app.focused_session().map(|s| s.id);
         let mut app = App::blank();
         bare(&mut app);
-        assert!(app.focus.is_empty() && app.flight.is_none());
+        assert!(app.focus().is_empty() && app.flight.is_none());
         assert_eq!(focused(&app), Some(9));
         // Esc takes the border off, and the summary stays
         let ctx = egui::Context::default();
@@ -10022,7 +10493,7 @@ mod tests {
             false,
         );
         assert_eq!(focused(&app), Some(9));
-        assert_eq!(app.focus, BTreeSet::from([3]));
+        assert_eq!(*app.focus(), BTreeSet::from([3]));
         // and one that is gone leaves nothing
         with_session(&mut app, r#""sessions":[]"#, 9, false);
         assert!(focused(&app).is_none());
@@ -10032,9 +10503,9 @@ mod tests {
     fn a_session_keeps_its_summary_when_esc_ends_its_focus() {
         let mut app = planning();
         app.focus_session(1, 5.0);
-        app.end_focus(&egui::Context::default());
+        app.step_down(1.0);
         app.hold_focus();
-        assert!(app.focus.is_empty() && app.shown_session().is_some());
+        assert!(app.focus().is_empty() && app.shown_session().is_some());
         // what the plan adds is selected, and not focused
         let mut next = serde_json::from_str::<Input>(TWO).unwrap();
         next.sessions = app.input.sessions.clone();
@@ -10043,7 +10514,7 @@ mod tests {
         app.apply(next);
         app.hold_focus();
         assert!(app.picks().contains(&(model::TRANSIENT + 6)));
-        assert!(app.focus.is_empty() && app.shown_session().is_some());
+        assert!(app.focus().is_empty() && app.shown_session().is_some());
         // another selection ends it
         app.click(1, false);
         app.hold_focus();
@@ -10051,7 +10522,7 @@ mod tests {
     }
 
     #[test]
-    fn a_focus_selects_its_task_and_ends_when_the_selection_changes() {
+    fn a_focus_selects_its_task_and_outlives_the_selection() {
         let mut app = app(FOUR);
         assert_eq!(app.focus_gens, 3, "on each side");
         app.focus_on(2, 5.0);
@@ -10061,17 +10532,14 @@ mod tests {
         // only the task is selected; its cones are lit and the rest is faded
         assert_eq!(app.picks(), BTreeSet::from([2]));
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3])));
-        // a click on its own card makes it a plain selection
-        app.click(2, false);
+        // a click on another card only selects it
+        app.click(3, false);
         app.hold_focus();
-        assert_eq!((one(&app), app.flight, app.selected), (None, None, Some(2)));
-        // a focus replaces a multiselect, and another selection ends it
+        assert_eq!((one(&app), app.selected), (Some(2), Some(3)));
+        // a focus replaces a multiselect
         app.click(4, true);
         app.focus_on(1, 6.0);
-        assert_eq!(app.picks(), BTreeSet::from([1]));
-        app.selected = Some(4);
-        app.hold_focus();
-        assert_eq!((one(&app), app.flight), (None, None));
+        assert_eq!((one(&app), app.picks()), (Some(1), BTreeSet::from([1])));
     }
 
     #[test]

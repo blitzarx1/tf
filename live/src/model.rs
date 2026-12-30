@@ -1769,6 +1769,15 @@ impl Values {
         self.of.is_empty()
     }
 
+    pub fn of(&self) -> &BTreeSet<String> {
+        &self.of
+    }
+
+    /// Every one must match.
+    pub fn all(&self) -> bool {
+        self.all
+    }
+
     /// Whether what `is` says of each value lets it through.
     pub fn pass(&self, is: impl Fn(&String) -> bool) -> bool {
         if self.all {
@@ -1877,7 +1886,75 @@ pub struct Chips {
     pub low: bool,
 }
 
+/// A row of filters in which a task has one value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Facet {
+    Status,
+    Kind,
+    Priority,
+    Time,
+}
+
 impl Chips {
+    /// The chips of one row alone; the row of the time has none of these.
+    pub fn row(&self, row: Facet) -> Chips {
+        let none = Chips::default();
+        match row {
+            Facet::Status => Chips {
+                task: false,
+                bug: false,
+                question: false,
+                job: false,
+                high: false,
+                medium: false,
+                low: false,
+                ..*self
+            },
+            Facet::Kind => Chips {
+                task: self.task,
+                bug: self.bug,
+                question: self.question,
+                job: self.job,
+                ..none
+            },
+            Facet::Priority => Chips {
+                high: self.high,
+                medium: self.medium,
+                low: self.low,
+                ..none
+            },
+            Facet::Time => none,
+        }
+    }
+
+    /// The chips that are on here or in `o`.
+    pub fn plus(self, o: Chips) -> Chips {
+        Chips {
+            draft: self.draft || o.draft,
+            todo: self.todo || o.todo,
+            backlog: self.backlog || o.backlog,
+            done: self.done || o.done,
+            rip: self.rip || o.rip,
+            in_progress: self.in_progress || o.in_progress,
+            planning: self.planning || o.planning,
+            planned: self.planned || o.planned,
+            task: self.task || o.task,
+            bug: self.bug || o.bug,
+            question: self.question || o.question,
+            job: self.job || o.job,
+            high: self.high || o.high,
+            medium: self.medium || o.medium,
+            low: self.low || o.low,
+        }
+    }
+
+    /// These chips with the ones of `row` as `of` has them.
+    pub fn with_row(self, row: Facet, of: Chips) -> Chips {
+        let others = [Facet::Status, Facet::Kind, Facet::Priority].into_iter();
+        let others = others.filter(|r| *r != row).map(|r| self.row(r));
+        others.fold(of.row(row), Chips::plus)
+    }
+
     /// No chip of the statuses is on: the row lets every status through.
     pub fn any_state(&self) -> bool {
         ![
@@ -2110,6 +2187,15 @@ impl Presets {
 
     pub fn any(self) -> bool {
         self.0.contains(&true)
+    }
+
+    /// The ones that are on here and not in `o`.
+    pub fn without(self, o: Presets) -> Presets {
+        let mut out = self;
+        for (on, off) in out.0.iter_mut().zip(o.0) {
+            *on &= !off;
+        }
+        out
     }
 
     /// The interval of all that are on at the time `now`, no limit with none. One interval is enough: every

@@ -9,6 +9,7 @@ pub mod areas;
 pub mod card;
 pub mod focus;
 pub mod layout;
+pub mod levels;
 pub mod lift;
 pub mod memory;
 pub mod model;
