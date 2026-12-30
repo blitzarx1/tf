@@ -160,8 +160,8 @@ impl Danger {
 
     pub fn color(self) -> Color32 {
         match self {
-            Danger::Warning => theme::colors().orange,
-            Danger::Danger => theme::colors().red,
+            Danger::Warning => theme::colors().warn,
+            Danger::Danger => theme::colors().fail,
         }
     }
 
@@ -780,7 +780,8 @@ impl AgentState {
             AgentState::Ready => theme::colors().green,
             AgentState::Implementing => theme::colors().magenta,
             AgentState::Done | AgentState::Resumed => theme::colors().muted,
-            AgentState::Stopped | AgentState::Failed => theme::colors().orange,
+            AgentState::Stopped => theme::colors().orange,
+            AgentState::Failed => theme::colors().warn,
         }
     }
 

@@ -2674,25 +2674,42 @@ impl App {
 
     /// A link to the task `id`: while the pointer is on it the card of the task looks selected
     /// (`link_hover`); with `preview` the right bar shows the task too (`link_preview`). The badge of the
-    /// type of the task stands before it.
+    /// type of the task stands before it, and `word`, what is said of the task and is no link. The link has
+    /// the colour of a link whatever the state is, faded for a task that is closed or in the backlog.
     fn task_link(
         &self,
         ui: &mut egui::Ui,
+        word: Option<Word>,
         text: RichText,
         id: u64,
         preview: bool,
     ) -> egui::Response {
         let task = self.input.nodes.iter().find(|t| t.id == id);
         let kind = task.map(|t| t.kind).filter(|k| *k != model::Kind::Task);
-        let r = match kind {
-            Some(kind) => {
-                ui.horizontal_wrapped(|ui| {
+        use model::State;
+        let rests = |t: &model::Task| matches!(t.state, State::Done | State::Rip | State::Backlog);
+        let text = text.color(match task.is_some_and(rests) {
+            true => colors().link_faded,
+            false => colors().link,
+        });
+        let r = if kind.is_none() && word.is_none() {
+            ui.link(text)
+        } else {
+            let row = ui.horizontal_wrapped(|ui| {
+                // a row of signs around it has a smaller gap
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if let Some(word) = word {
+                    if word.check {
+                        progress::sign(ui, model::How::Done, 12.0);
+                    }
+                    ui.label(word.text);
+                }
+                if let Some(kind) = kind {
                     link_badge(ui, kind);
-                    ui.link(text)
-                })
-                .inner
-            }
-            None => ui.link(text),
+                }
+                ui.link(text)
+            });
+            row.inner
         };
         if r.hovered() {
             self.link_hover.set(Some(id));
@@ -3303,7 +3320,8 @@ impl App {
             .show(ctx, |ui| {
                 let frame = egui::Frame::popup(ui.style());
                 let width = place.width() - frame.total_margin().sum().x;
-                frame.show(ui, |ui| {
+                // it is a part of the bar it opens over
+                let draw = |ui: &mut egui::Ui| {
                     ui.set_width(width);
                     let typed = input_ui(ui, self.pick(o.of, o.by), o, id);
                     if typed.changed() {
@@ -3333,7 +3351,8 @@ impl App {
                             ui.weak(format!("no such {}", o.by.name()));
                         }
                     });
-                });
+                };
+                frame.show(ui, |ui| theme::quiet(ui, draw));
             });
 
         // the input has what was typed in this frame
@@ -3660,7 +3679,7 @@ impl App {
             // the dot breathes while a session runs, so the bar needs frames
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
-            ui.label(RichText::new("running").strong());
+            ui.label(theme::heavy(ui, "running"));
             for s in running {
                 self.session_block(ui, s, &mut select, &mut whole);
             }
@@ -3671,7 +3690,7 @@ impl App {
                 continue;
             }
             ui.add_space(10.0);
-            ui.label(RichText::new(block.name()).strong());
+            ui.label(theme::heavy(ui, block.name()));
             for s in sessions {
                 self.session_block(ui, s, &mut select, &mut whole);
             }
@@ -3758,9 +3777,10 @@ impl App {
         if ready {
             frame = frame.stroke(egui::Stroke::new(1.5, model::AgentState::Ready.color()));
         }
-        // the border of the focus is over any other, as on the card of a task
+        // the focus is over any other border, and its fill tells it from a plan that waits
         if self.focused_session().is_some_and(|f| std::ptr::eq(f, s)) {
-            frame = frame.stroke(egui::Stroke::new(2.0, colors().gold));
+            frame = frame.fill(colors().paper_hot);
+            frame = frame.stroke(egui::Stroke::new(2.0, colors().text));
             // a pixel wider than the plain one: the margin gives it back, so no text moves
             frame.inner_margin -= 1;
         }
@@ -3793,12 +3813,18 @@ impl App {
                 let task = self.input.nodes.iter().find(|t| t.id == st.id);
                 let (mark, color, dropped) = task_mark(task.map(|t| t.state), st.status);
                 let name = task.map_or(String::new(), |t| t.title.clone());
-                let mut text = RichText::new(format!("{mark}  {}  {name}", st.id)).color(color);
+                // the browser draws the character of a check as an emoji, which has a colour of its own
+                let word = mark.strip_prefix("✔ ");
+                let mark = Word {
+                    check: word.is_some(),
+                    text: RichText::new(word.unwrap_or(mark)).color(color),
+                };
+                let mut text = RichText::new(format!("{}  {name}", st.id));
                 if dropped {
                     text = text.strikethrough();
                 }
                 // no hover text here: it would open over the next task and take its click
-                if self.task_link(ui, text, st.id, true).clicked() {
+                if self.task_link(ui, Some(mark), text, st.id, true).clicked() {
                     *select = Some(st.id);
                 }
             }
@@ -3892,7 +3918,7 @@ impl App {
             };
             ui.painter().circle_filled(r.center(), radius, color);
             dot.on_hover_text(name);
-            ui.label(RichText::new(title).strong());
+            ui.label(theme::heavy(ui, title));
             let since = ago(now_secs().saturating_sub(s.ended.unwrap_or(s.at)));
             let since = RichText::new(format!("{since} ago")).small();
             ui.label(since.color(muted));
@@ -3935,7 +3961,7 @@ impl App {
             return None;
         }
         ui.add_space(4.0);
-        let link = |ui: &mut egui::Ui, text, id| self.task_link(ui, text, id, false);
+        let link = |ui: &mut egui::Ui, text, id| self.task_link(ui, None, text, id, false);
         let click = progress::list(ui, lines, &link);
         ui.add_space(4.0);
         click
@@ -4099,7 +4125,7 @@ impl App {
         let refused = self.start_refused.as_ref().filter(|r| r.0 == s.id);
         let why = refused.map_or(&s.refused, |r| &r.1);
         if !why.is_empty() {
-            let text = RichText::new(why).small().color(colors().orange);
+            let text = RichText::new(why).small().color(colors().warn);
             ui.add(egui::Label::new(text).wrap());
         }
         ui.add_space(4.0);
@@ -4117,7 +4143,7 @@ impl App {
             return;
         };
         ui.add_space(4.0);
-        let title = RichText::new("finished: choose how it ends").strong();
+        let title = theme::heavy(ui, "finished: choose how it ends");
         ui.label(title.color(model::Mode::Ready.color()));
         ui.add(egui::Label::new(&q.text).wrap());
         if q.awaits == model::Awaits::Terminal {
@@ -4143,11 +4169,10 @@ impl App {
         }
         let muted = colors().muted;
         ui.add_space(4.0);
-        ui.label(RichText::new("plan, not written yet").strong().small());
+        ui.label(theme::heavy(ui, "plan, not written yet").small());
         for d in &plan.drafts {
             let text = RichText::new(format!("draft {}  {}", d.id, d.title));
-            let text = text.color(model::State::Planning.color());
-            if self.task_link(ui, text, d.id, true).clicked() {
+            if self.task_link(ui, None, text, d.id, true).clicked() {
                 *select = Some(d.id);
             }
         }
@@ -4162,18 +4187,21 @@ impl App {
                 });
                 continue;
             }
-            let text = text.color(model::State::Planning.color());
-            if self.task_link(ui, text, p.card, true).clicked() {
+            if self.task_link(ui, None, text, p.card, true).clicked() {
                 *select = Some(p.card);
             }
         }
         for q in questions {
-            let (mark, color) = match q.awaits {
-                model::Awaits::No => ("answered", muted),
-                _ => ("awaiting answer", colors().orange),
+            let mark = match q.awaits {
+                model::Awaits::No => RichText::new("answered").color(muted),
+                _ => theme::heavy(ui, "awaiting answer"),
             };
-            let text = RichText::new(format!("{}  {mark}: {}", q.key, q.text)).color(color);
-            if self.task_link(ui, text, q.card, true).clicked() {
+            let mark = Word {
+                check: false,
+                text: mark,
+            };
+            let text = RichText::new(format!("{}  {}", q.key, q.text));
+            if self.task_link(ui, Some(mark), text, q.card, true).clicked() {
                 *select = Some(q.card);
             }
         }
@@ -4432,10 +4460,13 @@ impl App {
             ui.add_space(6.0);
             for t in &tasks {
                 let mark = if t.progress.is_empty() { "· " } else { "" };
-                let text = RichText::new(format!("{mark}{}", t.title)).color(t.color());
+                let text = RichText::new(format!("{mark}{}", t.title));
                 ui.horizontal(|ui| {
                     progress::signs(ui, t);
-                    if self.task_link(ui, text, t.id, false).clicked() {
+                    if self
+                        .task_link(ui, Some(state_word(t)), text, t.id, false)
+                        .clicked()
+                    {
                         click = Some(progress::Click::Task(t.id));
                     }
                 });
@@ -4445,7 +4476,8 @@ impl App {
                 // the approval folds it: before and after it are two headers
                 let waits = s.mode == Some(model::Mode::Ready) || s.saved.is_some();
                 let key = format!("plan {} {waits}", s.id);
-                memory::fold(ui, &key, RichText::new("plan").strong(), waits, |ui| {
+                let title = theme::heavy(ui, "plan");
+                memory::fold(ui, &key, title, waits, |ui| {
                     CommonMarkViewer::new().show(ui, &mut self.markdown, &s.plan);
                 });
             }
@@ -4472,7 +4504,7 @@ impl App {
         for h in s.hooks.iter().filter(says) {
             ui.separator();
             if !h.text.is_empty() {
-                let title = RichText::new(format!("hook {}", h.name)).strong();
+                let title = theme::heavy(ui, format!("hook {}", h.name));
                 memory::fold(
                     ui,
                     &format!("hook {} {}", s.id, h.name),
@@ -4487,7 +4519,7 @@ impl App {
             }
             if !h.failed.is_empty() {
                 let text = format!("the hook {} failed: {}", h.name, h.failed);
-                let text = RichText::new(text).small().color(colors().orange);
+                let text = RichText::new(text).small().color(colors().warn);
                 ui.add(egui::Label::new(text).wrap());
             }
         }
@@ -4637,7 +4669,7 @@ impl App {
         ui.separator();
         // asked before the header, which clips what is under it while it opens
         let height = (ui.clip_rect().height() * 0.7).max(200.0);
-        let title = RichText::new("log").strong();
+        let title = theme::heavy(ui, "log");
         memory::fold_wide(ui, &format!("log {goal}"), title, true, |ui| {
             let area = egui::ScrollArea::vertical()
                 .max_height(height)
@@ -4809,7 +4841,7 @@ impl App {
     fn sessions_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
         egui::Panel::left("sessions")
             .default_size(280.0)
-            .show(ui, |ui| in_the_room(ui, content))
+            .show(ui, |ui| theme::quiet(ui, |ui| in_the_room(ui, content)))
             .response
             .rect
     }
@@ -4819,7 +4851,7 @@ impl App {
     fn details_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
         egui::Panel::right("details")
             .default_size(ui.ctx().content_rect().width() / 3.0)
-            .show(ui, |ui| in_the_room(ui, content))
+            .show(ui, |ui| theme::quiet(ui, |ui| in_the_room(ui, content)))
             .response
             .rect
     }
@@ -5031,7 +5063,11 @@ impl App {
         let mut next = self.view;
         ui.horizontal(|ui| {
             for view in View::ALL {
-                if ui.selectable_label(next == view, view.name()).clicked() {
+                let name = match next == view {
+                    true => theme::heavy(ui, view.name()),
+                    false => RichText::new(view.name()),
+                };
+                if ui.selectable_label(next == view, name).clicked() {
                     next = view;
                 }
             }
@@ -5313,7 +5349,7 @@ impl App {
         let (mut jump, mut go, mut by_tag, mut by_project) = (None, None, None, None);
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
         memory::scroll(ui, &format!("task {id}"), area, |ui| {
-            ui.add(egui::Label::new(RichText::new(&title).heading().strong()).wrap());
+            ui.add(egui::Label::new(theme::heavy(ui, &title).heading()).wrap());
             ui.add_space(4.0);
             let skipped = self.play_button(ui, &[id]);
             Self::no_play_ui(ui, &skipped);
@@ -5425,15 +5461,15 @@ impl App {
                     continue;
                 }
                 ui.add_space(8.0);
-                ui.label(RichText::new(heading).strong());
+                ui.label(theme::heavy(ui, heading));
                 if ids.is_empty() {
                     ui.label("none");
                 }
                 for other in ids {
                     if let Some(t) = self.input.nodes.iter().find(|t| t.id == other) {
-                        let text =
-                            RichText::new(format!("{}  {}", t.name(), t.title)).color(t.color());
-                        if self.task_link(ui, text, other, false).clicked() {
+                        let text = RichText::new(format!("{}  {}", t.name(), t.title));
+                        let word = Some(state_word(t));
+                        if self.task_link(ui, word, text, other, false).clicked() {
                             jump = Some(other);
                         }
                     }
@@ -5528,7 +5564,7 @@ impl App {
         let (picked, why) = &self.play_refused;
         if !why.is_empty() && picked.iter().eq(ids.iter().collect::<BTreeSet<_>>()) {
             let text = RichText::new(why).small();
-            ui.add(egui::Label::new(text.color(colors().orange)).wrap());
+            ui.add(egui::Label::new(text.color(colors().warn)).wrap());
         }
         play.skipped
     }
@@ -5622,7 +5658,7 @@ impl App {
             ui.horizontal(|ui| {
                 progress::sign(ui, look, 14.0);
                 let color = model::Phase::Grooming.color();
-                ui.label(RichText::new(format!("groom{more}")).color(color).strong());
+                ui.label(theme::heavy(ui, format!("groom{more}")).color(color));
             });
         }
         // with others beside it the result says whose it is
@@ -5634,7 +5670,7 @@ impl App {
         let refused = self.groom_refused.as_ref().filter(|r| r.0 == g.id);
         let why = refused.map_or(&g.failed, |r| &r.1);
         if !why.is_empty() {
-            small(ui, why, colors().orange);
+            small(ui, why, colors().warn);
         }
         let ready = g.state == Ready;
         let (mut answers, mut unsent) = (Vec::new(), None);
@@ -6032,7 +6068,7 @@ impl App {
     /// The details of a multiselect: the picked tasks and one play button for all of them.
     fn multi_ui(&mut self, ui: &mut egui::Ui) {
         let ids: Vec<u64> = self.multi.iter().copied().collect();
-        ui.label(RichText::new(format!("{} tasks picked", ids.len())).strong());
+        ui.label(theme::heavy(ui, format!("{} tasks picked", ids.len())));
         let skipped = self.play_button(ui, &ids);
         Self::no_play_ui(ui, &skipped);
         ui.add_space(8.0);
@@ -6040,8 +6076,11 @@ impl App {
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
         memory::scroll(ui, "picked", area, |ui| {
             for t in self.input.nodes.iter().filter(|t| ids.contains(&t.id)) {
-                let text = RichText::new(format!("{}  {}", t.name(), t.title)).color(t.color());
-                if self.task_link(ui, text, t.id, false).clicked() {
+                let text = RichText::new(format!("{}  {}", t.name(), t.title));
+                if self
+                    .task_link(ui, Some(state_word(t)), text, t.id, false)
+                    .clicked()
+                {
                     jump = Some(t.id);
                 }
             }
@@ -6198,7 +6237,7 @@ impl App {
         };
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]);
         memory::scroll(ui, &format!("tag {} {}", tag.root, tag.name), area, |ui| {
-            ui.add(egui::Label::new(RichText::new(&tag.name).heading().strong()).wrap());
+            ui.add(egui::Label::new(theme::heavy(ui, &tag.name).heading()).wrap());
             ui.add_space(4.0);
             let color = theme::tag(&tag.name);
             ui.label(RichText::new(tag.tasks()).color(color).monospace());
@@ -6640,7 +6679,7 @@ fn version_note_ui(ui: &mut egui::Ui, v: &model::Version) {
     let note = match v.state {
         Update::Updating => small(&v.note, muted).truncate(),
         Update::Installed => small(&format!("an agent works in {}", v.note), muted),
-        Update::Failed => small(&v.note, colors().red),
+        Update::Failed => small(&v.note, colors().fail),
         _ => return,
     };
     if !v.note.is_empty() {
@@ -6649,7 +6688,7 @@ fn version_note_ui(ui: &mut egui::Ui, v: &model::Version) {
 }
 
 /// How many sessions plan, are planned and implement now, in every project, whatever the filters say:
-/// in one row, a dot in the colour of the phase and the number, faded when it is none. The
+/// in one row, the sign of the phase and the number, faded when it is none. The
 /// hover says what each counts.
 fn counters_ui(ui: &mut egui::Ui, input: &Input) -> egui::Response {
     // from a dot to its number, and from a number to the next dot
@@ -6669,7 +6708,7 @@ fn counters_ui(ui: &mut egui::Ui, input: &Input) -> egui::Response {
         let fade = if n == 0 { 0.4 } else { 1.0 };
         let dot = egui::pos2(x + 3.5, y);
         let color = phase.color().gamma_multiply(fade);
-        ui.painter().circle_filled(dot, 3.5, color);
+        progress::phase_sign(ui.painter(), phase, dot, 3.5, color);
         let color = colors().text.gamma_multiply(fade);
         let text = number(ui, n, color);
         let at = egui::pos2(x + DOT, y - text.size().y / 2.0);
@@ -6687,8 +6726,11 @@ fn counters_ui(ui: &mut egui::Ui, input: &Input) -> egui::Response {
                 }
             };
             ui.horizontal(|ui| {
+                let size = egui::Vec2::splat(DOT);
+                let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                progress::phase_sign(ui.painter(), phase, at.center(), 3.5, phase.color());
                 let name = format!("{} {n}", phase.name());
-                ui.label(RichText::new(name).color(phase.color()).strong());
+                ui.label(theme::heavy(ui, name).color(phase.color()));
                 ui.label(RichText::new(what).small().color(colors().muted));
             });
         }
@@ -6896,7 +6938,7 @@ impl Form {
             });
         });
         if !self.why.is_empty() {
-            let why = RichText::new(&self.why).small().color(colors().orange);
+            let why = RichText::new(&self.why).small().color(colors().warn);
             ui.add(egui::Label::new(why).wrap());
         }
         ui.add_space(4.0);
@@ -7243,14 +7285,18 @@ fn time_row(
 /// A switch in the panel: filled when on, an outline when off; a click flips it. `hint` says what
 /// it does.
 fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hint: &str) {
+    let quiet = theme::is_quiet();
     let b = if *on {
-        chip(text, color)
+        let (fill, ink) = theme::chip_look(color);
+        let text = match quiet {
+            true => theme::heavy(ui, text),
+            false => RichText::new(text),
+        };
+        round(text.color(ink), fill)
     } else {
-        egui::Button::new(RichText::new(text.to_string()).color(color).size(12.0))
-            .fill(Color32::TRANSPARENT)
+        let color = if quiet { colors().muted } else { color };
+        round(RichText::new(text).color(color), Color32::TRANSPARENT)
             .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.5)))
-            .corner_radius(10)
-            .small()
     };
     if ui.add(b).on_hover_text(hint).clicked() {
         *on = !*on;
@@ -7292,6 +7338,20 @@ fn task_mark(state: Option<model::State>, status: model::Status) -> (&'static st
     }
 }
 
+/// What stands before a link to a task and is no link, after a painted check when `check`.
+struct Word {
+    check: bool,
+    text: RichText,
+}
+
+/// The state of a task before a link to it, which says it with no colour.
+fn state_word(t: &model::Task) -> Word {
+    Word {
+        check: false,
+        text: RichText::new(t.status().0).small().color(colors().muted),
+    }
+}
+
 /// The badge of a type before a link to a task: the one of its card (`card::badge`), and the pointer
 /// on it says the word.
 fn link_badge(ui: &mut egui::Ui, kind: model::Kind) {
@@ -7306,16 +7366,18 @@ fn kind_badge(kind: model::Kind) -> Option<egui::Button<'static>> {
     Some(chip(kind.name(), kind.color()?).sense(egui::Sense::hover()))
 }
 
-/// A small button in the colour of a tag.
+/// A small button in the colour of a tag, or in the neutral look of the bars.
 pub(crate) fn chip(text: &str, color: Color32) -> egui::Button<'static> {
-    egui::Button::new(
-        RichText::new(text.to_string())
-            .color(colors().ink)
-            .size(12.0),
-    )
-    .fill(color)
-    .corner_radius(10)
-    .small()
+    let (fill, ink) = theme::chip_look(color);
+    round(RichText::new(text).color(ink), fill)
+}
+
+/// The form of a chip.
+fn round(text: RichText, fill: Color32) -> egui::Button<'static> {
+    egui::Button::new(text.size(12.0))
+        .fill(fill)
+        .corner_radius(10)
+        .small()
 }
 
 /// The images of the task `id` as links, the name and the file of each: a click opens one in a new tab, and the
@@ -9781,9 +9843,126 @@ mod tests {
         let wires: BTreeSet<_> = app.wires.iter().map(|w| (w.from, w.to)).collect();
         assert_eq!(wires, BTreeSet::from([(1, 2), (4, 2), (1, 3)]));
         // a link to a task with a type has its badge
-        let said = |id| drawn_text(|ui| drop(app.task_link(ui, RichText::new("it"), id, false)));
+        let said =
+            |id| drawn_text(|ui| drop(app.task_link(ui, None, RichText::new("it"), id, false)));
         assert_eq!((said(3), said(4)), ("b\nit\n".into(), "q\nit\n".into()));
         assert_eq!(said(1), "it\n");
+    }
+
+    /// Every colour of a shape.
+    fn colors_in(s: &egui::Shape, out: &mut BTreeSet<[u8; 4]>) {
+        let mut add = |c: Color32| {
+            out.insert(c.to_array());
+        };
+        let line = |s: &egui::epaint::PathStroke| match s.color {
+            egui::epaint::ColorMode::Solid(c) => c,
+            _ => panic!("a line of many colours"),
+        };
+        match s {
+            egui::Shape::Vec(all) => all.iter().for_each(|s| colors_in(s, out)),
+            egui::Shape::Rect(r) => [r.fill, r.stroke.color].into_iter().for_each(add),
+            egui::Shape::Circle(c) => [c.fill, c.stroke.color].into_iter().for_each(add),
+            egui::Shape::LineSegment { stroke, .. } => add(stroke.color),
+            egui::Shape::Path(p) => [p.fill, line(&p.stroke)].into_iter().for_each(add),
+            egui::Shape::Text(t) => {
+                for s in &t.galley.job.sections {
+                    let own = t.override_text_color.unwrap_or(s.format.color);
+                    let own = match own {
+                        Color32::PLACEHOLDER => t.fallback_color,
+                        own => own,
+                    };
+                    [own, s.format.background].into_iter().for_each(&mut add);
+                }
+            }
+            egui::Shape::Noop => {}
+            other => panic!("a shape the test does not know: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_bar_has_a_hue_only_in_its_mark_its_links_and_what_may_do_harm() {
+        let states = [
+            "draft",
+            "todo",
+            "done",
+            "rip",
+            "backlog",
+            "inprogress",
+            "planning",
+            "planned",
+        ];
+        let kinds = ["task", "bug", "question", "job"];
+        let nodes = (1..).zip(states).map(|(id, state)| {
+            format!(
+                r#"{{"id":{id},"title":"t{id}","state":"{state}","type":"{}","priority":"high",
+                "tags":["live","cli"],"projects":["dev/tf"],
+                "progress":[["done",[]],["waits",[]],["now",[]],["todo",[]]]}}"#,
+                kinds[id % 4]
+            )
+        });
+        let nodes = nodes.collect::<Vec<_>>().join(",");
+        let tasks = (1..=8).map(|id| format!(r#"{{"id":{id},"status":"working"}}"#));
+        let tasks = tasks.collect::<Vec<_>>().join(",");
+        let json = format!(
+            r#"{{"nodes":[{nodes}],"edges":[[1,2],[3,2],[4,2],[2,5],[2,6],[2,7]],"causes":[[8,2]],
+            "sessions":[{{"id":1,"root":"dev/tf","tasks":[{tasks}],
+              "progress":{{"stages":[["done",1,2,0],["done",2,3,0],["now",3,0,0],["todo",0,0,0]],
+              "steps":[{{"text":"one","tasks":[2],"state":"done"}},{{"text":"two","tasks":[],"state":"now"}}]}},
+              "agent":{{"name":"agent","state":"planning"}},"approve":true,"mode":"plan ready"}}],
+            "history":[{{"id":9,"goal":3,"ended":5,"tasks":[{{"id":3}}]}}],
+            "plans":[{{"goal":1,"proposals":[{{"key":"p1","card":9007199254740002,"title":"new"}}],
+              "questions":[{{"key":"q1","card":9007199254740001,"text":"All done.","header":"End session",
+              "awaits":"page","ends":true,"options":[{{"label":"[danger] deploy"}},{{"label":"close"}}]}}]}}]}}"#
+        );
+        for of in theme::ALL {
+            for chips in [false, true] {
+                let mut app = app(&json);
+                (app.filters.chips.bug, app.filters.chips.todo) = (chips, chips);
+                app.selected = (!chips).then_some(2);
+                if chips {
+                    app.focus_session(1, 0.0);
+                    app.hold_focus();
+                }
+                let mut seen = BTreeSet::new();
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 3000.0),
+                    )),
+                    ..Default::default()
+                };
+                let ctx = egui::Context::default();
+                theme::register(&ctx);
+                ctx.set_theme(of);
+                let mut kept = [Color32::TRANSPARENT; 5];
+                let mut out = ctx.run_ui(input, |ui| {
+                    theme::follow(ui, of);
+                    let c = colors();
+                    kept = [c.logo, c.link, c.link_faded, c.warn, c.fail];
+                    App::sessions_bar(ui, |ui| app.sessions_ui(ui));
+                    App::details_bar(ui, |ui| app.panel(ui));
+                });
+                out.textures_delta.clear();
+                for s in &out.shapes {
+                    colors_in(&s.shape, &mut seen);
+                }
+                let kept = kept.map(|c| c.to_array());
+                let hues = seen.iter().filter(|[r, g, b, a]| {
+                    let c = Color32::from_rgba_premultiplied(*r, *g, *b, *a);
+                    theme::hue_of(c) > theme::QUIET_HUE
+                });
+                let hues: BTreeSet<_> = hues.copied().collect();
+                let other: Vec<_> = hues.iter().filter(|c| !kept.contains(c)).collect();
+                assert!(other.is_empty(), "{of:?} {chips}: {other:?}");
+                for (i, c) in kept.iter().enumerate().filter(|(i, _)| *i != 3) {
+                    assert!(hues.contains(c), "{of:?} {chips}: {i} is not drawn");
+                }
+            }
+        }
+        // the same chip on the graph keeps its colour
+        assert!(!theme::is_quiet());
+        let color = theme::tag("live");
+        assert_eq!(theme::chip_look(color), (color, colors().ink));
     }
 
     #[test]
@@ -9812,8 +9991,8 @@ mod tests {
             r#"{"id":3,"ended":9,"tasks":[{"id":3,"status":"done"},{"id":2,"status":"done"}]}"#;
         let s: model::Session = serde_json::from_str(json).unwrap();
         let card = drawn_text(|ui| app.session_card(ui, &s, &mut None));
-        assert!(card.contains("✔ done  3  c"), "{card}");
-        assert!(card.contains("b\nrip  2  b"), "{card}");
+        assert!(card.contains("\ndone\n3  c"), "{card}");
+        assert!(card.contains("rip\nb\n2  b"), "{card}");
     }
 
     #[test]
@@ -9902,25 +10081,35 @@ mod tests {
     }
 
     #[test]
-    fn the_card_of_the_session_in_focus_has_the_golden_border() {
-        // the golden frames of the bar, and the places of its texts
+    fn the_card_of_the_session_in_focus_has_a_bright_border_and_a_fill() {
+        // the frames of the bar that are in focus, and the places of its texts
         fn bar(app: &mut App) -> (usize, Vec<(String, egui::Pos2)>) {
             let size = egui::vec2(400.0, 2000.0);
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 ..Default::default()
             };
-            let mut out = egui::Context::default().run_ui(input, |ui| app.sessions_ui(ui));
+            let mut out = egui::Context::default().run_ui(input, |ui| {
+                App::sessions_bar(ui, |ui| app.sessions_ui(ui));
+            });
             out.textures_delta.clear();
-            let (mut gold, mut texts) = (0, Vec::new());
+            let (mut focused, mut texts) = (0, Vec::new());
             for s in &out.shapes {
                 match &s.shape {
-                    egui::Shape::Rect(r) if r.stroke.color == colors().gold => gold += 1,
+                    egui::Shape::Rect(r) if r.stroke.width == 2.0 => {
+                        assert_eq!(r.stroke.color, colors().text);
+                        assert_eq!(r.fill, colors().paper_hot);
+                        focused += 1;
+                    }
+                    // a plan that waits has a thinner border, and no fill
+                    egui::Shape::Rect(r) if r.stroke.width == 1.5 => {
+                        assert_eq!(r.fill, Color32::TRANSPARENT)
+                    }
                     egui::Shape::Text(t) => texts.push((t.galley.text().to_string(), t.pos)),
                     _ => {}
                 }
             }
-            (gold, texts)
+            (focused, texts)
         }
         let goal = r#"{"id":3},{"id":4}"#;
         for more in ["", r#","approve":true"#] {
@@ -9932,12 +10121,12 @@ mod tests {
                 session_in("history", 3, goal, r#","ended":5"#)
             );
             with_session(&mut app, &lists, 3, false);
-            let (gold, plain) = bar(&mut app);
-            assert_eq!(gold, 0);
+            let (focused, plain) = bar(&mut app);
+            assert_eq!(focused, 0);
             app.focus_session(3, 1.0);
             app.hold_focus();
-            let (gold, texts) = bar(&mut app);
-            assert_eq!(gold, 1, "the one in focus only");
+            let (focused, texts) = bar(&mut app);
+            assert_eq!(focused, 1, "the one in focus only");
             assert!(std::ptr::eq(
                 app.focused_session().unwrap(),
                 &app.input.sessions[0]
@@ -11031,7 +11220,7 @@ mod tests {
                     ..Default::default()
                 };
                 let mut out = ctx.run_ui(input, |ui| {
-                    app.task_link(ui, RichText::new("a long link to a task"), 4, false);
+                    app.task_link(ui, None, RichText::new("a long link to a task"), 4, false);
                     let s = app.input.sessions[0].clone();
                     app.session_block(ui, &s, &mut None, &mut None);
                 });

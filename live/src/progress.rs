@@ -3,7 +3,7 @@
 //! the implementation. The live says the looks (`cli/src/progress.rs`); here is nothing decided.
 
 use crate::model::{self, How};
-use crate::theme::colors;
+use crate::theme::{self, colors};
 use eframe::egui::{self, Color32, RichText};
 
 /// The stages, in the order the live sends them.
@@ -63,7 +63,7 @@ fn color(look: How) -> Color32 {
         How::Now => c.magenta,
         How::Waits => c.orange,
         How::Todo | How::Skipped => c.muted,
-        How::Failed => c.red,
+        How::Failed => c.fail,
     }
 }
 
@@ -191,13 +191,7 @@ pub fn sign(ui: &mut egui::Ui, look: How, side: f32) -> egui::Response {
             p.circle_filled(c, r, color);
         }
         How::Waits => {
-            let arc = |i: u32| {
-                let a = std::f32::consts::PI * (0.5 + i as f32 / 12.0);
-                at(a.cos(), a.sin())
-            };
-            let half = (0..=12).map(arc).collect();
-            p.add(egui::Shape::convex_polygon(half, color, egui::Stroke::NONE));
-            p.circle_stroke(c, r, stroke);
+            half_circle(p, c, r, stroke);
         }
         How::Todo => {
             p.circle_stroke(c, r, egui::Stroke::new(1.2, color));
@@ -213,11 +207,42 @@ pub fn sign(ui: &mut egui::Ui, look: How, side: f32) -> egui::Response {
     response.on_hover_text(word(look))
 }
 
+/// A circle whose left half is filled.
+fn half_circle(p: &egui::Painter, c: egui::Pos2, r: f32, line: egui::Stroke) {
+    let arc = |i: u32| {
+        let a = std::f32::consts::PI * (0.5 + i as f32 / 12.0);
+        c + egui::vec2(a.cos(), a.sin()) * r
+    };
+    let half = (0..=12).map(arc).collect();
+    p.add(egui::Shape::convex_polygon(
+        half,
+        line.color,
+        egui::Stroke::NONE,
+    ));
+    p.circle_stroke(c, r, line);
+}
+
+/// The sign of a phase of a session, fuller the further it is: a ring, a half circle, a ring with a
+/// dot, a full circle. So the phases are told apart with no colour.
+pub fn phase_sign(p: &egui::Painter, phase: model::Phase, c: egui::Pos2, r: f32, color: Color32) {
+    use model::Phase::*;
+    let line = egui::Stroke::new(1.2, color);
+    match phase {
+        Grooming => drop(p.circle_stroke(c, r, line)),
+        Planning => half_circle(p, c, r, line),
+        Planned => {
+            p.circle_stroke(c, r, line);
+            p.circle_filled(c, r * 0.4, color);
+        }
+        Implementing => drop(p.circle_filled(c, r, color)),
+    }
+}
+
 /// The name of a stage: strong while it is the turn of somebody, weak before and beside it.
-fn name(line: &Line) -> RichText {
+fn name(ui: &egui::Ui, line: &Line) -> RichText {
     let text = RichText::new(line.name);
     match line.look {
-        How::Now | How::Waits | How::Failed => text.color(color(line.look)).strong(),
+        How::Now | How::Waits | How::Failed => theme::heavy(ui, text).color(color(line.look)),
         How::Done => text,
         How::Todo | How::Skipped => text.color(colors().muted),
     }
@@ -234,7 +259,7 @@ pub fn list(
     for line in lines {
         ui.horizontal(|ui| {
             sign(ui, line.look, 14.0);
-            ui.label(name(line)).on_hover_text(&line.hint);
+            ui.label(name(ui, line)).on_hover_text(&line.hint);
             if !line.detail.is_empty() {
                 ui.label(RichText::new(&line.detail).small().color(muted));
             }
@@ -263,7 +288,7 @@ pub fn list(
                 sign(ui, step.state, 12.0);
                 let text = RichText::new(format!("{n}  {}", step.text)).small();
                 let text = match step.state {
-                    How::Now => text.color(color(How::Now)).strong(),
+                    How::Now => theme::heavy(ui, text).color(color(How::Now)),
                     How::Done => text,
                     _ => text.color(muted),
                 };
@@ -286,13 +311,14 @@ pub fn list(
 /// The stages in one row, for a card.
 pub fn short(ui: &mut egui::Ui, lines: &[Line]) {
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+        // the row fits a card of the bar at its first width, with one name heavier
+        ui.spacing_mut().item_spacing.x = 3.0;
         for (i, line) in lines.iter().enumerate() {
             if i > 0 {
                 ui.label(RichText::new("─").small().color(colors().muted));
             }
             sign(ui, line.look, 12.0);
-            let text = name(line).small();
+            let text = name(ui, line).small();
             ui.label(text).on_hover_text(&line.hint);
             let count = line.steps.iter().filter(|s| s.1.state == How::Done);
             if !line.steps.is_empty() {

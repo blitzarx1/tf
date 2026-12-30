@@ -155,10 +155,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   output of the server in `~/.tf/.live.log`. `tf live stop` stops the server;
   `tf live restart` (with the same options as `tf live`) stops it and starts a new one on the same
   port, for example after `tf update`: an open page connects to it by itself, and loads itself again
-  when the version is another one (not while you type). Under the logo three numbers
-  count the sessions of every project that plan, the saved plans, and the sessions that implement. Below
+  when the version is another one (not while you type). Under the logo four numbers
+  count, in every project, the sessions that groom, the ones that plan, the saved plans, and the sessions that implement,
+  each after a sign that is fuller the further they are: a ring, a half circle, a ring with a dot, a full circle. Below
   them the page shows the version of tf
-  that runs: green for a stable one (a commit with a semver tag, `v0.3.0`), grey for a dev one, with the time of its commit. `check
+  that runs: bright for a stable one (a commit with a semver tag, `v0.3.0`), faded for a dev one, with the time of its commit. `check
   for updates` beside it asks the repository which version `main` has, with one `git ls-remote` that
   sends nothing of yours; the live asks it on this click only, never by itself. When `main` has another
   one, `update to ...` runs `tf update` (its output is in `~/.tf/.update.log`) and restarts the live. The
@@ -395,7 +396,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   session card). A task that `match` hides stays hidden. Then the details of the
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
-  view flies to them with their cones, and the card of the session has the golden border too while
+  view flies to them with their cones, and the card of the session has a bright border and a lighter fill while
   its level is open, also when it has no task yet. The session stays focused when its status changes, also when
   its proposals become tasks. The details then have a summary of the session, with no
   links, and its log (its times are in UTC): your messages, the ones of the agent, the questions with your answers, the
@@ -424,8 +425,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   closed, `bug` with `done` the closed ones. A job shows with `job`, or with no chip on. A card has
   the colour of the status, and in its corner a filled badge of the type in the colour of its chip (a plain task has
   none): one letter, `b` for a bug, `q` for a question, `j` for a job, and the pointer on it says the word.
-  A link to a task in the bars has the same badge before it. In the card of a session a done task is
-  `✔ done` in green, and only a cancelled one is struck through, as its title is on its card.
+  A link to a task in the bars has the same badge before it, with no colour. In the card of a session a done task is
+  `✔ done`, and only a cancelled one is struck through, as its title is on its card.
+  Both bars are almost monochrome: what is active is heavier and filled, what matters less is faded, and the
+  state of a task is a word before its link. A colour is left to the `tf` mark, to the links (paler for a task that is closed
+  or in the backlog), and to a warning, a danger and a failure. The colours of the states, the types, the tags
+  and the projects are the ones of the graph.
   A priority that is set is the first chip of the bottom row of the card, before the tags: `high` in red,
   `medium` in orange, `low` in grey. The first line of the card is the time the task was made, in
   UTC; a click on the icon beside it copies the id.

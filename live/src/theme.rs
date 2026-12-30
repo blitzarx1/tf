@@ -7,10 +7,14 @@
 //! and the fill of a chip in another. So it is far from the panel in both themes, and `ink`, the
 //! text on such a fill, is on the side of the panel: near black in the dark theme, white in the
 //! light one.
+//!
+//! The bars are quiet: while one is drawn (`quiet`) the same names give neutral colours in three
+//! strengths, and only the mark of tf, a link, a danger and a failure keep a hue. So what is added to
+//! a bar is quiet by itself.
 
 use crate::areas;
-use eframe::egui::{self, ecolor::Hsva, Color32, Theme};
-use std::cell::Cell;
+use eframe::egui::{self, ecolor::Hsva, Color32, FontFamily, RichText, Theme};
+use std::{cell::Cell, sync::Arc};
 
 /// The theme of a page with no stored choice.
 pub const DEFAULT: Theme = Theme::Dark;
@@ -37,6 +41,14 @@ fn colors_of(theme: Theme) -> &'static Colors {
     match theme {
         Theme::Dark => &DARK,
         Theme::Light => &LIGHT,
+    }
+}
+
+/// The colours of a theme in the bars.
+fn quiet_of(theme: Theme) -> &'static Colors {
+    match theme {
+        Theme::Dark => &QUIET_DARK,
+        Theme::Light => &QUIET_LIGHT,
     }
 }
 
@@ -78,13 +90,19 @@ pub struct Colors {
     /// What a lifted card casts on the ground.
     pub shadow: Color32,
     pub logo: Color32,
+    /// What may do harm or went wrong, and what is worse: they keep their hue in the bars.
+    pub warn: Color32,
+    pub fail: Color32,
+    /// A link, and one to a task that is closed or waits in the backlog.
+    pub link: Color32,
+    pub link_faded: Color32,
 }
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-static DARK: Colors = Colors {
+const DARK: Colors = Colors {
     panel: rgb(27, 27, 27),
     paper: rgb(38, 43, 51),
     paper_hot: rgb(52, 59, 70),
@@ -111,9 +129,14 @@ static DARK: Colors = Colors {
     shadow: Color32::from_black_alpha(130),
     // the yellow of the gruber-darker theme
     logo: rgb(0xff, 0xdd, 0x33),
+    warn: rgb(251, 146, 60),
+    fail: rgb(248, 113, 113),
+    // the one of egui
+    link: rgb(90, 170, 255),
+    link_faded: rgb(140, 170, 205),
 };
 
-static LIGHT: Colors = Colors {
+const LIGHT: Colors = Colors {
     panel: rgb(246, 247, 249),
     paper: rgb(255, 255, 255),
     paper_hot: rgb(232, 238, 248),
@@ -139,17 +162,114 @@ static LIGHT: Colors = Colors {
     wire: rgb(104, 114, 130),
     shadow: Color32::from_black_alpha(60),
     logo: rgb(176, 128, 0),
+    warn: rgb(176, 72, 8),
+    fail: rgb(200, 32, 32),
+    link: rgb(32, 92, 220),
+    link_faded: rgb(76, 96, 140),
+};
+
+/// The colours `of` with no hue: what is active as the text, what is beside it grey, the rest muted.
+const fn quieted(of: Colors) -> Colors {
+    Colors {
+        green: of.text,
+        blue: of.text,
+        magenta: of.text,
+        gold: of.text,
+        red: of.text,
+        question: of.text,
+        orange: of.grey,
+        pink: of.grey,
+        sky: of.grey,
+        lime: of.grey,
+        teal: of.muted,
+        violet: of.muted,
+        rip: of.muted,
+        ..of
+    }
+}
+
+const QUIET_DARK: Colors = quieted(DARK);
+
+const QUIET_LIGHT: Colors = Colors {
+    // the fill of what is active is seen on the panel, which a hovered card has no need of
+    paper_hot: rgb(225, 229, 237),
+    ..quieted(LIGHT)
 };
 
 thread_local! {
     /// A copy of the theme of the egui context, for the code that has no context at hand (the
     /// colour of a state, of a tag). Only `follow` writes it.
     static NOW: Cell<Theme> = const { Cell::new(DEFAULT) };
+    /// Whether a bar is drawn now. Only `quiet` writes it.
+    static QUIET: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The colours of the theme of the page now.
+/// The colours of the theme of the page now, the quiet ones while a bar is drawn.
 pub fn colors() -> &'static Colors {
-    colors_of(NOW.get())
+    match is_quiet() {
+        true => quiet_of(NOW.get()),
+        false => colors_of(NOW.get()),
+    }
+}
+
+pub fn is_quiet() -> bool {
+    QUIET.get()
+}
+
+/// Draws `content` in the quiet colours, the widgets of egui on this `ui` too.
+pub fn quiet<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            QUIET.set(self.0);
+        }
+    }
+    let _back = Back(QUIET.replace(true));
+    let c = colors();
+    let v = ui.visuals_mut();
+    v.selection.bg_fill = c.paper_hot;
+    v.selection.stroke.color = c.text;
+    content(ui)
+}
+
+/// The fill of a chip of the colour `color`, and the text on it.
+pub fn chip_look(color: Color32) -> (Color32, Color32) {
+    let c = colors();
+    match is_quiet() {
+        true => (c.paper_hot, c.text),
+        false => (color, c.ink),
+    }
+}
+
+/// The name of the font with more weight, and of its family.
+const MEDIUM: &str = "Ubuntu-Medium";
+
+/// The fonts of egui, which has no weight but a light one, and Ubuntu Medium.
+fn fonts() -> egui::FontDefinitions {
+    let mut all = egui::FontDefinitions::default();
+    let font = egui::FontData::from_static(include_bytes!("../assets/Ubuntu-Medium.ttf"));
+    all.font_data.insert(MEDIUM.into(), Arc::new(font));
+    // the symbols it does not have come from the others
+    let others = all.families.get(&FontFamily::Proportional);
+    let mut names = vec![MEDIUM.to_string()];
+    names.extend(others.into_iter().flatten().cloned());
+    all.families.insert(FontFamily::Name(MEDIUM.into()), names);
+    all
+}
+
+/// The family with more weight; the plain one in a context that has no such font (a test), for
+/// egui panics on a family it does not know.
+fn medium(ctx: &egui::Context) -> FontFamily {
+    let family = FontFamily::Name(MEDIUM.into());
+    match ctx.fonts(|f| f.definitions().families.contains_key(&family)) {
+        true => family,
+        false => FontFamily::Proportional,
+    }
+}
+
+/// `text` with more weight and the strong colour: a heading, or what is active.
+pub fn heavy(ui: &egui::Ui, text: impl Into<RichText>) -> RichText {
+    text.into().strong().family(medium(ui.ctx()))
 }
 
 /// Gives egui the look of its widgets in both themes; once, at the start.
@@ -157,6 +277,7 @@ pub fn register(ctx: &egui::Context) {
     for theme in ALL {
         ctx.set_visuals_of(theme, visuals(theme));
     }
+    ctx.set_fonts(fonts());
     ctx.set_theme(DEFAULT);
 }
 
@@ -176,9 +297,9 @@ fn visuals(of: Theme) -> egui::Visuals {
     let c = colors_of(of);
     v.panel_fill = c.panel;
     v.weak_text_color = Some(c.muted);
+    v.hyperlink_color = c.link;
     if of == Theme::Light {
         v.widgets.noninteractive.fg_stroke.color = c.text;
-        v.hyperlink_color = c.blue;
     }
     v
 }
@@ -232,18 +353,34 @@ fn named(name_hue: f32, (saturation, value): (f32, f32), theme: Theme) -> Color3
 
 /// The colour of a tag, from its name; the same in the chips and in the areas.
 pub fn tag(name: &str) -> Color32 {
+    if is_quiet() {
+        return colors().grey;
+    }
     named(areas::hue(name), TAG, NOW.get())
 }
 
 /// The colour of a project, from its name: the hues of the tags, paler, so that the two kinds of
 /// area are told apart.
 pub fn project(name: &str) -> Color32 {
+    if is_quiet() {
+        return colors().grey;
+    }
     named(areas::hue(name), PROJECT, NOW.get())
 }
 
 /// The saturation and the value a tag and a project start from.
 const TAG: (f32, f32) = (0.55, 0.85);
 const PROJECT: (f32, f32) = (0.35, 0.9);
+
+/// How far a colour is from grey, and how far one may be and still count as neutral.
+#[cfg(test)]
+pub fn hue_of(c: Color32) -> u8 {
+    let [r, g, b, _] = c.to_array();
+    r.max(g).max(b) - r.min(g).min(b)
+}
+
+#[cfg(test)]
+pub const QUIET_HUE: u8 = 26;
 
 #[cfg(test)]
 mod tests {
@@ -252,13 +389,14 @@ mod tests {
     #[test]
     fn every_colour_can_be_read_in_both_themes() {
         let mut bad = Vec::new();
-        for theme in ALL {
-            let c = colors_of(theme);
+        let looks = [("", colors_of as fn(Theme) -> _), ("quiet ", quiet_of)];
+        for (theme, (look, of)) in ALL.into_iter().flat_map(|t| looks.map(|l| (t, l))) {
+            let c: &Colors = of(theme);
             let v = visuals(theme);
             let mut check = |what: &str, a: Color32, b: Color32, least: f32| {
                 let has = contrast(a, b);
                 if has < least {
-                    bad.push(format!("{} {what}: {has:.2} < {least}", name(theme)));
+                    bad.push(format!("{look}{} {what}: {has:.2} < {least}", name(theme)));
                 }
             };
             for (what, x) in [
@@ -275,6 +413,8 @@ mod tests {
                 ("question", c.question),
                 ("rip", c.rip),
                 ("grey", c.grey),
+                ("warn", c.warn),
+                ("fail", c.fail),
             ] {
                 // the text of a link, of a state, of a chip that is off
                 check(what, x, c.panel, 4.5);
@@ -293,6 +433,11 @@ mod tests {
                 check(&format!("muted on {what}"), c.muted, under, 4.5);
             }
             check("ink on muted", c.ink, c.muted, 4.5);
+            // on the panel and on the card of the session in focus
+            for (what, x) in [("link", c.link), ("faded link", c.link_faded)] {
+                check(what, x, c.panel, 4.5);
+                check(&format!("{what} on a hot card"), x, c.paper_hot, 4.5);
+            }
             for (what, line) in [
                 ("wire", c.wire),
                 ("gold", c.gold),
@@ -317,6 +462,87 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} of them: {bad:#?}", bad.len());
+    }
+
+    #[test]
+    fn a_quiet_palette_has_a_hue_only_for_the_mark_a_link_and_a_danger() {
+        for theme in ALL {
+            // a new field is no pattern here: it has to be put on one side or the other
+            let Colors {
+                panel,
+                paper,
+                paper_hot,
+                input,
+                text,
+                muted,
+                ink,
+                grey,
+                green,
+                blue,
+                orange,
+                lime,
+                red,
+                violet,
+                teal,
+                sky,
+                pink,
+                magenta,
+                question,
+                rip,
+                gold,
+                selected,
+                wire,
+                shadow,
+                logo,
+                warn,
+                fail,
+                link,
+                link_faded,
+            } = *quiet_of(theme);
+            let quiet = [
+                panel, paper, paper_hot, input, text, muted, ink, grey, green, blue, orange, lime,
+                red, violet, teal, sky, pink, magenta, question, rip, gold, selected, wire, shadow,
+            ];
+            for (i, c) in quiet.into_iter().enumerate() {
+                assert!(hue_of(c) <= QUIET_HUE, "{theme:?} {i}: {c:?}");
+            }
+            for c in [logo, warn, fail, link, link_faded] {
+                assert!(hue_of(c) > QUIET_HUE, "{theme:?}: {c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_quiet_colours_end_with_the_bar() {
+        let mut out = egui::Context::default().run_ui(Default::default(), |ui| {
+            assert_eq!(colors().green, DARK.green);
+            let in_the_bar = quiet(ui, |ui| {
+                quiet(ui, |_| ());
+                assert!(is_quiet(), "an inner one does not end the outer");
+                (colors().green, tag("live"), project("/tf"))
+            });
+            assert_eq!(in_the_bar, (DARK.text, DARK.grey, DARK.grey));
+            assert!(!is_quiet());
+            assert_eq!(colors().green, DARK.green);
+            assert!(hue_of(tag("live")) > QUIET_HUE);
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_medium_font_is_there_and_a_context_without_it_draws_the_plain_one() {
+        let ctx = egui::Context::default();
+        register(&ctx);
+        for (ctx, want) in [
+            (ctx, FontFamily::Name(MEDIUM.into())),
+            (egui::Context::default(), FontFamily::Proportional),
+        ] {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                assert_eq!(medium(ui.ctx()), want);
+                ui.label(heavy(ui, "✔ done ▶"));
+            });
+            out.textures_delta.clear();
+        }
     }
 
     #[test]

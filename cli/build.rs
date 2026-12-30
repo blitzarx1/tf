@@ -102,7 +102,7 @@ fn build_live() {
     );
     std::fs::copy(root.join("index.html"), out.join("index.html")).unwrap();
     println!("cargo:rerun-if-env-changed=TF_LIVE_TARGET_DIR");
-    for p in ["src", "Cargo.toml", "Cargo.lock", "index.html"] {
+    for p in ["src", "assets", "Cargo.toml", "Cargo.lock", "index.html"] {
         println!("cargo:rerun-if-changed=../live/{p}");
     }
     println!("cargo:rerun-if-changed=../search/src");
