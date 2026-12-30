@@ -6686,9 +6686,11 @@ mod tests {
         assert_eq!(app.new_task.title, "[r/ x");
         ctrl_n(&mut app, &ctx);
         app.new_task.root = "dev/a".into();
+        assert_eq!(app.new_task.kind, model::Kind::Task);
+        app.new_task.kind = model::Kind::Bug;
         frame(&mut app, &ctx, vec![create()]);
         let body: serde_json::Value = serde_json::from_str(&take_new().unwrap()).unwrap();
-        let want = serde_json::json!({"root": "dev/a", "title": "[r/ x", "desc": "why",
+        let want = serde_json::json!({"root": "dev/a", "type": "bug", "title": "[r/ x", "desc": "why",
             "tags": ["docs"], "groom": false, "model": ""});
         assert_eq!(body, want);
         // it is sent once
@@ -6705,6 +6707,7 @@ mod tests {
         assert!(take_new().is_some());
         app.created(Ok("task 9\n".into()));
         assert!(!app.new_task.is_open() && app.new_task.title.is_empty());
+        assert_eq!(app.new_task.kind, model::Kind::Task);
         frame(&mut app, &ctx, vec![]);
         assert_eq!(app.selected, None, "it is not in the graph yet");
         let node = r#"{"id":9,"title":"x","state":"draft","root":"dev/a","projects":["dev/a"]},"#;

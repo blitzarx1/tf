@@ -37,7 +37,7 @@ commands:
   init    create the .tf folder of the current project and register it in the index of ~/.tf
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
-  new     create a task, last of its priority in its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug]
+  new     create a task, last of its priority in its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug|--job]
   prepare rewrite a draft as an open task, or a task of the backlog, and keep its original words in a note: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q] [--to todo|backlog|rip]
   todo|backlog|done|rip <task_id>...
           move tasks to a status (done refuses while a blocking task is open); the type stays

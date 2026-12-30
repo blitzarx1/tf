@@ -161,8 +161,11 @@ pub fn new_task(
     if title.is_empty() || title.contains('\n') {
         return Err("the title is one non-empty line".into());
     }
-    if !matches!(n.pic, Pic::Draft | Pic::Todo | Pic::Backlog) || n.kind == Kind::Job {
-        return Err("a new task is a draft, open or in the backlog, and no job".into());
+    if !matches!(n.pic, Pic::Draft | Pic::Todo | Pic::Backlog) {
+        return Err("a new task is a draft, open or in the backlog".into());
+    }
+    if n.kind == Kind::Job && (n.pic != Pic::Todo || n.priority.is_some()) {
+        return Err("a job is open from the start and has no priority".into());
     }
     n.tags.iter().try_for_each(|t| check_tag(t))?;
     check_links(doc, n, others)?;
@@ -188,7 +191,7 @@ pub fn new_task(
     }
     let mut diags = vec![];
     let task = Task::parse(0, text.lines().map(str::to_string).collect(), &mut diags);
-    let at = insert_at(doc, n.pic.group(), task.level(), n.first);
+    let at = insert_at(doc, task.group(), task.level(), n.first);
     doc.tasks.insert(at, task);
     Ok(id)
 }
@@ -726,7 +729,7 @@ pub(crate) fn edit_path(
     Ok(msg)
 }
 
-pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug]
+pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug|--job]
   The task goes to the end of its priority in its group, as in a queue: after the last open task that
   is as important or more, or after the last such task of the backlog with -b.
   --first   put it before the first task of its priority instead
@@ -746,7 +749,9 @@ pub const NEW_USAGE: &str = "usage: tf new <title>|--batch <title>... [--agent] 
             question the one that left its case open. It orders nothing, and nothing waits for it
   -b        create it in the backlog ([backlog])
   --bug     its type is bug (the chip `!bug`): something that works wrong, worked root cause first
-  -q        its type is question (`!question`): it is answered, not implemented";
+  -q        its type is question (`!question`): it is answered, not implemented
+  --job     its type is job (`!job`): work that is done many times. It is open ([todo]) from the start, also
+            without --agent, stands last in the file, and takes no -b and no --priority";
 
 /// Whether a word is an option, known or not: `--word` or `-` and a letter, with no space in it.
 /// An unknown one is an error: it must never end up in a title.
@@ -756,6 +761,8 @@ pub(crate) fn is_flag(s: &str) -> bool {
         && (s.starts_with("--") && b.len() > 2
             || b.len() > 1 && b[0] == b'-' && b[1].is_ascii_alphabetic())
 }
+
+const ONE_KIND: &str = "-q, --bug and --job do not combine";
 
 /// The title and the options of `tf new` from its arguments; `stdin` gives the description of `-d -`.
 fn parse_new(
@@ -787,16 +794,19 @@ fn parse_new(
             "--cause" => cur = In::Cause,
             "--priority" => cur = In::Priority,
             // a word of its own, as `--agent`: the title may come before or after it
-            "--bug" => {
+            "--bug" | "--job" => {
                 if n.kind != Kind::Task {
-                    return Err("-q and --bug do not combine".into());
+                    return Err(ONE_KIND.into());
                 }
-                n.kind = Kind::Bug;
+                n.kind = match a.as_str() {
+                    "--bug" => Kind::Bug,
+                    _ => Kind::Job,
+                };
             }
             "-b" => (n.pic, cur) = (Pic::Backlog, In::Nothing),
             "-q" => {
                 if n.kind != Kind::Task {
-                    return Err("-q and --bug do not combine".into());
+                    return Err(ONE_KIND.into());
                 }
                 (n.kind, cur) = (Kind::Question, In::Nothing);
             }
@@ -833,7 +843,11 @@ fn parse_new(
     if batch && !desc.is_empty() {
         return Err("--batch takes no description".into());
     }
-    if !agent && n.pic == Pic::Todo {
+    if n.kind == Kind::Job && (n.pic == Pic::Backlog || n.priority.is_some()) {
+        return Err("--job takes no -b and no --priority".into());
+    }
+    // a job is never a draft
+    if !agent && n.pic == Pic::Todo && n.kind != Kind::Job {
         n.pic = Pic::Draft;
     }
     n.desc = if desc == ["-"] {
@@ -933,7 +947,7 @@ fn parse_prepare(
     if let Some(a) = rest.iter().find(|a| {
         matches!(
             a.as_str(),
-            "--agent" | "--batch" | "--first" | "--priority" | "-b"
+            "--agent" | "--batch" | "--first" | "--priority" | "-b" | "--job"
         )
     }) {
         return Err(format!("unknown option `{a}`"));
@@ -1085,6 +1099,33 @@ mod tests {
             first: true,
             ..NewTask::default()
         }
+    }
+
+    #[test]
+    fn a_new_job_is_open_last_in_the_file_and_never_a_draft() {
+        let a = |s: &str| {
+            let words: Vec<String> = s.split(' ').map(String::from).collect();
+            parse_new(&words, || Ok(String::new()))
+        };
+        for words in ["x --job", "x --job --agent"] {
+            let (titles, n) = a(words).unwrap();
+            assert_eq!((n.kind, n.pic), (Kind::Job, Pic::Todo));
+            let mut d = Document::parse(DOC);
+            let id = new_task(&mut d, &titles[0], &n, 100, &Others::default()).unwrap();
+            assert_eq!(order(&d), [1, 2, 3, 4, 5, id]);
+            assert_eq!(lines(&d, id), ["## [todo] x", "`100` `!job`"]);
+        }
+        for bad in [
+            "x --job --bug",
+            "x --job -q",
+            "x -q --job",
+            "x --job -b",
+            "x --job --priority high",
+        ] {
+            assert!(a(bad).is_err(), "{bad}");
+        }
+        let args: Vec<String> = ["1", "--title", "a", "--job"].map(String::from).into();
+        assert!(parse_prepare(&args, || Ok(String::new())).is_err());
     }
 
     #[test]

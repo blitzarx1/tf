@@ -170,7 +170,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
 
    State changes and new tasks go through the cli when `tf` is on the `PATH`: `tf new <title> --agent
    [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...]
-   [--cause <id>...] [--priority <level>] [-b] [-q|--bug]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
+   [--cause <id>...] [--priority <level>] [-b] [-q|--bug|--job]` (a description is markdown, pass a long one with `-d -` and a heredoc), `tf
    todo|backlog|done|rip <id>...`, `tf type task|bug|question <id>...`, `tf priority
    high|medium|low|none <id>...` (it moves an open task to its priority; `--priority <level>` of `tf new` does the
    same; only when the owner says how important a task is). `tf new --batch <title>...` makes one task of each quoted
@@ -180,7 +180,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
    priority, and the agent passes it
    only for a task the session works at once (`tf <description>`, rule 7). The state commands move the task to its group (a
    task that is in it already keeps its place), strike a rip title and refuse a `done` while a `<`
-   task is open. `--bug` writes a bug (`!bug`) and `-q` a question (`!question`); `tf type` sets the type of
+   task is open. `--bug` writes a bug (`!bug`) `-q` a question (`!question`) and `--job` a job (`!job`, `tf-job`); `tf type` sets the type of
    a task that exists, in any status. The type is no status: a state command never changes it, and a
    closed bug stays a bug (`base.md`, `## task type`). An agent always passes `--agent`: without it
    the cli writes a `[draft]` draft, which is what a task typed by the owner is. `-t` writes the tags it is

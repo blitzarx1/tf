@@ -90,7 +90,7 @@ folder holds the current folder with the longest path, else `~/.tf`. Under a `.t
 registered (a fresh clone, a copy) they fail and say to run `tf init` there, so that a task never
 lands in another file in silence. The agent uses them so that every agent does the same thing:
 
-* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug]`
+* `tf new <title>|--batch <title>... [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug|--job]`
   writes a task with a fresh id (`[todo]` with `--agent`, which the agent always passes; without it a `[draft]`
   draft, a task of the owner that is not prepared: the agent proposes its title, its description
   and its tags in its plan, and they are written at the approval; `-t`
@@ -101,7 +101,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   markdown: paragraphs and list items are wrapped at 100 columns, code blocks are kept; `-d -`
   reads it from stdin (a heredoc). `--after` and `--before` write the `<` and `>` links (unknown
   ids and cycles are refused), `--cause` the `^` links (what the task came from), `-b` creates the task in the backlog; `-q` makes it a question
-  (`!question`) and `--bug` a bug (`!bug`), in whatever status;
+  (`!question`) and `--bug` a bug (`!bug`), in whatever status; `--job` writes a job (`!job`), which is open from
+  the start, stands last in the file and takes no `-b` and no `--priority`;
   `--batch` makes one task of every title that follows (quote the ones with spaces), all with the
   same options and no description, the first title first of them;
 * `tf prepare <id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q] [--to todo|backlog|rip [--why <text>]]`
@@ -396,12 +397,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   The chips under the interval set it at once: `today`, `yesterday`, `last 3d`, `last 7d` and
   `last 30d` (today is one of their days), in days of UTC; a click on the one that is on takes the
   limits off. The page opens with `last 3d` on: the older tasks are faded.
-  `ctrl+n`, or the link `new task` over the search, opens a window that creates a task: the project, the title, the
-  description and the tags. The project is filled in: the one whose area takes the most of the screen at that
+  `ctrl+n`, or the link `new task` over the search, opens a window that creates a task: the project, the type (task,
+  bug, question or job; it opens with task), the title, the description and the tags. The project is filled in: the one whose area takes the most of the screen at that
   moment, else the one of the selected task, else the one with the most tasks. It and the tags are found as you
   type: enter takes the first name, `↑` and `↓` choose another, a click takes one, and a tag the project does not
   have yet is offered as `new tag`. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
-  view goes to it; `create and groom` starts its grooming too, with the model picked over the buttons. Esc closes the window and keeps what you
+  view goes to it; `create and groom` starts its grooming too, with the model picked over the buttons. A job is open at
+  once, and is not groomed. Esc closes the window and keeps what you
   typed for the next time. On macOS the key is control, not cmd; on Windows and Linux most browsers keep
   ctrl+n for a new window, so use the link there.
   The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the

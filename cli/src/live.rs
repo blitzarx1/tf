@@ -4065,6 +4065,7 @@ struct Typed {
     title: String,
     desc: String,
     tags: Vec<String>,
+    kind: Kind,
     /// Groom it at once.
     groom: bool,
     /// The model of the grooming (`groom_model`).
@@ -4083,13 +4084,20 @@ impl Typed {
             tags: tags
                 .map(|t| t.as_str().map(str::to_string))
                 .collect::<Option<_>>()?,
+            kind: match &v["type"] {
+                serde_json::Value::Null => Kind::Task,
+                t => t.as_str().and_then(|t| {
+                    let all = [Kind::Task, Kind::Bug, Kind::Question, Kind::Job];
+                    all.into_iter().find(|k| k.name() == t)
+                })?,
+            },
             groom: v["groom"].as_bool().unwrap_or(false),
             model: text("model").unwrap_or_default(),
         })
     }
 }
 
-/// The arguments of `tf new` for a typed task. Without `--agent`, so it is a draft.
+/// The arguments of `tf new` for a typed task. Without `--agent`, so it is a draft, but for a job.
 fn new_args(t: &Typed, desc: &str) -> Result<Vec<String>, String> {
     let title = t.title.trim();
     if title.is_empty() || title.contains(['\n', '\r']) {
@@ -4103,7 +4111,16 @@ fn new_args(t: &Typed, desc: &str) -> Result<Vec<String>, String> {
     if let Some(tag) = t.tags.iter().find(|t| is_flag(t)) {
         return Err(format!("`{tag}` is not a valid tag"));
     }
+    if t.kind == Kind::Job && t.groom {
+        return Err("a job is not groomed".into());
+    }
     let mut args = vec!["new".to_string(), title.to_string()];
+    match t.kind {
+        Kind::Task => {}
+        Kind::Bug => args.push("--bug".into()),
+        Kind::Question => args.push("-q".into()),
+        Kind::Job => args.push("--job".into()),
+    }
     if !t.tags.is_empty() {
         args.push("-t".into());
         args.extend(t.tags.iter().cloned());
@@ -4114,7 +4131,7 @@ fn new_args(t: &Typed, desc: &str) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-/// `POST /new`: has `tf new` write the task the owner typed, a draft. Says `task <id>`, and with `groom` on
+/// `POST /new`: has `tf new` write the task the owner typed, a draft (a job is none). Says `task <id>`, and with `groom` on
 /// the next line `session <id>`, or why it is not groomed. The state is not locked while `tf` runs.
 fn new_task(shared: &Shared, body: &str) -> Result<String, String> {
     let t = Typed::parse(body).ok_or("the body is no task")?;
@@ -7843,6 +7860,14 @@ mod tests {
             ),
             (serde_json::json!({"title": "x"}), "no task"),
             (
+                serde_json::json!({"root": "dev/a", "title": "x", "type": "epic"}),
+                "no task",
+            ),
+            (
+                serde_json::json!({"root": "dev/a", "title": "x", "type": "job", "groom": true}),
+                "not groomed",
+            ),
+            (
                 serde_json::json!({"root": "dev/a", "title": "x", "groom": true, "model": "opus-9"}),
                 "no such model",
             ),
@@ -7874,6 +7899,16 @@ mod tests {
         assert!(read("cwd").trim().ends_with("dev/b"));
         assert_eq!(read("args"), "new\na new one\n-t\nui\nx\n-d\n-\n");
         assert_eq!(read("desc"), "why\n\n**not a task**");
+        for (kind, option) in [
+            ("task", ""),
+            ("bug", "--bug\n"),
+            ("question", "-q\n"),
+            ("job", "--job\n"),
+        ] {
+            let said = new(serde_json::json!({"root": "dev/b", "title": "x", "type": kind}));
+            assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+            assert_eq!(read("args"), format!("new\nx\n{option}"));
+        }
         let json = until(port, "\"title\":\"typed\"");
         assert!(json.contains("\"sessions\":[{\"id\":60"), "{json}");
         assert!(

@@ -74,6 +74,8 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Task, Kind::Bug, Kind::Question, Kind::Job];
+
     pub fn name(self) -> &'static str {
         match self {
             Kind::Task => "task",

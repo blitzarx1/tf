@@ -1,10 +1,10 @@
-//! The window that creates a task: one modal in the middle of the page with the project, the title, the
-//! description and the tags. It is opened with ctrl+n or by the link in the right bar, and the server has
+//! The window that creates a task: one modal in the middle of the page with the project, the type, the
+//! title, the description and the tags. It is opened with ctrl+n or by the link in the right bar, and the server has
 //! `tf new` write what it sends. The project is there from the start: the one whose area takes the most of
 //! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
 
 use crate::app::{chip, fit, flat_input, groom_model_row, hover, NAMES};
-use crate::model::{self, Input, Tag};
+use crate::model::{self, Input, Kind, Tag};
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +33,7 @@ pub struct NewTask {
     pub stage: Stage,
     /// The project that gets the task: a label of `Input::roots`.
     pub root: String,
+    pub kind: Kind,
     pub title: String,
     pub desc: String,
     pub tags: Vec<String>,
@@ -288,10 +289,34 @@ impl NewTask {
         }
     }
 
+    /// The types, of which one is always on: it has its colour, and a click on another one takes it.
+    fn kind_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for kind in Kind::ALL {
+                let b = match self.kind == kind {
+                    true => chip(kind.name(), kind.color().unwrap_or(colors().green)),
+                    false => egui::Button::new(RichText::new(kind.name()).size(12.0))
+                        .corner_radius(10)
+                        .small(),
+                };
+                let says = match kind {
+                    Kind::Task => "a plain task",
+                    Kind::Bug => "something works wrong: the root cause is found first",
+                    Kind::Question => "it is answered, not implemented",
+                    Kind::Job => "work that is done many times, run with `tf -j`",
+                };
+                if ui.add(b).on_hover_text(says).clicked() {
+                    self.kind = kind;
+                }
+            }
+        });
+    }
+
     /// The request of the task as it is typed.
     fn body(&self, groom: bool) -> String {
         serde_json::json!({
             "root": self.root,
+            "type": self.kind.name(),
             "title": self.title.trim(),
             "desc": self.desc,
             "tags": self.tags,
@@ -344,6 +369,8 @@ impl NewTask {
                 ui.add_enabled_ui(self.stage == Stage::Open, |ui| {
                     label(ui, "project");
                     self.pick_ui(ui, Field::Project, input);
+                    label(ui, "type");
+                    self.kind_ui(ui);
                     label(ui, "title");
                     let id = input_id("title");
                     // taken before the inputs: the description would get it as a new line
@@ -377,14 +404,20 @@ impl NewTask {
                 ui.add_enabled_ui(ready, |ui| {
                     let text = RichText::new("create").color(colors().ink).strong();
                     let b = egui::Button::new(text).fill(colors().green);
-                    let says = "a draft, the last of the open tasks (ctrl+enter)";
+                    let says = match self.kind {
+                        Kind::Job => "a job, the last of the file (ctrl+enter)",
+                        _ => "a draft, the last of the open tasks (ctrl+enter)",
+                    };
                     if ui.add(b).on_hover_text(says).clicked() {
                         create = Some(false);
                     }
                     let says =
                         "the model above then writes it clearly and finds its tags and links; \
                                 you accept what it finds";
-                    if ui.button("create and groom").on_hover_text(says).clicked() {
+                    let b = egui::Button::new("create and groom");
+                    let b = ui.add_enabled(self.kind != Kind::Job, b);
+                    let b = b.on_disabled_hover_text("a job is not groomed");
+                    if b.on_hover_text(says).clicked() {
                         create = Some(true);
                     }
                 });
