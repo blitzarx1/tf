@@ -3,7 +3,9 @@
 //! `tf new` write what it sends. The project is there from the start: the one whose area takes the most of
 //! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
 
-use crate::app::{chip, fit, flat_input, groom_model_row, hover, plain_chip, send, Msg, NAMES};
+use crate::app::{
+    chip, fit, flat_input, flat_text, groom_model_row, hover, plain_chip, send, Msg, NAMES,
+};
 use crate::model::{self, Input, Kind, State, Tag};
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
@@ -661,7 +663,8 @@ impl NewTask {
                         self.next = Some("description");
                     }
                     label(ui, "description");
-                    let desc = desc_input(ui, &mut self.desc);
+                    let hint = "what is wanted and why, in markdown";
+                    let desc = flat_text(ui, &mut self.desc, hint, input_id("description"), 6);
                     if title.has_focus() || desc.has_focus() {
                         (self.field, self.linking) = (None, false);
                     }
@@ -753,25 +756,6 @@ fn keep_keys(ctx: &egui::Context) {
             .retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
         i.smooth_scroll_delta = egui::Vec2::ZERO;
     });
-}
-
-fn desc_input(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
-    let r = ui.scope(|ui| {
-        let v = ui.visuals_mut();
-        v.extreme_bg_color = colors().input;
-        v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-        v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
-        v.selection.stroke = egui::Stroke::new(1.0, colors().blue);
-        ui.add(
-            egui::TextEdit::multiline(text)
-                .id(input_id("description"))
-                .hint_text("what is wanted and why, in markdown")
-                .margin(egui::vec2(8.0, 7.0))
-                .desired_rows(6)
-                .desired_width(f32::INFINITY),
-        )
-    });
-    r.inner
 }
 
 #[cfg(test)]

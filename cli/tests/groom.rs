@@ -9,7 +9,8 @@ struct Home(PathBuf);
 
 impl Home {
     fn new(md: &str, said: &str) -> Home {
-        let dir = std::env::temp_dir().join(format!("tf-groom-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("tf-groom-{}-{}", std::process::id(), md.len()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".tf")).unwrap();
         fs::create_dir_all(dir.join("bin")).unwrap();
@@ -75,7 +76,7 @@ impl Drop for Home {
 #[test]
 fn an_accepted_result_is_in_the_file_as_tf_prepare_writes_it() {
     let said = r#"{"tags":["ui"],"after":[7],"before":[],"cause":[],"title":"a clear title","description":"it helps\n\n- a","type":"task","verdict":"rip","why":"7 did it","open":[]}"#;
-    let md = "## [draft] raw words\n`30`\nas typed\n\n## [backlog] an old one\n`40`\nold text\n\n## [done] seven\n`7` `ui`\n";
+    let md = "## [draft] raw words\n`30`\nas typed\n\n## [backlog] an old one\n`40`\nold text\n\n## [todo] ready\n`50`\nfirst text\n\n## [done] seven\n`7` `ui`\n";
     let h = Home::new(md, said);
     assert!(h.tf("live restart --no-open --port 0"));
     let file = || fs::read_to_string(h.0.join(".tf/tf.md")).unwrap();
@@ -91,10 +92,40 @@ fn an_accepted_result_is_in_the_file_as_tf_prepare_writes_it() {
         assert!(said.starts_with("HTTP/1.1 200"), "{said}");
         assert!(file().contains(line), "{}", file());
     }
+    // an open task is groomed again with words, and stays open
+    let said = h.call("POST", "/grooming/50/regroom", "say why");
+    assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+    h.until("\"state\":\"ready\"");
+    let said = h.call("POST", "/grooming/50/accept", "todo");
+    assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+    let note = "A: Wording before it was groomed again: ready\n\n   first text\n";
+    assert!(file().contains(note), "{}", file());
     let text = file();
     assert!(
         text.contains("as typed") && text.contains("old text"),
         "{text}"
     );
     assert!(text.contains("7 did it") && text.contains("`<7`"), "{text}");
+}
+
+#[test]
+fn an_edit_of_the_page_is_in_the_file_as_tf_edit_writes_it() {
+    let md = "## [draft] raw words\n`30`\n\nas typed\n\n```\n    code\n```\n";
+    let h = Home::new(md, "");
+    assert!(h.tf("live restart --no-open --port 0"));
+    let old = "as typed\n\n```\ncode\n```";
+    let edit = |was: &str, desc: &str| {
+        let body = serde_json::json!({"title": "my words", "desc": desc, "was_title": was, "was_desc": old});
+        h.call("POST", "/task/30/edit", &body.to_string())
+    };
+    let file = || fs::read_to_string(h.0.join(".tf/tf.md")).unwrap();
+    assert!(edit("other", "x").starts_with("HTTP/1.1 409"));
+    assert_eq!(file(), md);
+    // the title alone: the lines of the text stay as they are
+    let said = edit("raw words", old);
+    assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+    assert_eq!(file(), md.replace("raw words", "my words"));
+    let said = edit("my words", "* one\n* two");
+    assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+    assert_eq!(file(), "## [draft] my words\n`30`\n\n* one\n* two\n");
 }

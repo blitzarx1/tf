@@ -543,6 +543,10 @@ pub struct App {
     start_refused: Option<(u64, String)>,
     /// Why the server did not do the last thing the owner wanted of a grooming.
     groom_refused: Option<(u64, String)>,
+    /// What the owner types for a task in its details, by its id, until it is sent or cancelled.
+    forms: BTreeMap<u64, Form>,
+    /// The task whose form was asked for in this frame.
+    form_asked: Cell<Option<u64>>,
     /// The resume line copied last and the time of the page it was copied at: its row says so.
     copied: std::cell::RefCell<Option<(String, f64)>>,
     /// The ids of the tasks the graph was built for.
@@ -714,6 +718,8 @@ impl App {
             play_refused: (BTreeSet::new(), String::new()),
             start_refused: None,
             groom_refused: None,
+            forms: BTreeMap::new(),
+            form_asked: Cell::new(None),
             copied: std::cell::RefCell::new(None),
             built_for: Vec::new(),
             layout: Layout::default(),
@@ -743,9 +749,14 @@ impl App {
                 Msg::Log(goal, entries) => self.log = Some((goal, entries)),
                 Msg::Played(said) => self.played(&said),
                 Msg::Refused(goal, why) => self.start_refused = Some((goal, why)),
-                Msg::GroomRefused(goal, why) => {
-                    self.groom_refused = Some((goal, why)).filter(|r| !r.1.is_empty())
-                }
+                Msg::GroomRefused(id, why) => match self.forms.get_mut(&id).filter(|f| f.sent) {
+                    // the answer to a form: it is over, or stays with what was typed
+                    Some(_) if why.is_empty() => {
+                        self.forms.remove(&id);
+                    }
+                    Some(form) => (form.sent, form.why) = (false, why),
+                    None => self.groom_refused = Some((id, why)).filter(|r| !r.1.is_empty()),
+                },
                 Msg::Created(said) => self.created(said),
                 Msg::Dropped(n, name, bytes) => self.new_task.dropped(n, name, bytes),
                 Msg::Layout(text) => {
@@ -4456,6 +4467,7 @@ impl App {
         let (id, title, tags) = (task.id, task.title.clone(), task.tags.clone());
         let projects = task.projects.clone();
         let (status, color) = task.status();
+        let state = task.state;
         // the badge of the type stands beside the status; the one of a job is its status already
         let kind = task.kind;
         let own = kind.name() == status;
@@ -4471,6 +4483,15 @@ impl App {
                 ui.add_space(4.0);
                 let skipped = self.play_button(ui, &[id]);
                 Self::no_play_ui(ui, &skipped);
+                if self.form_asked.take() == Some(id) {
+                    let form = Form::new(state == model::State::Todo, &title, &body);
+                    self.forms.insert(id, form);
+                }
+                if let Some(form) = self.forms.get_mut(&id) {
+                    if form.ui(ui, id, &self.input.models) {
+                        self.forms.remove(&id);
+                    }
+                }
                 self.session_id_ui(ui, &task_session.0, &task_session.1);
                 self.commits_ui(ui, &task_commits);
                 // the session that holds this task: the agent the live started for it, and the
@@ -4619,7 +4640,12 @@ impl App {
     fn play_button(&self, ui: &mut egui::Ui, ids: &[u64]) -> Vec<String> {
         let play = model::play_does(&self.input, ids);
         if !play.can {
-            let groom = self.groom_button(ui, ids);
+            let row = ui.horizontal_wrapped(|ui| {
+                let groom = self.groom_button(ui, ids);
+                self.form_button(ui, ids);
+                groom
+            });
+            let groom = row.inner;
             self.groom_list_ui(ui, ids, groom, false);
             return play.skipped;
         }
@@ -4636,7 +4662,9 @@ impl App {
         let open = egui::Id::unique(("play list", ids));
         let row = ui.horizontal_wrapped(|ui| {
             let clicked = ui.button(text).on_hover_text(&hint).clicked();
-            (clicked, self.groom_button(ui, ids))
+            let groom = self.groom_button(ui, ids);
+            self.form_button(ui, ids);
+            (clicked, groom)
         });
         let (clicked, groom) = row.inner;
         let mut shown = ui.data(|d| d.get_temp::<bool>(open)).unwrap_or(false) != clicked;
@@ -4675,6 +4703,29 @@ impl App {
             "a model writes the task clearly and finds its tags and links, with what was done \
                     since: you pick the model, see the result, correct it and accept it";
         ui.button(text).on_hover_text(hint).clicked()
+    }
+
+    /// The button beside `groom` for one task that nobody has: `edit` for a draft or a task of the backlog,
+    /// `regroom` for an open one. A click opens the form (`Form`) in the details; while it is there there is no
+    /// button.
+    fn form_button(&self, ui: &mut egui::Ui, ids: &[u64]) {
+        let [id] = ids else { return };
+        let task = self.input.nodes.iter().find(|t| t.id == *id && t.groom);
+        let Some(task) = task.filter(|_| !self.forms.contains_key(id)) else {
+            return;
+        };
+        let (name, hint) = match task.state {
+            model::State::Todo => (
+                "regroom",
+                "say what to change or to improve, and a model writes the task anew: you see the result, \
+                 correct it and accept it",
+            ),
+            _ => ("edit", "change the title and the description yourself"),
+        };
+        if ui.button(name).on_hover_text(hint).clicked() {
+            self.form_asked.set(Some(*id));
+            ui.ctx().request_repaint();
+        }
     }
 
     /// The models for the grooming of the tasks `ids`, while the list is open: a click on one starts it, with a
@@ -4805,7 +4856,10 @@ impl App {
                 } else {
                     let text = RichText::new("accept").color(colors().ink).strong();
                     let b = egui::Button::new(text).fill(colors().green);
-                    let hint = "write it to tf.md: the draft becomes a todo";
+                    let hint = match g.todo {
+                        true => "write it to tf.md: the task stays a todo",
+                        false => "write it to tf.md: the draft becomes a todo",
+                    };
                     if ui.add(b).on_hover_text(hint).clicked() {
                         accept("todo");
                     }
@@ -5836,23 +5890,110 @@ fn kept_text(ui: &mut egui::Ui, id: egui::Id, hint: &str, first: &str) -> (Strin
     let mut text: String = ui
         .data(|d| d.get_temp(id))
         .unwrap_or_else(|| first.to_string());
-    let r = ui.scope(|ui| {
+    let r = flat_text(ui, &mut text, hint, id.with("box"), 3);
+    ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    (text, r)
+}
+
+/// `flat_input` with several lines, `rows` of them when it is empty.
+pub(crate) fn flat_text(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    hint: &str,
+    id: egui::Id,
+    rows: usize,
+) -> egui::Response {
+    ui.scope(|ui| {
         let v = ui.visuals_mut();
         v.extreme_bg_color = colors().input;
         v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
         v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
         v.selection.stroke = egui::Stroke::new(1.0, colors().blue);
         ui.add(
-            egui::TextEdit::multiline(&mut text)
-                .id(id.with("box"))
+            egui::TextEdit::multiline(text)
+                .id(id)
                 .hint_text(hint)
                 .margin(egui::vec2(8.0, 7.0))
-                .desired_rows(3)
+                .desired_rows(rows)
                 .desired_width(f32::INFINITY),
         )
-    });
-    ui.data_mut(|d| d.insert_temp(id, text.clone()));
-    (text, r.inner)
+    })
+    .inner
+}
+
+/// What the owner types for a task in its details: its title and description, or, for an open one, what a model
+/// should change (`regroom`). The server writes it, or says why not.
+struct Form {
+    regroom: bool,
+    title: String,
+    /// The description, or the words for the model.
+    text: String,
+    /// The title and the description the owner started from: the server writes over no others.
+    was: (String, String),
+    /// The id of the model that grooms; empty for the one of the hook.
+    model: String,
+    sent: bool,
+    why: String,
+}
+
+impl Form {
+    fn new(regroom: bool, title: &str, body: &str) -> Form {
+        Form {
+            regroom,
+            title: title.into(),
+            text: if regroom { String::new() } else { body.into() },
+            was: (title.into(), body.into()),
+            model: String::new(),
+            sent: false,
+            why: String::new(),
+        }
+    }
+
+    /// Draws the form of the task `id` and sends it when the owner says so. True when they cancel it.
+    fn ui(&mut self, ui: &mut egui::Ui, id: u64, models: &[model::Model]) -> bool {
+        let of = |name: &str| egui::Id::unique(("form", id, name));
+        let mut cancel = false;
+        ui.add_space(4.0);
+        ui.add_enabled_ui(!self.sent, |ui| {
+            let (ready, name) = if self.regroom {
+                let hint = "what to change or improve";
+                flat_text(ui, &mut self.text, hint, of("text"), 3);
+                groom_model_row(ui, models, &mut self.model);
+                (!self.text.trim().is_empty(), "groom again")
+            } else {
+                flat_input(ui, &mut self.title, "title", of("title"));
+                let hint = "what is wanted and why, in markdown";
+                flat_text(ui, &mut self.text, hint, of("text"), 6);
+                let same = (&self.title, &self.text) == (&self.was.0, &self.was.1);
+                (!same && !self.title.trim().is_empty(), "save")
+            };
+            ui.horizontal(|ui| {
+                let text = RichText::new(name).color(colors().ink).strong();
+                let b = egui::Button::new(text).fill(colors().green);
+                if ui.add_enabled(ready, b).clicked() {
+                    self.send(id);
+                }
+                cancel = ui.button("cancel").clicked();
+            });
+        });
+        if !self.why.is_empty() {
+            let why = RichText::new(&self.why).small().color(colors().orange);
+            ui.add(egui::Label::new(why).wrap());
+        }
+        ui.add_space(4.0);
+        cancel
+    }
+
+    fn send(&mut self, id: u64) {
+        (self.sent, self.why) = (true, String::new());
+        if self.regroom {
+            let path = format!("grooming/{id}/regroom?model={}", self.model);
+            return App::groom_say(path, self.text.trim().into());
+        }
+        let body = serde_json::json!({"title": self.title.trim(), "desc": self.text,
+            "was_title": self.was.0, "was_desc": self.was.1});
+        App::groom_say(format!("task/{id}/edit"), body.to_string());
+    }
 }
 
 /// Draws the content of a bar in the room it has, and takes just that room. A panel of egui is as
@@ -7158,6 +7299,7 @@ mod tests {
         let mut app = app(FOUR);
         app.input.nodes[1].groom = true;
         app.input.nodes[3].groom = true;
+        app.input.nodes[3].state = model::State::Draft;
         app.input.nodes[1].noplay = "backlog: not open".into();
         let mut text = |ids: &[u64]| {
             app.multi = ids.iter().copied().collect();
@@ -7195,6 +7337,74 @@ mod tests {
         assert!(has(click_all(&["groom"], |ui| app.panel(ui))));
         assert!(!has(click_all(&["groom", "groom"], |ui| app.panel(ui))));
         assert!(!has(click_all(&["groom", "▶ plan"], |ui| app.panel(ui))));
+    }
+
+    #[test]
+    fn a_draft_and_the_backlog_are_edited_and_a_todo_is_groomed_again() {
+        let mut app = app(FOUR);
+        for t in &mut app.input.nodes {
+            t.groom = t.id != 3;
+        }
+        app.input.nodes[1].body = "old\n\ntext".into();
+        let mut text = |id: u64| {
+            app.selected = Some(id);
+            drawn_text(|ui| app.panel(ui))
+        };
+        let (open, backlog, done) = (text(1), text(2), text(3));
+        assert!(
+            open.contains("regroom\n") && !open.contains("edit\n"),
+            "{open}"
+        );
+        assert!(backlog.contains("groom\n") && backlog.contains("edit\n"));
+        assert!(!backlog.contains("regroom"), "{backlog}");
+        assert!(!done.contains("groom") && !done.contains("edit\n"));
+        // an open task among others is not groomed by the click for all
+        app.multi = BTreeSet::from([1, 2]);
+        assert!(drawn_text(|ui| app.panel(ui)).contains("groom 1 of 2 tasks"));
+        app.multi.clear();
+        requests();
+        // the form of an edit has the texts as they are, and sends nothing before they are others
+        app.selected = Some(2);
+        click_all(&["edit", "save"], |ui| app.panel(ui));
+        assert_eq!(requests(), []);
+        let form = app.forms.get_mut(&2).unwrap();
+        assert_eq!(
+            (form.title.as_str(), form.text.as_str()),
+            ("b", "old\n\ntext")
+        );
+        form.title = " new ".into();
+        click_text("save", |ui| app.panel(ui));
+        let sent = requests();
+        assert_eq!(sent[0].0, "task/2/edit");
+        let body: serde_json::Value = serde_json::from_str(&sent[0].1).unwrap();
+        let want = serde_json::json!({"title": "new", "desc": "old\n\ntext", "was_title": "b", "was_desc": "old\n\ntext"});
+        assert_eq!(body, want);
+        // it is sent once; a refusal keeps what was typed, and the task that is written closes it
+        click_text("save", |ui| app.panel(ui));
+        assert_eq!(requests(), []);
+        let answer = |app: &mut App, id: u64, why: &str| {
+            send(Msg::GroomRefused(id, why.into()));
+            app.take_messages();
+        };
+        answer(&mut app, 2, "changed since");
+        assert!(drawn_text(|ui| app.panel(ui)).contains("changed since"));
+        assert_eq!(app.forms[&2].title, " new ");
+        click_text("save", |ui| app.panel(ui));
+        assert_eq!(requests().len(), 1);
+        answer(&mut app, 2, "");
+        assert!(app.forms.is_empty());
+        // the words for a todo, with the model that is picked
+        app.input.models = serde_json::from_str(MODELS).unwrap();
+        app.selected = Some(1);
+        click_all(&["regroom", "groom again"], |ui| app.panel(ui));
+        assert_eq!(requests(), [], "it says nothing yet");
+        app.forms.get_mut(&1).unwrap().text = "say why\n".into();
+        click_all(&["Small 5", "groom again"], |ui| app.panel(ui));
+        let want = ("grooming/1/regroom?model=m-small", "say why");
+        assert_eq!(requests(), [(want.0.to_string(), want.1.to_string())]);
+        answer(&mut app, 1, "");
+        click_all(&["regroom", "cancel"], |ui| app.panel(ui));
+        assert!(app.forms.is_empty() && requests().is_empty());
     }
 
     #[test]

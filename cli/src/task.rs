@@ -294,12 +294,44 @@ pub fn prepare(
         return Err("the title is one non-empty line".into());
     }
     let at = doc.find(id).ok_or_else(|| not_here(id, others))?;
-    let old = &doc.tasks[at];
-    if !matches!(old.pic, Some(Pic::Draft | Pic::Backlog)) {
+    if !matches!(doc.tasks[at].pic, Some(Pic::Draft | Pic::Backlog)) {
         return Err(format!(
             "task {id} is no draft and not in the backlog: only such a task is prepared"
         ));
     }
+    rework(doc, at, title, n, "Original wording", others)
+}
+
+/// The place of the fold in the lines of a body, or their end when the task has none.
+fn fold_at(task: &Task, body: &[String]) -> usize {
+    let fold = |l: &String| task.has_fold && l.starts_with("<details>");
+    body.iter().position(fold).unwrap_or(body.len())
+}
+
+/// Puts the description `desc` in the place of the one of `old`, after the heading and the header `lines`; the
+/// fold stays.
+fn with_desc(old: &Task, mut lines: Vec<String>, desc: Vec<String>) -> Vec<String> {
+    let body = &old.lines[old.header().len()..];
+    for part in [&desc[..], &body[fold_at(old, body)..]] {
+        if !part.is_empty() {
+            lines.push(String::new());
+            lines.extend_from_slice(part);
+        }
+    }
+    lines
+}
+
+/// `prepare` of the task at `at`, whatever its status; `said` names the note that keeps the old words.
+fn rework(
+    doc: &mut Document,
+    at: usize,
+    title: &str,
+    n: &NewTask,
+    said: &str,
+    others: &Others,
+) -> Result<(), String> {
+    let old = &doc.tasks[at];
+    let id = old.id.unwrap_or(0);
     n.tags.iter().try_for_each(|t| check_tag(t))?;
     check_links(doc, n, others)?;
     fn joined<T: Clone + PartialEq>(old: &[T], new: &[T]) -> Vec<T> {
@@ -324,35 +356,26 @@ pub fn prepare(
     let mut lines = vec![format!("## {} {title}", n.pic.mark())];
     lines.extend(header.iter().flat_map(|h| h.lines()).map(str::to_string));
     let body = &old.lines[old.header().len()..];
-    let fold = body
-        .iter()
-        .position(|l| old.has_fold && l.starts_with("<details>"))
-        .unwrap_or(body.len());
     let desc = markdown(&n.desc);
     let mut original: Vec<&str> = vec![];
     if title != old.title {
         original.push(&old.title);
     }
-    let said = body[..fold].join("\n");
+    let was = body[..fold_at(old, body)].join("\n");
     if desc.is_empty() {
         lines.extend_from_slice(body);
     } else {
-        lines.push(String::new());
         // the lines as the owner wrote them, code blocks included
-        if desc.join("\n").trim() != said.trim() {
-            original.push(said.trim());
+        if desc.join("\n").trim() != was.trim() {
+            original.push(was.trim());
         }
-        lines.extend(desc);
-        if fold < body.len() {
-            lines.push(String::new());
-            lines.extend_from_slice(&body[fold..]);
-        }
+        lines = with_desc(old, lines, desc);
     }
     original.retain(|o| !o.is_empty());
     let mut diags = vec![];
     let mut task = Task::parse(old.line, lines, &mut diags);
     if !original.is_empty() {
-        let note = format!("Original wording: {}", original.join("\n\n"));
+        let note = format!("{said}: {}", original.join("\n\n"));
         // the note hangs at column 3
         add_note(&mut task, 'A', &markdown_to(WIDTH - 3, &note).join("\n"));
     }
@@ -368,8 +391,38 @@ pub fn prepare(
     Ok(())
 }
 
+/// `tf edit`: the owner writes the title or the description of a draft or of a task of the backlog anew; None
+/// leaves it, and an empty description takes it off. All the rest stays, and no note is written: the words are
+/// the owner's before and after.
+pub fn edit(
+    doc: &mut Document,
+    id: u64,
+    title: Option<&str>,
+    desc: Option<&str>,
+    others: &Others,
+) -> Result<(), String> {
+    let at = doc.find(id).ok_or_else(|| not_here(id, others))?;
+    let old = &doc.tasks[at];
+    let pic = old.pic.filter(|p| matches!(p, Pic::Draft | Pic::Backlog));
+    let pic = pic.ok_or(format!(
+        "task {id} is no draft and not in the backlog: only such a task is edited"
+    ))?;
+    let title = title.unwrap_or(&old.title).trim();
+    if title.is_empty() || title.contains(['\n', '\r']) {
+        return Err("the title is one non-empty line".into());
+    }
+    let mut lines = old.lines.clone();
+    lines[0] = format!("## {} {title}", pic.mark());
+    if let Some(desc) = desc {
+        lines.truncate(old.header().len());
+        lines = with_desc(old, lines, markdown(desc));
+    }
+    doc.tasks[at] = Task::parse(old.line, lines, &mut vec![]);
+    Ok(())
+}
+
 /// `tf prepare`: `prepare`, then the move to the status `to`, in one change. A draft becomes `[todo]` and
-/// nothing else; a task of the backlog stays there when `to` names no other status. `why` is the reason
+/// nothing else, and an open task (no job) stays one, in its place; a task of the backlog stays there when `to` names no other status. `why` is the reason
 /// of a cancelled one, which stays in a note.
 pub fn prepare_to(
     doc: &mut Document,
@@ -381,13 +434,22 @@ pub fn prepare_to(
 ) -> Result<(), String> {
     let at = doc.find(id).ok_or_else(|| not_here(id, others))?;
     let backlog = doc.tasks[at].pic == Some(Pic::Backlog);
+    let open = doc.tasks[at].pic == Some(Pic::Todo) && doc.tasks[at].kind != Kind::Job;
     if !backlog && to.is_some_and(|t| t != State::Todo) {
-        return Err(format!("task {id}: a draft becomes `todo` only"));
+        return Err(format!(
+            "task {id}: a draft becomes `todo` only, and an open task stays one"
+        ));
     }
     let mut work = doc.clone();
     let pic = if backlog { Pic::Backlog } else { Pic::Todo };
     let n = NewTask { pic, ..n.clone() };
-    prepare(&mut work, id, title, &n, others)?;
+    if open {
+        // the first words of the owner are in another note
+        let said = "Wording before it was groomed again";
+        rework(&mut work, at, title, &n, said, others)?;
+    } else {
+        prepare(&mut work, id, title, &n, others)?;
+    }
     if let Some(to) = to.filter(|_| backlog) {
         set_state(&mut work, &[id], to, others, Closing::default())?;
         let why = why.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -885,10 +947,10 @@ pub fn run_new(args: &[String]) -> ExitCode {
 }
 
 pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task] [--to todo|backlog|rip] [--why <text>]
-  Prepares a draft ([draft]) or brings a task of the backlog ([backlog]) up to date: its title and
-  description are written anew, and the cli keeps the original ones in an `A:` note of the task. A
+  Prepares a draft ([draft]), brings a task of the backlog ([backlog]) up to date or reworks an open
+  task ([todo]): its title and description are written anew, and the cli keeps the original ones in an `A:` note of the task. A
   draft becomes an open task ([todo]) and keeps its place in the file. A task of the backlog stays
-  there, or goes where --to says. The id, the priority, the projects, the tags, the links and the
+  there, or goes where --to says; an open task stays open, in its place. The id, the priority, the projects, the tags, the links and the
   notes stay. Any other task is refused.
   --title   the new title, one line; required
   -d        the new description (markdown); `-d -` reads it from stdin; without it the one of the
@@ -901,7 +963,7 @@ pub const PREPARE_USAGE: &str = "usage: tf prepare <task_id> --title <title> [-d
   --task    it is a plain task, whatever type it had
             without any of the three the task keeps the type it has
   --to      where a task of the backlog goes: todo, backlog (it stays, as without --to) or rip
-            (cancelled); a draft takes todo only
+            (cancelled); a draft and an open task take todo only
   --why     why it is cancelled, for a note; with `--to rip` only";
 
 /// What `tf prepare` is asked for: the id, the title, the options, the status and the reason.
@@ -987,6 +1049,58 @@ pub fn run_prepare(args: &[String]) -> ExitCode {
         tags::remind(&n.tags);
     }
     code
+}
+
+pub const EDIT_USAGE: &str = "usage: tf edit <task_id> [--title <title>] [-d <description>|-d -]
+  Writes the title or the description of a draft ([draft]) or of a task of the backlog ([backlog])
+  anew, as its owner wants it. The rest of the task stays, its status and its place too, and the old
+  words are not kept: `tf prepare` is the command that keeps them. Any other task is refused.
+  --title   the new title, one line
+  -d        the new description (markdown); `-d -` reads it from stdin; an empty one takes it off";
+
+/// What `tf edit` is asked for: the id, the title and the description.
+type Edited = (u64, Option<String>, Option<String>);
+
+fn parse_edit(
+    args: &[String],
+    stdin: impl FnOnce() -> Result<String, String>,
+) -> Result<Edited, String> {
+    let (first, rest) = args.split_first().ok_or("the task id is missing")?;
+    let id = first
+        .parse()
+        .map_err(|_| format!("`{first}` is not a task id"))?;
+    let (mut title, mut desc): (Option<Vec<&str>>, Option<Vec<&str>>) = (None, None);
+    let mut in_title = true;
+    for a in rest {
+        match a.as_str() {
+            "--title" => (title, in_title) = (Some(vec![]), true),
+            "-d" => (desc, in_title) = (Some(vec![]), false),
+            s if is_flag(s) => return Err(format!("unknown option `{s}`")),
+            s => {
+                let of = if in_title { &mut title } else { &mut desc };
+                of.as_mut().ok_or(format!("unexpected `{s}`"))?.push(s);
+            }
+        }
+    }
+    if title.is_none() && desc.is_none() {
+        return Err("--title or -d is missing".into());
+    }
+    let desc = match desc {
+        Some(d) if d == ["-"] => Some(stdin()?),
+        d => d.map(|d| d.join(" ")),
+    };
+    Ok((id, title.map(|t| t.join(" ")), desc))
+}
+
+pub fn run_edit(args: &[String]) -> ExitCode {
+    let (id, title, desc) = match parse_edit(args, read_stdin) {
+        Ok(x) => x,
+        Err(e) => return fail(&format!("tf edit: {e}\n{EDIT_USAGE}")),
+    };
+    edit_file("edit", |doc, others| {
+        edit(doc, id, title.as_deref(), desc.as_deref(), others)?;
+        Ok(format!("edited {id}"))
+    })
 }
 
 pub const TYPE_USAGE: &str = "usage: tf type task|bug|question <task_id>...
@@ -1827,6 +1941,80 @@ mod tests {
         let to = (Some(State::Todo), "");
         prepare_to(&mut d, 1, "y", &one, to, &Others::default()).unwrap();
         assert_eq!(d.tasks[0].lines[0], "## [todo] y");
+    }
+
+    #[test]
+    fn an_open_task_is_prepared_again_in_its_place_and_a_job_is_not() {
+        let src = "## [todo] a\n`1`\n\n## [todo] b\n`2` `!bug`\\\n`<1`\n\nBody.\n\n## [todo] c\n`3`\n\n## [todo] j\n`4` `!job`\n";
+        let mut d = Document::parse(src);
+        let none = Others::default();
+        let n = NewTask {
+            desc: "Better.".into(),
+            tags: vec!["x".into()],
+            ..NewTask::default()
+        };
+        let mut run = |id, to| prepare_to(&mut d, id, "b", &n, (to, ""), &none);
+        assert!(run(2, Some(State::Backlog))
+            .unwrap_err()
+            .contains("stays one"));
+        assert!(run(4, None).unwrap_err().contains("is no draft"));
+        run(2, Some(State::Todo)).unwrap();
+        assert_eq!(order(&d), [1, 2, 3, 4]);
+        let text = d.render();
+        let want = "## [todo] b\n`2` `!bug` `x`\\\n`<1`\n\nBetter.\n\n<details><summary>A</summary>\n\nA: Wording before it was groomed again: Body.\n\n</details>\n";
+        assert!(text.contains(want), "{text}");
+        // the same words again: no other note
+        prepare_to(&mut d, 2, "b", &n, (None, ""), &none).unwrap();
+        assert_eq!(d.render(), text);
+    }
+
+    #[test]
+    fn the_owner_edits_a_draft_and_a_task_of_the_backlog_and_no_other() {
+        let src = "## [draft] a\n`1` `!bug` `+high` `x`\\\n`<3`\n\nBody.\n\n<details><summary>A</summary>\n\nA: note\n\n</details>\n\n## [todo] t\n`2`\n\n## [backlog] b\n`3`\n\n## [done] d\n`4`\n\n## [todo] j\n`5` `!job`\n";
+        let mut d = Document::parse(src);
+        let none = Others::default();
+        for id in [2, 4, 5] {
+            let e = edit(&mut d, id, Some("x"), None, &none).unwrap_err();
+            assert!(e.contains("is no draft"), "{e}");
+        }
+        assert!(edit(&mut d, 1, Some(" "), None, &none).is_err());
+        assert!(edit(&mut d, 9, Some("x"), None, &none).is_err());
+        assert_eq!(d.render(), src);
+        edit(&mut d, 1, Some("new"), None, &none).unwrap();
+        assert_eq!(d.render(), src.replace("[draft] a", "[draft] new"));
+        edit(&mut d, 1, None, Some("* one\n* two"), &none).unwrap();
+        let want = src.replace("[draft] a", "[draft] new");
+        assert_eq!(d.render(), want.replace("Body.", "* one\n* two"));
+        edit(&mut d, 1, None, Some(""), &none).unwrap();
+        assert_eq!(d.render(), want.replace("Body.\n\n", ""));
+        edit(&mut d, 3, Some("b2"), Some("Text."), &none).unwrap();
+        assert!(d
+            .render()
+            .contains("## [backlog] b2\n`3`\n\nText.\n\n## [done]"));
+    }
+
+    #[test]
+    fn arguments_of_edit() {
+        let run = |a: &[&str]| {
+            let a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+            parse_edit(&a, || Ok("typed".into()))
+        };
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            run(&["5", "--title", "a b", "c"]),
+            Ok((5, some("a b c"), None))
+        );
+        assert_eq!(run(&["5", "-d", "-"]), Ok((5, None, some("typed"))));
+        assert_eq!(run(&["5", "-d", ""]), Ok((5, None, some(""))));
+        for bad in [
+            &[][..],
+            &["x", "-d", "a"],
+            &["5"],
+            &["5", "a"],
+            &["5", "-t", "a"],
+        ] {
+            assert!(run(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

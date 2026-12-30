@@ -39,7 +39,8 @@ commands:
   sync    find every .tf below ~ and register it in the index: tf sync
   roots   print the home folder of every registered .tf, from the index: tf roots
   new     create a task, last of its priority in its group: tf new <title> [--agent] [--first] [-t <tag>...] [-d <description>|-d -] [--after <id>...] [--before <id>...] [--cause <id>...] [--priority <level>] [-b] [-q|--bug|--job]
-  prepare rewrite a draft as an open task, or a task of the backlog, and keep its original words in a note: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task] [--to todo|backlog|rip]
+  prepare rewrite a draft as an open task, a task of the backlog or an open one, and keep its original words in a note: tf prepare <task_id> --title <title> [-d <description>|-d -] [-t <tag>...] [--after <id>...] [--before <id>...] [--cause <id>...] [--bug|-q|--task] [--to todo|backlog|rip]
+  edit    write the title or the description of a draft or of a task of the backlog anew: tf edit <task_id> [--title <title>] [-d <description>|-d -]
   todo|backlog|done|rip <task_id>...
           move tasks to a status (done refuses while a blocking task is open); the type stays
   type    set the type of tasks, in any status: tf type task|bug|question <task_id>...
@@ -65,8 +66,8 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 25] = [
-    "init", "sync", "roots", "new", "prepare", "todo", "backlog", "done", "rip", "type",
+const COMMANDS: [&str; 26] = [
+    "init", "sync", "roots", "new", "prepare", "edit", "todo", "backlog", "done", "rip", "type",
     "priority", "list", "deps", "context", "work", "tags", "live", "session", "plan", "hook",
     "host", "resume", "skills", "update", "version",
 ];
@@ -79,6 +80,7 @@ fn help(cmd: &str) -> Option<String> {
         "roots" => index::ROOTS_USAGE.to_string(),
         "new" => task::NEW_USAGE.to_string(),
         "prepare" => task::PREPARE_USAGE.to_string(),
+        "edit" => task::EDIT_USAGE.to_string(),
         "todo" | "backlog" | "done" | "rip" => format!(
             "usage: tf {cmd} <task_id>...\n  moves the tasks to the status `{cmd}`, to its group of the file (a task that is in that group\n  already keeps its place); a rip title is struck through; `done` refuses while a task it is\n  blocked by is open; the type of a task (`tf type`) stays, whatever its status\n{}",
             task::STATE_USAGE
@@ -161,6 +163,7 @@ fn main() -> ExitCode {
         Some("roots") => index::run_roots(&args[1..]),
         Some("new") => task::run_new(&args[1..]),
         Some("prepare") => task::run_prepare(&args[1..]),
+        Some("edit") => task::run_edit(&args[1..]),
         Some("list") => list::run(&args[1..]),
         Some("deps") => deps::run(&args[1..]),
         Some("context") => context::run(&args[1..]),

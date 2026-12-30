@@ -31,7 +31,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   `planning`, `planned` or `implemented`, and `groom` before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
   and `tf session hooks` lists them. The title and the summary come from the hook `title`.
 * A **grooming** is a session with no agent: the hook `groom` puts a draft or a task of the backlog in
-  order when the owner asks for it on the page, and `tf prepare` writes the result once the owner accepts it.
+  order when the owner asks for it on the page, or an open task again, with what they say to change, and `tf prepare` writes the result once the owner accepts it.
 
 ## task status
 
@@ -42,13 +42,14 @@ square brackets, then a space and the title. What the task is, its type, is a pr
 * `[draft]` draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
   agent proposes its title, description, tags, links and project in the plan and turns it to `[todo]`
   at the approval (`tf plan commit`, `tf prepare`), which keeps the original words of the owner in an `A:` note.
-  The owner may also have it groomed on the page, which does the same without a plan;
-* `[todo]` open;
+  The owner may also have it groomed on the page, which does the same without a plan, or change its title and
+  description there or with `tf edit`, which keeps no note: that command is the owner's, not the agent's;
+* `[todo]` open; the owner may have it groomed again on the page, which keeps the words before it in an `A:` note;
 * `[done]` done;
 * `[rip]` rip (was cancelled); its title is also struck through, with the `~~` around the title only:
   `## [rip] ~~<title>~~`;
 * `[backlog]` backlog: it waits for the owner, who may have it groomed on the page: its text is brought up to
-  date, and it stays, turns to `[todo]` or to `[rip]`.
+  date, and it stays, turns to `[todo]` or to `[rip]`. The owner may edit it as a draft.
 
 ## task type
 

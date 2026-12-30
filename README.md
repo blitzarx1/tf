@@ -111,7 +111,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   it blocks), and the cli keeps your original words in an `A:` note. The plan may change or extend that mapping later. The id, the projects, the
   notes and the place in the file stay. It brings a task of the backlog up to date in the same way: that one stays in the backlog, or
   goes where `--to` says, and `--why` is the reason of a rip, for its `A:` note. `--bug`, `-q` and `--task` set the type; without
-  one the task keeps the type it has. Any other task is refused;
+  one the task keeps the type it has. An open task is reworked in the same way (the page does it for `regroom`): it stays open and in its
+  place, and its note says `Wording before it was groomed again`. Any other task is refused;
+* `tf edit <id> [--title <title>] [-d <description>|-d -]` writes the title or the description of a draft or of a task of the
+  backlog anew. It is your command, and the one behind `edit` on the page: all the rest of the task stays, and no note keeps the old words.
+  Any other task is refused;
 * `tf todo|backlog|done|rip <id>...` moves tasks to a status and to its group (a task that is in
   that group already keeps its place); `rip` strikes the title, `done` refuses while a `<` task is
   open, a job (`!job`) never changes. The type of a task stays: a bug that is done is still a bug;
@@ -322,6 +326,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   what is unclear, with one of the options it offers or in your words, and see which model is recommended for the planning, and then `accept` it: the draft is a `[todo]`. For the backlog you choose
   `keep in backlog`, `move to todo` or `rip`, and one of them is recommended with its reason. `groom again` sends it back
   with your words and your answers, to the same model or to another one you pick above it (an answer you accept without that is written under the text), and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
+  Beside `groom` stands `edit`, for one draft or one task of the backlog: it opens the title and the description as text boxes in the
+  details, and `save` has `tf edit` write them. An open task (`[todo]`) has `regroom` instead: say what to change or to improve and
+  pick a model, and `groom again` starts a grooming with your words; its card is the one of a draft, and the accepted task stays a `[todo]`. A task
+  that a session or a saved plan has gets neither, nor does a closed one. When the task was changed in `tf.md` while you typed, the
+  edit is refused with the reason, and your words stay in the box.
   A saved plan may be implemented in a session that is there already, also one that has ended: the list of `start
   implementation` has the last five of the project under the new session, each with its title, when it ended and how long its
   conversation is (`142.0k tokens`, all of which its agent reads again). The session runs again on

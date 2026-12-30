@@ -224,6 +224,9 @@ pub struct Grooming {
     /// The task is in the backlog: the owner says where it goes.
     #[serde(default)]
     pub backlog: bool,
+    /// The task is open already, and is groomed again.
+    #[serde(default)]
+    pub todo: bool,
     /// The id of the model the owner picked for it; empty for the one of the hook.
     #[serde(default)]
     pub model: String,
@@ -704,7 +707,8 @@ pub struct Task {
     /// The tags that rework adds: `tf.md` does not have them yet.
     #[serde(skip)]
     pub new_tags: Vec<String>,
-    /// It may be groomed, as the live says: a draft or a task of the backlog that no agent has.
+    /// It may be groomed, as the live says: a draft, a task of the backlog or an open one, which is groomed again,
+    /// that no agent has. The first two may be edited then.
     #[serde(default)]
     pub groom: bool,
     /// It is a card of a plan, not a task: `with_plans` makes it.
@@ -1037,7 +1041,8 @@ pub fn with_plans(mut input: Input) -> Input {
     let mut nodes = Vec::new();
     let (mut edges, mut came): (Vec<(u64, u64)>, Vec<(u64, u64)>) = Default::default();
     // each with whether it is the one of a grooming, which names the type also when it is a plain task
-    let mut reworks: Vec<(Rework, bool)> = Vec::new();
+    // of a task, and whether that task was open already
+    let mut reworks: Vec<(Rework, bool, bool)> = Vec::new();
     let mut links: Vec<(u64, u64)> = Vec::new();
     for plan in &input.plans {
         let session = input.sessions.iter().find(|s| s.id == plan.goal);
@@ -1096,8 +1101,9 @@ pub fn with_plans(mut input: Input) -> Input {
             links.extend(causes.iter().filter(|c| !input.causes.contains(c)));
             edges.extend(blocks);
             came.extend(causes);
-            let groomed = session.is_some_and(|s| s.grooming.is_some());
-            reworks.push((d.clone(), groomed));
+            let grooming = session.and_then(|s| s.grooming.as_ref());
+            let again = grooming.is_some_and(|g| g.todo);
+            reworks.push((d.clone(), grooming.is_some(), again));
         }
         for q in plan.questions.iter().filter(|q| !q.ends) {
             // the title of a card is one line; the bar has the text as it was asked
@@ -1120,7 +1126,7 @@ pub fn with_plans(mut input: Input) -> Input {
             came.extend(from.into_iter().map(|c| (c, q.card)));
         }
     }
-    for (d, groomed) in reworks {
+    for (d, groomed, again) in reworks {
         let Some(t) = input.nodes.iter_mut().find(|t| t.id == d.id) else {
             continue;
         };
@@ -1129,7 +1135,12 @@ pub fn with_plans(mut input: Input) -> Input {
             t.kind = d.kind;
         }
         let was = std::mem::replace(&mut t.title, d.title);
-        let mut said = format!("Original wording: {was}");
+        // the names of the notes that `tf prepare` writes
+        let name = match again {
+            true => "Wording before it was groomed again",
+            false => "Original wording",
+        };
+        let mut said = format!("{name}: {was}");
         if !d.desc.is_empty() {
             let body = std::mem::replace(&mut t.body, d.desc);
             said.push_str(&format!("\n\n{body}"));
@@ -1581,9 +1592,15 @@ pub fn images(text: &str) -> (String, Vec<(String, String)>) {
     (rest.join("\n").trim_end().to_string(), images)
 }
 
-/// The tasks of `ids` that may be groomed, in the word of the live, as they are picked.
+/// The tasks of `ids` that may be groomed, in the word of the live, as they are picked. An open one is none: it is
+/// groomed again by itself, with the words of the owner.
 pub fn groomable(input: &Input, ids: &[u64]) -> Vec<u64> {
-    let may = |id: &u64| input.nodes.iter().any(|t| t.id == *id && t.groom);
+    let may = |id: &u64| {
+        input
+            .nodes
+            .iter()
+            .any(|t| t.id == *id && t.groom && t.state != State::Todo)
+    };
     ids.iter().copied().filter(may).collect()
 }
 

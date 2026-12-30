@@ -14,6 +14,8 @@ that the input does not show. The line `type:` is the type the task has now. The
 * `backlog`: a task that waited while the project went on. Bring it up to date: look at the state of the tasks it
   is linked with, and at `# Done since it was written`, and judge whether it still makes sense and still fits
   what was decided.
+* `todo`: a task that is written already. The owner sends it back with what to change or to improve, in `# What the
+  owner says to it`: do that and keep the rest word for word, the title too when nothing they say touches it.
 
 Answer with one JSON object and nothing else, with no code fence, with the keys in this order:
 
@@ -33,7 +35,7 @@ Answer with one JSON object and nothing else, with no code fence, with the keys 
   when it asks and wants an answer, else `task`. It is a proposal: the owner changes the type, or not.
 * verdict: for the backlog only. `todo`: it is needed and nothing holds it any more. `rip`: it is done already by
   another task, or a decision made it pointless. `keep`: anything else, and when you are not sure.
-* why: one or two plain sentences. For the backlog the reason of the verdict, with the ids it rests on, and any
+* why: one or two plain sentences. For a `todo` what you changed. For the backlog the reason of the verdict, with the ids it rests on, and any
   link that is stale. For a draft what you changed in the meaning, if anything. When `type` is another than the task has now,
   say in one sentence why it fits better.
 * open: what the owner has to decide or say before the work can be planned, one short question each, at most

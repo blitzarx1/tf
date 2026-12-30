@@ -197,7 +197,8 @@ pub fn explain(call: &str) -> String {
             Some(title) => format!("write the new task \"{title}\""),
             None => "write a new task".into(),
         },
-        "prepare" => format!("rework the draft {}", first.unwrap_or("")),
+        "prepare" => format!("rework the task {}", first.unwrap_or("")),
+        "edit" => format!("change the text of {}", first.unwrap_or("a task")),
         "todo" | "backlog" | "done" | "rip" => {
             let of = tasks(&a.ids());
             match a.has(&["--commit"]) {

@@ -220,11 +220,13 @@ impl NoPlay {
     }
 }
 
-/// Whether the task `id` may be groomed: a draft or a task of the backlog that no session and no saved
-/// plan has. One rule for the page and for `POST /grooming`.
+/// Whether the task `id` may be groomed: a draft, a task of the backlog or an open one, which is groomed again,
+/// that no session and no saved plan has. One rule for the page, for `POST /grooming` and, but for an open one, for
+/// `POST /task/<id>/edit`.
 fn groomable(pic: Pic, kind: Kind, id: u64, sessions: &[Session]) -> bool {
     // the rule of a play, for a task that is open to it whatever its state
-    matches!(pic, Pic::Draft | Pic::Backlog) && NoPlay::of(Pic::Draft, kind, id, sessions).is_none()
+    matches!(pic, Pic::Draft | Pic::Backlog | Pic::Todo)
+        && NoPlay::of(Pic::Draft, kind, id, sessions).is_none()
 }
 
 /// Whether the agent of the session `s` implements, as far as the server knows: its hooks say so, or
@@ -921,7 +923,8 @@ pub(crate) struct Grooming {
     n: u64,
     /// The task as it was when the hook was asked (`Task::mark`).
     mark: String,
-    backlog: bool,
+    /// The status of the task: draft, backlog or todo.
+    pic: Pic,
     /// The id of the model the owner picked; empty for the one of the hook.
     model: String,
     /// The last result and what the owner said to it.
@@ -952,7 +955,7 @@ impl Grooming {
         let open = open.map(|o| serde_json::json!({"question": o.question, "options": o.options}));
         let open: Vec<serde_json::Value> = open.collect();
         let fits = self.fits.filter(|k| *k != self.kind).map(Kind::name);
-        serde_json::json!({"state": state, "fits": fits, "n": self.n, "backlog": self.backlog, "model": self.model, "verdict": self.verdict,
+        serde_json::json!({"state": state, "fits": fits, "n": self.n, "backlog": self.pic == Pic::Backlog, "todo": self.pic == Pic::Todo, "model": self.model, "verdict": self.verdict,
             "why": self.why, "open": open, "failed": self.failed})
     }
 }
@@ -2070,8 +2073,9 @@ impl State {
     }
 
     /// Starts the grooming of each of the tasks `ids` that may be groomed, a session for each, with `model`
-    /// (`groom_model`). Returns their goals.
-    fn start_grooming(&mut self, ids: &[u64], model: &str) -> Vec<u64> {
+    /// (`groom_model`). An open task is groomed again only with `words` of the owner that say what to change, and
+    /// any other one only without. Returns their goals.
+    fn start_grooming(&mut self, ids: &[u64], model: &str, words: &str) -> Vec<u64> {
         self.refresh();
         let mut goals = Vec::new();
         for &id in ids {
@@ -2079,6 +2083,9 @@ impl State {
             let (Some(pic), kind, mark) = (t.pic, t.kind, t.mark()) else {
                 continue;
             };
+            if (pic == Pic::Todo) == words.is_empty() {
+                continue;
+            }
             let root = self.owner(id).map(Path::to_path_buf);
             let Some(root) = root.filter(|_| groomable(pic, kind, id, &self.sessions)) else {
                 continue;
@@ -2097,10 +2104,10 @@ impl State {
                     state: GroomState::Runs,
                     n,
                     mark,
-                    backlog: pic == Pic::Backlog,
+                    pic,
                     model: model.into(),
                     last: String::new(),
-                    words: String::new(),
+                    words: words.into(),
                     verdict: String::new(),
                     why: String::new(),
                     kind,
@@ -2247,7 +2254,7 @@ impl State {
         self.show_groomed(goal, &all);
         let n = self.number();
         if let Some(g) = self.grooming(goal) {
-            let verdict = if g.backlog {
+            let verdict = if g.pic == Pic::Backlog {
                 all.verdict
             } else {
                 String::new()
@@ -2298,7 +2305,12 @@ impl State {
             return Err("it is groomed now".into());
         }
         (g.state, g.mark) = (GroomState::Runs, mark);
-        (g.last, g.words) = (last.unwrap_or_default(), words.trim().into());
+        // what the owner asked of a call that failed is still asked
+        let words = match words.trim() {
+            "" if g.last.is_empty() && last.is_none() => std::mem::take(&mut g.words),
+            w => w.into(),
+        };
+        (g.last, g.words) = (last.unwrap_or_default(), words);
         g.model = model.into();
         (g.verdict, g.why) = (String::new(), String::new());
         g.open.clear();
@@ -2332,7 +2344,7 @@ impl State {
         Ok(())
     }
 
-    /// The owner accepts the result: `to` is `todo`, `backlog` or `rip`, a draft takes `todo` only. Returns the
+    /// The owner accepts the result: `to` is `todo`, `backlog` or `rip`, a draft and an open task take `todo` only. Returns the
     /// folder, the arguments of `tf prepare` and the description it reads.
     fn groom_accept(
         &mut self,
@@ -2346,8 +2358,8 @@ impl State {
         let g = self.grooming(goal).ok_or("no such grooming")?;
         let d = d.filter(|_| g.state == GroomState::Ready);
         let d = d.ok_or("there is no result to accept now")?;
-        if !(to == "todo" || g.backlog && ["backlog", "rip"].contains(&to)) {
-            return Err("a draft becomes todo; a task of the backlog todo, backlog or rip".into());
+        if !(to == "todo" || g.pic == Pic::Backlog && ["backlog", "rip"].contains(&to)) {
+            return Err("a draft becomes todo and a todo stays one; a task of the backlog todo, backlog or rip".into());
         }
         if mark.as_ref() != Some(&g.mark) {
             g.failed = "the task was changed since: groom it again".into();
@@ -4012,7 +4024,8 @@ fn groom_model(text: &str) -> Result<&'static str, String> {
 }
 
 /// `POST /grooming[?model=<id>]` (body: the ids) starts a grooming for each task that may be groomed, and says `session
-/// <goal>` for each. `POST /grooming/<goal>/<what>`: `edit` (the rework as `plan::prepare_body` writes it),
+/// <goal>` for each. `POST /grooming/<id>/regroom[?model=<id>]` starts it for an open task, with the words of the
+/// owner that say what to change. `POST /grooming/<goal>/<what>`: `edit` (the rework as `plan::prepare_body` writes it),
 /// `again[?model=<id>]` (the words of the owner), `discard`, and `accept` (`todo`, `backlog` or `rip`), which has `tf
 /// prepare` write the result: the server itself writes no `tf.md`.
 fn grooming_request(
@@ -4032,7 +4045,7 @@ fn grooming_request(
     let said = match (method, parts.as_slice()) {
         ("POST", ["grooming"]) => {
             let mut st = shared.state.lock().unwrap();
-            let goals = st.start_grooming(&ids_of(body).unwrap_or_default(), model);
+            let goals = st.start_grooming(&ids_of(body).unwrap_or_default(), model, "");
             st.render_and_tell(shared);
             match goals.is_empty() {
                 true => Err(
@@ -4041,6 +4054,19 @@ fn grooming_request(
                 false => Ok(goals.iter().map(|g| format!("session {g}\n")).collect()),
             }
         }
+        ("POST", ["grooming", g, "regroom"]) => goal(g).and_then(|g| {
+            let words = body.trim();
+            if words.is_empty() {
+                return Err("say what to change".into());
+            }
+            let mut st = shared.state.lock().unwrap();
+            let started = !st.start_grooming(&[g], model, words).is_empty();
+            st.render_and_tell(shared);
+            match started {
+                true => Ok(format!("session {g}\n")),
+                false => Err("only an open task that no session has is groomed again".into()),
+            }
+        }),
         ("POST", ["grooming", g, "accept"]) => goal(g).and_then(|g| accept(shared, g, body.trim())),
         ("POST", ["grooming", g, what @ ("edit" | "again" | "discard")]) => goal(g).and_then(|g| {
             let mut st = shared.state.lock().unwrap();
@@ -4075,6 +4101,54 @@ fn accept(shared: &Shared, goal: u64, to: &str) -> Result<String, String> {
     st.groom_written(goal, to, &done);
     st.render_and_tell(shared);
     done.map(|()| "ok".to_string())
+}
+
+/// `POST /task/<id>/edit`: has `tf edit` write the title and the description the owner typed for a draft or a task
+/// of the backlog. The body is a JSON object with them (`title`, `desc`) and with the ones the owner started from
+/// (`was_title`, `was_desc`): when the file has others by now nothing is written. The state is not locked while
+/// `tf` runs.
+fn edit_task(shared: &Shared, path: &str, body: &str) -> Result<String, String> {
+    let id = path.strip_prefix("/task/");
+    let id = id.and_then(|p| p.strip_suffix("/edit")?.parse::<u64>().ok());
+    let id = id.ok_or("no such request")?;
+    let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let text = |name: &str| v[name].as_str().ok_or(format!("`{name}` is missing"));
+    let (title, desc) = (text("title")?.trim(), groom::safe(text("desc")?));
+    if title.is_empty() || title.contains(['\n', '\r']) {
+        return Err("the title is one non-empty line".into());
+    }
+    if is_flag(title) {
+        return Err(format!("`{title}` is an option of `tf edit`, not a title"));
+    }
+    let mut st = shared.state.lock().unwrap();
+    st.refresh();
+    let task = st.task(id).ok_or(NO_TASK)?;
+    let may = task
+        .pic
+        .is_some_and(|p| p != Pic::Todo && groomable(p, task.kind, id, &st.sessions));
+    if !may {
+        return Err("only a draft or a task of the backlog that no session has is edited".into());
+    }
+    if bare_title(&task.title) != text("was_title")? || task.description() != text("was_desc")? {
+        return Err("the task was changed since: cancel, and edit it as it is now".into());
+    }
+    let root = st.owner(id).map(Path::to_path_buf).ok_or(NO_TASK)?;
+    let (tf, home) = (st.starter.tf.clone(), st.home.clone());
+    drop(st);
+    let mut args = ["edit", &id.to_string(), "--title", title]
+        .map(String::from)
+        .to_vec();
+    // a description that is as it was keeps its lines
+    if text("desc")? != text("was_desc")? {
+        args.extend(["-d", "-"].map(String::from));
+    }
+    run_tf(&tf, home.as_deref(), &root, &args, &desc)?;
+    let mut st = shared.state.lock().unwrap();
+    st.refresh();
+    let n = st.changes.last().map_or(1, |c| c.0 + 1);
+    st.changes.push((n, root, vec![id]));
+    st.render_and_tell(shared);
+    Ok("ok".into())
 }
 
 /// The task the owner typed in the window of the page: the first line of the body of `POST /new`, a JSON object.
@@ -4216,7 +4290,7 @@ fn new_task(shared: &Shared, body: &[u8]) -> Result<String, String> {
     st.refresh();
     let mut out = format!("task {id}\n");
     if t.groom {
-        out += &match st.start_grooming(&[id], model).is_empty() {
+        out += &match st.start_grooming(&[id], model, "").is_empty() {
             true => "the task is created, and it cannot be groomed now\n".to_string(),
             false => format!("session {id}\n"),
         };
@@ -5065,6 +5139,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         || path.starts_with("/plan/")
         || path == "/grooming"
         || path.starts_with("/grooming/")
+        || path.starts_with("/task/")
         || path.starts_with("/update/")
         || path == "/changes"
     {
@@ -5098,6 +5173,16 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             }
             p if p == "/grooming" || p.starts_with("/grooming/") => {
                 grooming_request(&mut s, shared, method, (path, query), &body)
+            }
+            p if p.starts_with("/task/") => {
+                let said = match method {
+                    "POST" => edit_task(shared, p, &body),
+                    _ => Err("POST only".into()),
+                };
+                match said {
+                    Ok(text) => respond(&mut s, "200 OK", "text/plain", text.as_bytes()),
+                    Err(e) => respond(&mut s, "409 Conflict", "text/plain", e.as_bytes()),
+                }
             }
             "/resume" => resume(&mut s, shared, method, body.trim()),
             "/new" => {
@@ -6958,7 +7043,7 @@ mod tests {
         let json = get(port, "/graph?all=1");
         let done = "\"noplay\":\"done: only an open task is played\",\"locked\":false}";
         assert!(whole(&json, 20).ends_with(done), "{json}");
-        assert!(whole(&json, 21).ends_with("\"noplay\":\"\",\"locked\":false}"));
+        assert!(whole(&json, 21).ends_with("\"noplay\":\"\",\"locked\":false,\"groom\":true}"));
         // a click on closed tasks only plays nothing, and says why
         let r = call(port, "POST", "/play", "20");
         assert!(r.starts_with("HTTP/1.1 409"), "{r}");
@@ -6988,7 +7073,7 @@ mod tests {
         let locked = |id: u64, why: &str| {
             let json = get(port, "/graph?all=1");
             let end = match why {
-                "" => "\"noplay\":\"\",\"locked\":false}".to_string(),
+                "" => "\"noplay\":\"\",\"locked\":false,\"groom\":true}".to_string(),
                 why => format!("\"noplay\":\"locked: {why}\",\"locked\":true}}"),
             };
             assert!(whole(&json, id).ends_with(&end), "{id}: {json}");
@@ -7045,7 +7130,7 @@ mod tests {
             "{json}"
         );
         assert!(!json.contains("\"ends\":true"), "{json}");
-        assert!(whole(&json, 10).ends_with("\"noplay\":\"\",\"locked\":false}"));
+        assert!(whole(&json, 10).ends_with("\"noplay\":\"\",\"locked\":false,\"groom\":true}"));
         // a resumed one is the session of an agent that works: the page does not end it
         assert!(call(port, "POST", "/play", "7").ends_with("dev/a: started claude\n"));
         // the one of the history stopped before
@@ -8099,8 +8184,9 @@ mod tests {
         let md = home.join("dev/a/.tf/tf.md");
         let was = std::fs::read_to_string(&md).unwrap();
         let json = get(port, "/graph?all=1");
-        assert_eq!(json.matches("\"groom\":true").count(), 2, "{json}");
-        // a task that is ready, and one nobody knows
+        // two of them are drafts or in the backlog, the other ones are open
+        assert_eq!(json.matches("\"groom\":true").count(), 6, "{json}");
+        // an open task without words, and one nobody knows
         for bad in ["10", "99", ""] {
             assert!(call(port, "POST", "/grooming", bad).starts_with("HTTP/1.1 409"));
         }
@@ -8111,7 +8197,7 @@ mod tests {
         assert!(json.contains("\"state\":\"runs\""), "{json}");
         assert!(!json.contains("nope") && !json.contains("a clear title"));
         // it is a session: nobody grooms or plays it now, or accepts what is not there
-        assert_eq!(json.matches("\"groom\":true").count(), 1);
+        assert_eq!(json.matches("\"groom\":true").count(), 5);
         for (path, body) in [
             ("/grooming", "30"),
             ("/grooming/30/accept", "todo"),
@@ -8241,6 +8327,81 @@ mod tests {
         call(port, "POST", "/grooming/40/accept", "todo");
         let args = std::fs::read_to_string(home.join("dev/args")).unwrap();
         assert!(args.contains("--bug\n") && !args.contains("--task"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_open_task_is_groomed_again_with_the_words_of_the_owner() {
+        let (home, port) = groomer("regroom");
+        let post = |path: &str, body: &str| call(port, "POST", path, body);
+        let refused = |path: &str, body: &str| post(path, body).starts_with("HTTP/1.1 409");
+        // without words, and with words for a task that is not open
+        assert!(refused("/grooming", "10") && refused("/grooming/10/regroom", " "));
+        assert!(refused("/grooming/30/regroom", "x") && refused("/grooming/50/regroom", "x"));
+        let answer = std::fs::read_to_string(home.join("dev/answer")).unwrap();
+        std::fs::write(home.join("dev/answer"), SAID).unwrap();
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        let said = post("/grooming/10/regroom?model=claude-opus-5-6", "say why");
+        assert!(said.ends_with("\r\n\r\nsession 10\n"), "{said}");
+        until(port, "\"state\":\"failed\"");
+        // the next try still has the words
+        std::fs::write(home.join("dev/answer"), answer).unwrap();
+        post("/grooming/10/again", "");
+        let json = until(port, "\"state\":\"ready\"");
+        assert!(json.contains("\"backlog\":false") && json.contains("\"todo\":true"));
+        for n in [0, 1] {
+            let read = std::fs::read_to_string(home.join(format!("dev/in.{n}"))).unwrap();
+            assert!(read.contains("state: todo\n"), "{read}");
+            assert!(
+                read.contains("# What the owner says to it\nsay why\n"),
+                "{read}"
+            );
+        }
+        assert!(refused("/grooming/10/accept", "backlog"));
+        std::fs::write(home.join("dev/broken"), "").unwrap();
+        post("/grooming/10/accept", "todo");
+        let args = std::fs::read_to_string(home.join("dev/args")).unwrap();
+        assert!(args.starts_with("prepare\n10\n--to\ntodo\n"), "{args}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn the_owner_edits_a_task_that_nobody_has_and_that_is_as_they_saw_it() {
+        let (home, port) = groomer("edit");
+        let send = |id: u64, title: &str, was: (&str, &str)| {
+            let body = serde_json::json!({"title": title, "desc": "why\n## not a task",
+                "was_title": was.0, "was_desc": was.1});
+            call(port, "POST", &format!("/task/{id}/edit"), &body.to_string())
+        };
+        let old = ("an old one", "old text");
+        for (said, why) in [
+            (send(40, " ", old), "one non-empty line"),
+            (send(40, "-b", old), "an option"),
+            (send(40, "x", ("an old one", "older")), "changed since"),
+            (send(10, "x", ("a one", "")), "only a draft"),
+            (send(50, "x", ("with a tag", "")), "only a draft"),
+            (send(99, "x", old), "no"),
+            (call(port, "POST", "/task/40/edit", "x"), "is missing"),
+            (call(port, "POST", "/task/40", "x"), "no such request"),
+        ] {
+            assert!(
+                said.starts_with("HTTP/1.1 409") && said.contains(why),
+                "{said}"
+            );
+        }
+        assert!(!home.join("dev/args").exists());
+        let md = std::fs::read_to_string(home.join("dev/a/.tf/tf.md")).unwrap();
+        let after = md.replace("an old one", "my title");
+        std::fs::write(home.join("dev/after.md"), after).unwrap();
+        let said = send(40, " my title ", old);
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        let read = |f: &str| std::fs::read_to_string(home.join("dev").join(f)).unwrap();
+        assert_eq!(read("args"), "edit\n40\n--title\nmy title\n-d\n-\n");
+        assert_eq!(read("desc"), "why\n\n**not a task**");
+        assert!(get(port, "/graph?all=1").contains("my title"));
+        // a task that is groomed waits for that
+        call(port, "POST", "/grooming", "30");
+        assert!(send(30, "x", ("raw words", "")).contains("only a draft"));
         std::fs::remove_dir_all(home).unwrap();
     }
 
