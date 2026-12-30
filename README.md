@@ -448,6 +448,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
   and a focus light the whole cones of their tasks, whatever the filters say, and fade the rest. With only the
   filtered set drawn the hidden tasks of the cones stay hidden.
+  A filter focuses what it finds: once the search, the chips and the time have rested for 0.3 seconds, the tasks they
+  let through go up into the layer of a focus, alone, and the view flies to them. They are not selected: no agent gets
+  them as picks, and they have no golden border. A focus of a task or of a session goes before them, and they come back
+  when it ends. Esc, `r` or a click beside the cards with nothing selected takes the layer away until the next change of a filter;
+  the filter stays. When the filters are as the page opened again, or let every task through, the view flies back to where it was,
+  unless you moved it by hand meanwhile. The filter the page opens with focuses nothing.
   The pointer on a task link (of a session, of the details, of a multiselect) adds that task to
   the look of the selection while it stays there, and changes nothing else. A
   selection and a focus are transient: a change of any filter (the search, a chip, the time, what is drawn)
@@ -472,13 +478,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   The sun or the moon beside the version switches between a dark (the default) and a light theme; the choice is
   kept with the layout.
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
-  pan stay as they were left. An update of the tasks, a filter, a change of tab and a bar that
+  pan stay as they were left. An update of the tasks, a change of tab and a bar that
   opens or closes do not move them, and they are the same after a reload of the page and after
   `tf live restart`: the page sends a change to the server once the layout has rested
   for half a second, and the server keeps it in `~/.tf/.tf.db`. A new card gets a place beside
   the cards it is linked to, the others stay, but for the trees that make room
   or go to their place in the order. The view moves only when the owner asks (space, the `fit` box, a
-  focus): space and the `fit` box fit the layer of a focus, the selected tasks with their
+  focus, a filter): space and the `fit` box fit the layer of a focus, the selected tasks with their
   lit cones, or every card when nothing is picked; `r` and a new tab fit every card and the cards are laid out again only when the owner asks (`r`, `reset`,
   `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
   no layout yet. Two open pages do not follow each other's layout: the last change wins, and a

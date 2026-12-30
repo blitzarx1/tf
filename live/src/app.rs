@@ -395,6 +395,75 @@ impl Filters {
     }
 }
 
+/// What the owner set of the filters: the texts, the tags, the projects, the chips, and the presets of the time
+/// or, with none on, its interval. Not the interval of a preset, which moves at midnight by itself, and not what
+/// becomes of the tasks that are left out: neither is a filter the owner changed.
+type Asked = (
+    Values,
+    Values,
+    Values,
+    model::Chips,
+    model::Presets,
+    model::Span,
+);
+
+impl Filters {
+    fn asked(&self) -> Asked {
+        let span = match self.presets.any() {
+            true => model::Span::default(),
+            false => self.span,
+        };
+        (
+            self.text.texts(),
+            self.tags.names(),
+            self.projects.names(),
+            self.chips,
+            self.presets,
+            span,
+        )
+    }
+}
+
+/// How long the filters rest before the tasks they let through are focused, in seconds.
+const FILTER_REST: f64 = 0.3;
+
+/// The focus of the filters: the tasks they let through, lifted as a focus lifts its tasks. It is no selection:
+/// nothing is picked by it.
+#[derive(Default)]
+struct Matches {
+    /// The lifted tasks; empty while the filters are as the page opened, let every task through or find none,
+    /// and once the owner ended it.
+    set: BTreeSet<u64>,
+    /// It is on: the set follows the updates of the tasks.
+    on: bool,
+    /// What the filters were when they were last looked at, and what the page opened with.
+    asked: Asked,
+    rest: Asked,
+    /// When the change of the filters has rested.
+    due: Option<f64>,
+    /// The update of the tasks the set was counted for.
+    updates: u64,
+    /// The view before the filters moved it, while the owner has not moved it by hand.
+    before: Option<Frame>,
+    /// The flight goes back to that view.
+    homing: bool,
+    /// The view followed these tasks in the last frame, not the ones of a focus (`App::follow`).
+    led: bool,
+}
+
+impl Matches {
+    /// The view is where the owner wants it: there is none to go back to.
+    fn stay(&mut self) {
+        (self.before, self.homing) = (None, false);
+    }
+
+    /// The cards go down until the next change of a filter.
+    fn end(&mut self) {
+        self.set.clear();
+        self.on = false;
+    }
+}
+
 /// What the search over a bar finds: `/` opens it for the tasks, ctrl+/ for the sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Of {
@@ -539,6 +608,8 @@ pub struct App {
     focus_at: BTreeMap<u64, egui::Pos2>,
     /// The flight of the view to the focused tasks, while it runs.
     flight: Option<Flight>,
+    /// The tasks the filters let through, in focus while no task or session is.
+    matches: Matches,
     /// How many generations on each side of the focused task the flight zooms in on.
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
@@ -677,6 +748,8 @@ impl App {
         self.filters.presets = model::Presets::opening();
         self.filters.span = self.filters.presets.span(now);
         self.filtered_by = self.filters.key();
+        self.matches.rest = self.filters.asked();
+        self.matches.asked = self.matches.rest.clone();
     }
 
     /// The app before the first graph; it needs no egui context.
@@ -724,6 +797,7 @@ impl App {
             focus_at: BTreeMap::new(),
             flight: None,
             focus_gens: focus::GENERATIONS,
+            matches: Matches::default(),
             published: BTreeSet::new(),
             new_task: NewTask::default(),
             new_id: None,
@@ -1023,6 +1097,8 @@ impl App {
         self.tag_view.hover = None;
         self.wires_for = None;
         self.flight = None;
+        // each tab has a view of its own
+        self.matches.stay();
         self.focus_at.clear();
         // the collapsed settings of the new tab start closed
         self.epoch += 1;
@@ -1435,6 +1511,9 @@ impl App {
             let mut meta = MetadataFrame::new(None).load(ui);
             meta.pan -= 2.0 * (corner - was);
             meta.save(ui);
+            if let Some(before) = &mut self.matches.before {
+                before.pan -= corner - was;
+            }
         }
     }
 
@@ -1625,16 +1704,73 @@ impl App {
     /// ended with Esc.
     fn hold_focus(&mut self) {
         let picks = self.picks();
-        if picks != self.focus {
+        if picks != self.focus && !self.focus.is_empty() {
             self.focus.clear();
+            self.flight = None;
         }
         let other = |id| self.session_cards(id) != picks;
         if self.session_focus.is_some_and(other) {
             self.session_focus = None;
         }
-        if self.focus.is_empty() {
+        if self.lifted().0.is_empty() && !self.matches.homing {
             self.flight = None;
         }
+    }
+
+    /// The tasks that are lifted, and how many generations go up with them: the focus, else the tasks the filters
+    /// let through, which go alone.
+    fn lifted(&self) -> (&BTreeSet<u64>, usize) {
+        match self.focus.is_empty() {
+            true => (&self.matches.set, 0),
+            false => (&self.focus, self.focus_gens),
+        }
+    }
+
+    /// Focuses the tasks the filters let through once a change of them has rested, at the time `now` with the
+    /// page at `view`. With the filters as the page opened, or with none, the view goes back to where it was. An
+    /// update of the tasks changes the set at once. Returns how long the change still has to rest.
+    fn settle(&mut self, now: f64, view: Frame) -> Option<f64> {
+        let tasks = self.view != View::Tags;
+        let asked = self.filters.asked();
+        let m = &mut self.matches;
+        if asked != m.asked {
+            (m.asked, m.due, m.homing) = (asked, Some(now + FILTER_REST), false);
+            if tasks {
+                m.before.get_or_insert(view);
+            }
+        } else if m.homing && self.flight.is_none() {
+            // something else ended the way back
+            m.stay();
+        }
+        if let Some(left) = m.due.map(|due| due - now).filter(|left| *left > 0.0) {
+            return Some(left);
+        }
+        let rested = m.due.take().is_some();
+        if !rested && !(m.on && m.updates != self.updates) {
+            return None;
+        }
+        let found: BTreeSet<u64> = self.filtered().into_iter().collect();
+        let all = found.len() == self.input.nodes.len();
+        let free = self.focus.is_empty();
+        let m = &mut self.matches;
+        m.updates = self.updates;
+        if rested && (all || m.asked == m.rest) {
+            m.end();
+            if m.before.is_some() && free && tasks {
+                m.homing = true;
+                self.fly(now);
+            } else {
+                m.stay();
+            }
+            return None;
+        }
+        let changed = m.set != found;
+        (m.on, m.set) = (true, found);
+        let goes = rested || changed && !self.held;
+        if goes && free && tasks && !self.matches.set.is_empty() {
+            self.fly(now);
+        }
+        None
     }
 
     /// The owner takes the view in the hand: the wheel or a pinch over the graph (a drag of the
@@ -1643,7 +1779,9 @@ impl App {
     /// the focus (`end_focus`). A press only ends the flight: it may take a card, which does not
     /// move the view.
     fn take_view(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        if self.focus.is_empty() && self.focused_session().is_none() {
+        let focused = !self.focus.is_empty() || self.focused_session().is_some();
+        let m = &self.matches;
+        if !focused && m.set.is_empty() && m.before.is_none() {
             return;
         }
         let typed = ui.ctx().egui_wants_keyboard_input();
@@ -1656,13 +1794,27 @@ impl App {
         let space = key(egui::Key::Space);
         if press || zoom || space {
             self.flight = None;
+            if zoom || space || self.matches.homing {
+                self.matches.stay();
+            }
         }
         if zoom || space {
             self.held = zoom;
         }
-        if key(egui::Key::R) || key(egui::Key::Escape) {
+        let reset = key(egui::Key::R);
+        // Esc in a replay ends only that
+        let esc = key(egui::Key::Escape) && self.replay.is_none();
+        if reset || esc {
             self.flight = None;
             self.end_focus(ui.ctx());
+        }
+        // a focus goes first, and the tasks of the filters come back
+        if reset || esc && !focused {
+            self.matches.end();
+            ui.ctx().request_repaint();
+        }
+        if reset || esc && self.matches.homing {
+            self.matches.stay();
         }
     }
 
@@ -1685,12 +1837,19 @@ impl App {
     /// view by hand.
     fn follow(&mut self, now: f64) {
         // the places stay noted while a session has no card, between its proposals and its tasks
-        if self.focus.is_empty() {
+        let led = self.focus.is_empty();
+        if led && self.matches.set.is_empty() {
             return;
         }
+        // other tasks are followed now: they did not move
+        if self.matches.led != led {
+            self.matches.led = led;
+            self.focus_at.clear();
+        }
         let cards = self.cards().into_iter();
+        let ids = self.lifted().0;
         let at: BTreeMap<u64, egui::Pos2> = cards
-            .filter(|(id, _)| self.focus.contains(id))
+            .filter(|(id, _)| ids.contains(id))
             .map(|(id, card)| (id, card.center()))
             .collect();
         let was = std::mem::replace(&mut self.focus_at, at);
@@ -1723,19 +1882,21 @@ impl App {
 
     /// The part of `raise` that makes the layer or takes it away, with the motion between the two.
     fn make_layer(&mut self, now: f64) {
-        if self.focus.is_empty() {
+        let (up, generations) = self.lifted();
+        if up.is_empty() {
             return self.land(now);
         }
+        let up = up.clone();
         let key = LiftKey {
             updates: self.updates,
-            focus: self.focus.clone(),
-            generations: self.focus_gens,
+            focus: up.clone(),
+            generations,
             settings: self.settings.clone(),
         };
         if self.lift.as_ref().is_some_and(|l| l.key == key) {
             return;
         }
-        let mut members = lift::members(&self.input, &self.focus, self.focus_gens);
+        let mut members = lift::members(&self.input, &up, generations);
         // what the switch hides is not in the layer either
         let shown = self.shown_ids();
         members.retain(|id| shown.contains(id));
@@ -1751,12 +1912,14 @@ impl App {
         let was = self.lift.take();
         // the focused cards of the layer that was there, when it had one of them in focus too
         let stay = |l: &Lift| -> HashMap<u64, egui::Pos2> {
-            let both = l.key.focus.intersection(&self.focus);
+            let both = l.key.focus.intersection(&up);
             both.filter_map(|id| Some((*id, *l.at.get(id)?))).collect()
         };
         let mut fixed = was.as_ref().map(stay).unwrap_or_default();
+        // the tasks of the filters come back after a focus they had no part in: they may be out of sight
+        let lost = was.is_some() && fixed.is_empty() && self.picks().is_empty();
         if fixed.is_empty() {
-            let own = self.focus.iter();
+            let own = up.iter();
             fixed = own.filter_map(|id| Some((*id, *ground.get(id)?))).collect();
         }
         lift::anchor(&mut at, &fixed);
@@ -1788,7 +1951,7 @@ impl App {
         });
         // and so it is when the layer comes back with no flight of its own: after a change of tab,
         // at the end of a replay
-        let back = was.is_none() && self.flight.is_none();
+        let back = (was.is_none() || lost) && self.flight.is_none();
         if changed || back {
             self.fly(now);
         }
@@ -1913,12 +2076,13 @@ impl App {
             let cards = ids.filter_map(|id| cards.get(id).copied());
             cards.reduce(|a, b| a.union(b))
         };
-        let near = lift::members(&self.input, &self.focus, self.focus_gens);
+        let (up, generations) = self.lifted();
+        let near = lift::members(&self.input, up, generations);
         let waits = self.motion.as_ref().is_some_and(|m| m.waits());
         let task = if waits {
-            of(&mut self.focus.iter(), &placed(self.front()))
+            of(&mut up.iter(), &placed(self.front()))
         } else {
-            of(&mut self.focus.iter(), &cards)
+            of(&mut up.iter(), &cards)
         };
         Some((task?, of(&mut near.iter(), &cards)?))
     }
@@ -1930,31 +2094,37 @@ impl App {
         let Some(mut flight) = self.flight else {
             return;
         };
+        let home = self.matches.before.filter(|_| self.matches.homing);
         // a new focus has no layer yet: the flight starts when it has
-        if self
-            .lift
-            .as_ref()
-            .is_some_and(|l| l.key.focus != self.focus)
-        {
+        let up = self.lifted().0;
+        if home.is_none() && self.lift.as_ref().is_some_and(|l| l.key.focus != *up) {
             ui.ctx().request_repaint();
             return;
         }
+        let bounds = self.flight_bounds();
         // the task is not drawn: there is nowhere to fly
-        let Some((task, close)) = self.flight_bounds() else {
+        if home.is_none() && bounds.is_none() {
             self.flight = None;
             return;
-        };
+        }
         let size = rect.size();
         let mut meta = MetadataFrame::new(None).load(ui);
         let view = Frame {
             zoom: meta.zoom,
             pan: meta.pan,
         };
-        let targets = focus::targets(flight.start(view), task, close, size, MAX_FIT_ZOOM);
+        let start = flight.start(view);
+        let targets = match (home, bounds) {
+            (None, Some((task, close))) => focus::targets(start, task, close, size, MAX_FIT_ZOOM),
+            _ => [start, home.unwrap_or(start)],
+        };
         let (frame, over) = flight.step(ui.input(|i| i.time), view, targets, size);
         (meta.zoom, meta.pan) = (frame.zoom, frame.pan);
         meta.save(ui);
         self.flight = (!over).then_some(flight);
+        if over && home.is_some() {
+            self.matches.stay();
+        }
         // the frames of the flight come one after another, with no input to wake the page
         ui.ctx().request_repaint();
     }
@@ -2366,9 +2536,12 @@ impl App {
         self.tag_view.selected = None;
         self.selected = None;
         self.multi.clear();
+        // the flight to the tasks of the filters goes on, or its next one takes its place
+        if !self.focus.is_empty() || self.session_focus.is_some() {
+            self.flight = None;
+        }
         self.focus.clear();
         self.session_focus = None;
-        self.flight = None;
     }
 
     /// The plain mouse wheel zooms the graph around the pointer; ctrl+wheel and the pinch are
@@ -5425,6 +5598,15 @@ impl eframe::App for App {
             .then(|| Self::details_bar(ui, |ui| self.panel(ui)));
         self.overlay_ui(ui.ctx(), left, right);
         self.drop_picks();
+        let meta = MetadataFrame::new(None).load(ui);
+        let view = Frame {
+            zoom: meta.zoom,
+            pan: meta.pan,
+        };
+        if let Some(left) = self.settle(ui.input(|i| i.time), view) {
+            let left = std::time::Duration::from_secs_f64(left);
+            ui.ctx().request_repaint_after(left);
+        }
         let shown = self.shown_session().filter(|s| s.log > 0);
         LOG.with(|l| l.set(shown.map(|s| (s.id, s.log))));
         // the closed tasks come from the server only when it is asked for them
@@ -5527,6 +5709,7 @@ impl eframe::App for App {
             if self.grab.is_none() && out.response.drag_delta() != egui::Vec2::ZERO {
                 self.flight = None;
                 self.held = true;
+                self.matches.stay();
             }
             // the flight has the view while it runs: the `fit` box waits for its end
             if self.fit && self.flight.is_none() {
@@ -5583,6 +5766,10 @@ impl eframe::App for App {
                 }
             }
             if !clicked && out.response.clicked() && card.is_none() {
+                // the first click beside the cards ends what is picked, the next one the focus of the filters
+                if self.picks().is_empty() && self.session_focus.is_none() {
+                    self.matches.end();
+                }
                 self.multi.clear();
                 self.selected = None;
                 self.focus.clear();
@@ -9242,6 +9429,136 @@ mod tests {
             let (_, all) = app.flight_bounds().unwrap();
             assert_eq!(inside(&app, all), lifted(&app));
         }
+    }
+
+    /// Draws the page every 50 ms, from the time `from` to `to`.
+    fn draw(app: &mut App, ctx: &egui::Context, from: f64, to: f64) {
+        for i in 0..=((to - from) / 0.05).round() as u32 {
+            press(app, ctx, from + f64::from(i) * 0.05, &[]);
+        }
+    }
+
+    /// `chain`, drawn, with 8 a bug that stands alone in its type.
+    fn filtered_page(ctx: &egui::Context) -> App {
+        let mut app = chain();
+        app.input.nodes.iter_mut().find(|t| t.id == 8).unwrap().kind = model::Kind::Bug;
+        keep(&mut app);
+        draw(&mut app, ctx, 0.0, 0.2);
+        app
+    }
+
+    #[test]
+    fn the_tasks_of_a_filter_are_lifted_once_it_rests_and_nothing_is_picked() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.filters.text.query = "t".into();
+        press(&mut app, &ctx, 1.0, &[]);
+        press(&mut app, &ctx, 1.29, &[]);
+        assert!(app.matches.set.is_empty() && app.lift.is_none());
+        // a key starts the wait again, and the fading does not wait
+        app.filters.text.query = "t8".into();
+        press(&mut app, &ctx, 1.29, &[]);
+        assert_eq!(lit(&app), Some(BTreeSet::from([8])));
+        press(&mut app, &ctx, 1.58, &[]);
+        assert!(app.lift.is_none());
+        press(&mut app, &ctx, 1.6, &[]);
+        // only the found one, with none of its neighbours
+        assert_eq!(lifted(&app), BTreeSet::from([8]));
+        assert!(app.flight.is_some());
+        assert!(app.picks().is_empty() && app.published.is_empty() && app.focus.is_empty());
+        draw(&mut app, &ctx, 1.65, 3.5);
+        assert!(app.flight.is_none() && app.motion.is_none());
+        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let at = app.cards()[&8].center().to_vec2() * zoom + egui::vec2(x, y);
+        let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
+        assert!(page.contains(at.to_pos2()), "{at:?}");
+        // the switch of what is drawn is no filter: the layer stays
+        app.filters.show = Show::Match;
+        draw(&mut app, &ctx, 3.5, 4.5);
+        assert_eq!(lifted(&app), BTreeSet::from([8]));
+        // a filter that finds nothing lifts nothing, and the view stays
+        let frame = app.layout.of(View::Tree).frame;
+        app.filters.text.query = "zzz".into();
+        draw(&mut app, &ctx, 5.0, 7.0);
+        assert!(app.lift.is_none() && app.flight.is_none());
+        assert_eq!(app.layout.of(View::Tree).frame, frame);
+    }
+
+    #[test]
+    fn the_view_goes_back_when_the_filter_is_cleared_unless_the_owner_moved_it() {
+        for moved in [false, true] {
+            let ctx = egui::Context::default();
+            let mut app = filtered_page(&ctx);
+            let frame = |app: &App| app.layout.of(View::Tree).frame.unwrap();
+            let was = frame(&app);
+            app.filters.chips.bug = true;
+            draw(&mut app, &ctx, 1.0, 3.0);
+            let there = frame(&app);
+            assert_ne!(was, there);
+            if moved {
+                app.matches.stay();
+            }
+            app.filters.chips.bug = false;
+            draw(&mut app, &ctx, 4.0, 6.0);
+            assert!(app.lift.is_none() && app.flight.is_none() && !app.matches.homing);
+            let want = if moved { there } else { was };
+            let got = frame(&app);
+            let far = |a: f32, b: f32| (a - b).abs() > 0.5;
+            assert!(
+                !far(got.0 * 100.0, want.0 * 100.0) && !far(got.1, want.1) && !far(got.2, want.2),
+                "{moved}: {got:?} {want:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_filter_the_page_opens_with_focuses_nothing_nor_does_midnight() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.open_filters(1_798_600_000);
+        draw(&mut app, &ctx, 1.0, 2.0);
+        // the interval of the preset goes on by itself
+        app.filters.span = app.filters.presets.span(1_798_600_000 + 86400);
+        draw(&mut app, &ctx, 2.0, 3.0);
+        assert!(app.matches.due.is_none() && !app.matches.on && app.lift.is_none());
+        assert!(app.matches.before.is_none());
+    }
+
+    #[test]
+    fn a_focus_goes_before_the_tasks_of_the_filter_and_esc_ends_one_after_the_other() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.filters.text.query = "t8".into();
+        draw(&mut app, &ctx, 1.0, 3.0);
+        app.focus_on(8, 3.0);
+        draw(&mut app, &ctx, 3.0, 5.0);
+        assert!(lifted(&app).len() > 1, "with its generations");
+        press(&mut app, &ctx, 5.0, &[egui::Key::Escape]);
+        draw(&mut app, &ctx, 5.05, 7.0);
+        assert_eq!(lifted(&app), BTreeSet::from([8]));
+        app.selected = None;
+        press(&mut app, &ctx, 7.05, &[egui::Key::Escape]);
+        draw(&mut app, &ctx, 7.1, 9.0);
+        assert!(app.lift.is_none() && app.searching());
+        // the next change lifts again
+        app.filters.text.query = "t7".into();
+        draw(&mut app, &ctx, 9.0, 11.0);
+        assert_eq!(lifted(&app), BTreeSet::from([7]));
+    }
+
+    #[test]
+    fn a_task_that_starts_to_match_joins_the_layer_and_a_held_view_stays() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.filters.chips.bug = true;
+        draw(&mut app, &ctx, 1.0, 3.0);
+        assert_eq!(lifted(&app), BTreeSet::from([8]));
+        app.held = true;
+        app.input.nodes.iter_mut().find(|t| t.id == 7).unwrap().kind = model::Kind::Bug;
+        app.updates += 1;
+        press(&mut app, &ctx, 3.05, &[]);
+        assert_eq!(lifted(&app), BTreeSet::from([7, 8]));
+        assert!(app.flight.is_none());
     }
 
     #[test]
