@@ -1,10 +1,10 @@
 //! The window that creates a task: one modal in the middle of the page with the project, the type, the
-//! title, the description, the tags and the images that are dropped on the page while it is open. It is opened with ctrl+n or by the link in the right bar, and the server has
+//! title, the description, the tags, the links and the images that are dropped on the page while it is open. It is opened with ctrl+n or by the link in the right bar, and the server has
 //! `tf new` write what it sends. The project is there from the start: the one whose area takes the most of
 //! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
 
 use crate::app::{chip, fit, flat_input, groom_model_row, hover, plain_chip, send, Msg, NAMES};
-use crate::model::{self, Input, Kind, Tag};
+use crate::model::{self, Input, Kind, State, Tag};
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +26,36 @@ pub enum Stage {
 enum Field {
     Project,
     Tags,
+}
+
+/// How the new task is linked with another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Link {
+    #[default]
+    After,
+    Before,
+    Cause,
+}
+
+impl Link {
+    const ALL: [Link; 3] = [Link::After, Link::Before, Link::Cause];
+
+    fn name(self) -> &'static str {
+        match self {
+            Link::After => "blocked by",
+            Link::Before => "blocks",
+            Link::Cause => "caused by",
+        }
+    }
+}
+
+/// The id and the beginning of the title of a task, for a chip.
+fn short(id: u64, title: &str) -> String {
+    let mut start: String = title.chars().take(40).collect();
+    if start.len() < title.len() {
+        start.push('…');
+    }
+    format!("{id} {start}")
 }
 
 /// The most bytes of one image, and of all of them: the limits of the server (`images` of the cli).
@@ -80,6 +110,15 @@ pub struct NewTask {
     pub title: String,
     pub desc: String,
     pub tags: Vec<String>,
+    /// The tasks it is linked with, in the order they were chosen; a task has one link at most.
+    pub links: Vec<(Link, u64)>,
+    /// The kind of the next link.
+    link_as: Link,
+    link_query: String,
+    /// The tasks that were selected on the page when the window opened: they are offered first.
+    picked: Vec<u64>,
+    /// The input of the links offers tasks; then `field` is None.
+    linking: bool,
     pub images: Vec<Image>,
     /// How many dropped files are read now, and the number of the task that is typed: a file that was dropped for
     /// an earlier one is not for this one.
@@ -148,9 +187,11 @@ impl NewTask {
         }
     }
 
-    /// Opens the asked window for the project `root`.
-    pub fn open(&mut self, root: String) {
-        self.root = root;
+    /// Opens the asked window for the project `root`, with the tasks `picked` on the page.
+    pub fn open(&mut self, root: String, picked: Vec<u64>) {
+        (self.root, self.picked) = (root, picked);
+        self.link_query.clear();
+        self.linking = false;
         self.root_query.clear();
         (self.field, self.at) = (None, None);
         (self.stage, self.next) = (Stage::Open, Some("title"));
@@ -228,6 +269,7 @@ impl NewTask {
         let has = ui.memory(|m| m.has_focus(id));
         if has && self.field != Some(field) {
             (self.field, self.at) = (Some(field), None);
+            self.linking = false;
         }
         let color = |name: &str| match field {
             Field::Project => theme::project(name),
@@ -337,6 +379,124 @@ impl NewTask {
         }
     }
 
+    /// The tasks the input of the links offers. With a text the ones it finds, the closest first; with none the
+    /// ones that were selected on the page, then the newest open ones of the project. A task that is linked
+    /// already is none of them, nor is a card of a plan.
+    fn link_offers<'a>(&self, input: &'a Input) -> Vec<&'a model::Task> {
+        let query = self.link_query.trim();
+        let free = |t: &&model::Task| t.plan.is_none() && !self.links.iter().any(|l| l.1 == t.id);
+        let newest = |t: &model::Task| std::cmp::Reverse(t.id);
+        let all = input.nodes.iter().filter(free);
+        if !query.is_empty() {
+            let mut found: Vec<_> = all
+                .filter_map(|t| Some((tf_search::task(query, &t.name(), &t.title, &t.body)?, t)))
+                .collect();
+            found.sort_by_key(|(fits, t)| (*fits, newest(t)));
+            return found.into_iter().map(|(_, t)| t).take(NAMES).collect();
+        }
+        let picked = |t: &model::Task| self.picked.contains(&t.id);
+        let open = |t: &model::Task| {
+            !matches!(t.state, State::Done | State::Rip)
+                && t.kind != Kind::Job
+                && t.root == self.root
+        };
+        let mut some: Vec<_> = all.filter(|t| picked(t) || open(t)).collect();
+        some.sort_by_key(|t| (!picked(t), newest(t)));
+        some.truncate(NAMES);
+        some
+    }
+
+    /// The links: the chosen ones, where a click takes one out, the kind of the next one, and the input that finds
+    /// a task. The keys are the ones of `pick_ui`.
+    fn links_ui(&mut self, ui: &mut egui::Ui, input: &Input) {
+        let id = input_id("links");
+        let has = ui.memory(|m| m.has_focus(id));
+        if has && !self.linking {
+            (self.field, self.at, self.linking) = (None, None, true);
+        }
+        let key = |k| has && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        if self.link_query.is_empty() && key(Key::Backspace) {
+            self.links.pop();
+        }
+        let enter = key(Key::Enter);
+        let (down, up) = (key(Key::ArrowDown), key(Key::ArrowUp));
+        let mut out = None;
+        if !self.links.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for (i, (link, other)) in self.links.iter().enumerate() {
+                    let task = input.nodes.iter().find(|t| t.id == *other);
+                    let title = task.map_or("", |t| t.title.as_str());
+                    let text = format!("{} {} ×", link.name(), short(*other, title));
+                    let color = task.map_or(colors().muted, model::Task::color);
+                    if hover(ui.add(chip(&text, color)), title).clicked() {
+                        out = Some(i);
+                    }
+                }
+            });
+        }
+        if let Some(i) = out {
+            self.links.remove(i);
+        }
+        ui.horizontal_wrapped(|ui| {
+            for link in Link::ALL {
+                let b = match self.link_as == link {
+                    true => chip(link.name(), colors().green),
+                    false => plain_chip(link.name()),
+                };
+                let says = match link {
+                    Link::After => "the task you find is done first",
+                    Link::Before => "the task you find waits for the new one",
+                    Link::Cause => "the new task came from the one you find; it orders nothing",
+                };
+                if ui.add(b).on_hover_text(says).clicked() {
+                    self.link_as = link;
+                    self.next = Some("links");
+                }
+            }
+        });
+        if flat_input(ui, &mut self.link_query, "find a task by words or id", id).changed() {
+            self.at = None;
+        }
+        if !self.linking {
+            return;
+        }
+        let offers = self.link_offers(input);
+        if down && !offers.is_empty() {
+            let next = self.at.map_or(0, |at| at + 1);
+            self.at = Some(next.min(offers.len() - 1));
+        }
+        if up {
+            self.at = self.at.and_then(|at| at.checked_sub(1));
+        }
+        let mut taken = None;
+        ui.horizontal_wrapped(|ui| {
+            for (i, t) in offers.iter().enumerate() {
+                let mut c = chip(&short(t.id, &t.title), t.color());
+                if self.at == Some(i) {
+                    c = c.stroke(egui::Stroke::new(2.0, colors().gold));
+                }
+                let says = format!("{}\n\n{} · {}", t.title, t.status().0, t.root);
+                if hover(ui.add(c), &says).clicked() {
+                    taken = Some(t.id);
+                }
+            }
+            if offers.is_empty() && !self.link_query.trim().is_empty() {
+                ui.weak("no such task");
+            }
+        });
+        // with nothing typed enter takes only what the arrow keys chose
+        if enter && (self.at.is_some() || !self.link_query.trim().is_empty()) {
+            taken = offers.get(self.at.unwrap_or(0)).map(|t| t.id);
+        }
+        if let Some(other) = taken {
+            self.links.push((self.link_as, other));
+            self.link_query.clear();
+            self.at = None;
+            ui.memory_mut(|m| m.request_focus(id));
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// The types, of which one is always on: it has its colour, and a click on another one takes it.
     fn kind_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -420,12 +580,19 @@ impl NewTask {
     /// The request of the task as it is typed: a line of JSON, then the bytes of the images.
     fn body(&self, groom: bool) -> Vec<u8> {
         let image = |i: &Image| serde_json::json!({"name": i.name, "size": i.bytes.len()});
+        let links = |as_: Link| -> Vec<u64> {
+            let of = self.links.iter().filter(|l| l.0 == as_);
+            of.map(|l| l.1).collect()
+        };
         let head = serde_json::json!({
             "root": self.root,
             "type": self.kind.name(),
             "title": self.title.trim(),
             "desc": self.desc,
             "tags": self.tags,
+            "after": links(Link::After),
+            "before": links(Link::Before),
+            "cause": links(Link::Cause),
             "groom": groom,
             "model": self.groom_model,
             "images": self.images.iter().map(image).collect::<Vec<_>>(),
@@ -496,10 +663,12 @@ impl NewTask {
                     label(ui, "description");
                     let desc = desc_input(ui, &mut self.desc);
                     if title.has_focus() || desc.has_focus() {
-                        self.field = None;
+                        (self.field, self.linking) = (None, false);
                     }
                     label(ui, "tags");
                     self.pick_ui(ui, Field::Tags, input);
+                    label(ui, "links");
+                    self.links_ui(ui, input);
                     label(ui, "images");
                     self.images_ui(ui);
                 });
@@ -668,6 +837,38 @@ mod tests {
         }
         assert_eq!(w.images.len(), 3);
         assert!(w.why.contains("30 MB"));
+    }
+
+    #[test]
+    fn the_links_offer_the_selected_tasks_then_the_newest_open_ones() {
+        let input: Input = serde_json::from_str(
+            r#"{"nodes":[{"id":11,"title":"the login page","state":"todo","root":"a"},
+            {"id":12,"title":"a login","state":"done","root":"a"},
+            {"id":13,"title":"colours","state":"backlog","root":"a"},
+            {"id":14,"title":"other","state":"todo","root":"b"},
+            {"id":15,"title":"notes","state":"todo","type":"job","root":"a"}]}"#,
+        )
+        .unwrap();
+        let ids =
+            |w: &NewTask| -> Vec<u64> { w.link_offers(&input).iter().map(|t| t.id).collect() };
+        let mut w = NewTask::default();
+        w.open("a".into(), vec![12, 14]);
+        assert_eq!(ids(&w), [14, 12, 13, 11]);
+        // a text finds a task of any project and any status, by its words or its id
+        w.link_query = "login".into();
+        assert_eq!(ids(&w), [12, 11]);
+        w.link_query = "14".into();
+        assert_eq!(ids(&w), [14]);
+        // a task that is linked is not offered again, and each link goes under its kind
+        w.links = vec![(Link::Before, 14), (Link::After, 11), (Link::Cause, 12)];
+        assert!(ids(&w).is_empty());
+        let body = w.body(false);
+        let head: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let of = |k: &str| head[k][0].as_u64();
+        assert_eq!(
+            (of("after"), of("before"), of("cause")),
+            (Some(11), Some(14), Some(12))
+        );
     }
 
     #[test]

@@ -827,7 +827,8 @@ impl App {
     fn open_new_task(&mut self, ui: &egui::Ui, area: egui::Rect) {
         if self.new_task.stage == Stage::Asked {
             let root = self.main_project(ui, area);
-            self.new_task.open(root);
+            let picked = self.picks().into_iter().collect();
+            self.new_task.open(root, picked);
             ui.ctx().request_repaint();
         }
     }
@@ -6749,6 +6750,18 @@ mod tests {
         }
         hit(&mut app, &ctx, egui::Key::Backspace);
         assert_eq!(app.new_task.tags, ["docs"]);
+        // a link of the kind that is on, found by words; backspace takes the last one out
+        type_in(&mut app, &ctx, "links", "b");
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(app.new_task.links, [(new_task::Link::After, 2)]);
+        assert!(focused(&ctx, "links"));
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(app.new_task.links.len(), 1, "nothing is linked by itself");
+        hit(&mut app, &ctx, egui::Key::ArrowDown);
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(app.new_task.links.len(), 2);
+        hit(&mut app, &ctx, egui::Key::Backspace);
+        assert_eq!(app.new_task.links.len(), 1);
         // esc keeps what was typed
         hit(&mut app, &ctx, egui::Key::Escape);
         assert_eq!(app.new_task.stage, Stage::Closed);
@@ -6760,7 +6773,7 @@ mod tests {
         frame(&mut app, &ctx, vec![create()]);
         let body: serde_json::Value = serde_json::from_slice(&take_new().unwrap()).unwrap();
         let want = serde_json::json!({"root": "dev/a", "type": "bug", "title": "[r/ x", "desc": "why",
-            "tags": ["docs"], "groom": false, "model": "", "images": []});
+            "tags": ["docs"], "after": [2], "before": [], "cause": [], "groom": false, "model": "", "images": []});
         assert_eq!(body, want);
         // it is sent once
         frame(&mut app, &ctx, vec![create()]);

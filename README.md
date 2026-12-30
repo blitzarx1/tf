@@ -400,10 +400,12 @@ lands in another file in silence. The agent uses them so that every agent does t
   `last 30d` (today is one of their days), in days of UTC; a click on the one that is on takes the
   limits off. The page opens with `last 3d` on: the older tasks are faded.
   `ctrl+n`, or the link `new task` over the search, opens a window that creates a task: the project, the type (task,
-  bug, question or job; it opens with task), the title, the description and the tags. The project is filled in: the one whose area takes the most of the screen at that
+  bug, question or job; it opens with task), the title, the description, the tags and the links. The project is filled in: the one whose area takes the most of the screen at that
   moment, else the one of the selected task, else the one with the most tasks. It and the tags are found as you
   type: enter takes the first name, `↑` and `↓` choose another, a click takes one, and a tag the project does not
-  have yet is offered as `new tag`. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
+  have yet is offered as `new tag`. A link is `blocked by`, `blocks` or `caused by`: choose the kind and find the task by words
+  or by its id, in any project. With nothing typed the tasks you had selected on the page are offered first, then the newest open ones;
+  nothing is linked until you take it. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
   view goes to it; `create and groom` starts its grooming too, with the model picked over the buttons. A job is open at
   once, and is not groomed. PNG, JPEG, GIF and WebP files dropped on the page while the window is open are attached (10 MB each,
   30 MB together): the server copies them to `images/` beside that `tf.md`, and the description links to them. The view of

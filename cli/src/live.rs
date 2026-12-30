@@ -4085,6 +4085,10 @@ struct Typed {
     title: String,
     desc: String,
     tags: Vec<String>,
+    /// The ids of the tasks that block it, that it blocks and that it came from.
+    after: Vec<u64>,
+    before: Vec<u64>,
+    cause: Vec<u64>,
     kind: Kind,
     /// Groom it at once.
     groom: bool,
@@ -4099,6 +4103,10 @@ impl Typed {
         let v: serde_json::Value = serde_json::from_str(body).ok()?;
         let text = |name: &str| v[name].as_str().map(str::to_string);
         let tags = v["tags"].as_array().into_iter().flatten();
+        let links = |name: &str| -> Option<Vec<u64>> {
+            let all = v[name].as_array().into_iter().flatten();
+            all.map(serde_json::Value::as_u64).collect()
+        };
         let images = v["images"].as_array().into_iter().flatten();
         let image = |i: &serde_json::Value| {
             let size = usize::try_from(i["size"].as_u64()?).ok()?;
@@ -4112,6 +4120,9 @@ impl Typed {
             tags: tags
                 .map(|t| t.as_str().map(str::to_string))
                 .collect::<Option<_>>()?,
+            after: links("after")?,
+            before: links("before")?,
+            cause: links("cause")?,
             kind: match &v["type"] {
                 serde_json::Value::Null => Kind::Task,
                 t => t.as_str().and_then(|t| {
@@ -4152,6 +4163,17 @@ fn new_args(t: &Typed, described: bool) -> Result<Vec<String>, String> {
     if !t.tags.is_empty() {
         args.push("-t".into());
         args.extend(t.tags.iter().cloned());
+    }
+    // `tf new` refuses an id that is not there and a cycle
+    for (option, ids) in [
+        ("--after", &t.after),
+        ("--before", &t.before),
+        ("--cause", &t.cause),
+    ] {
+        if !ids.is_empty() {
+            args.push(option.into());
+            args.extend(ids.iter().map(u64::to_string));
+        }
     }
     if described {
         args.extend(["-d", "-"].map(String::from));
@@ -7918,6 +7940,10 @@ mod tests {
             ),
             (serde_json::json!({"title": "x"}), "no task"),
             (
+                serde_json::json!({"root": "dev/a", "title": "x", "after": ["-b"]}),
+                "no task",
+            ),
+            (
                 serde_json::json!({"root": "dev/a", "title": "x", "type": "epic"}),
                 "no task",
             ),
@@ -7945,6 +7971,7 @@ mod tests {
         std::fs::set_permissions(home.join("tf"), exec).unwrap();
         let task = |groom: bool| {
             serde_json::json!({"root": "dev/b", "title": " a new one ", "tags": ["ui", "x"],
+                "after": [3, 10], "before": [], "cause": [50],
                 "desc": "why\n## not a task\n", "groom": groom, "model": "claude-sonnet-5-6"})
         };
         std::fs::write(home.join("dev/broken"), "").unwrap();
@@ -7955,7 +7982,10 @@ mod tests {
         assert!(said.ends_with("\r\n\r\ntask 60\nsession 60\n"), "{said}");
         let read = |f: &str| std::fs::read_to_string(home.join("dev").join(f)).unwrap();
         assert!(read("cwd").trim().ends_with("dev/b"));
-        assert_eq!(read("args"), "new\na new one\n-t\nui\nx\n-d\n-\n");
+        assert_eq!(
+            read("args"),
+            "new\na new one\n-t\nui\nx\n--after\n3\n10\n--cause\n50\n-d\n-\n"
+        );
         assert_eq!(read("desc"), "why\n\n**not a task**");
         for (kind, option) in [
             ("task", ""),
