@@ -443,18 +443,18 @@ impl Filters {
     }
 }
 
-/// How long the filters rest before they open a level, in seconds.
+/// How long a slider of the time rests before it opens a level, in seconds.
 const FILTER_REST: f64 = 0.3;
 
 /// How long the page says why no level opened, in seconds.
 const NOTICE_SECS: f64 = 3.0;
 
-/// The way of the view between the levels, and the rest of a filter before it opens one.
+/// The way of the view between the levels, and the rest of a slider before it opens one.
 #[derive(Default)]
 struct Way {
-    /// What the filters were when they were last looked at.
-    asked: Cut,
-    /// When the change of the filters has rested.
+    /// Where the sliders were when they were last looked at.
+    asked: model::Span,
+    /// When the change of them has rested.
     due: Option<f64>,
     /// The view at the base before the first level moved it, while the owner has not moved it by hand.
     before: Option<Frame>,
@@ -1929,9 +1929,9 @@ impl App {
         self.levels.top().map(|l| l.up()).unwrap_or_default()
     }
 
-    /// Opens the level of the filters once a change of them has rested, at the time `now`. A text waits for
-    /// the enter. The view follows a level that an update changed. Returns how long the change still has to
-    /// rest.
+    /// Opens the level of the filters once a slider of the time has rested, at the time `now`. The other picks
+    /// wait until the owner applies them: several values of a row widen each other on one level. The view
+    /// follows a level that an update changed. Returns how long the slider still has to rest.
     fn settle(&mut self, now: f64) -> Option<f64> {
         if self.way.homing && self.flight.is_none() {
             // something else ended the way back
@@ -1940,12 +1940,14 @@ impl App {
         if std::mem::take(&mut self.way.changed) && !self.held {
             self.left(now);
         }
-        let asked = Cut {
-            texts: Values::default(),
-            ..self.filters.cut()
+        let f = &self.filters;
+        let asked = match f.presets.any() {
+            true => model::Span::default(),
+            false => f.span,
         };
         if asked != self.way.asked {
-            self.way.due = (!asked.is_empty()).then_some(now + FILTER_REST);
+            let moved = asked != model::Span::default();
+            self.way.due = moved.then_some(now + FILTER_REST);
             self.way.asked = asked;
         }
         let left = self.way.due? - now;
@@ -1956,8 +1958,8 @@ impl App {
         None
     }
 
-    /// Esc and `r`, when nothing else takes the keys: one level down, and to the base. Esc in a replay ends
-    /// only that.
+    /// Esc, `r` and enter, when nothing else takes the keys: one level down, to the base, and the picks
+    /// become a level. Esc in a replay ends only that.
     fn level_keys(&mut self, ctx: &egui::Context) {
         let (now, esc, reset) = ctx.input(|i| {
             let reset = i.key_pressed(egui::Key::R) && !i.modifiers.any();
@@ -1965,6 +1967,12 @@ impl App {
         });
         if esc && self.replay.is_none() {
             self.step_down(now);
+            ctx.request_repaint();
+        }
+        // a button that has the keyboard takes the enter for itself
+        let free = ctx.memory(|m| m.focused().is_none());
+        if free && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.confirm(now);
             ctx.request_repaint();
         }
         if reset {
@@ -3257,6 +3265,9 @@ impl App {
             ctx.memory_mut(|m| m.request_focus(id));
         }
         let mut taken = None;
+        // what the enter would open, of a typed text
+        let typing = o.of == Of::Tasks && !self.filters.text.texts().is_empty();
+        let found = typing.then(|| found_text(self.filtered().len()));
         let area = egui::Area::new(egui::Id::unique("search-overlay"))
             .fixed_pos(place.left_top())
             .order(egui::Order::Foreground)
@@ -3274,6 +3285,9 @@ impl App {
                         pick_ui(ui, self.pick(o.of, by), by, &tags);
                     }
                     if o.by == By::Text {
+                        if let Some(found) = &found {
+                            ui.label(RichText::new(format!("enter: {found}")).small().weak());
+                        }
                         return;
                     }
                     ui.horizontal_wrapped(|ui| {
@@ -3305,7 +3319,11 @@ impl App {
         if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             let empty = self.pick(o.of, o.by).query.trim().is_empty();
             if empty && o.at.is_none() {
+                // the tags and the projects that were taken are one level
                 close = true;
+                if o.of == Of::Tasks {
+                    self.confirm(ctx.input(|i| i.time));
+                }
             } else if o.by == By::Text && o.of == Of::Tasks {
                 // it closes on the level it opened; a text that finds nothing stays to be changed
                 close = self.confirm(ctx.input(|i| i.time));
@@ -4931,6 +4949,7 @@ impl App {
         if let Some(axis) = self.axis.filter(|(first, last)| first < last) {
             self.time_ui(ui, axis, now);
         }
+        self.apply_ui(ui, now);
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         if !of_tags {
             self.show_link(ui);
@@ -4939,6 +4958,25 @@ impl App {
             View::Tree | View::Tags => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
         }
+    }
+
+    /// The button that makes one level of all that is picked, with the number of its tasks; nothing with no
+    /// pick.
+    fn apply_ui(&mut self, ui: &mut egui::Ui, now: f64) {
+        if self.filters.cut().is_empty() {
+            return;
+        }
+        let found = self.filtered().len();
+        ui.horizontal(|ui| {
+            let button = egui::Button::new(found_text(found));
+            let hint = "open a level of all that is picked; the next filter works on its tasks";
+            let r = ui.add_enabled(found > 0, button).on_hover_text(hint);
+            ui.label(RichText::new("enter").small().weak());
+            if r.clicked() {
+                self.confirm(now);
+                ui.ctx().request_repaint();
+            }
+        });
     }
 
     /// The row `row` is changed: when an open level has it, its values are picks again.
@@ -6722,6 +6760,15 @@ fn in_the_room(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
     ui.advance_cursor_after_rect(room);
 }
 
+/// What `apply` does with the `found` tasks.
+fn found_text(found: usize) -> String {
+    match found {
+        0 => "nothing matches".into(),
+        1 => "apply · 1 task".into(),
+        n => format!("apply · {n} tasks"),
+    }
+}
+
 /// The two names of the switch of a search.
 const MODES: [&str; 2] = ["or", "and"];
 
@@ -6908,7 +6955,8 @@ fn chip_row<const N: usize>(ui: &mut egui::Ui, name: &str, chips: [(&mut bool, &
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(name).small().weak());
         let hint = "show the tasks of any value that is on in this row; a row with none on lets \
-                    every task through, and a task passes every row";
+                    every task through, and a task passes every row. `apply` makes a level of them; a \
+                    click on a chip of a level takes that level back";
         for (on, text, color) in chips {
             filter_chip(ui, on, text, color, hint);
         }
@@ -8058,7 +8106,9 @@ mod tests {
         app.filters.tags.query.clear();
         hit(&mut app, &ctx, egui::Key::Enter);
         assert_eq!(open(&app), None);
-        assert_eq!(tags(&app).len(), 2, "the values stay");
+        let (_, cut) = app.levels.cuts().last().unwrap();
+        assert_eq!(cut.tags.of().len(), 2, "both are one level");
+        assert!(tags(&app).is_empty());
     }
 
     #[test]
@@ -10032,34 +10082,30 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_opens_a_level_once_it_rests_and_nothing_is_picked() {
+    fn picks_are_a_preview_until_they_are_applied_together() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
         app.filters.chips.todo = true;
-        press(&mut app, &ctx, 1.0, &[]);
-        press(&mut app, &ctx, 1.29, &[]);
-        assert!(app.levels.is_empty() && app.lifts.is_empty());
-        // another chip starts the wait again, and the fading does not wait
         app.filters.chips.bug = true;
-        press(&mut app, &ctx, 1.29, &[]);
+        draw(&mut app, &ctx, 1.0, 2.0);
         assert_eq!(lit(&app), Some(BTreeSet::from([8])));
-        press(&mut app, &ctx, 1.58, &[]);
-        assert!(app.lifts.is_empty());
-        press(&mut app, &ctx, 1.6, &[]);
+        assert!(app.levels.is_empty() && app.lifts.is_empty() && app.flight.is_none());
+        press(&mut app, &ctx, 2.05, &[egui::Key::Enter]);
         // only the found one, with none of its neighbours
         assert_eq!(lifted(&app), BTreeSet::from([8]));
         assert!(app.flight.is_some() && app.filters.cut().is_empty());
         assert!(app.picks().is_empty() && app.published.is_empty() && app.focus().is_empty());
-        draw(&mut app, &ctx, 1.65, 3.5);
+        draw(&mut app, &ctx, 2.1, 4.0);
         assert!(app.flight.is_none() && app.motion.is_none() && in_sight(&app));
         // the switch of what is drawn is no filter: the layer stays
         app.filters.show = Show::Match;
-        draw(&mut app, &ctx, 3.5, 4.5);
+        draw(&mut app, &ctx, 4.05, 4.5);
         assert_eq!(lifted(&app), BTreeSet::from([8]));
-        // a text waits for the enter, and one that finds nothing opens nothing
+        // one that finds nothing opens nothing
         let frame = app.layout.of(View::Tree).frame;
         app.filters.text.query = "zzz".into();
-        draw(&mut app, &ctx, 5.0, 7.0);
+        press(&mut app, &ctx, 5.0, &[egui::Key::Enter]);
+        draw(&mut app, &ctx, 5.05, 7.0);
         assert!(app.levels.shown().len() == 1 && app.flight.is_none());
         assert_eq!(app.layout.of(View::Tree).frame, frame);
     }
@@ -10072,6 +10118,7 @@ mod tests {
             let frame = |app: &App| app.layout.of(View::Tree).frame.unwrap();
             let was = frame(&app);
             app.filters.chips.bug = true;
+            press(&mut app, &ctx, 0.95, &[egui::Key::Enter]);
             draw(&mut app, &ctx, 1.0, 3.0);
             let there = frame(&app);
             assert_ne!(was, there);
@@ -10180,11 +10227,85 @@ mod tests {
         assert!(app.notice.is_none());
     }
 
+    /// The texts of the filters in the bar, after a click on `text`.
+    fn click_filter(app: &mut App, text: &str) -> Vec<String> {
+        let texts = click_text(text, |ui| app.filters_ui(ui));
+        texts.into_iter().map(|(t, _)| t).collect()
+    }
+
+    #[test]
+    fn the_button_makes_one_level_and_a_click_on_its_chip_takes_it_back() {
+        let mut app = app(FOUR);
+        assert!(!drawn_text(|ui| app.filters_ui(ui)).contains("apply"));
+        click_filter(&mut app, "backlog");
+        let texts = click_filter(&mut app, "done");
+        assert!(texts.contains(&"apply · 2 tasks".to_string()), "{texts:?}");
+        click_filter(&mut app, "apply · 2 tasks");
+        // both values widen the one level
+        assert_eq!(app.levels.shown().len(), 1);
+        assert_eq!(app.levels.data(), Some(&HashSet::from([2, 3])));
+        assert!(app.filters.cut().is_empty());
+        // another row is a level on it
+        click_filter(&mut app, "bug");
+        click_filter(&mut app, "apply · 1 task");
+        assert_eq!(app.levels.shown().len(), 2);
+        // a click on a value of the first level: its values are picks, and both levels are gone
+        let texts = click_filter(&mut app, "done");
+        assert!(app.levels.is_empty());
+        assert!(app.filters.chips.backlog && !app.filters.chips.done && !app.filters.chips.bug);
+        assert!(texts.contains(&"apply · 1 task".to_string()));
+        // with no value left there is nothing to apply
+        let texts = click_filter(&mut app, "backlog");
+        assert!(!texts.iter().any(|t| t.starts_with("apply")));
+        // nothing is found: the button is off
+        click_filter(&mut app, "rip");
+        click_filter(&mut app, "nothing matches");
+        assert!(app.levels.is_empty() && app.filters.chips.rip);
+    }
+
+    #[test]
+    fn a_slider_of_the_time_opens_a_level_when_it_rests_and_a_chip_of_days_does_not() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.filters.span.set_from((1, 8), 5);
+        press(&mut app, &ctx, 1.0, &[]);
+        press(&mut app, &ctx, 1.2, &[]);
+        app.filters.span.set_from((1, 8), 6);
+        press(&mut app, &ctx, 1.25, &[]);
+        press(&mut app, &ctx, 1.5, &[]);
+        assert!(app.levels.is_empty(), "it moved again");
+        press(&mut app, &ctx, 1.6, &[]);
+        assert_eq!(app.levels.data(), Some(&HashSet::from([6, 7, 8])));
+        app.go_base(2.0);
+        app.filters.presets = model::Presets::opening();
+        draw(&mut app, &ctx, 2.0, 3.0);
+        assert!(app.levels.is_empty());
+    }
+
+    #[test]
+    fn enter_in_the_empty_search_applies_the_tags_that_were_taken() {
+        let ctx = egui::Context::default();
+        let mut app = app(TAGS);
+        frame(&mut app, &ctx, vec![]);
+        slash(&mut app, &ctx);
+        frame(&mut app, &ctx, vec![typed(":t")]);
+        frame(&mut app, &ctx, vec![typed("lis")]);
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert!(
+            app.levels.is_empty() && app.overlay.is_some(),
+            "it is only taken"
+        );
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(app.levels.data(), Some(&HashSet::from([2])));
+        assert!(app.overlay.is_none() && app.levels.shown().len() == 1);
+    }
+
     #[test]
     fn a_task_that_starts_to_match_joins_the_layer_and_a_held_view_stays() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
         app.filters.chips.bug = true;
+        press(&mut app, &ctx, 0.95, &[egui::Key::Enter]);
         draw(&mut app, &ctx, 1.0, 3.0);
         assert_eq!(lifted(&app), BTreeSet::from([8]));
         app.held = true;
