@@ -48,7 +48,10 @@ and before reading the code; the plan names the custom skills it applies, or say
 A draft is a task the owner typed (`tf new` without `--agent`, or the window `new task` of the live page): its
 words are raw, and its links and projects were not looked at. It has no tags but the ones the owner gave, which stay. A draft the owner groomed on the page is a `[todo]` already,
 with an `A:` note that has the original wording: it is worked as any task. A draft is worked as a task above, and
-the first step of its plan, before the code is read, is the preparation:
+the first step of its plan, before the code is read, is the preparation. It starts with `tf plan groomed <goal>`
+(rule 13 of `tf`): the grooming of the live already made a title, a description, tags and links of the draft, and
+they are in the plan. Check them by the points below, send only what you change, and do all of it yourself for a
+draft that was not groomed:
 
 * the title and the description, reworked: a draft is typed in a hurry, so the plan shows a clear
   title (one sentence, lowercase start) and a description that says what is wanted and why, in
@@ -64,7 +67,7 @@ the first step of its plan, before the code is read, is the preparation:
   (`--before`), and for a bug what caused it (`--cause`), found by the search of rule 9, each with its reason; and the projects the agent
   spots. When nothing is found the plan says what was searched. The mapping is a start: the
   planning that follows may change it or add to it;
-* the agent sends all of it to the live page at once (rule 13 of `tf`), so that the draft stands in
+* the agent sends what it changed to the live page at once, the whole rework of that draft (rule 13 of `tf`), so that the draft stands in
   its tree while the planning goes on, and sends it again, in full, when the planning changes it:
 
   ```

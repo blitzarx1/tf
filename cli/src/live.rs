@@ -338,6 +338,8 @@ struct Desk<'a> {
     grooms: Option<&'a serde_json::Value>,
     /// The sessions a model is looked for now, to implement their plan.
     looks: &'a [u64],
+    /// The drafts that are groomed now, each after the goal of its session.
+    drafts: &'a [(u64, u64)],
     /// The model of each running session that has no agent of the server, by goal.
     models: Option<&'a HashMap<u64, String>>,
 }
@@ -360,6 +362,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         update,
         grooms,
         looks,
+        drafts,
         models: running_models,
     } = *desk;
     // (id, pic, task, source)
@@ -595,6 +598,12 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         let mode = match &s.grooming {
             Some(g) => format!("{mode},\"grooming\":{}", g.json()),
             None => mode,
+        };
+        let grooms = drafts.iter().filter(|d| d.0 == s.id);
+        let grooms: Vec<String> = grooms.map(|d| d.1.to_string()).collect();
+        let mode = match grooms.is_empty() {
+            true => mode,
+            false => format!("{mode},\"grooms\":[{}]", grooms.join(",")),
         };
         // a plan that could start now, and must not beside what runs
         let could = s.is_planned() || planner.is_some_and(Planner::awaits_approval);
@@ -1062,6 +1071,25 @@ struct Call {
     next: Option<(Hook, Point)>,
 }
 
+/// The grooming of a draft that an agent plans: the first step of its session, beside the start of the agent.
+/// What it makes of the draft goes to the plan of the session as a rework, unless the agent was faster.
+#[derive(Debug, Clone)]
+struct DraftLook {
+    n: u64,
+    /// The goal of its session.
+    goal: u64,
+    id: u64,
+    /// The draft as it was then (`Task::mark`).
+    mark: String,
+    kind: Kind,
+    hook: Hook,
+    begun: bool,
+    /// What the plan shows of it: another rework there is a word of the agent, which stands.
+    shown: Option<plan::Rework>,
+    /// None while it waits or runs.
+    said: Option<Result<Groomed, String>>,
+}
+
 impl Session {
     /// The tasks of this run: all of them, unless the session ran before.
     fn new_tasks(&self) -> &[(u64, Status)] {
@@ -1441,6 +1469,8 @@ pub(crate) struct State {
     switch: HashMap<String, &'static Model>,
     /// The looks at tasks before their planning, the oldest first (`groom`). In memory only.
     grooms: Vec<Groom>,
+    /// The drafts that are groomed for the session that plans them, or were. In memory only.
+    drafts: Vec<DraftLook>,
     /// The calls of session hooks that wait or run.
     calls: Vec<Call>,
     /// The hook files that are broken, each said once.
@@ -1466,6 +1496,7 @@ impl State {
             stats: HashMap::new(),
             switch: HashMap::new(),
             grooms: Vec::new(),
+            drafts: Vec::new(),
             sizes: HashMap::new(),
             transcripts: BTreeSet::new(),
             lent: HashMap::new(),
@@ -1748,6 +1779,8 @@ impl State {
             c.hook.name == groom::MODELS && ready
         });
         let looks: Vec<u64> = looks.map(|c| c.session).collect();
+        let drafts = self.drafts.iter().filter(|d| d.said.is_none());
+        let drafts: Vec<(u64, u64)> = drafts.map(|d| (d.goal, d.id)).collect();
         let desk = Desk {
             sessions: &self.sessions,
             runs: &self.runs,
@@ -1760,6 +1793,7 @@ impl State {
             update: Some(&self.update),
             grooms: Some(&grooms),
             looks: &looks,
+            drafts: &drafts,
             models: Some(&models),
         };
         let all = graph_json(&self.sources, home, &desk, true);
@@ -1776,7 +1810,7 @@ impl State {
     /// The session hooks see every change here too (`points`).
     pub(crate) fn render_and_tell(&mut self, shared: &Shared) {
         self.points();
-        if self.calls.iter().any(|c| !c.runs) {
+        if self.hooks_wait() {
             shared.changed.notify_all();
         }
         self.persist();
@@ -1784,6 +1818,11 @@ impl State {
             self.version += 1;
             shared.changed.notify_all();
         }
+    }
+
+    /// Whether a call of a session hook, or the grooming of a draft, waits for its start (`run_hooks`).
+    fn hooks_wait(&self) -> bool {
+        self.calls.iter().any(|c| !c.runs) || self.drafts.iter().any(|d| !d.begun)
     }
 
     /// How far each session is, from what the server knows: the hooks of Claude Code, the agents it
@@ -1899,7 +1938,9 @@ impl State {
         let s = self.sessions.iter().find(|s| s.id == c.session)?;
         let plan = self.plans.iter().find(|(g, _)| *g == s.id);
         if let Some(g) = s.grooming.as_ref().filter(|_| c.point == Point::Grooming) {
-            let text = self.grooming_input(s, g)?.text();
+            let mut read = self.grooming_input(s.id, g.kind)?;
+            (read.last, read.words) = (g.last.clone(), g.words.clone());
+            let text = read.text();
             let mut hook = c.hook.clone();
             if !g.model.is_empty() {
                 hook.model = g.model.clone();
@@ -2144,8 +2185,8 @@ impl State {
         }
     }
 
-    /// What the call that grooms the task of the session `s` reads.
-    fn grooming_input(&self, s: &Session, g: &Grooming) -> Option<groom::Task> {
+    /// What the call that grooms the task `id` of the type `kind` reads.
+    fn grooming_input(&self, id: u64, kind: Kind) -> Option<groom::Task> {
         let card = |t: &Task| {
             let letter = match t.kind {
                 Kind::Question => 'C',
@@ -2163,25 +2204,25 @@ impl State {
             }
         };
         let all = || self.sources.iter().flat_map(|s| &s.doc.tasks);
-        let task = self.task(s.id)?;
+        let task = self.task(id)?;
+        let root = self.owner(id)?;
         // a link stands on either side: the graph is the union of both
         let linked = |own: &[u64], theirs: &dyn Fn(&Task) -> &[u64]| -> Vec<groom::Card> {
-            let of =
-                |t: &&Task| t.id.is_some_and(|id| own.contains(&id)) || theirs(t).contains(&s.id);
+            let of = |t: &&Task| t.id.is_some_and(|x| own.contains(&x)) || theirs(t).contains(&id);
             all().filter(of).map(card).collect()
         };
-        let project = self.sources.iter().filter(|x| x.root == s.root);
+        let project = self.sources.iter().filter(|x| x.root == root);
         let others = project.flat_map(|x| &x.doc.tasks);
-        let others = others.filter(|t| t.id != Some(s.id));
+        let others = others.filter(|t| t.id != Some(id));
         Some(groom::Task {
             task: card(task),
-            kind: g.kind,
-            last: g.last.clone(),
-            words: g.words.clone(),
+            kind,
+            last: String::new(),
+            words: String::new(),
             blockers: linked(&task.blocked_by, &|t| &t.blocking),
             blocks: linked(&task.blocking, &|t| &t.blocked_by),
             causes: linked(&task.causes, &|_| &[]),
-            tags: self.tags_of(&s.root),
+            tags: self.tags_of(root),
             others: others.map(card).collect(),
         })
     }
@@ -2216,17 +2257,153 @@ impl State {
         Some(all)
     }
 
+    /// What the hook said so far of the task `id` as a rework of it; None while it says nothing.
+    fn rework_from(&self, id: u64, all: &Groomed, kind: Kind) -> Option<plan::Rework> {
+        let was = self.task(id).map(|t| bare_title(&t.title).to_string());
+        let bare = all.links.is_empty() && all.title.is_empty() && all.desc.is_empty();
+        (!bare).then(|| all.rework(&was.unwrap_or_default(), kind))
+    }
+
     /// Makes what the hook said so far of the task `goal` its rework; true when that changed something.
     fn show_groomed(&mut self, goal: u64, all: &Groomed) -> bool {
-        let was = self.task(goal).map(|t| bare_title(&t.title).to_string());
         let kind = self.grooming(goal).map(|g| g.kind).unwrap_or_default();
-        let new = all.rework(&was.unwrap_or_default(), kind);
-        // nothing is said yet
-        let bare = all.links.is_empty() && all.title.is_empty() && all.desc.is_empty();
-        if bare || self.rework(goal) == Some(&new) {
+        match self.rework_from(goal, all, kind) {
+            Some(new) if self.rework(goal) != Some(&new) => {
+                self.plan_event(goal, plan::Event::Prepare(new)).is_ok()
+            }
+            _ => false,
+        }
+    }
+
+    /// The first step of a planning: the drafts of the session `goal` are groomed by the hook `groom`, each
+    /// once as it is now, while the agent starts. `run_hooks` makes the calls.
+    fn groom_drafts(&mut self, goal: u64) {
+        let on = |g: u64| {
+            let mut all = self.sessions.iter();
+            all.any(|s| s.id == g && s.ended.is_none())
+        };
+        let gone: Vec<u64> = self.drafts.iter().map(|d| d.goal).collect();
+        let gone: Vec<u64> = gone.into_iter().filter(|g| !on(*g)).collect();
+        self.drafts.retain(|d| !gone.contains(&d.goal));
+        let session = self.sessions.iter().find(|s| s.id == goal);
+        let Some(s) = session.filter(|_| self.starter.hooks) else {
+            return;
+        };
+        let new = s.new_tasks().iter().filter_map(|(id, _)| {
+            let t = self.task(*id)?;
+            let draft = t.pic == Some(Pic::Draft) && t.kind != Kind::Job;
+            let mark = t.mark();
+            let mut had = self.drafts.iter();
+            let had = had.any(|d| d.goal == goal && d.id == *id && d.mark == mark);
+            (draft && !had).then_some((*id, mark, t.kind))
+        });
+        let new: Vec<(u64, String, Kind)> = new.collect();
+        if new.is_empty() {
+            return;
+        }
+        let home = self.home.as_deref();
+        let entries = home.map(index::read).unwrap_or_default();
+        let (hooks, _) = session_hook::find(&s.root, home, &entries);
+        let hook = hooks
+            .into_iter()
+            .find(|h| h.1.is_none() && h.0.name == groom::GROOM);
+        let Some((hook, _)) = hook else { return };
+        let off = !hook.on.contains(&Point::Grooming);
+        for (id, mark, kind) in new {
+            self.drafts.retain(|d| d.goal != goal || d.id != id);
+            let n = self.number();
+            self.drafts.push(DraftLook {
+                n,
+                goal,
+                id,
+                mark,
+                kind,
+                hook: hook.clone(),
+                begun: off,
+                shown: None,
+                said: off.then(|| Err(NO_GROOM.into())),
+            });
+        }
+    }
+
+    /// Puts what the grooming `n` of a draft says in the plan of its session, or takes it out with None. True
+    /// when that changed something. The word of the agent stands, and so does a draft that was changed since.
+    fn show_draft(&mut self, n: u64, all: Option<&Groomed>) -> bool {
+        let Some(at) = self.drafts.iter().position(|d| d.n == n) else {
+            return false;
+        };
+        let d = self.drafts[at].clone();
+        let same = self.task(d.id).is_some_and(|t| t.mark() == d.mark);
+        let plan = self.plans.iter_mut().find(|(g, _)| *g == d.goal);
+        let now = plan
+            .as_ref()
+            .and_then(|(_, p)| p.drafts.iter().find(|x| x.id == d.id));
+        if now != d.shown.as_ref() {
             return false;
         }
-        self.plan_event(goal, plan::Event::Prepare(new)).is_ok()
+        let Some(all) = all.filter(|_| same) else {
+            if let Some((_, p)) = plan {
+                p.drafts.retain(|x| x.id != d.id);
+            }
+            self.plans.retain(|(_, p)| !p.is_empty());
+            self.drafts[at].shown = None;
+            return d.shown.is_some();
+        };
+        let new = self.rework_from(d.id, all, d.kind);
+        let Some(new) = new.filter(|x| d.shown.as_ref() != Some(x)) else {
+            return false;
+        };
+        let e = plan::Event::Prepare(new.clone());
+        if self.plan_event(d.goal, e).is_err() {
+            return false;
+        }
+        self.drafts[at].shown = Some(new);
+        true
+    }
+
+    /// The call `n` that grooms a draft wrote `answer` so far. True when there is something new.
+    fn draft_hears(&mut self, n: u64, answer: &str) -> bool {
+        let id = self.drafts.iter().find(|d| d.n == n).map(|d| d.id);
+        let all = id.and_then(|id| self.read_groomed(id, answer, false));
+        all.is_some_and(|all| self.show_draft(n, Some(&all)))
+    }
+
+    /// The call `n` that grooms a draft is over. What it used goes to its session.
+    fn draft_said(&mut self, n: u64, said: Result<HookSaid, String>) {
+        self.refresh();
+        let Some(d) = self.drafts.iter().find(|d| d.n == n) else {
+            return;
+        };
+        let (goal, id) = (d.goal, d.id);
+        let all = said.as_ref().map_err(Clone::clone).and_then(|said| {
+            let all = self.read_groomed(id, &said.text, true);
+            all.ok_or(groom::NOT_GROOMED.to_string())
+        });
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == goal) {
+            s.hears(groom::GROOM, Point::Grooming, said);
+        }
+        self.show_draft(n, all.as_ref().ok());
+        if let Some(d) = self.drafts.iter_mut().find(|d| d.n == n) {
+            d.said = Some(all);
+        }
+    }
+
+    /// `tf plan groomed`: what the grooming made of each draft of the session `goal`, or why there is nothing.
+    fn groomed_text(&self, goal: u64) -> String {
+        let title = |id: u64| {
+            self.task(id)
+                .map_or(String::new(), |t| bare_title(&t.title).into())
+        };
+        let one = |d: &DraftLook| match &d.said {
+            None => format!(
+                "## {}\n\nstill groomed: ask again, or prepare it yourself\n",
+                d.id
+            ),
+            Some(Err(why)) => format!("## {}\n\nnot groomed: {why}\n", d.id),
+            Some(Ok(all)) => all.text(d.kind, title),
+        };
+        let mine = self.drafts.iter().filter(|d| d.goal == goal);
+        mine.map(one).collect::<Vec<_>>().join("\n")
     }
 
     /// The call `n` of the hook that grooms wrote `answer` so far. True when there is something new.
@@ -2573,6 +2750,9 @@ impl State {
         for c in self.calls.iter_mut().filter(|c| c.session == old) {
             c.session = goal;
         }
+        for d in self.drafts.iter_mut().filter(|d| d.goal == old) {
+            d.goal = goal;
+        }
     }
 
     /// The projects where an agent works that a restart of the server would hurt: it plans, and its
@@ -2771,6 +2951,7 @@ impl State {
         }
         self.count_logs();
         self.unpick(&root);
+        self.groom_drafts(goal);
         Ok(goal)
     }
 
@@ -2807,6 +2988,7 @@ impl State {
         let root = s.root.clone();
         self.count_logs();
         self.unpick(&root);
+        self.groom_drafts(id);
         Ok(id)
     }
 
@@ -2885,6 +3067,7 @@ impl State {
         self.progress.remove(&goal);
         self.count_logs();
         self.unpick(&root);
+        self.groom_drafts(goal);
         Ok(())
     }
 
@@ -2983,6 +3166,7 @@ impl State {
         s.saved = None;
         let (root, claude) = (s.root.clone(), s.claude.clone());
         self.plans.retain(|(g, _)| *g != goal);
+        self.drafts.retain(|d| d.goal != goal);
         // a session that never had a goal leaves no history
         if plan::transient(goal) {
             let gone = self.sessions.iter().find(|s| s.id == goal).cloned();
@@ -3996,12 +4180,17 @@ pub(crate) fn clean_env(cmd: &mut Command, path: Option<&str>) {
 fn run_hooks(shared: &Arc<Shared>) {
     loop {
         let st = shared.state.lock().unwrap();
-        let none = |st: &mut State| st.calls.iter().all(|c| c.runs);
+        let none = |st: &mut State| !st.hooks_wait();
         let mut st = shared.changed.wait_while(st, none).unwrap();
         for c in st.calls.iter_mut().filter(|c| !c.runs) {
             c.runs = true;
             let (n, shared) = (c.n, Arc::clone(shared));
             thread::spawn(move || run_call(&shared, n));
+        }
+        for d in st.drafts.iter_mut().filter(|d| !d.begun) {
+            d.begun = true;
+            let (n, shared) = (d.n, Arc::clone(shared));
+            thread::spawn(move || run_draft(&shared, n));
         }
     }
 }
@@ -4338,6 +4527,9 @@ const MOST_GROOMS: usize = 50;
 /// How long `tf plan guess` waits for a look that still runs.
 pub(crate) const GUESS_WAIT: Duration = Duration::from_secs(30);
 
+/// How long `tf plan groomed` waits for the drafts that are still groomed.
+pub(crate) const GROOMED_WAIT: Duration = Duration::from_secs(60);
+
 /// How long a call waits for the transcripts to be read once more.
 const READ_WAIT: Duration = Duration::from_secs(5);
 
@@ -4385,6 +4577,44 @@ fn run_call(shared: &Arc<Shared>, n: u64) {
             return;
         }
     }
+}
+
+/// Makes the call `n` that grooms a draft for the session that plans it. The state is not locked while Claude
+/// Code answers.
+fn run_draft(shared: &Arc<Shared>, n: u64) {
+    let st = shared.state.lock().unwrap();
+    let of = st.drafts.iter().find(|d| d.n == n);
+    let of = of.and_then(|d| {
+        let input = st.grooming_input(d.id, d.kind)?.text();
+        Some((d.hook.clone(), input, st.owner(d.id)?.to_path_buf()))
+    });
+    let path = st.starter.path.clone();
+    drop(st);
+    let said = match of {
+        None => Err(NO_TASK.into()),
+        Some((hook, input, dir)) => {
+            let hears = Arc::clone(shared);
+            let heard: service::Heard = Box::new(move |text| {
+                let mut st = hears.state.lock().unwrap();
+                if st.draft_hears(n, text) {
+                    st.render_and_tell(&hears);
+                }
+            });
+            service::call_live(
+                (&hook.prompt, &hook.model),
+                input,
+                &dir,
+                path.as_deref(),
+                GROOM_LIMIT,
+                Some(heard),
+            )
+        }
+    };
+    let mut st = shared.state.lock().unwrap();
+    st.draft_said(n, said);
+    st.render_and_tell(shared);
+    // the agent that waits for it is woken also when the picture is the same
+    shared.changed.notify_all();
 }
 
 /// A play of tasks no file has.
@@ -4720,6 +4950,18 @@ fn plan_request(
                     let wait = shared.changed.wait_timeout_while(st, GUESS_WAIT, runs);
                     st = wait.unwrap().0;
                     Ok(st.guess_text(g))
+                }
+                Err(_) => Err("bad session id"),
+            },
+            ("GET", ["plan", goal, "groomed"]) => match goal.parse::<u64>() {
+                Ok(g) => {
+                    let runs = |st: &mut State| {
+                        let mut all = st.drafts.iter();
+                        all.any(|d| d.goal == g && d.said.is_none())
+                    };
+                    let wait = shared.changed.wait_timeout_while(st, GROOMED_WAIT, runs);
+                    st = wait.unwrap().0;
+                    Ok(st.groomed_text(g))
                 }
                 Err(_) => Err("bad session id"),
             },
@@ -8429,6 +8671,88 @@ mod tests {
         assert!(json.contains("\"sessions\":[{\"id\":30"), "{json}");
         // the failed call was paid, and is counted there
         assert!(json.contains("\"service\":[["), "{json}");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_draft_is_groomed_as_the_first_step_of_the_session_that_plans_it() {
+        let (home, port) = groomer("plan-draft");
+        let calls = || {
+            let all = std::fs::read_dir(home.join("dev")).unwrap().flatten();
+            all.filter(|f| f.file_name().to_string_lossy().starts_with("in."))
+                .count()
+        };
+        // a todo is not groomed
+        call(port, "POST", "/play", "30 10");
+        let json = until(port, "\"tags\":[\"ui\"],\"after\"");
+        assert!(json.contains("\"grooms\":[30]"), "{json}");
+        assert!(!json.contains("\"grooming\":{"), "{json}");
+        // the agent starts its session, with another goal: it is the same grooming
+        let root = home.join("dev/a").display().to_string();
+        let v: serde_json::Value = serde_json::from_str(&json[json.find('{').unwrap()..]).unwrap();
+        let own = v["sessions"][0]["claude"].as_str().unwrap().to_string();
+        let who = format!("Tf-Root: {root}\r\nTf-Claude: {own}\r\n");
+        assert!(call_as(port, "POST", "/session", "10 30", &who).starts_with("HTTP/1.1 200"));
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains("\"grooms\":[30]"), "{json}");
+        let asks = thread::spawn(move || call(port, "GET", "/plan/10/groomed", ""));
+        thread::sleep(Duration::from_millis(100));
+        assert!(!asks.is_finished());
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        let said = asks.join().unwrap();
+        for part in [
+            "## 30 a clear title\n",
+            "type: task (`bug` may fit it better)\n",
+            "tags: ui\n",
+            "blocked by: 3 a three\n",
+            "**Why**",
+            "why: 3 is done\n",
+            "open: which one? (a | b)\n",
+        ] {
+            assert!(said.contains(part), "`{part}` in {said}");
+        }
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains("a clear title") && !json.contains("\"grooms\":[30]"));
+        assert!(json.contains("\"service\":[["), "{json}");
+        assert_eq!(calls(), 1);
+        // the word of the agent takes its place
+        let own = "task: 30\ntype: task\ntitle: of the agent\n\nx";
+        let said = call(port, "POST", "/plan/10/prepare", own);
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains("of the agent") && !json.contains("a clear title"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_rework_of_the_agent_stands_and_a_draft_that_is_not_groomed_says_why() {
+        let (home, port) = groomer("plan-draft-late");
+        let root = home.join("dev/a").display().to_string();
+        let who = format!("Tf-Root: {root}\r\nTf-Claude: {CLAUDE}\r\n");
+        call_as(port, "POST", "/session", "30", &who);
+        until(port, "\"tags\":[\"ui\"],\"after\"");
+        let own = "task: 30\ntype: task\ntitle: of the agent\n\nx";
+        call_as(port, "POST", "/plan/30/prepare", own, &who);
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        assert!(call(port, "GET", "/plan/30/groomed", "").contains("a clear title"));
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains("of the agent") && !json.contains("a clear title"));
+        // an answer of no use takes back what was shown of it
+        call_as(port, "DELETE", "/session/30", "", &who);
+        std::fs::write(home.join("dev/answer"), SAID).unwrap();
+        call_as(port, "POST", "/session", "30", &who);
+        let said = call(port, "GET", "/plan/30/groomed", "");
+        assert!(said.contains(groom::NOT_GROOMED), "{said}");
+        let json = get(port, "/graph?all=1");
+        assert!(!json.contains("\"tags\":[\"ui\"],\"after\""), "{json}");
+        // the hook is off
+        call_as(port, "DELETE", "/session/30", "", &who);
+        let off = "---\nname: groom\non:\n---\n";
+        std::fs::write(home.join(".tf/hook/groom.md"), off).unwrap();
+        call_as(port, "POST", "/session", "30", &who);
+        let said = call(port, "GET", "/plan/30/groomed", "");
+        assert!(said.contains("not groomed: the hook `groom` is switched off"));
+        assert!(call(port, "GET", "/plan/10/groomed", "").ends_with("\r\n\r\n"));
         std::fs::remove_dir_all(home).unwrap();
     }
 

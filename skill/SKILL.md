@@ -291,8 +291,12 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     Begin with `tf plan guess <goal>`: a line for each task whose tags and links a small model guessed
     before the planning (it may wait half a minute, and prints nothing when there is none). It saw titles
     only, so it is a hint of where to look: check each against the search of rule 9, and never copy it.
-    The first step of every plan is its drafts (`[draft]`), before you read any code: rework each one
-    from its words and a search of `tf.md`, and send it with `tf plan prepare <goal> <id> --title
+    The first step of every plan is its drafts (`[draft]`), before you read any code. The live grooms them by
+    itself when the session starts: `tf plan groomed <goal>` prints what it made of each, with what it left
+    open (it may wait a minute, and prints nothing when there is no draft). The plan and the page have these reworks
+    already. Check each against the words of the owner and the search of rule 9, for a small model with no tools
+    wrote it; what is open is a question of the plan, unless the search answers it. What you change, and a draft
+    that was not groomed, you rework from its words and a search of `tf.md`, and send with `tf plan prepare <goal> <id> --title
     <title> [-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--cause <id|pN>...] [--bug|-q]` (`tf-task`,
     `## Draft`). The page draws it so at once, in the tree of its links, and `tf.md` stays as it is.
     Send it again, in full, when the planning changes the title, the text or the mapping.

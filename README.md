@@ -186,6 +186,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   one that works. The live cannot change the model of a terminal, which keeps its own. A plan made in a terminal has `this terminal` as its first choice. When the plan starts with the model that made it, the same agent goes on; with another one, or for
   another model than the terminal has, the plan is saved and a new agent reads and implements it, on the same
   card and in the same log. When that start is refused, the plan stays saved and the card says why.
+* A draft you plan without `groom` is groomed all the same, by the hook `groom`, as the first step of its session: the
+  card says `grooming` as long as it runs, and the new title, text, tags and links are drawn as they are written. The agent
+  starts meanwhile, reads the result (`tf plan groomed <goal>`), corrects it, and asks you what is still open.
+  You accept it with the plan. When it cannot be groomed, the agent does all of it.
 * A small model (Haiku) recommends one, and says how big it finds the work and why: for the planning when
   you open the list of `plan`, for the implementation when the plan is ready. It only marks a model as
   `recommended`: it selects none, and nothing waits for it. Before the planning
@@ -836,9 +840,9 @@ instructions. Name the three biggest risks of the plan, one short line each.
   work is about and not only which task it started with, and the search of the sessions finds it by these
   words. A `title.md` of yours takes its place; its answer is always `{"title": "...", "summary": "..."}`, and
   another answer leaves the words as they are;
-* tf ships the hook `groom` (`on: grooming`), which does the work of the `groom` button. Its `model` is the `default` of the list there. It reads the task with its type, what blocks it and
+* tf ships the hook `groom` (`on: grooming`), which does the work of the `groom` button, and of the first step when a draft is planned. Its `model` is the `default` of the list there. It reads the task with its type, what blocks it and
   what waits for it, the tags, the closest tasks and, for the backlog, what was done since. A `groom.md` of yours takes its place, for
-  your own rules of a good task; with an empty `on:` nothing is groomed, and the card says so. Its answer is `{"tags": [], "after": [],
+  your own rules of a good task; with an empty `on:` nothing is groomed, and the card (for a planning: `tf plan groomed`) says so. Its answer is `{"tags": [], "after": [],
   "before": [], "cause": [], "title": "...", "description": "...", "type": "task|bug|question", "verdict": "keep|todo|rip",
   "why": "...", "open": [{"question": "...", "options": []}]}`, in this order (the `type` is a proposal), for the page shows each part when it is written; a tag or a task that does not exist is dropped;
 * tf ships the hook `models` too (`on: groom, groomed, planned`), which makes the recommendation. A `models.md` of yours takes

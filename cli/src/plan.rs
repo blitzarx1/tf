@@ -18,6 +18,7 @@ pub const USAGE: &str =
        tf plan list <goal>
        tf plan answers <goal>
        tf plan guess <goal>
+       tf plan groomed <goal>
        tf plan changes <since>
        tf plan commit <goal>
        tf plan discard <goal>
@@ -36,6 +37,10 @@ pub const USAGE: &str =
   guess     the tags and the links a small model guessed for the tasks of the session before its planning,
             a line per task: id, guess. It waits a moment for a call that still runs, and prints nothing
             when there is none. A hint to check against the tasks, never the mapping itself
+  groomed   what the grooming made of each draft of the session, the first step of its planning: the title,
+            the type, the tags, the links, why, what is open, and the description. It waits for the ones that
+            are still groomed, at most a minute. The plan has these reworks already: check them, and send
+            `prepare` only for what you change. Prints nothing when there is no draft
   changes   print the number of the last commit of any project and, in the next line, the ids of
             the tasks that commits of this project wrote since the number <since> (0: all);
             an agent runs it before it ends a plan and after an approval, to see what others wrote
@@ -609,6 +614,7 @@ enum Cmd {
     Send(&'static str, String, String, Vec<String>),
     Commit(String),
     Guess(String),
+    Groomed(String),
     Changes(u64),
     Show(u64),
 }
@@ -707,6 +713,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
             vec![],
         )),
         ["guess", g] => Ok(Cmd::Guess(goal(g)?)),
+        ["groomed", g] => Ok(Cmd::Groomed(goal(g)?)),
         ["changes", since] => Ok(Cmd::Changes(
             since.parse().map_err(|_| "`since` is a number")?,
         )),
@@ -984,13 +991,17 @@ pub fn run(args: &[String]) -> ExitCode {
                 Err(e) => fail(e),
             }
         }
-        // no guess is no failure: the agent maps the task by itself
-        Cmd::Guess(g) => {
+        // with nothing to say it is no failure: the agent maps and reworks the task by itself
+        Cmd::Guess(ref g) | Cmd::Groomed(ref g) => {
+            let (what, wait) = match cmd {
+                Cmd::Groomed(_) => ("groomed", crate::live::GROOMED_WAIT),
+                _ => ("guess", crate::live::GUESS_WAIT),
+            };
             let r = session::Request {
                 method: "GET",
-                path: format!("/plan/{g}/guess"),
+                path: format!("/plan/{g}/{what}"),
                 body: String::new(),
-                wait: crate::live::GUESS_WAIT.as_secs(),
+                wait: wait.as_secs(),
             };
             match session::send(port, &r, &root) {
                 Ok(Some((200, text))) => print!("{text}"),
@@ -1515,6 +1526,7 @@ mod tests {
         assert_eq!(c(&["changes", "0"]).unwrap(), Cmd::Changes(0));
         assert_eq!(c(&["show", "5"]).unwrap(), Cmd::Show(5));
         assert_eq!(c(&["guess", "-"]).unwrap(), Cmd::Guess("-".into()));
+        assert_eq!(c(&["groomed", "7"]).unwrap(), Cmd::Groomed("7".into()));
         for bad in [
             &["add"][..],
             &["add", "x", "t"],

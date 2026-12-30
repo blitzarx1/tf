@@ -362,6 +362,43 @@ impl Groomed {
         }
     }
 
+    /// The whole of it for the agent that plans the task, which has the type `kind`; `title` names a task.
+    pub fn text(&self, kind: Kind, title: impl Fn(u64) -> String) -> String {
+        let mut out = format!(
+            "## {} {}\n\ntype: {}",
+            self.links.id,
+            self.title,
+            kind.name()
+        );
+        if let Some(fits) = self.kind.filter(|k| *k != kind) {
+            out += &format!(" (`{}` may fit it better)", fits.name());
+        }
+        out.push('\n');
+        let links = |ids: &[u64]| {
+            let one = |id: &u64| format!("{id} {}", title(*id));
+            ids.iter().map(one).collect::<Vec<_>>().join(", ")
+        };
+        for (name, all) in [
+            ("tags", self.links.tags.join(", ")),
+            ("blocked by", links(&self.links.after)),
+            ("blocks", links(&self.links.before)),
+            ("caused by", links(&self.links.cause)),
+            ("why", self.why.clone()),
+        ] {
+            if !all.is_empty() {
+                out += &format!("{name}: {all}\n");
+            }
+        }
+        for o in &self.open {
+            let options = match o.options.is_empty() {
+                true => String::new(),
+                false => format!(" ({})", o.options.join(" | ")),
+            };
+            out += &format!("open: {}{options}\n", o.question);
+        }
+        out + &format!("\n{}\n", self.desc)
+    }
+
     /// The rework of the task as a plan has it. The title it has now, `was`, stands until there is a new one, and
     /// its type is `kind`, whatever the answer proposes: the owner changes it.
     pub fn rework(&self, was: &str, kind: Kind) -> Rework {

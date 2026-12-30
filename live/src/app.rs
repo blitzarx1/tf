@@ -3304,6 +3304,14 @@ impl App {
                 self.started_ui(ui, started, s.finalizing);
             }
             Self::mode_ui(ui, s);
+            // the first step of the planning, beside the start of its agent
+            if running && !s.grooms.is_empty() {
+                let text = match s.grooms.len() {
+                    1 => "grooming · the draft first".to_string(),
+                    n => format!("grooming · {n} drafts first"),
+                };
+                ui.label(RichText::new(text).color(model::Phase::Grooming.color()));
+            }
             self.session_id_ui(ui, &s.claude, &s.resume);
             self.commits_ui(ui, &s.commits);
             if s.stats.is_some() || !s.service.is_empty() {
@@ -10167,11 +10175,15 @@ mod tests {
         };
         let running = [
             on(r#","mode":"planning""#),
-            on(r#","mode":"plan ready""#),
+            on(r#","mode":"plan ready","grooms":[7]"#),
             agent("plan ready"),
             on(r#","mode":"implementing""#),
             agent("implementing"),
             on(r#","grooming":{"state":"ready","n":1}"#),
+            // its draft is groomed first, with an agent of the live or of a terminal
+            on(r#","mode":"planning","grooms":[7]"#),
+            r#"{"id":1,"tasks":[],"grooms":[7],"agent":{"name":"claude","state":"planning"}}"#
+                .to_string(),
             // said nothing yet, and an agent that is gone
             on(""),
             agent("failed"),
@@ -10186,15 +10198,33 @@ mod tests {
         );
         let mut app = app(&json);
         let count = |app: &App| model::Phase::ALL.map(|p| p.count(&app.input));
-        assert_eq!(count(&app), [1, 3, 1, 3]);
+        assert_eq!(count(&app), [3, 3, 1, 3]);
         app.session_text.query = "nothing".into();
         let mut rect = egui::Rect::NOTHING;
         let text = drawn_text(|ui| rect = counters_ui(ui, &app.input).rect);
-        assert_eq!(text, "1\n3\n1\n3\n");
+        assert_eq!(text, "3\n3\n1\n3\n");
         // in one row
         assert!(rect.width() > 1.5 * rect.height(), "{rect}");
         // they stand under the logo, above the rest
-        assert!(drawn_text(|ui| app.panel(ui)).starts_with("1\n3\n1\n3\n"));
+        assert!(drawn_text(|ui| app.panel(ui)).starts_with("3\n3\n1\n3\n"));
+    }
+
+    #[test]
+    fn the_card_of_a_planning_says_that_its_draft_is_groomed_first() {
+        let card = |grooms: &str| {
+            let json = format!(
+                r#"{{"nodes":[{{"id":1,"title":"a","state":"draft"}}],
+                "sessions":[{{"id":1,"tasks":[{{"id":1,"status":"pending"}}],"mode":"planning","grooms":{grooms}}}]}}"#
+            );
+            let app = app(&json);
+            let s = &app.input.sessions[0];
+            drawn_text(|ui| {
+                app.session_block(ui, s, &mut None, &mut None);
+            })
+        };
+        assert!(card("[1]").contains("grooming · the draft first"));
+        assert!(card("[1,2]").contains("grooming · 2 drafts first"));
+        assert!(!card("[]").contains("grooming"));
     }
 
     #[test]

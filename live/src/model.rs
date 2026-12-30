@@ -288,6 +288,9 @@ pub struct Session {
     /// It grooms its one task, with no agent: what it makes of the task is the rework in its plan.
     #[serde(default)]
     pub grooming: Option<Grooming>,
+    /// The drafts among its tasks that are groomed now, as the first step of its planning.
+    #[serde(default)]
+    pub grooms: Vec<u64>,
     /// The plan waits for the owner: the page may approve it.
     #[serde(default)]
     pub approve: bool,
@@ -561,12 +564,19 @@ impl Phase {
         if s.grooming.is_some() {
             return Some(Phase::Grooming);
         }
+        // the drafts of a planning are groomed first, while its agent starts
+        let planning = match s.grooms.is_empty() {
+            true => Phase::Planning,
+            false => Phase::Grooming,
+        };
         let agent = s.agent.as_ref().map(|a| a.state);
         match (agent.filter(|a| *a != AgentState::Resumed), s.mode) {
-            (Some(AgentState::Planning | AgentState::Ready), _) => Some(Phase::Planning),
+            (Some(AgentState::Planning), _) => Some(planning),
+            (Some(AgentState::Ready), _) => Some(Phase::Planning),
             (Some(AgentState::Implementing), _) => Some(Phase::Implementing),
             (Some(_), _) => None,
-            (_, Some(Mode::Planning | Mode::Ready)) => Some(Phase::Planning),
+            (_, Some(Mode::Planning)) => Some(planning),
+            (_, Some(Mode::Ready)) => Some(Phase::Planning),
             (_, Some(Mode::Implementing)) => Some(Phase::Implementing),
             // the live started again and the agent has not spoken since
             _ => {

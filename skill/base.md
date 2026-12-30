@@ -32,6 +32,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   and `tf session hooks` lists them. The title and the summary come from the hook `title`.
 * A **grooming** is a session with no agent: the hook `groom` puts a draft or a task of the backlog in
   order when the owner asks for it on the page, or an open task again, with what they say to change, and `tf prepare` writes the result once the owner accepts it.
+  A draft that is planned without it is groomed by the same hook as the first step of the session that plans it; the result is a part of that plan.
 
 ## task status
 
@@ -40,7 +41,7 @@ square brackets, then a space and the title. What the task is, its type, is a pr
 (`## task type`), which no change of the status touches:
 
 * `[draft]` draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
-  agent proposes its title, description, tags, links and project in the plan and turns it to `[todo]`
+  agent proposes its title, description, tags, links and project in the plan, from the grooming the live makes as the first step of the session, and turns it to `[todo]`
   at the approval (`tf plan commit`, `tf prepare`), which keeps the original words of the owner in an `A:` note.
   The owner may also have it groomed on the page, which does the same without a plan, or change its title and
   description there or with `tf edit`, which keeps no note: that command is the owner's, not the agent's;
