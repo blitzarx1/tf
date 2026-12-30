@@ -3615,7 +3615,11 @@ impl App {
         }
         let [running, planned, history] = self.visible_sessions();
         let mut ended = [planned, history].concat();
-        ended.sort_by_key(|s| std::cmp::Reverse(s.ended));
+        // the queue first, in its order, then what ended last
+        ended.sort_by_key(|s| {
+            let turn = s.queued.as_ref().map_or(u64::MAX, |q| q.at as u64);
+            (turn, std::cmp::Reverse(s.ended))
+        });
         if running.is_empty() && ended.is_empty() {
             ui.add_space(4.0);
             ui.label(RichText::new("no session matches").small().color(muted));
@@ -3932,8 +3936,7 @@ impl App {
             ui.label(since.color(muted));
         });
         if !s.summary.is_empty() {
-            let summary = RichText::new(&s.summary).small().color(muted);
-            ui.add(egui::Label::new(summary).wrap());
+            self.line(ui, &s.summary, |t| t.small().color(muted));
         }
     }
 
@@ -5009,7 +5012,7 @@ impl App {
         };
         let (l, r) = (self.left_open, self.right_open);
         // the row of the account is in the details: its dot stands here while they are hidden
-        let sign = Some(&self.input.account).filter(|_| !r);
+        let sign = (!r).then_some(&self.input.account);
         button(
             "toggle-left",
             rect.left_top() + egui::vec2(8.0, 8.0),
@@ -6914,7 +6917,7 @@ fn account_ui(ui: &mut egui::Ui, input: &Input) {
         } else {
             &format!("{runs} sessions run")
         };
-        let text = format!("{run} now and may fail without a login. tf leaves them alone");
+        let text = format!("{run} now and may fail without a login: tf ends none");
         ui.add(small(&text, colors().warn));
         ui.horizontal_wrapped(|ui| {
             if ui.small_button("log out all the same").clicked() {
@@ -9740,14 +9743,27 @@ mod tests {
             one(15, 50, r#""block":"implemented","ends":true"#),
             one(16, 40, r#""block":"planned","next":"plan","ends":true"#),
         ];
-        let planned = one(17, 30, r#""block":"planned","next":"start","saved":{}"#);
+        // the queue stands first, in its order, although its first plan is the oldest
+        let queued = |id: u64, ended: u64, at: u64| {
+            let q = format!(
+                r#""block":"planned","next":"start","saved":{{}},"queued":{{"at":{at},"of":2}}"#
+            );
+            one(id, ended, &q)
+        };
+        let planned = [
+            one(17, 30, r#""block":"planned","next":"start","saved":{}"#),
+            queued(18, 10, 1),
+            queued(19, 20, 2),
+        ]
+        .join(",");
         let json = format!(
             r#"{{"nodes":[{{"id":1,"title":"one","state":"todo"}}],"planned":[{planned}],"history":[{}]}}"#,
             history.join(",")
         );
         let mut app = app(&json);
         let text = drawn_text(|ui| app.sessions_ui(ui));
-        let names = "implemented s15 planned s16 s17 groomed s13 stopped s14 history s11 s12";
+        let names =
+            "implemented s15 planned s18 s19 s16 s17 groomed s13 stopped s14 history s11 s12";
         let lines = text.lines().filter(|l| names.split(' ').any(|n| n == *l));
         assert_eq!(lines.collect::<Vec<_>>().join(" "), names);
         let (_, history) = text.split_once("\nhistory\n").unwrap();

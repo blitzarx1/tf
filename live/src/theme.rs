@@ -216,14 +216,23 @@ pub fn is_quiet() -> bool {
     QUIET.get()
 }
 
+/// The switch of the quiet colours, which goes back when this is dropped.
+struct Back(bool);
+
+impl Drop for Back {
+    fn drop(&mut self) {
+        QUIET.set(self.0);
+    }
+}
+
+/// Runs `content` in the full colours, also inside of a bar: a card of the graph that is shown there.
+pub fn full<R>(content: impl FnOnce() -> R) -> R {
+    let _back = Back(QUIET.replace(false));
+    content()
+}
+
 /// Draws `content` in the quiet colours, the widgets of egui on this `ui` too.
 pub fn quiet<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    struct Back(bool);
-    impl Drop for Back {
-        fn drop(&mut self) {
-            QUIET.set(self.0);
-        }
-    }
     let _back = Back(QUIET.replace(true));
     let c = colors();
     let v = ui.visuals_mut();
@@ -519,6 +528,8 @@ mod tests {
             let in_the_bar = quiet(ui, |ui| {
                 quiet(ui, |_| ());
                 assert!(is_quiet(), "an inner one does not end the outer");
+                assert_eq!(full(|| colors().green), DARK.green);
+                assert!(is_quiet());
                 (colors().green, tag("live"), project("/tf"))
             });
             assert_eq!(in_the_bar, (DARK.text, DARK.grey, DARK.grey));

@@ -29,6 +29,8 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
   write them.
 * When the owner plans the open tasks of a session or starts its saved plan on the page, a fresh agent gets a new
   session, and one that goes on in the conversation stays in the same one, as the owner chooses.
+* A session whose agent **failed** keeps its tasks and its approved plan until the owner continues it (`tf session
+  continue <goal>`), restarts it with a fresh agent (`restart`) or ends it. An ended session may be talked in: it stays ended.
 * A session and a task go through four **stages**: `groom`, `plan`, `implement`, `finalize` (the agent does what the
   owner chose as the end). The live knows them by rule. A **step** is an item of the list `## Steps` of the
   approved plan, reported with `tf session step <goal> <n>`.
@@ -451,7 +453,7 @@ does not exist stays in `$HOME/.tf`.
   branch per repository, with the same name; a task that first touches a repository creates the
   branch there. A new session makes a new branch. A session that runs again goes on with its branch
   while that is not merged into the default branch, else it makes a new one, named from the first new
-  task. The agent pushes only that branch
+  task. One that restarts a failed session goes on with the branch that `tf plan show` names. The agent pushes only that branch
   (`git push -u origin <branch>`); a push or a merge to the default branch is the owner's choice
   (rule 10 of `tf`).
 * Not covered: edits of `tf.md` and the other files of `.tf` (bookkeeping), and work that

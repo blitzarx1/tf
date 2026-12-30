@@ -4,7 +4,7 @@
 
 use crate::card::{self, Card};
 use crate::model::{self, Input};
-use crate::theme::colors;
+use crate::theme::{self, colors};
 use eframe::egui::{self, pos2, Id, LayerId, Order, Pos2, Rect, Response, RichText, Ui, Vec2};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use egui_graphs::{DrawContext, MetadataFrame, SettingsStyle};
@@ -175,18 +175,23 @@ impl Links {
             ui.add(egui::Label::new(look(RichText::new(text))).wrap());
             return;
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for piece in pieces {
-                match piece {
-                    Piece::Text(text) => drop(ui.label(look(RichText::new(text)))),
-                    Piece::Id(id) => {
-                        let color = link_color(task(id).is_some_and(rests));
-                        let r = ui.link(look(RichText::new(id.to_string())).color(color));
-                        self.heed(&r, input, id);
+        ui.scope(|ui| {
+            // the rows stand as close as those of a label
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for piece in pieces {
+                    match piece {
+                        Piece::Text(text) => drop(ui.label(look(RichText::new(text)))),
+                        Piece::Id(id) => {
+                            let color = link_color(task(id).is_some_and(rests));
+                            let r = ui.link(look(RichText::new(id.to_string())).color(color));
+                            self.heed(&r, input, id);
+                        }
                     }
                 }
-            }
+            });
         });
     }
 }
@@ -283,7 +288,9 @@ pub fn hover_card(r: &Response, input: &Input, id: u64) {
     };
     let shade = r.ctx.global_style().visuals.popup_shadow;
     painter.add(shade.as_shape(place, 6));
-    painter.extend(Card::of(task).shapes_at(place.center(), &ctx));
+    // the bars are quiet, the card is the one of the graph
+    let card = theme::full(|| Card::of(task).shapes_at(place.center(), &ctx));
+    painter.extend(card);
 }
 
 #[cfg(test)]
