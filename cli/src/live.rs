@@ -2290,7 +2290,10 @@ impl State {
             let reported = s.tasks.iter().filter(|t| t.1 == Status::Done).map(|t| t.0);
             let of = |t: &u64| progress::row(&s.stays, Stage::Implement, *t).is_none();
             let known = progress::row(&s.stays, Stage::Implement, ALL).is_some();
-            let told: Vec<u64> = reported.filter(|t| known && of(t)).collect();
+            let told: Vec<u64> = reported.clone().filter(|t| known && of(t)).collect();
+            // the session closed them, now or before; what is closed after its end is the work of another one
+            let mine = closed.iter().copied().filter(|_| !ended);
+            let mine: HashSet<u64> = reported.chain(mine).collect();
             let s = &mut self.sessions[i];
             for t in told {
                 progress::enter(&mut s.stays, Stage::Implement, t, now);
@@ -2299,6 +2302,12 @@ impl State {
                 progress::enter(&mut s.stays, *stage, *task, now);
             }
             progress::leave(&mut s.stays, &on, now, done);
+            // a task is closed when the owner said how the session ends, after its implementation was over
+            let rows = s.stays.iter_mut();
+            let rows = rows.filter(|r| r.stage == Stage::Implement && r.end.is_some());
+            for r in rows.filter(|r| mine.contains(&r.task)) {
+                r.done = true;
+            }
             // a result the owner did not take is no grooming
             s.stays
                 .retain(|r| r.stage != Stage::Groom || r.done || r.end.is_none());
@@ -10531,6 +10540,39 @@ mod tests {
         assert_eq!(way(&st, 2, 5)[0], "sddd");
         let row = progress::row(&st.sessions[0].stays, Stage::Finalize, ALL).unwrap();
         assert_eq!((row.at, row.end), (50, Some(60)));
+    }
+
+    #[test]
+    fn a_task_that_is_closed_after_the_end_was_asked_is_implemented() {
+        let mut st = State::new(vec![src(P, DOC)], None, no_start());
+        st.begin(&[2, 5], None, None, Some(CLAUDE)).unwrap();
+        st.plans_now(CLAUDE, Path::new(P));
+        st.track(10);
+        st.approved(CLAUDE);
+        for id in [2, 5] {
+            st.update(2, &format!("{id} working")).unwrap();
+        }
+        st.track(20);
+        // the agent asks how the session ends: both tasks are open, and nobody implements
+        progress::leave(&mut st.sessions[0].stays, &[], 30, |_, task| task == ALL);
+        st.sessions[0].finalizing = true;
+        st.track(40);
+        let row = |st: &State, id| {
+            let r = progress::row(&st.sessions[0].stays, Stage::Implement, id).unwrap();
+            (r.done, r.end)
+        };
+        assert_eq!(row(&st, 2), (false, Some(30)));
+        // the owner answered: one is reported, and the session stops before the other is closed
+        st.update(2, "2 done").unwrap();
+        st.track(50);
+        assert_eq!(row(&st, 2), (true, Some(30)));
+        st.end(2).unwrap();
+        st.track(60);
+        st.sources = vec![src(P, &DOC.replace("[todo]", "[done]"))];
+        st.track(70);
+        assert!(way(&st, 2, 2)[1].contains(" d2 d2"), "{:?}", way(&st, 2, 2));
+        // somebody else finished that one
+        assert_eq!(row(&st, 5), (false, Some(30)));
     }
 
     #[test]
