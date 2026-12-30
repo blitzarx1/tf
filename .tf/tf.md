@@ -247,7 +247,7 @@ A: the live page sends a notification of the browser when anything begins to wai
 
    * what notifies: "the notification should be fired if ANY action from the user is needed, no need
      to limit by these 3 items". It replaced the answer "the three, and a failed session";
-   * how it is turned on: a link `notifications: turn on` under the account, gone once it is allowed.
+   * how it is turned on: a link `notifications: turn on` under the account, gone once allowed.
 
    Not told: a permission that Claude Code asks for in a terminal, for tf has no hook for it, and
    what waited already when the page was loaded or last in focus.
