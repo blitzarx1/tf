@@ -1,0 +1,491 @@
+//! The window that creates a task: one modal in the middle of the page with the project, the title, the
+//! description and the tags. It is opened with ctrl+n or by the link in the right bar, and the server has
+//! `tf new` write what it sends. The project is there from the start: the one whose area takes the most of
+//! the canvas (`largest`). What is typed stays until a task is created, also when the window is closed.
+
+use crate::app::{chip, fit, flat_input, hover, NAMES};
+use crate::model::{self, Input, Tag};
+use crate::theme::{self, colors};
+use eframe::egui::{self, Key, RichText};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How far the window is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Stage {
+    #[default]
+    Closed,
+    /// It was asked for: it is drawn once the canvas is measured for the project.
+    Asked,
+    Open,
+    /// The server writes the task.
+    Sent,
+}
+
+/// The fields that offer names while they are used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Project,
+    Tags,
+}
+
+#[derive(Default)]
+pub struct NewTask {
+    pub stage: Stage,
+    /// The project that gets the task: a label of `Input::roots`.
+    pub root: String,
+    pub title: String,
+    pub desc: String,
+    pub tags: Vec<String>,
+    /// What is typed in the inputs of the project and of the tags.
+    root_query: String,
+    tag_query: String,
+    /// The field whose names are offered, and the one of them the arrow keys chose.
+    field: Option<Field>,
+    at: Option<usize>,
+    /// The input that gets the keyboard from the next frame on. Not at once: an input that is drawn later in this
+    /// frame would read what was typed in the one before it.
+    next: Option<&'static str>,
+    /// Why the server did not create the task.
+    pub why: String,
+}
+
+/// The ids of the inputs.
+pub fn input_id(name: &str) -> egui::Id {
+    egui::Id::unique(("new-task", name))
+}
+
+/// The registered project that holds the project `path` (`Task::projects`): the nearest one.
+pub fn holder<'a>(path: &str, roots: &'a [String]) -> Option<&'a String> {
+    let holds = |r: &&String| {
+        let below = path.strip_prefix(r.as_str());
+        below.is_some_and(|b| b.is_empty() || b.starts_with('/'))
+            || *r == "~" && !path.starts_with('/')
+    };
+    // the home folder holds every other one
+    let depth = |r: &&String| if *r == "~" { 0 } else { r.len() };
+    roots.iter().filter(holds).max_by_key(depth)
+}
+
+/// The name whose areas take the most of `canvas`; of equal ones the first by name. None when no area is
+/// in view.
+pub fn largest(areas: &[(String, egui::Rect)], canvas: egui::Rect) -> Option<String> {
+    let mut seen: BTreeMap<&str, f32> = BTreeMap::new();
+    for (name, area) in areas {
+        let part = area.intersect(canvas);
+        if part.is_positive() {
+            *seen.entry(name).or_default() += part.area();
+        }
+    }
+    let mut best: Option<(&str, f32)> = None;
+    for (name, size) in seen {
+        if best.is_none_or(|(_, most)| size > most) {
+            best = Some((name, size));
+        }
+    }
+    best.map(|(name, _)| name.to_string())
+}
+
+impl NewTask {
+    pub fn is_open(&self) -> bool {
+        self.stage != Stage::Closed
+    }
+
+    /// Asks for the window; it stays as it is when it is there.
+    pub fn ask(&mut self) {
+        if !self.is_open() {
+            self.stage = Stage::Asked;
+        }
+    }
+
+    /// Opens the asked window for the project `root`.
+    pub fn open(&mut self, root: String) {
+        self.root = root;
+        self.root_query.clear();
+        (self.field, self.at) = (None, None);
+        (self.stage, self.next) = (Stage::Open, Some("title"));
+        self.why.clear();
+    }
+
+    /// The names a field offers for what is typed in it, the closest first.
+    fn names(&self, field: Field, input: &Input) -> Vec<String> {
+        let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+        let (tags, chosen, query): (Vec<Tag>, BTreeSet<String>, _) = match field {
+            Field::Project => {
+                count.extend(input.roots.iter().map(|r| (r.as_str(), 0)));
+                for t in &input.nodes {
+                    if let Some(n) = count.get_mut(t.root.as_str()) {
+                        *n += 1;
+                    }
+                }
+                (vec![], [self.root.clone()].into(), &self.root_query)
+            }
+            Field::Tags => {
+                let tags = input.tags.iter().filter(|t| t.root == self.root);
+                let tags: Vec<Tag> = tags.cloned().collect();
+                let described = input.tags.iter().filter(|t| t.root == self.root);
+                count.extend(described.map(|t| (t.name.as_str(), 0)));
+                let mine = input.nodes.iter().filter(|t| t.root == self.root);
+                for tag in mine.flat_map(|t| &t.tags) {
+                    *count.entry(tag).or_default() += 1;
+                }
+                (tags, self.tags.iter().cloned().collect(), &self.tag_query)
+            }
+        };
+        let fit = fit(&count, &tags, &chosen, query);
+        fit.into_iter()
+            .take(NAMES)
+            .map(|(n, _)| n.to_string())
+            .collect()
+    }
+
+    /// The typed tag, when the project has none of that name: it is offered as a new one.
+    fn new_tag(&self, input: &Input) -> Option<String> {
+        let word = self.tag_query.trim();
+        let same = |t: &str| t == word;
+        let known = input
+            .tags
+            .iter()
+            .any(|t| t.root == self.root && same(&t.name));
+        let mut mine = input.nodes.iter().filter(|t| t.root == self.root);
+        let used = mine.any(|t| t.tags.iter().any(|t| same(t)));
+        let none = word.is_empty() || word.contains(char::is_whitespace);
+        (!none && !known && !used && !self.tags.iter().any(|t| same(t))).then(|| word.to_string())
+    }
+
+    /// Puts what was chosen in its field.
+    fn take(&mut self, field: Field, name: String) {
+        match field {
+            Field::Project => {
+                self.root = name;
+                self.root_query.clear();
+            }
+            Field::Tags => {
+                self.tags.push(name);
+                self.tag_query.clear();
+            }
+        }
+        self.at = None;
+    }
+
+    /// A field with chips: what is chosen, the input, and the names it offers under it. Enter takes the
+    /// chosen name or the first, the arrow keys choose, a click takes one.
+    fn pick_ui(&mut self, ui: &mut egui::Ui, field: Field, input: &Input) {
+        let (id, hint) = match field {
+            Field::Project => (input_id("project"), "another project"),
+            Field::Tags => (input_id("tags"), "add a tag"),
+        };
+        let has = ui.memory(|m| m.has_focus(id));
+        if has && self.field != Some(field) {
+            (self.field, self.at) = (Some(field), None);
+        }
+        let color = |name: &str| match field {
+            Field::Project => theme::project(name),
+            Field::Tags => theme::tag(name),
+        };
+        let query_is_empty = match field {
+            Field::Project => self.root_query.is_empty(),
+            Field::Tags => self.tag_query.is_empty(),
+        };
+        let key = |k| has && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+        if field == Field::Tags && query_is_empty && key(Key::Backspace) {
+            self.tags.pop();
+        }
+        // the input loses the keyboard with enter: it is taken here, so that it stays
+        let enter = key(Key::Enter);
+        let (down, up) = (key(Key::ArrowDown), key(Key::ArrowUp));
+        let chips = match field {
+            Field::Project => !self.root.is_empty(),
+            Field::Tags => !self.tags.is_empty(),
+        };
+        if chips {
+            let mut out = None;
+            ui.horizontal_wrapped(|ui| match field {
+                Field::Project => {
+                    let sense = egui::Sense::hover();
+                    ui.add(chip(&self.root, color(&self.root)).sense(sense))
+                        .on_hover_text("the task goes to the `tf.md` of this project");
+                }
+                Field::Tags => {
+                    for (i, t) in self.tags.iter().enumerate() {
+                        let r = ui.add(chip(&format!("{t} ×"), color(t)));
+                        let says = model::meaning(&input.tags, &self.root, t);
+                        if hover(r, says.unwrap_or_default()).clicked() {
+                            out = Some(i);
+                        }
+                    }
+                }
+            });
+            if let Some(i) = out {
+                self.tags.remove(i);
+            }
+        }
+        let query = match field {
+            Field::Project => &mut self.root_query,
+            Field::Tags => &mut self.tag_query,
+        };
+        if flat_input(ui, query, hint, id).changed() {
+            self.at = None;
+        }
+        if self.field != Some(field) {
+            return;
+        }
+        let mut offers: Vec<(String, bool)> = self
+            .names(field, input)
+            .into_iter()
+            .map(|n| (n, false))
+            .collect();
+        if field == Field::Tags {
+            offers.extend(self.new_tag(input).map(|n| (n, true)));
+        }
+        if down && !offers.is_empty() {
+            let next = self.at.map_or(0, |at| at + 1);
+            self.at = Some(next.min(offers.len() - 1));
+        }
+        if up {
+            self.at = self.at.and_then(|at| at.checked_sub(1));
+        }
+        let mut taken = None;
+        ui.horizontal_wrapped(|ui| {
+            for (i, (name, new)) in offers.iter().enumerate() {
+                let text = match new {
+                    true => format!("new tag {name}"),
+                    false => name.clone(),
+                };
+                let mut c = chip(&text, color(name));
+                if self.at == Some(i) {
+                    c = c.stroke(egui::Stroke::new(2.0, colors().gold));
+                }
+                let says = match field {
+                    Field::Project => None,
+                    Field::Tags => model::meaning(&input.tags, &self.root, name),
+                };
+                if hover(ui.add(c), says.unwrap_or_default()).clicked() {
+                    taken = Some(name.clone());
+                }
+            }
+            if offers.is_empty() && field == Field::Project {
+                ui.weak("no such project");
+            }
+        });
+        let empty = match field {
+            Field::Project => self.root_query.trim().is_empty(),
+            Field::Tags => self.tag_query.trim().is_empty(),
+        };
+        if enter {
+            if !empty || self.at.is_some() {
+                let at = self.at.unwrap_or(0);
+                taken = offers.into_iter().nth(at).map(|(name, _)| name);
+            } else if field == Field::Project {
+                self.next = Some("title");
+            }
+        }
+        if let Some(name) = taken {
+            self.take(field, name);
+            ui.memory_mut(|m| m.request_focus(id));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The request of the task as it is typed.
+    fn body(&self, groom: bool) -> String {
+        serde_json::json!({
+            "root": self.root,
+            "title": self.title.trim(),
+            "desc": self.desc,
+            "tags": self.tags,
+            "groom": groom,
+        })
+        .to_string()
+    }
+
+    /// Draws the window while it is open. Returns the request when the owner creates the task. No key gets
+    /// past it to the page.
+    pub fn ui(&mut self, ctx: &egui::Context, input: &Input) -> Option<String> {
+        if !matches!(self.stage, Stage::Open | Stage::Sent) {
+            return None;
+        }
+        let key = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
+        if key(egui::Modifiers::NONE, Key::Escape) && self.stage == Stage::Open {
+            self.stage = Stage::Closed;
+            keep_keys(ctx);
+            ctx.request_repaint();
+            return None;
+        }
+        // the first frame of a window only measures it, and an input does not keep the keyboard in it
+        if let Some(name) = self.next.filter(|_| self.stage == Stage::Open) {
+            let id = input_id(name);
+            match ctx.memory(|m| m.has_focus(id)) {
+                true => self.next = None,
+                false => ctx.memory_mut(|m| m.request_focus(id)),
+            }
+        }
+        // before the inputs, for which it is a new line
+        let all =
+            key(egui::Modifiers::CTRL, Key::Enter) || key(egui::Modifiers::COMMAND, Key::Enter);
+        let mut create = all.then_some(false);
+        let page = ctx.content_rect();
+        let width = (page.width() - 48.0).clamp(200.0, 560.0);
+        let label = |ui: &mut egui::Ui, text: &str| {
+            ui.add_space(6.0);
+            ui.label(RichText::new(text).small().color(colors().muted));
+        };
+        let mut cancel = false;
+        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(14.0);
+        let modal = egui::Modal::new(egui::Id::unique("new-task")).frame(frame);
+        modal.show(ctx, |ui| {
+            ui.set_width(width);
+            ui.label(RichText::new("new task").strong());
+            let most = (page.height() - 160.0).max(80.0);
+            let scroll = egui::ScrollArea::vertical().max_height(most);
+            scroll.show(ui, |ui| {
+                ui.add_enabled_ui(self.stage == Stage::Open, |ui| {
+                    label(ui, "project");
+                    self.pick_ui(ui, Field::Project, input);
+                    label(ui, "title");
+                    let id = input_id("title");
+                    // taken before the inputs: the description would get it as a new line
+                    let enter = ui.memory(|m| m.has_focus(id))
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+                    let title = flat_input(ui, &mut self.title, "one sentence", id);
+                    if enter {
+                        self.next = Some("description");
+                    }
+                    label(ui, "description");
+                    let desc = desc_input(ui, &mut self.desc);
+                    if title.has_focus() || desc.has_focus() {
+                        self.field = None;
+                    }
+                    label(ui, "tags");
+                    self.pick_ui(ui, Field::Tags, input);
+                });
+            });
+            if !self.why.is_empty() {
+                ui.add_space(6.0);
+                let why = RichText::new(&self.why).color(colors().orange);
+                ui.add(egui::Label::new(why).wrap());
+            }
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                let ready = self.ready();
+                ui.add_enabled_ui(ready, |ui| {
+                    let text = RichText::new("create").color(colors().ink).strong();
+                    let b = egui::Button::new(text).fill(colors().green);
+                    let says = "a draft, the last of the open tasks (ctrl+enter)";
+                    if ui.add(b).on_hover_text(says).clicked() {
+                        create = Some(false);
+                    }
+                    let says =
+                        "a small model then writes it clearly and finds its tags and links; \
+                                you accept what it finds";
+                    if ui.button("create and groom").on_hover_text(says).clicked() {
+                        create = Some(true);
+                    }
+                });
+                if self.stage == Stage::Sent {
+                    ui.weak("is written …");
+                } else {
+                    cancel = ui.button("cancel").on_hover_text("esc").clicked();
+                }
+            });
+        });
+        keep_keys(ctx);
+        if self.next.is_some() && self.stage == Stage::Open {
+            ctx.request_repaint();
+        }
+        if cancel {
+            self.stage = Stage::Closed;
+            ctx.request_repaint();
+            return None;
+        }
+        let groom = create.filter(|_| self.ready())?;
+        (self.stage, self.why) = (Stage::Sent, String::new());
+        ctx.request_repaint();
+        Some(self.body(groom))
+    }
+
+    fn ready(&self) -> bool {
+        self.stage == Stage::Open && !self.title.trim().is_empty() && !self.root.is_empty()
+    }
+
+    /// The task is written: the window closes and is empty the next time.
+    pub fn created(&mut self) {
+        *self = NewTask::default();
+    }
+
+    /// The task is not written: the window stays, with all that was typed.
+    pub fn refused(&mut self, why: &str) {
+        (self.stage, self.why) = (Stage::Open, why.trim().to_string());
+    }
+}
+
+/// The keys, the text and the wheel of this frame stop at the window.
+fn keep_keys(ctx: &egui::Context) {
+    ctx.input_mut(|i| {
+        i.events
+            .retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
+        i.smooth_scroll_delta = egui::Vec2::ZERO;
+    });
+}
+
+fn desc_input(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
+    let r = ui.scope(|ui| {
+        let v = ui.visuals_mut();
+        v.extreme_bg_color = colors().input;
+        v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+        v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        v.selection.stroke = egui::Stroke::new(1.0, colors().blue);
+        ui.add(
+            egui::TextEdit::multiline(text)
+                .id(input_id("description"))
+                .hint_text("what is wanted and why, in markdown")
+                .margin(egui::vec2(8.0, 7.0))
+                .desired_rows(6)
+                .desired_width(f32::INFINITY),
+        )
+    });
+    r.inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: f32, w: f32) -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(w, 10.0))
+    }
+
+    #[test]
+    fn the_project_with_the_largest_part_in_view_wins() {
+        let canvas = at(0.0, 100.0);
+        let named = |v: &[(&str, egui::Rect)]| {
+            let v: Vec<_> = v.iter().map(|(n, r)| (n.to_string(), *r)).collect();
+            largest(&v, canvas)
+        };
+        // the big one is out of view for the most part
+        let got = named(&[("a", at(90.0, 900.0)), ("b", at(20.0, 30.0))]);
+        assert_eq!(got.as_deref(), Some("b"));
+        // the areas of one project count together
+        let got = named(&[
+            ("b", at(0.0, 30.0)),
+            ("a", at(40.0, 20.0)),
+            ("a", at(70.0, 20.0)),
+        ]);
+        assert_eq!(got.as_deref(), Some("a"));
+        // equal ones go by name, whatever their order
+        let got = named(&[("b", at(0.0, 30.0)), ("a", at(40.0, 30.0))]);
+        assert_eq!(got.as_deref(), Some("a"));
+        assert_eq!(named(&[("a", at(200.0, 30.0))]), None);
+    }
+
+    #[test]
+    fn a_project_is_held_by_the_nearest_registered_folder() {
+        let roots = ["dev", "dev/tf", "~"].map(String::from);
+        let of = |p| holder(p, &roots).map(String::as_str);
+        assert_eq!(of("dev/tf"), Some("dev/tf"));
+        assert_eq!(of("dev/tf/sub"), Some("dev/tf"));
+        assert_eq!(of("dev/tfx"), Some("dev"));
+        assert_eq!(of("other"), Some("~"));
+        assert_eq!(of("/srv/x"), None);
+        assert_eq!(holder("other", &roots[..2]), None);
+    }
+}

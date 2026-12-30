@@ -34,6 +34,7 @@ use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
 use crate::lift::{self, Motion, Spot};
 use crate::model::{self, Input, TaskGraph, View, TITLE_CHARS};
+use crate::new_task::{self, NewTask, Stage};
 use crate::route;
 use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
@@ -62,6 +63,8 @@ pub enum Msg {
     Refused(u64, String),
     /// Why the server did not do what the owner wanted of that grooming; empty when it did.
     GroomRefused(u64, String),
+    /// What the server said to a new task: the lines `task <id>` and `session <id>`, or why there is none.
+    Created(Result<String, String>),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -79,6 +82,8 @@ thread_local! {
     /// The requests about groomings, the path and the body; the page sends each to the server, in order.
     static GROOMING: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
     static PLAY: RefCell<Option<(Vec<u64>, String, String)>> = const { RefCell::new(None) };
+    /// The task typed in the window, as the body of a request; the page sends it to the server.
+    static NEW: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The goal of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
     static UPDATE: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -143,6 +148,11 @@ pub fn take_grooming() -> Vec<(String, String)> {
 /// last call.
 pub fn take_play() -> Option<(Vec<u64>, String, String)> {
     PLAY.with(|p| p.borrow_mut().take())
+}
+
+/// The task the owner created in the window, if any since the last call: the body of `POST /new`.
+pub fn take_new() -> Option<String> {
+    NEW.with(|n| n.borrow_mut().take())
 }
 
 /// What the owner did to the plans since the last call, in order.
@@ -513,6 +523,10 @@ pub struct App {
     focus_gens: usize,
     /// The picks last handed to the page, to send only a change.
     published: BTreeSet<u64>,
+    /// The window that creates a task.
+    new_task: NewTask,
+    /// The task it created last, until the graph has it and the view focuses it.
+    new_id: Option<u64>,
     /// The goal of the session the last play made, until the graph has it and the view focuses it.
     play_goal: Option<u64>,
     /// Why the last play did nothing, and the tasks that were picked then; empty when it did.
@@ -686,6 +700,8 @@ impl App {
             flight: None,
             focus_gens: focus::GENERATIONS,
             published: BTreeSet::new(),
+            new_task: NewTask::default(),
+            new_id: None,
             play_goal: None,
             play_refused: (BTreeSet::new(), String::new()),
             start_refused: None,
@@ -722,6 +738,7 @@ impl App {
                 Msg::GroomRefused(goal, why) => {
                     self.groom_refused = Some((goal, why)).filter(|r| !r.1.is_empty())
                 }
+                Msg::Created(said) => self.created(said),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -745,8 +762,100 @@ impl App {
         self.play_refused = (self.picks(), why);
     }
 
-    /// Focuses the session of the last play once it is there.
+    /// The server answered the window: the view goes to the task, or to the session that grooms it, as soon
+    /// as the graph has it. A task that is not groomed says why under its buttons.
+    fn created(&mut self, said: Result<String, String>) {
+        let said = match said {
+            Ok(said) => said,
+            Err(why) => return self.new_task.refused(&why),
+        };
+        self.new_task.created();
+        let id = |name: &str| {
+            said.lines()
+                .find_map(|l| l.strip_prefix(name)?.parse().ok())
+        };
+        self.new_id = id("task ");
+        self.play_goal = id("session ");
+        let why = said.lines().nth(1).filter(|_| self.play_goal.is_none());
+        self.play_refused = (
+            self.new_id.into_iter().collect(),
+            why.unwrap_or_default().to_string(),
+        );
+    }
+
+    /// The project a new task is for: the one whose area takes the most of the canvas `area`, else the one of
+    /// the selected task, else the one with the most tasks.
+    fn main_project(&self, ui: &egui::Ui, area: egui::Rect) -> String {
+        let roots = &self.input.roots;
+        let areas = match self.view {
+            View::Tree => self.project_areas(),
+            View::Areas => self.project_halos(),
+            View::Tags => Vec::new(),
+        };
+        let held = |(project, bounds): (String, egui::Rect)| {
+            let root = new_task::holder(&project, roots)?.clone();
+            Some((root, area_on_page(ui, area, bounds)))
+        };
+        let areas: Vec<_> = areas.into_iter().filter_map(held).collect();
+        let known = |r: &&String| roots.contains(r);
+        let of = |t: &&model::Task| Some(t.id) == self.selected;
+        let selected = || self.input.nodes.iter().find(of).map(|t| &t.root);
+        let most = || {
+            let count = count(self.input.nodes.iter().map(|t| &t.root).filter(known));
+            let most = count
+                .iter()
+                .max_by_key(|(name, n)| (**n, std::cmp::Reverse(**name)));
+            most.map(|(name, _)| name.to_string())
+        };
+        new_task::largest(&areas, area)
+            .or_else(|| selected().filter(known).cloned())
+            .or_else(most)
+            .or_else(|| roots.first().cloned())
+            .unwrap_or_default()
+    }
+
+    /// Opens the window that was asked for, now that the canvas `area` is known.
+    fn open_new_task(&mut self, ui: &egui::Ui, area: egui::Rect) {
+        if self.new_task.stage == Stage::Asked {
+            let root = self.main_project(ui, area);
+            self.new_task.open(root);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// ctrl+n asks for the window that creates a task, when no text field but the one of a search has the
+    /// keyboard; the open window is drawn, before the page gets the keys.
+    fn new_task_ui(&mut self, ctx: &egui::Context) {
+        let asked = ctx.input(|i| {
+            i.events.iter().any(|e| match e {
+                egui::Event::Key {
+                    key: egui::Key::N,
+                    pressed: true,
+                    modifiers: m,
+                    ..
+                } => m.ctrl && !(m.alt || m.shift || m.mac_cmd),
+                _ => false,
+            })
+        });
+        let free = !ctx.egui_wants_keyboard_input() || self.overlay.is_some();
+        if asked && free && !self.new_task.is_open() {
+            self.close_overlay();
+            self.new_task.ask();
+            ctx.request_repaint();
+        }
+        if let Some(body) = self.new_task.ui(ctx, &self.input) {
+            NEW.with(|n| *n.borrow_mut() = Some(body));
+        }
+    }
+
+    /// Focuses the session of the last play once it is there, and the task that was created last.
     fn focus_played(&mut self, now: f64) {
+        if let Some(id) = self.new_id {
+            if self.input.nodes.iter().any(|t| t.id == id) {
+                self.new_id = None;
+                self.focus_on(id, now);
+            }
+        }
         let there = |s: &&model::Session| Some(s.id) == self.play_goal;
         if let Some(id) = self.input.sessions.iter().find(there).map(|s| s.id) {
             self.play_goal = None;
@@ -2909,6 +3018,22 @@ impl App {
             .collect()
     }
 
+    /// The project of every halo of the areas view and the bounds of its cards, on the canvas.
+    fn project_halos(&self) -> Vec<(String, egui::Rect)> {
+        let cards = placed(&self.graph);
+        let mut out: BTreeMap<&String, egui::Rect> = BTreeMap::new();
+        for t in &self.input.nodes {
+            let Some(card) = cards.get(&t.id) else {
+                continue;
+            };
+            for p in &t.projects {
+                let bounds = out.entry(p).or_insert(*card);
+                *bounds = bounds.union(*card);
+            }
+        }
+        out.into_iter().map(|(p, r)| (p.clone(), r)).collect()
+    }
+
     /// Draws one area under the cards: a soft box round `bounds` (canvas coordinates) in `color`,
     /// with its name in the corner `name_at`.
     fn draw_area(
@@ -2920,15 +3045,9 @@ impl App {
         color: Color32,
         name_at: egui::Align2,
     ) {
-        let meta = MetadataFrame::new(None).load(ui);
+        let z = MetadataFrame::new(None).load(ui).canvas_to_screen_size(1.0);
         let painter = ui.painter_at(area);
-        let offset = area.left_top().to_vec2();
-        let z = meta.canvas_to_screen_size(1.0);
-        let bounds = bounds.expand(areas::AREA_PAD);
-        let rect = egui::Rect::from_min_max(
-            meta.canvas_to_screen_pos(bounds.min) + offset,
-            meta.canvas_to_screen_pos(bounds.max) + offset,
-        );
+        let rect = area_on_page(ui, area, bounds);
         let round = egui::CornerRadius::same((24.0 * z).clamp(2.0, 60.0) as u8);
         let fill = color.gamma_multiply(0.15);
         if self.gradient {
@@ -4322,6 +4441,16 @@ impl App {
         ui.add_space(4.0);
         self.tabs_ui(ui);
         ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let link = ui.link("new task");
+            ui.label(RichText::new("ctrl+n").small().weak());
+            let says =
+                "write a draft; it starts with the project that takes the most of the screen";
+            if link.on_hover_text(says).clicked() {
+                self.new_task.ask();
+                ui.ctx().request_repaint();
+            }
+        });
         self.filters_ui(ui);
         ui.separator();
         if let Some(s) = self.shown_session().cloned() {
@@ -5252,7 +5381,9 @@ impl eframe::App for App {
         self.link_hover.set(None);
         self.link_preview.set(None);
         self.session_hover.set(None);
-        TYPING.with(|t| t.set(ui.ctx().egui_wants_keyboard_input()));
+        let writes = ui.ctx().egui_wants_keyboard_input() || self.new_task.is_open();
+        TYPING.with(|t| t.set(writes));
+        self.new_task_ui(ui.ctx());
         // `[` and `]` hide the bars, when no text field has the keyboard
         if !ui.ctx().egui_wants_keyboard_input() {
             if ui.input(|i| i.key_pressed(egui::Key::OpenBracket)) {
@@ -5322,7 +5453,10 @@ impl eframe::App for App {
         self.raise(ui.input(|i| i.time));
         if self.view == View::Tags {
             self.build_tags();
-            egui::CentralPanel::default().show(ui, |ui| self.tags_canvas(ui));
+            egui::CentralPanel::default().show(ui, |ui| {
+                self.open_new_task(ui, ui.max_rect());
+                self.tags_canvas(ui);
+            });
             self.publish_picks();
             return;
         }
@@ -5344,6 +5478,7 @@ impl eframe::App for App {
                 // it has a canvas of its own (`tags_canvas`)
                 View::Tags => {}
             }
+            self.open_new_task(ui, ui.max_rect());
             self.grab_card(ui, ui.max_rect());
             // the ground is under the cards of the layer, and drawn with the view they get
             let under = ui.painter_at(ui.max_rect()).add(egui::Shape::Noop);
@@ -5441,6 +5576,14 @@ impl eframe::App for App {
             self.publish_picks();
         });
     }
+}
+
+/// Where the area with the cards in `bounds` (canvas coordinates) is on the page; the canvas is at `area`.
+fn area_on_page(ui: &egui::Ui, area: egui::Rect, bounds: egui::Rect) -> egui::Rect {
+    let meta = MetadataFrame::new(None).load(ui);
+    let bounds = bounds.expand(areas::AREA_PAD);
+    let at = |p| meta.canvas_to_screen_pos(p) + area.left_top().to_vec2();
+    egui::Rect::from_min_max(at(bounds.min), at(bounds.max))
 }
 
 /// Calls `draw` with what a card needs to be drawn as the view `meta` of the graph has it, by the page
@@ -5701,13 +5844,18 @@ fn logo(ui: &mut egui::Ui) {
 const SEARCH_ID: &str = "search";
 
 /// How many names a search offers.
-const NAMES: usize = 5;
+pub(crate) const NAMES: usize = 5;
 
 /// The width of a search whose bar is hidden.
 const OVERLAY_WIDTH: f32 = 360.0;
 
 /// A text box: flat, tall, full width, with its hint inside.
-fn flat_input(ui: &mut egui::Ui, text: &mut String, hint: &str, id: egui::Id) -> egui::Response {
+pub(crate) fn flat_input(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    hint: &str,
+    id: egui::Id,
+) -> egui::Response {
     ui.scope(|ui| {
         let v = ui.visuals_mut();
         v.extreme_bg_color = colors().input;
@@ -5796,7 +5944,7 @@ fn mode_width(ui: &egui::Ui) -> f32 {
 }
 
 /// `text` on the hover of `r`; no text is no hover.
-fn hover(r: egui::Response, text: &str) -> egui::Response {
+pub(crate) fn hover(r: egui::Response, text: &str) -> egui::Response {
     if text.is_empty() {
         return r;
     }
@@ -5895,7 +6043,7 @@ fn values_ui(
 /// The names of a group that fit the typed text and are not chosen yet, as a task is found
 /// (`tf_search::task`): a fuzzy match of the name, the closest first, then one of a sentence
 /// in what the tag means; then the one with more tasks, then by name.
-fn fit<'a>(
+pub(crate) fn fit<'a>(
     count: &BTreeMap<&'a str, usize>,
     tags: &[model::Tag],
     chosen: &BTreeSet<String>,
@@ -6073,7 +6221,7 @@ fn kind_badge(kind: model::Kind) -> Option<egui::Button<'static>> {
 }
 
 /// A small button in the colour of a tag.
-fn chip(text: &str, color: Color32) -> egui::Button<'static> {
+pub(crate) fn chip(text: &str, color: Color32) -> egui::Button<'static> {
     egui::Button::new(
         RichText::new(text.to_string())
             .color(colors().ink)
@@ -6511,6 +6659,150 @@ mod tests {
     /// What is searched and how, while a search is open.
     fn open(app: &App) -> Option<(Of, By)> {
         app.overlay.map(|o| (o.of, o.by))
+    }
+
+    /// Two projects with a task each, and one with none.
+    const ROOTS: &str = r#"{"roots":["dev/a","dev/b","dev/c"],"nodes":[
+        {"id":1,"title":"a","state":"todo","tags":["live"],"root":"dev/a","projects":["dev/a"]},
+        {"id":2,"title":"b","state":"todo","tags":["cli"],"root":"dev/b","projects":["dev/b"]}],
+        "tags":[{"name":"docs","root":"dev/a","desc":"texts for people"}]}"#;
+
+    /// Presses ctrl+n, and draws until the window is there with the keyboard in the title.
+    fn ctrl_n(app: &mut App, ctx: &egui::Context) {
+        let key = key_with(egui::Key::N, egui::Modifiers::CTRL);
+        frame(app, ctx, vec![key]);
+        for _ in 0..3 {
+            frame(app, ctx, vec![]);
+        }
+    }
+
+    fn focused(ctx: &egui::Context, name: &str) -> bool {
+        ctx.memory(|m| m.has_focus(new_task::input_id(name)))
+    }
+
+    /// Gives the keyboard to an input of the window and types in it.
+    fn type_in(app: &mut App, ctx: &egui::Context, name: &str, text: &str) {
+        ctx.memory_mut(|m| m.request_focus(new_task::input_id(name)));
+        frame(app, ctx, vec![]);
+        frame(app, ctx, vec![typed(text)]);
+        frame(app, ctx, vec![]);
+    }
+
+    #[test]
+    fn a_task_is_typed_in_the_window_sent_and_focused() {
+        let ctx = egui::Context::default();
+        let mut app = app(ROOTS);
+        frame(&mut app, &ctx, vec![]);
+        ctrl_n(&mut app, &ctx);
+        assert_eq!(app.new_task.stage, Stage::Open);
+        assert!(app.input.roots.contains(&app.new_task.root));
+        assert!(focused(&ctx, "title"));
+        assert!(typing(), "the page does not load itself again");
+        // the keys of the page are text here, and an empty title is not sent
+        let left = app.left_open;
+        let create = || key_with(egui::Key::Enter, egui::Modifiers::CTRL);
+        frame(&mut app, &ctx, vec![create()]);
+        assert_eq!(take_new(), None);
+        type_in(&mut app, &ctx, "title", "[r/");
+        assert_eq!((app.new_task.title.as_str(), app.left_open), ("[r/", left));
+        assert_eq!(open(&app), None);
+        // letters and enter in one frame: the description gets none of them
+        let enter = key_with(egui::Key::Enter, egui::Modifiers::NONE);
+        frame(&mut app, &ctx, vec![typed(" x"), enter]);
+        frame(&mut app, &ctx, vec![]);
+        assert!(focused(&ctx, "description"));
+        assert_eq!(
+            (app.new_task.title.as_str(), app.new_task.desc.as_str()),
+            ("[r/ x", "")
+        );
+        type_in(&mut app, &ctx, "description", "why");
+        // a project is replaced, also by one with no task, and is never gone
+        type_in(&mut app, &ctx, "project", "c");
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(app.new_task.root, "dev/c");
+        hit(&mut app, &ctx, egui::Key::Backspace);
+        assert_eq!(app.new_task.root, "dev/c");
+        type_in(&mut app, &ctx, "project", "dev/a");
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(app.new_task.root, "dev/a");
+        // a tag of the project, one that is new, and backspace in the empty input
+        for (text, all) in [("doc", vec!["docs"]), ("cli", vec!["docs", "cli"])] {
+            type_in(&mut app, &ctx, "tags", text);
+            hit(&mut app, &ctx, egui::Key::Enter);
+            assert_eq!(app.new_task.tags, all);
+            assert!(focused(&ctx, "tags"));
+        }
+        hit(&mut app, &ctx, egui::Key::Backspace);
+        assert_eq!(app.new_task.tags, ["docs"]);
+        // esc keeps what was typed
+        hit(&mut app, &ctx, egui::Key::Escape);
+        assert_eq!(app.new_task.stage, Stage::Closed);
+        assert_eq!(app.new_task.title, "[r/ x");
+        ctrl_n(&mut app, &ctx);
+        app.new_task.root = "dev/a".into();
+        frame(&mut app, &ctx, vec![create()]);
+        let body: serde_json::Value = serde_json::from_str(&take_new().unwrap()).unwrap();
+        let want = serde_json::json!({"root": "dev/a", "title": "[r/ x", "desc": "why",
+            "tags": ["docs"], "groom": false});
+        assert_eq!(body, want);
+        // it is sent once
+        frame(&mut app, &ctx, vec![create()]);
+        assert_eq!(take_new(), None);
+        // an error stays in the window with the text
+        app.created(Err("tf new: no room\n".into()));
+        assert_eq!(app.new_task.stage, Stage::Open);
+        assert_eq!(
+            (app.new_task.why.as_str(), app.new_task.title.as_str()),
+            ("tf new: no room", "[r/ x")
+        );
+        frame(&mut app, &ctx, vec![create()]);
+        assert!(take_new().is_some());
+        app.created(Ok("task 9\n".into()));
+        assert!(!app.new_task.is_open() && app.new_task.title.is_empty());
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.selected, None, "it is not in the graph yet");
+        let node = r#"{"id":9,"title":"x","state":"draft","root":"dev/a","projects":["dev/a"]},"#;
+        let more = ROOTS.replacen("\"nodes\":[", &format!("\"nodes\":[{node}"), 1);
+        app.apply(serde_json::from_str(&more).unwrap());
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!(app.selected, Some(9));
+    }
+
+    #[test]
+    fn a_new_task_is_for_the_project_in_view_else_of_the_selected_task() {
+        let ctx = egui::Context::default();
+        let mut app = app(ROOTS);
+        frame(&mut app, &ctx, vec![]);
+        for (id, root) in [(1, "dev/a"), (2, "dev/b")] {
+            let areas = app.project_areas();
+            let area = areas.iter().find(|(p, _)| p == root).unwrap().1;
+            // whether the areas are drawn or not
+            app.settings.project_areas = id == 1;
+            let size = egui::vec2(1600.0, 900.0);
+            frame(&mut app, &ctx, vec![]);
+            let mut got = String::new();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                // a small canvas over the middle of that area
+                let size = egui::vec2(60.0, 40.0);
+                let near = egui::Rect::from_center_size(ui.max_rect().center(), size);
+                let mut meta = MetadataFrame::new(None).load(ui);
+                meta.zoom = 1.0;
+                meta.pan = size / 2.0 - area.center().to_vec2();
+                meta.save(ui);
+                got = app.main_project(ui, near);
+            });
+            out.textures_delta.clear();
+            assert_eq!(got, root);
+        }
+        // no area in the tab of the tags
+        app.set_view(View::Tags);
+        app.selected = Some(2);
+        ctrl_n(&mut app, &ctx);
+        assert_eq!(app.new_task.root, "dev/b");
     }
 
     const TAGS: &str = r#"{"nodes":[

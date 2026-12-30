@@ -800,6 +800,9 @@ pub struct Input {
     /// The version of tf that serves the page.
     #[serde(default)]
     pub version: Version,
+    /// The projects a task may be created in, as `Task::root`.
+    #[serde(default)]
+    pub roots: Vec<String>,
     /// Whether it holds every task; else the closed ones may be missing, and a tree may be in parts.
     #[serde(default)]
     pub all: bool,
@@ -2015,6 +2018,7 @@ pub fn only(input: &Input, keep: &HashSet<u64>) -> Input {
         kept.copied().collect()
     };
     Input {
+        roots: input.roots.clone(),
         new_links: input.new_links.clone(),
         version: input.version.clone(),
         all: input.all,

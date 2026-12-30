@@ -411,6 +411,14 @@ lands in another file in silence. The agent uses them so that every agent does t
   The chips under the interval set it at once: `today`, `yesterday`, `last 3d`, `last 7d` and
   `last 30d` (today is one of their days), in days of UTC; a click on the one that is on takes the
   limits off. The page opens with `last 3d` on: the older tasks are faded.
+  `ctrl+n`, or the link `new task` over the search, opens a window that creates a task: the project, the title, the
+  description and the tags. The project is filled in: the one whose area takes the most of the screen at that
+  moment, else the one of the selected task, else the one with the most tasks. It and the tags are found as you
+  type: enter takes the first name, `↑` and `↓` choose another, a click takes one, and a tag the project does not
+  have yet is offered as `new tag`. `create` (or ctrl+enter) has `tf new` write a `[draft]` in the `tf.md` of that project, and the
+  view goes to it; `create and groom` starts its grooming too. Esc closes the window and keeps what you
+  typed for the next time. On macOS the key is control, not cmd; on Windows and Linux most browsers keep
+  ctrl+n for a new window, so use the link there.
   The search opens over the top of a bar: `/` for the tasks, over the filters, and `ctrl+/` for the
   sessions; so does the link `search` of the bar. It searches the text; `:p` at its start switches it to the
   projects and `:t` to the tags, which a chip in the input says, and backspace in the empty input goes

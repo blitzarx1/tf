@@ -11,6 +11,7 @@ pub mod focus;
 pub mod layout;
 pub mod lift;
 pub mod model;
+pub mod new_task;
 pub mod route;
 pub mod tags;
 pub mod theme;
@@ -99,6 +100,19 @@ mod web {
     #[wasm_bindgen]
     pub fn take_play() -> String {
         serde_json::to_string(&crate::app::take_play()).unwrap_or_else(|_| "null".into())
+    }
+
+    /// The task the owner created in the window, the body of `POST /new`, or an empty string.
+    #[wasm_bindgen]
+    pub fn take_new() -> String {
+        crate::app::take_new().unwrap_or_default()
+    }
+
+    /// What the server said to a new task: its id, or with `ok` false why there is none.
+    #[wasm_bindgen]
+    pub fn created(ok: bool, said: &str) {
+        let said = said.to_string();
+        send(Msg::Created(if ok { Ok(said) } else { Err(said) }));
     }
 
     /// The goal of the session of a click on its `end` button as JSON, else `null`.

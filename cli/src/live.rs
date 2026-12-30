@@ -32,7 +32,7 @@ use crate::service::{self, Said as HookSaid};
 use crate::session_hook::{self, Hook, Input, Point};
 use crate::store::{self, Spent, Store};
 use crate::tags;
-use crate::task::{bare_title, check_tag};
+use crate::task::{bare_title, check_tag, is_flag};
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
 use crate::transcript::{self, Entry, Usage};
@@ -750,6 +750,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         s.tags.iter().map(one).collect::<Vec<_>>()
     };
     let tags: Vec<String> = sources.iter().flat_map(described).collect();
+    let roots: Vec<PathBuf> = sources.iter().map(|s| s.root.clone()).collect();
+    let roots = labels(&roots);
     let plans: Vec<String> = plans
         .iter()
         .filter(|(g, p)| !p.is_empty() && sessions.iter().any(|s| s.id == *g && s.ended.is_none()))
@@ -762,10 +764,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         })
         .collect();
     format!(
-        "{{\"all\":{all},\"models\":{},\"grooms\":{},\"version\":{},\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"causes\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
+        "{{\"all\":{all},\"models\":{},\"grooms\":{},\"version\":{},\"roots\":[{}],\"plans\":[{}],\"tags\":[{}],\"nodes\":[{}],\"edges\":[{}],\"causes\":[{}],\"sessions\":[{}],\"history\":[{}],\"planned\":[{}],{}\"waiting\":[{}]}}",
         models::json(),
         grooms.unwrap_or(&serde_json::json!([])),
         update.unwrap_or(&Update::Rest).json(),
+        roots,
         plans.join(","),
         tags.join(","),
         nodes.join(","),
@@ -4302,26 +4305,112 @@ fn accept(shared: &Shared, goal: u64, to: &str) -> Result<String, String> {
     st.render_and_tell(shared);
     drop(st);
     let (root, args, desc) = work?;
-    let done = prepare(&tf, home.as_deref(), &root, &args, &desc);
+    let done = run_tf(&tf, home.as_deref(), &root, &args, &desc).map(|_| ());
     let mut st = shared.state.lock().unwrap();
     st.groom_written(goal, to, &done);
     st.render_and_tell(shared);
     done.map(|()| "ok".to_string())
 }
 
-/// Runs `tf` with `args` in `root` and `desc` as its input; an error is what it said first.
-fn prepare(
+/// The task the owner typed in the window of the page: the body of `POST /new`, a JSON object.
+struct Typed {
+    /// The project, by its label (`index::label`).
+    root: String,
+    title: String,
+    desc: String,
+    tags: Vec<String>,
+    /// Groom it at once.
+    groom: bool,
+}
+
+impl Typed {
+    fn parse(body: &str) -> Option<Typed> {
+        let v: serde_json::Value = serde_json::from_str(body).ok()?;
+        let text = |name: &str| v[name].as_str().map(str::to_string);
+        let tags = v["tags"].as_array().into_iter().flatten();
+        Some(Typed {
+            root: text("root")?,
+            title: text("title")?,
+            desc: text("desc").unwrap_or_default(),
+            tags: tags
+                .map(|t| t.as_str().map(str::to_string))
+                .collect::<Option<_>>()?,
+            groom: v["groom"].as_bool().unwrap_or(false),
+        })
+    }
+}
+
+/// The arguments of `tf new` for a typed task. Without `--agent`, so it is a draft.
+fn new_args(t: &Typed, desc: &str) -> Result<Vec<String>, String> {
+    let title = t.title.trim();
+    if title.is_empty() || title.contains(['\n', '\r']) {
+        return Err("the title is one non-empty line".into());
+    }
+    if is_flag(title) {
+        return Err(format!("`{title}` is an option of `tf new`, not a title"));
+    }
+    t.tags.iter().try_for_each(|t| check_tag(t))?;
+    // a word that is an option would be read as one
+    if let Some(tag) = t.tags.iter().find(|t| is_flag(t)) {
+        return Err(format!("`{tag}` is not a valid tag"));
+    }
+    let mut args = vec!["new".to_string(), title.to_string()];
+    if !t.tags.is_empty() {
+        args.push("-t".into());
+        args.extend(t.tags.iter().cloned());
+    }
+    if !desc.is_empty() {
+        args.extend(["-d", "-"].map(String::from));
+    }
+    Ok(args)
+}
+
+/// `POST /new`: has `tf new` write the task the owner typed, a draft. Says `task <id>`, and with `groom` on
+/// the next line `session <id>`, or why it is not groomed. The state is not locked while `tf` runs.
+fn new_task(shared: &Shared, body: &str) -> Result<String, String> {
+    let t = Typed::parse(body).ok_or("the body is no task")?;
+    let desc = groom::safe(&t.desc);
+    let args = new_args(&t, &desc)?;
+    let st = shared.state.lock().unwrap();
+    let home = st.home.clone();
+    let mut roots = st.sources.iter().map(|s| &s.root);
+    let root = roots.find(|r| index::label(r, home.as_deref()) == t.root);
+    let root = root.cloned();
+    let tf = st.starter.tf.clone();
+    drop(st);
+    let root = root.ok_or_else(|| format!("no registered project `{}`", t.root))?;
+    let said = run_tf(&tf, home.as_deref(), &root, &args, &desc)?;
+    let id = said.lines().find_map(|l| l.strip_prefix("created "));
+    let id: u64 = id
+        .and_then(|i| i.trim().parse().ok())
+        .ok_or("`tf new` did not say the id of the task")?;
+    let mut st = shared.state.lock().unwrap();
+    st.refresh();
+    let mut out = format!("task {id}\n");
+    if t.groom {
+        out += &match st.start_grooming(&[id]).is_empty() {
+            true => "the task is created, and it cannot be groomed now\n".to_string(),
+            false => format!("session {id}\n"),
+        };
+    }
+    st.render_and_tell(shared);
+    Ok(out)
+}
+
+/// Runs `tf` with `args` in `root` and `desc` as its input. Returns what it said; an error is what it said
+/// first.
+fn run_tf(
     tf: &Path,
     home: Option<&Path>,
     root: &Path,
     args: &[String],
     desc: &str,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mut cmd = Command::new(tf);
     cmd.args(args)
         .current_dir(root)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     clean_env(&mut cmd, None);
     if let Some(home) = home {
@@ -4334,11 +4423,11 @@ fn prepare(
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     if out.status.success() {
-        return Ok(());
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
     let said = String::from_utf8_lossy(&out.stderr);
     let line = said.lines().find(|l| !l.trim().is_empty());
-    Err(line.unwrap_or("`tf prepare` failed").to_string())
+    Err(line.map_or_else(|| format!("`tf {}` failed", args[0]), str::to_string))
 }
 
 /// How many looks at tasks are kept.
@@ -5240,7 +5329,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let posts = [
         "/play", "/groom", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
-        "/update",
+        "/update", "/new",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -5283,6 +5372,16 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 grooming_request(&mut s, shared, method, path, &body)
             }
             "/resume" => resume(&mut s, shared, method, body.trim()),
+            "/new" => {
+                let said = match method {
+                    "POST" => new_task(shared, &body),
+                    _ => Err("POST only".into()),
+                };
+                match said {
+                    Ok(text) => respond(&mut s, "200 OK", "text/plain", text.as_bytes()),
+                    Err(e) => respond(&mut s, "409 Conflict", "text/plain", e.as_bytes()),
+                }
+            }
             "/pick" => pick(&mut s, shared, method, &body, root),
             p if p == "/update" || p.starts_with("/update/") => {
                 let what = p.strip_prefix("/update/").unwrap_or("update");
@@ -8280,6 +8379,73 @@ mod tests {
             },
         );
         (home, port)
+    }
+
+    #[test]
+    fn a_typed_task_is_written_by_tf_new_in_its_project() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, port) = groomer("typed");
+        let json = get(port, "/graph?all=1");
+        assert!(json.contains(r#""roots":["dev/a","dev/b"]"#), "{json}");
+        // what is wrong is refused before anything runs
+        let new = |body: serde_json::Value| call(port, "POST", "/new", &body.to_string());
+        for (bad, why) in [
+            (
+                serde_json::json!({"root": "dev/c", "title": "x"}),
+                "`dev/c`",
+            ),
+            (
+                serde_json::json!({"root": "dev/a", "title": " "}),
+                "one non-empty line",
+            ),
+            (
+                serde_json::json!({"root": "dev/a", "title": "a\nb"}),
+                "one non-empty line",
+            ),
+            (
+                serde_json::json!({"root": "dev/a", "title": "-b"}),
+                "option",
+            ),
+            (
+                serde_json::json!({"root": "dev/a", "title": "x", "tags": ["12"]}),
+                "valid tag",
+            ),
+            (
+                serde_json::json!({"root": "dev/a", "title": "x", "tags": ["-b"]}),
+                "valid tag",
+            ),
+            (serde_json::json!({"title": "x"}), "no task"),
+        ] {
+            let said = new(bad);
+            assert!(
+                said.starts_with("HTTP/1.1 409") && said.contains(why),
+                "{said}"
+            );
+        }
+        assert!(call(port, "GET", "/new", "").starts_with("HTTP/1.1 409"));
+        assert!(!home.join("dev/args").exists());
+        // the `tf` of the test takes the draft 60 into the file
+        let writes = "#!/bin/sh\npwd > ../cwd; for a in \"$@\"; do echo \"$a\"; done > ../args; cat > ../desc\n[ -f ../broken ] && { echo 'tf new: no room' >&2; exit 1; }\nprintf '\\n## [draft] typed\\n`60`\\n' >> .tf/tf.md\necho 'created 60'\n";
+        std::fs::write(home.join("tf"), writes).unwrap();
+        let exec = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(home.join("tf"), exec).unwrap();
+        let task = |groom: bool| {
+            serde_json::json!({"root": "dev/b", "title": " a new one ", "tags": ["ui", "x"],
+                "desc": "why\n## not a task\n", "groom": groom})
+        };
+        std::fs::write(home.join("dev/broken"), "").unwrap();
+        let said = new(task(false));
+        assert!(said.starts_with("HTTP/1.1 409") && said.ends_with("tf new: no room"));
+        std::fs::remove_file(home.join("dev/broken")).unwrap();
+        let said = new(task(true));
+        assert!(said.ends_with("\r\n\r\ntask 60\nsession 60\n"), "{said}");
+        let read = |f: &str| std::fs::read_to_string(home.join("dev").join(f)).unwrap();
+        assert!(read("cwd").trim().ends_with("dev/b"));
+        assert_eq!(read("args"), "new\na new one\n-t\nui\nx\n-d\n-\n");
+        assert_eq!(read("desc"), "why\n\n**not a task**");
+        let json = until(port, "\"title\":\"typed\"");
+        assert!(json.contains("\"sessions\":[{\"id\":60"), "{json}");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

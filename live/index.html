@@ -15,7 +15,7 @@
     <canvas id="tf_live"></canvas>
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <script type="module">
-      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
+      import init, { start, set_graph, set_layout, take_layout, wants_all, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, typing } from "./tf_live.js";
       await init();
       await start("tf_live");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
@@ -118,6 +118,17 @@
         const said = await fetch(url, { method: "POST", body: ids.join(" ") });
         // what the server did, or why it did nothing
         played(await said.text());
+      }, 100);
+      // the window of a new task: the server writes it, or says why not, and the page shows either
+      setInterval(async () => {
+        const body = take_new();
+        if (!body) return;
+        try {
+          const said = await fetch("new", { method: "POST", body });
+          created(said.ok, await said.text());
+        } catch {
+          created(false, "the live does not answer: look whether the task is there before you create it again");
+        }
       }, 100);
       // a task is groomed: what the owner types goes before the acceptance, so one request at a time, and
       // nothing more of a task after one that was refused
