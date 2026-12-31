@@ -366,6 +366,9 @@ pub struct Session {
     /// That queue takes no more plans.
     #[serde(default)]
     pub full: bool,
+    /// The place its plan would get in that queue, from 1; 0 when the server sent none.
+    #[serde(default)]
+    pub turn: usize,
     /// Its agent failed and it still has its tasks: what is in each repository of the work, a line for each. The
     /// note of the agent says why. None for a session that did not fail.
     #[serde(default)]

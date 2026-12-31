@@ -355,7 +355,8 @@ lands in another file in silence. The agent uses them so that every agent does t
     plan cannot start any more; a planning that broke off takes nothing from it.
   * `queue`, beside `start implementation` and on a saved plan, saves the plan and has the ui start it in its
     turn, with the model and the agent you picked. Each project (the home folder of a `.tf`) has one queue of at most 10 plans, first
-    in, first out: the first one starts when no implementation holds it, which is at once when nothing runs. A session holds
+    in, first out: the first one starts when no implementation holds it, which is at once when nothing runs. The button says the place
+    the plan will get: `queue as #3`. A session holds
     the queue until it ends. How it ends is in its plan, so the queue goes on without you; only when that end no longer fits does it wait for your answer. When an implementation fails, the queue
     waits until you continue, restart or end that session. The card says `queued 2 of 5` and what it waits for, and
     the section `queued` of the sessions bar lists the queues, project by project, each in its order. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the

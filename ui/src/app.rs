@@ -4706,7 +4706,11 @@ impl App {
 
     /// The button that puts the plan into the queue of its project. True when it is clicked.
     fn queue_button(ui: &mut egui::Ui, s: &model::Session) -> bool {
-        let text = RichText::new("queue").color(model::State::Planned.color());
+        let text = match s.turn {
+            turn if turn > 0 && !s.full => format!("queue as #{turn}"),
+            _ => "queue".to_string(),
+        };
+        let text = RichText::new(text).color(model::State::Planned.color());
         let hint = "approve the plan, and start it in its turn: its tasks are written to tf.md now, and the ui \
                     starts it by itself, with this model and agent, when the implementations before it in this \
                     project are over";
@@ -11312,10 +11316,21 @@ mod tests {
         // a full queue takes none
         let full = session(r#","full":true"#);
         assert_eq!(said(&full, &["queue"]), []);
+        // the button says the place the plan will get
+        let third = session(r#","turn":3"#);
+        assert_eq!(
+            said(&third, &["Small 5", "queue as #3"]),
+            [(1, "enqueue", "m-small fresh".into())]
+        );
         // a plan that waits for its approval is queued as well
         let s = r#"{"id":1,"approve":true,"mode":"plan ready","tasks":[{"id":1}],"agent":{"name":"claude","state":"plan ready","model":"Big 5"}}"#;
         let s: model::Session = serde_json::from_str(s).unwrap();
         assert_eq!(said(&s, &["queue"]), [(1, "queue", "m-big on".into())]);
+        let s = model::Session { turn: 3, ..s };
+        assert_eq!(
+            said(&s, &["queue as #3"]),
+            [(1, "queue", "m-big on".into())]
+        );
     }
 
     #[test]

@@ -877,7 +877,8 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             true => mode,
             false => format!("{mode},\"refused\":\"{}\"", escape(&s.refused)),
         };
-        // its place in the queue of its project; or that it has none left there
+        // its place in the queue of its project; or that it has none left there; or the place its plan would get
+        let queues = s.saved.is_some() && waits(s) || planner.is_some_and(|p| p.awaits_approval());
         let line = queue(&s.root, sessions);
         let mode = match (line.iter().position(|x| x.id == s.id), &s.queued) {
             (Some(at), Some(q)) => {
@@ -896,6 +897,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                 format!("{mode},\"queued\":{line}")
             }
             _ if line.len() >= QUEUE => format!("{mode},\"full\":true"),
+            _ if queues => format!("{mode},\"turn\":{}", line.len() + 1),
             _ => mode,
         };
         let works = running_models.and_then(|m| m.get(&s.id));
@@ -12852,13 +12854,23 @@ mod tests {
         let mut st = State::new(vec![src(P, &doc)], None, no_start());
         st.sessions = tasks.map(|id| a_plan(root, &doc, id)).collect();
         let model = models::DEFAULT;
-        for id in 1..=10 {
+        // the page knows the place a plan would get: the one after the last
+        st.render();
+        assert!(whole_session(&st.all, 11).contains("\"turn\":1"));
+        for id in 1..=3 {
+            st.queue_up(id, model, false).unwrap();
+        }
+        st.render();
+        assert!(whole_session(&st.all, 11).contains("\"turn\":4"));
+        assert!(!whole_session(&st.all, 3).contains("\"turn\""));
+        for id in 4..=10 {
             st.queue_up(id, model, false).unwrap();
         }
         assert_eq!(st.queue_up(11, model, false).unwrap_err(), FULL);
         // the page knows it before it asks; one that is in it keeps its place with another way
         st.render();
         assert!(whole_session(&st.all, 11).contains("\"full\":true"));
+        assert!(!whole_session(&st.all, 11).contains("\"turn\""));
         assert!(!whole_session(&st.all, 3).contains("\"full\""));
         st.queue_up(3, model, true).unwrap();
         let line = |st: &State| {
@@ -12906,7 +12918,9 @@ mod tests {
             let who = who.clone();
             thread::spawn(move || plan_hook(port, "/hook", EXIT, &who))
         };
-        until(port, "\"approve\":true");
+        let json = until(port, "\"approve\":true");
+        assert!(whole_session(&json, 2).contains("\"turn\":1"), "{json}");
+        assert!(!whole_session(&json, 1).contains("\"turn\""), "{json}");
         assert!(call(port, "POST", "/plan/2/queue", "claude-haiku-5-5").starts_with("HTTP/1.1 200"));
         assert!(hook.join().unwrap().ends_with(r#"{"save":true}"#));
         crate::plan::save(port, &index::tf_md(&root), CLAUDE).unwrap();
