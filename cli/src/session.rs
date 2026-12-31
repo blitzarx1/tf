@@ -1,15 +1,15 @@
-//! `tf session start|update|end`: the agent talks to the running `tf live`. A session is the list
-//! of tasks of the plan of the agent; the live view marks them and keeps their status. The one
-//! server of the machine is found by `$HOME/.tf/.live` (port and pid). Every request carries the
+//! `tf session start|update|end`: the agent talks to the running `tf ui`. A session is the list
+//! of tasks of the plan of the agent; the ui marks them and keeps their status. The one
+//! server of the machine is found by `$HOME/.tf/.ui` (port and pid). Every request carries the
 //! home folder of the nearest `.tf` (the `Tf-Root` header): the session is of that project, and the
 //! picks the agent gets are the ones of the tasks that live there. Several sessions
-//! run side by side. With no server running the command says nothing and succeeds: a missing live
+//! run side by side. With no server running the command says nothing and succeeds: a missing ui
 //! view never blocks the work. It sends nothing to `tf.md`.
 
 use crate::index;
-use crate::live;
 use crate::session_hook;
 use crate::tfmd::{self, parser::is_session_id};
+use crate::ui;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -25,15 +25,15 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
        tf session continue|restart <session>
        tf session picked
        tf session hooks [<name>]
-  The one tf live of the machine serves every project; a session is of the project the command is
+  The one tf ui of the machine serves every project; a session is of the project the command is
   run in (the nearest .tf), and several sessions run side by side.
   <session> is the number `start` prints, or `-`: the running session of the Claude Code conversation the
   command runs in. An agent writes `-`.
-  start     hand the tasks to the running tf live; the agent starts it first, before plan mode (a task that
+  start     hand the tasks to the running tf ui; the agent starts it first, before plan mode (a task that
             is not written yet joins later)
-  picked    print the tasks of this project the owner picked on the live page (multiselect), one
-            id per line; nothing with no live view
-            Your session goes on when it has one of the tasks, and `started <session>` names it. The live
+  picked    print the tasks of this project the owner picked on the page (multiselect), one
+            id per line; nothing with no ui
+            Your session goes on when it has one of the tasks, and `started <session>` names it. The ui
             refuses a task of another running session, and one that is no blocker of the tasks of this one
             and was not written by its plan: the reason is printed, and nothing changes. When another agent
             took the tasks over, what an older one sends is refused too
@@ -46,14 +46,14 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
   continue  the agent of a session that failed goes on in its conversation, in the background
   restart   a fresh agent begins the work of a session that failed again: with its approved plan
             (`tf -p`), else by planning its open tasks (`tf -t`). Both print why when they are refused
-  hooks     list the session hooks for this folder: the small agent calls the live makes by itself when
+  hooks     list the session hooks for this folder: the small agent calls the ui makes by itself when
             the planning of a session starts, when its plan is ready and when its implementation is over.
             A hook is a file `.tf/hook/<name>.md` of the nearest .tf, of one above it or of ~/.tf, or part
             of tf; the nearest file of a name wins, and an empty `on:` switches the hook off. One line
             for each, the nearest first:
             <name><TAB><points><TAB><model><TAB><path, or `built in`><TAB><description>[<TAB>shadowed by <path>]
             With <name> it prints the file of that hook, to copy and change
-  With no live view running the commands for it print nothing and succeed.";
+  With no ui running the commands for it print nothing and succeed.";
 
 /// One request to the server: the method, the path and the body.
 #[derive(Debug, PartialEq)]
@@ -169,14 +169,14 @@ pub(crate) fn root() -> Result<PathBuf, String> {
     Ok(root.unwrap_or(Path::new("/")).to_path_buf())
 }
 
-/// The port of the running server, from `$HOME/.tf/.live`; None when there is no record.
+/// The port of the running server, from `$HOME/.tf/.ui`; None when there is no record.
 pub(crate) fn port() -> Option<u16> {
-    live::recorded_port(&index::home()?)
+    ui::recorded_port(&index::home()?)
 }
 
 /// Sends the request in the name of the project `root`; Ok(None) when nothing answers on the port.
 pub(crate) fn send(port: u16, r: &Request, root: &Path) -> Result<Option<(u16, String)>, String> {
-    // the Claude Code session the agent runs in: the live gives its resume command
+    // the Claude Code session the agent runs in: the ui gives its resume command
     let claude = std::env::var("CLAUDE_CODE_SESSION_ID").ok();
     send_as(port, r, root, claude.as_deref())
 }
@@ -227,7 +227,7 @@ pub(crate) fn send_as(
     Ok(Some((status, body)))
 }
 
-/// Tells the live of the tasks `ids` that were written just now, when Claude Code wrote them: one it talks about
+/// Tells the ui of the tasks `ids` that were written just now, when Claude Code wrote them: one it talks about
 /// with the owner after the end of its session is attached to that session. Returns the id of the session.
 pub(crate) fn attach(ids: &str) -> Option<String> {
     std::env::var_os("CLAUDE_CODE_SESSION_ID")?;
@@ -270,7 +270,7 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // a missing live view is no news: the work goes on without it
+    // a missing ui is no news: the work goes on without it
     let Some(port) = port() else {
         return ExitCode::SUCCESS;
     };
@@ -297,7 +297,7 @@ pub fn run(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
         Ok(Some((code, body))) => {
-            eprintln!("tf session: the live view answered {code}: {body}");
+            eprintln!("tf session: the ui answered {code}: {body}");
             ExitCode::FAILURE
         }
         Err(e) => {

@@ -33,7 +33,7 @@ session (`tf skills`); if not, do it before the report.
    says in `## After the push`; never cut the push output so that the link is lost. A job (`!job`) is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
    `#1`). Each task of the deps is closed on its own, with its own `A:`; when the deps were cut
-   short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update -
+   short, the goal stays open. With a ui session (rule 12 of `tf`) send `tf session update -
    <id> done` for each task closed. `tf session end -` is the very last action, when
    everything the owner chose is done: the commits, the pushes, the merge and the deploy (rule 8,
    Deploy). Until then the page shows the session as running, for it is. The owner goes on with a task that
@@ -78,7 +78,7 @@ session (`tf skills`); if not, do it before the report.
    all the tasks of the plan, after what the work is has been settled. The settings of the project say which options
    there are, never which one is taken. Write the answer into the plan as the section `## End`, before `## Steps`: the
    label of the option word for word, or the owner's own words, and the commands of a deploy, for the agent
-   that implements the plan may have nothing but its text. The live sends back a plan that did not ask. When the
+   that implements the plan may have nothing but its text. The ui sends back a plan that did not ask. When the
    owner changes the answer, change the section.
 
    Outside the planning ask only where the owner still has to choose what happens next (rule 5, recording a job run
@@ -86,7 +86,7 @@ session (`tf skills`); if not, do it before the report.
 
    Either way ask once with `AskUserQuestion`, so that one
    answer settles everything. It is one question, with no `multiSelect` and with the header `End
-   session`, exactly: by it the live knows the question. It needs no `^<id>`. The text of the question says in a
+   session`, exactly: by it the ui knows the question. It needs no `^<id>`. The text of the question says in a
    line or two what will be, or is, finished. Build the options from the context and what the work changes, never from a fixed
    template: each is a whole combination of the independent actions that apply here (record the item in
    `tf.md`: close, run, follow-up note; commit; push; each per repository when several changed). The
@@ -112,7 +112,7 @@ session (`tf skills`); if not, do it before the report.
    any other: it holds what the deploy needs before it (`close, commit, push, merge into main and push,
    deploy`), and its description names the commands and what they interrupt. When the four options of the
    tool are not enough, leave out a smaller one and name it in the text of the question. The deploy comes
-   after the close and the pushes, and before `tf session end`, also when it restarts the live: a running
+   after the close and the pushes, and before `tf session end`, also when it restarts the ui: a running
    session is stored and is there again after the restart. Report its output. A deploy that fails is said
    so, and the task stays closed; end the session when nothing more is tried.
 

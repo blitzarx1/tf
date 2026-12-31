@@ -1,4 +1,4 @@
-//! The version of tf on the live page and its update from there. The page asks for three things:
+//! The version of tf on the page and its update from there. The page asks for three things:
 //! `check` compares the version of the server with the one of the repository, `update` runs `tf
 //! update`, and `restart` does not wait for the plans. Nothing is asked of the repository before the
 //! owner clicks `check for updates`.
@@ -6,7 +6,7 @@
 //! After the update the server restarts itself with the new `tf`, once no agent plans: a plan lives in
 //! the memory of the server. The page loads itself again when it sees another version.
 
-use crate::live::{detach, Shared};
+use crate::ui::{detach, Shared};
 use crate::{update, version};
 use serde_json::{json, Value};
 use std::fs::File;
@@ -187,7 +187,7 @@ fn install(shared: &Shared, with: &With) -> Result<(), String> {
         thread::sleep(LOOK);
     }
     // it ends this server, so it must not be its child in any way that counts
-    let cmd = with.tf(&["live", "restart", "--no-open"], out);
+    let cmd = with.tf(&["ui", "restart", "--no-open"], out);
     let started = cmd.and_then(|mut c| {
         detach(&mut c);
         c.spawn()
@@ -203,7 +203,7 @@ fn install(shared: &Shared, with: &With) -> Result<(), String> {
         thread::sleep(LOOK);
     }
     Err(see(format!(
-        "installed, but the live did not restart, {}",
+        "installed, but the ui did not restart, {}",
         last_line(&log)
     )))
 }

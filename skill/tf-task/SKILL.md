@@ -34,9 +34,9 @@ and before reading the code; the plan names the custom skills it applies, or say
    `tf`, from `tf context <id>` outwards, and stop at the first level that is enough. For a finished task
    the work builds on or changes, `tf work <id>` names the files before you search the code for them.
    Plan (plan mode, rule 3) the implementation and ask about anything it leaves open (rule 13 of
-   `tf`: the tasks the plan derives go to the live page with `tf plan`, the questions with
+   `tf`: the tasks the plan derives go to the page with `tf plan`, the questions with
    `AskUserQuestion`, always with options);
-   read the tasks the owner picked (`tf session picked`) and start the live session with them (rule 12 of
+   read the tasks the owner picked (`tf session picked`) and start the ui session with them (rule 12 of
    `tf`) before plan mode; implement only after the owner approves the plan. The plan covers the open tasks behind the
    task as the skill `tf` says (`## deps`): the order, any `[rip]` task, any `[backlog]` task it promotes, a
    job it runs, and where it proposes to stop. It ends with `## End`, how the session ends as the owner chose (`tf-followup`, rule 8), and the list `## Steps` (rule 13 of `tf`). Implement them in that order and close each as
@@ -45,11 +45,11 @@ and before reading the code; the plan names the custom skills it applies, or say
 
 ## Draft (`[draft]`)
 
-A draft is a task the owner typed (`tf new` without `--agent`, or the window `new task` of the live page): its
+A draft is a task the owner typed (`tf new` without `--agent`, or the window `new task` of the page): its
 words are raw, and its links and projects were not looked at. It has no tags but the ones the owner gave, which stay. A draft the owner groomed on the page is a `[todo]` already,
 with an `A:` note that has the original wording: it is worked as any task. A draft is worked as a task above, and
 the first step of its plan, before the code is read, is the preparation. It starts with `tf plan groomed -`
-(rule 13 of `tf`): the grooming of the live already made a title, a description, tags and links of the draft, and
+(rule 13 of `tf`): the grooming of the ui already made a title, a description, tags and links of the draft, and
 they are in the plan. Check them by the points below, send only what you change, and do all of it yourself for a
 draft that was not groomed:
 
@@ -67,7 +67,7 @@ draft that was not groomed:
   (`--before`), and for a bug what caused it (`--cause`), found by the search of rule 9, each with its reason; and the projects the agent
   spots. When nothing is found the plan says what was searched. The mapping is a start: the
   planning that follows may change it or add to it;
-* the agent sends what it changed to the live page at once, the whole rework of that draft (rule 13 of `tf`), so that the draft stands in
+* the agent sends what it changed to the page at once, the whole rework of that draft (rule 13 of `tf`), so that the draft stands in
   its tree while the planning goes on, and sends it again, in full, when the planning changes it:
 
   ```
@@ -79,7 +79,7 @@ draft that was not groomed:
 * the plan shows the title, the description, the tags and the links as they stand; approving the
   plan approves them (rule 2). `tf plan commit -`, the first action after the approval, writes
   them, turns the draft to `[todo]` and keeps the original title and description in an `A:` note by
-  itself (never copy them by hand). With no live view the agent runs `tf prepare <id>` with the same
+  itself (never copy them by hand). With no ui the agent runs `tf prepare <id>` with the same
   options instead. A project chip is written by hand after it. A plan that is discarded leaves the
   draft as it was.
 

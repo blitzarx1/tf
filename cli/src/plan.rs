@@ -1,9 +1,9 @@
 //! The plan of a session while the agent is in plan mode, and `tf plan`: the agent proposes the
-//! tasks it derives and asks questions, the owner declines, edits and answers on the live page, and
+//! tasks it derives and asks questions, the owner declines, edits and answers on the page, and
 //! nothing touches `tf.md` until the plan is approved. Then `tf plan commit` writes the proposals
 //! that stand and the answers in one batch, under the lock of the file (`tfmd::lock`).
 //!
-//! The plan lives in the memory of the live server only (`live::State::plans`): never in `.tf.db`,
+//! The plan lives in the memory of the server only (`ui::State::plans`): never in `.tf.db`,
 //! never in a file. A restart of the server loses the plan in progress and the agent proposes it
 //! again; `tf.md` is the only place that holds a task.
 
@@ -24,7 +24,7 @@ pub const USAGE: &str =
        tf plan discard <session>
        tf plan show <session>
   While the agent is in plan mode nothing is written to tf.md. add proposes a task: it shows on the
-  live page in the session, where the owner declines or edits it. It returns a key
+  page in the session, where the owner declines or edits it. It returns a key
   (`p1`); --after may name a proposal of the same plan by its key. The questions of the plan are
   the ones the model asks with its own tool, with options (`tf hook`); they have the keys `q1`,
   `q2`. <session> is `-`: the session of the Claude Code conversation the command runs in, also before
@@ -54,7 +54,7 @@ pub const USAGE: &str =
   discard   forget the plan without writing anything
   show      print a plan the owner saved (`save as plan` on the page): its tasks, then its text. When
             a task was changed since, it says which and fails: the plan is outdated
-  With no live view running the commands print nothing and succeed; only commit and show say so and
+  With no ui running the commands print nothing and succeed; only commit and show say so and
   fail: commit writes nothing, and the agent writes the tasks with `tf new`.";
 
 /// The first id of what is not a task: a proposal, a question. A task
@@ -618,7 +618,7 @@ pub fn parse_prepare(body: &str) -> Result<Rework, &'static str> {
     Ok(d)
 }
 
-/// What the cli asks the live to do.
+/// What the cli asks the ui to do.
 #[derive(Debug, PartialEq)]
 enum Cmd {
     /// A request to the server: method, path, body, and the tags it gives to a task.
@@ -906,8 +906,8 @@ pub fn write(
     Ok((msg, ids))
 }
 
-/// The one thing to say with no live view: the agent has to write the tasks itself.
-const NO_LIVE: &str = "no live view is running: nothing to commit, write the tasks with `tf new` and the drafts with `tf prepare`";
+/// The one thing to say with no ui: the agent has to write the tasks itself.
+const NO_UI: &str = "no ui is running: nothing to commit, write the tasks with `tf new` and the drafts with `tf prepare`";
 
 pub fn run(args: &[String]) -> ExitCode {
     let stdin = || {
@@ -933,13 +933,11 @@ pub fn run(args: &[String]) -> ExitCode {
     let Some(port) = session::port() else {
         return match cmd {
             Cmd::Commit(_) => {
-                eprintln!("tf plan: {NO_LIVE}");
+                eprintln!("tf plan: {NO_UI}");
                 ExitCode::FAILURE
             }
             Cmd::Show(_) => {
-                eprintln!(
-                    "tf plan: no live view is running, and the saved plans are there: `tf live`"
-                );
+                eprintln!("tf plan: no ui is running, and the saved plans are there: `tf ui`");
                 ExitCode::FAILURE
             }
             _ => ExitCode::SUCCESS,
@@ -1004,15 +1002,15 @@ pub fn run(args: &[String]) -> ExitCode {
                     }
                     ExitCode::SUCCESS
                 }
-                Ok(Some((code, text))) => fail(format!("the live view answered {code}: {text}")),
+                Ok(Some((code, text))) => fail(format!("the ui answered {code}: {text}")),
                 Err(e) => fail(e),
             }
         }
         // with nothing to say it is no failure: the agent maps and reworks the task by itself
         Cmd::Guess(ref g) | Cmd::Groomed(ref g) => {
             let (what, wait) = match cmd {
-                Cmd::Groomed(_) => ("groomed", crate::live::GROOMED_WAIT),
-                _ => ("guess", crate::live::GUESS_WAIT),
+                Cmd::Groomed(_) => ("groomed", crate::ui::GROOMED_WAIT),
+                _ => ("guess", crate::ui::GUESS_WAIT),
             };
             let r = session::Request {
                 method: "GET",
@@ -1033,7 +1031,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 ExitCode::SUCCESS
             }
             Ok(None) => ExitCode::SUCCESS,
-            Ok(Some((code, text))) => fail(format!("the live view answered {code}: {text}")),
+            Ok(Some((code, text))) => fail(format!("the ui answered {code}: {text}")),
             Err(e) => fail(e),
         },
         Cmd::Show(g) => match ask("GET", format!("/plan/{g}/saved"), String::new()) {
@@ -1049,8 +1047,8 @@ pub fn run(args: &[String]) -> ExitCode {
                 ))
             }
             Ok(Some((404, _))) => fail(format!("no saved plan of the session {g}")),
-            Ok(Some((code, text))) => fail(format!("the live view answered {code}: {text}")),
-            Ok(None) => fail("the live view does not answer".into()),
+            Ok(Some((code, text))) => fail(format!("the ui answered {code}: {text}")),
+            Ok(None) => fail("the ui does not answer".into()),
             Err(e) => fail(e),
         },
         Cmd::Commit(g) => {
@@ -1068,15 +1066,15 @@ pub fn run(args: &[String]) -> ExitCode {
             match ask("POST", format!("/plan/{g}/committed"), body) {
                 Ok(Some((200, _)) | None) => ExitCode::SUCCESS,
                 Ok(Some((code, text))) => fail(format!(
-                    "written, but the live view was not told: it answered {code}: {text}"
+                    "written, but the ui was not told: it answered {code}: {text}"
                 )),
-                Err(e) => fail(format!("written, but the live view was not told: {e}")),
+                Err(e) => fail(format!("written, but the ui was not told: {e}")),
             }
         }
     }
 }
 
-/// A saved plan as the live gives it (`<task> <mark>` lines, an empty line, the text): its tasks,
+/// A saved plan as the ui gives it (`<task> <mark>` lines, an empty line, the text): its tasks,
 /// the ones that are not as they were or are gone, and the text.
 fn shown<'a>(text: &'a str, world: &crate::tfmd::World) -> (Vec<&'a str>, Vec<&'a str>, &'a str) {
     let (marks, plan) = text.split_once("\n\n").unwrap_or((text, ""));
@@ -1106,7 +1104,7 @@ struct Written {
 }
 
 impl Written {
-    /// What the live is told: the ids on the first line, then a line `<key> <id>` for each proposal.
+    /// What the ui is told: the ids on the first line, then a line `<key> <id>` for each proposal.
     fn body(&self) -> String {
         let keys = self.keys.iter().map(|(k, id)| format!("{k} {id}\n"));
         let ids: Vec<String> = self.ids.iter().map(u64::to_string).collect();
@@ -1114,7 +1112,7 @@ impl Written {
     }
 }
 
-/// One request to the live: the method, the path and the body; None when no live runs.
+/// One request to the ui: the method, the path and the body; None when no ui runs.
 type Ask<'a> = dyn Fn(&'static str, String, String) -> Result<Option<(u16, String)>, String> + 'a;
 
 /// Writes the plan of the session `g` to the `tf.md` at `path`. The lock is held from the read of
@@ -1125,8 +1123,8 @@ fn commit(path: &std::path::Path, g: &str, cmd: &str, ask: &Ask) -> Result<Writt
     let msg = task::edit_path(cmd, path, |doc, others| {
         let (tasks, plan) = match ask("GET", format!("/plan/{g}"), String::new())? {
             Some((200, text)) => (tasks_of(&text), Plan::decode(&text)),
-            Some((code, text)) => return Err(format!("the live view answered {code}: {text}")),
-            None => return Err(NO_LIVE.into()),
+            Some((code, text)) => return Err(format!("the ui answered {code}: {text}")),
+            None => return Err(NO_UI.into()),
         };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1143,7 +1141,7 @@ fn commit(path: &std::path::Path, g: &str, cmd: &str, ask: &Ask) -> Result<Writt
 }
 
 /// `save as plan`, which the owner chose on the page: the plan of the Claude Code session `claude`
-/// is written to the `tf.md` at `path` as `tf plan commit` does, and the live keeps its text. The
+/// is written to the `tf.md` at `path` as `tf plan commit` does, and the ui keeps its text. The
 /// process that holds the plan runs it (`tf hook`, `tf host`): the server writes no `tf.md`, and
 /// the model has no part in it.
 pub fn save(port: u16, path: &std::path::Path, claude: &str) -> Result<(), String> {
@@ -1163,11 +1161,9 @@ pub fn save(port: u16, path: &std::path::Path, claude: &str) -> Result<(), Strin
     match ask("POST", "/plan/-/saved".into(), w.body())? {
         Some((200, _)) => Ok(()),
         Some((code, text)) => Err(format!(
-            "the tasks are written, but the live view did not keep the plan: {code}: {text}"
+            "the tasks are written, but the ui did not keep the plan: {code}: {text}"
         )),
-        None => {
-            Err("the tasks are written, but the live view is gone: the plan is not kept".into())
-        }
+        None => Err("the tasks are written, but the ui is gone: the plan is not kept".into()),
     }
 }
 
@@ -1179,7 +1175,7 @@ mod tests {
     fn add(plan: &mut Plan, title: &str, after: &[&str]) -> String {
         plan.step(Event::Add {
             title: title.into(),
-            tags: vec!["live".into()],
+            tags: vec!["ui".into()],
             after: after.iter().map(|s| s.to_string()).collect(),
             desc: "line one\nline two".into(),
         })
@@ -1327,11 +1323,11 @@ mod tests {
         assert!(msg.starts_with("created 2"), "{msg}");
         let text = doc.render();
         assert!(
-            text.contains("## [todo] one\n`100` `live`\\\n`<10`\n\nline one line two"),
+            text.contains("## [todo] one\n`100` `ui`\\\n`<10`\n\nline one line two"),
             "{text}"
         );
         assert!(
-            text.contains("## [todo] two\n`101` `live`\\\n`<100`"),
+            text.contains("## [todo] two\n`101` `ui`\\\n`<100`"),
             "{text}"
         );
         assert!(!text.contains("dropped") && !text.contains("never answered"));
@@ -1344,7 +1340,7 @@ mod tests {
         Rework {
             id,
             title: title.into(),
-            tags: vec!["live".into()],
+            tags: vec!["ui".into()],
             after: vec![],
             before: vec![],
             cause: vec![],
@@ -1395,7 +1391,7 @@ mod tests {
         );
         let text = doc.render();
         assert!(
-            text.contains("## [todo] the thing\n`10` `!bug` `live`\\\n`<100` `>12` `^100` `^12`\n"),
+            text.contains("## [todo] the thing\n`10` `!bug` `ui`\\\n`<100` `>12` `^100` `^12`\n"),
             "{text}"
         );
         assert!(text.contains("A: Original wording: teh thing"), "{text}");
@@ -1404,7 +1400,7 @@ mod tests {
 
     #[test]
     fn every_answered_question_becomes_a_closed_question_of_the_task_it_names() {
-        let src = "## [todo] goal\n`10` `live`\n\nBody.\n\n## [done] old\n`5` `cli`\\\n`<4`\\\n`@1234567`\n\n## [done] older\n`4`\n";
+        let src = "## [todo] goal\n`10` `ui`\n\nBody.\n\n## [done] old\n`5` `cli`\\\n`<4`\\\n`@1234567`\n\n## [done] older\n`4`\n";
         let mut doc = Document::parse(src);
         let mut p = Plan::default();
         add(&mut p, "one", &[]);
@@ -1454,12 +1450,12 @@ mod tests {
         );
         assert_eq!(ids, [100, 103, 102, 101]);
         let text = doc.render();
-        let first = "## [done] which db does it get?\n`103` `!question` `cli`\\\n`^4` `^100`\n\nTask 5: It has no store. Which db does it get? It stays. (from ^4, ^p1, ^77)\n\n* sqlite (Recommended): a file\n* none\n\n<details><summary>C</summary>\n\nC: sqlite,\n\n   my own words\n\n</details>\n\n## [done] now or later?\n`102` `!question` `live`\\\n`^10`\n";
+        let first = "## [done] which db does it get?\n`103` `!question` `cli`\\\n`^4` `^100`\n\nTask 5: It has no store. Which db does it get? It stays. (from ^4, ^p1, ^77)\n\n* sqlite (Recommended): a file\n* none\n\n<details><summary>C</summary>\n\nC: sqlite,\n\n   my own words\n\n</details>\n\n## [done] now or later?\n`102` `!question` `ui`\\\n`^10`\n";
         assert!(text.contains(first), "{text}");
-        assert!(text.contains("## [done] API or cli?\n`101` `!question` `live`\\\n`^10`\n"));
-        assert!(text.contains("## [todo] goal\n`10` `live`\\\n`<102`\n\nBody."));
+        assert!(text.contains("## [done] API or cli?\n`101` `!question` `ui`\\\n`^10`\n"));
+        assert!(text.contains("## [todo] goal\n`10` `ui`\\\n`<102`\n\nBody."));
         assert!(
-            text.contains("## [todo] one\n`100` `live`\\\n`<101`\n"),
+            text.contains("## [todo] one\n`100` `ui`\\\n`<101`\n"),
             "{text}"
         );
         assert!(
@@ -1520,13 +1516,13 @@ mod tests {
         p.step(asked("What now")).unwrap();
         p.step(Event::Answer("q1".into(), "a".into())).unwrap();
         let mut doc = Document::parse(
-            "## [todo] a\n`1` `live`\n\n## [todo] b\n`2` `cli`\n\n## [done] c\n`3` `old`\n\n## [todo] other\n`4`\n",
+            "## [todo] a\n`1` `ui`\n\n## [todo] b\n`2` `cli`\n\n## [done] c\n`3` `old`\n\n## [todo] other\n`4`\n",
         );
         let (_, ids) = write(&mut doc, &Others::default(), &p, &[1, 2, 3], 200).unwrap();
         let of = |id: u64| &doc.tasks[doc.find(id).unwrap()];
         assert_eq!((&of(1).blocked_by, &of(2).blocked_by), (&ids, &ids));
         assert!(of(3).blocked_by.is_empty() && of(4).blocked_by.is_empty());
-        assert_eq!(of(ids[0]).tags, ["live", "cli"]);
+        assert_eq!(of(ids[0]).tags, ["ui", "cli"]);
     }
 
     #[test]
@@ -1563,13 +1559,13 @@ mod tests {
         let no = || Ok(String::new());
         let c = |v: &[&str]| parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), no);
         let Cmd::Send(m, path, body, tags) =
-            c(&["add", "5", "a title", "-t", "live", "--after", "p1"]).unwrap()
+            c(&["add", "5", "a title", "-t", "ui", "--after", "p1"]).unwrap()
         else {
             panic!()
         };
         assert_eq!((m, path.as_str()), ("POST", "/plan/5/add"));
-        assert_eq!(body, "title: a title\ntag: live\nafter: p1\n\n");
-        assert_eq!(tags, ["live"]);
+        assert_eq!(body, "title: a title\ntag: ui\nafter: p1\n\n");
+        assert_eq!(tags, ["ui"]);
         assert_eq!(c(&["commit", "5"]).unwrap(), Cmd::Commit("5".into()));
         // the plan of the Claude Code session that asks
         assert_eq!(c(&["commit", "-"]).unwrap(), Cmd::Commit("-".into()));

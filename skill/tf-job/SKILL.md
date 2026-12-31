@@ -15,7 +15,7 @@ the custom skills it applies, or says none was found.
 
 A job is written as `[todo]` with the type `!job` right after its id, in the last group of the file, when the owner or the agent proposes it and the owner approves
 (`base.md`, `## jobs`, and rule 2): `tf new <title> --agent --job -d -` does it. The owner may also write one
-in the window `new task` of the live page. The plan that creates it says which kind it is; approving the
+in the window `new task` of the page. The plan that creates it says which kind it is; approving the
 plan approves the kind.
 
 Prefer a script job for a mechanical, repeatable step: it is deterministic and saves tokens. Keep

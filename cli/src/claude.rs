@@ -1,4 +1,4 @@
-//! The agent the live orchestrator starts for a play: Claude Code. It is
+//! The agent the ui orchestrator starts for a play: Claude Code. It is
 //! started in the background in plan mode. Its questions and its plan wait on the page (`tf host`,
 //! its permission host), and after `start implementation` it goes on with the work, in the auto mode
 //! of Claude Code. For a plan the owner saved it is started in that mode at once, with nothing but
@@ -16,7 +16,7 @@
 //! from another agent and from an editor that never reads the startup files of the shell.
 
 use crate::models::Model;
-use crate::{host, live};
+use crate::{host, ui};
 use serde_json::json;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -74,7 +74,7 @@ pub fn start_line(
 
 /// What an agent that answers in an ended session is told beside its conversation: where it is, and what becomes
 /// of new work.
-const TALK: &str = "The owner writes to you on the live page of tf, in a session that has ended. Answer in this turn. There is no plan mode and no question tool: what you need to know you ask in your answer. A small thing the owner asks for you do at once, as in a terminal. Work that needs a plan, and a bug that comes up, you write as a draft: `tf new <title> -d -` without --agent, in the words of the owner; tf attaches it to this session, and the owner starts its planning on the page. Run no `tf session` and no `tf plan` command: the session stays ended.";
+const TALK: &str = "The owner writes to you on the page of tf, in a session that has ended. Answer in this turn. There is no plan mode and no question tool: what you need to know you ask in your answer. A small thing the owner asks for you do at once, as in a terminal. Work that needs a plan, and a bug that comes up, you write as a draft: `tf new <title> -d -` without --agent, in the words of the owner; tf attaches it to this session, and the owner starts its planning on the page. Run no `tf session` and no `tf plan` command: the session stays ended.";
 
 /// The shell line that has Claude Code answer the owner in the conversation `session`, which ended; the words
 /// come on its standard input.
@@ -94,7 +94,7 @@ fn quote(s: &str) -> String {
 }
 
 /// The shell line the owner pastes in a terminal to open the session `session` of Claude Code
-/// there; `tf resume` ends the agent the live runs on it first, so that it is never open twice.
+/// there; `tf resume` ends the agent the ui runs on it first, so that it is never open twice.
 pub fn resume_line(session: &str) -> String {
     format!("tf resume {session}")
 }
@@ -149,7 +149,7 @@ fn path_said_by(mut cmd: Command, timeout: Duration) -> Result<String, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     // no terminal for an interactive shell to take
-    live::detach(&mut cmd);
+    ui::detach(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("cannot start it: {e}"))?;
     let out = child.stdout.take().expect("the output is piped");
     let (tx, rx) = mpsc::channel();

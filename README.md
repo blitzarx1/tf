@@ -36,11 +36,11 @@ Three values guide tf, in order of priority:
 ## Install
 
 tf lives in one place, `$HOME/.tf`, wherever you start the agent. It needs `git`, `cargo`
-(https://rustup.rs) and a C compiler (`cc`: SQLite is built into the cli) and, to build the live
+(https://rustup.rs) and a C compiler (`cc`: SQLite is built into the cli) and, to build the ui
 ui, the wasm target and `wasm-bindgen-cli`
 (`rustup target add wasm32-unknown-unknown`, `cargo install wasm-bindgen-cli --version <v> --locked`;
 the build prints the exact version). The installer fails with a link or the command if one is
-missing, before it changes anything. The first build compiles the live ui for wasm and takes
+missing, before it changes anything. The first build compiles the ui for wasm and takes
 minutes; the installer and `tf update` print their steps and cargo's progress.
 
 ```bash
@@ -85,7 +85,7 @@ there; nothing that exists is written over, and without a flag nothing more is m
 * `--grow` starts with the draft `grow the seed`: play it, and an agent reads the project and proposes its skills, its settings and
   a fuller `AGENTS.md` in a plan.
 
-The live page does the same with a form, `seed a project`, which has the settings of the project (`tf config`) too.
+The page does the same with a form, `seed a project`, which has the settings of the project (`tf config`) too.
 
 `tf init --codegraph` also makes an index of the code with [codegraph](https://github.com/colbymchenry/codegraph), in a project
 that has a `.tf` already too. It is optional, and tf does not install it (`npm i -g @colbymchenry/codegraph`): without it nothing is
@@ -157,19 +157,19 @@ lands in another file in silence. The agent uses them so that every agent does t
   below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
   instead of the checkout, so the same commit gives the same picture whatever is checked out; a
   `.tf` outside a git repository ignores it, with a note on stderr.
-* `tf live [--port <n>] [--no-open]` opens the live picture of the task graph: one
+* `tf ui [--port <n>] [--no-open]` opens the picture of the task graph: one
   view for the whole machine, with the tasks of every registered `.tf` (`tf roots`) and the sessions
   of every agent side by side. The first call starts the server, detached from its caller, on
   `127.0.0.1` (default port 7878, any free one when it is taken), prints the url and returns; a
   later call, from any project or agent, finds that server and returns its url. The browser is
-  opened only when no page is connected yet; the tab is named `tf live`. The server reads the index
+  opened only when no page is connected yet; the tab is named `tf ui`. The server reads the index
   again as it goes, so a `tf init` or a `tf sync` shows up by itself, and it follows every `tf.md`
   as it changes. A task shows its project: the home folder of its `.tf`, joined with its project
   chip when it has one, relative to `~` (`dev/app`). The picture is the `tf.md` on the disk,
   whatever branch is checked out: nothing is compared with git, and a closed task unblocks the next
-  ones at once. It never writes a `tf.md`; the port and the pid are in `~/.tf/.live`, the
-  output of the server in `~/.tf/.live.log`. `tf live stop` stops the server;
-  `tf live restart` (with the same options as `tf live`) stops it and starts a new one on the same
+  ones at once. It never writes a `tf.md`; the port and the pid are in `~/.tf/.ui`, the
+  output of the server in `~/.tf/.ui.log`. `tf ui stop` stops the server;
+  `tf ui restart` (with the same options as `tf ui`) stops it and starts a new one on the same
   port, for example after `tf update`: an open page connects to it by itself, and loads itself again
   when the version is another one (not while you type). Under the logo four numbers
   count, in every project, the sessions that groom, the ones that plan, the saved plans, and the sessions that implement,
@@ -177,11 +177,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   them the page shows the version of tf
   that runs: bright for a stable one (a commit with a semver tag, `v0.3.0`), faded for a dev one, with the time of its commit. `check
   for updates` beside it asks the repository which version `main` has, with one `git ls-remote` that
-  sends nothing of yours; the live asks it on this click only, never by itself. When `main` has another
-  one, `update to ...` runs `tf update` (its output is in `~/.tf/.update.log`) and restarts the live. The
+  sends nothing of yours; the ui asks it on this click only, never by itself. When `main` has another
+  one, `update to ...` runs `tf update` (its output is in `~/.tf/.update.log`) and restarts the ui. The
   restart waits while an agent plans, or works in the background, because it would lose the plan;
   `restart now` does not wait. The state of the
-  live view is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
+  ui is kept in `~/.tf/.tf.db` (SQLite, written by the server only): the sessions and
   their history are there again when a server starts, and a session that ran goes on, its agent
   speaks to the new server; the layout of the page is kept there too, and the log of each session:
   what you and the agent said and the `tf` calls the agent made, with their output, read from the
@@ -192,15 +192,15 @@ lands in another file in silence. The agent uses them so that every agent does t
   task (the logs of sessions that are gone with it are not read again). An agent the server had started and that still planned when the server stopped is
   shown as `failed` (its plan has nobody to approve it), and one that implemented as `stopped` (it
   may still work), with the line that resumes it.
-* The agent the live starts by itself is Claude Code. The server of
-  `tf live` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
+* The agent the ui starts by itself is Claude Code. The server of
+  `tf ui` is the orchestrator of the plays, a rule of the cli with no reasoning in it: a play of
   the page runs `claude` in the background, in plan mode (it changes nothing before you approve
   the plan), in a new session, or in the one its tasks have when you choose to go on in its conversation. So you can plan many tasks at once, each with an agent of its own; a task that is being
   planned is locked, so no two agents plan the same one.
-* You choose the model of an agent the live starts, for the planning in the list of `plan`, where a click
+* You choose the model of an agent the ui starts, for the planning in the list of `plan`, where a click
   on a model starts, and for the implementation above `start implementation`: Opus 5.6 (the default there), Fable 5.2, Sonnet 5.6 or Haiku
   5.5. The hint of each says what it is good for and what a million tokens cost, and the session card names the
-  one that works. The live cannot change the model of a terminal, which keeps its own. A plan made in a terminal has `this terminal` as its first choice. When the plan starts with the model that made it, the same agent goes on; with another one, or for
+  one that works. The ui cannot change the model of a terminal, which keeps its own. A plan made in a terminal has `this terminal` as its first choice. When the plan starts with the model that made it, the same agent goes on; with another one, or for
   another model than the terminal has, the plan is saved and a new agent reads and implements it, on the same
   card and in the same log. When that start is refused, the plan stays saved and the card says why.
 * A draft you plan without `groom` is groomed all the same, by the hook `groom`, as the first step of its session: the
@@ -223,16 +223,16 @@ lands in another file in silence. The agent uses them so that every agent does t
 
   The block says which session it waits for and why. A session whose agent went away without its end
   holds the repository until `tf session end <session>`. A plan you approve in the terminal, and
-  `tf -p` typed there, are your own word: the live does not stop them.
+  `tf -p` typed there, are your own word: the ui does not stop them.
 * How far the work is stands in one form everywhere: the stages `groom`, `plan`, `implement` and `finalize`, each with a sign:
   done, goes on now (a full circle), waits for you (a half one), to come, skipped, failed. The card of a session has them in one row, its details and
   the details of a task under each other, with the time the agent worked. A task may be
   groomed, planned and implemented in sessions of their own, and a stage may come again: under each stage stand all the sessions that were
   in it with the task, the newest first, with their age (`now` for the one that is there), and a click focuses one, also in the history. Under `implement` stand the steps of the plan, the numbered list
   `## Steps` at its end: the agent says which one it works (`tf session step - <n>`), and a step is done when the next one
-  starts or its tasks are closed. A plan with no such list has its tasks as steps. The live works all of this out by rule; no model is asked. A
+  starts or its tasks are closed. A plan with no such list has its tasks as steps. The ui works all of this out by rule; no model is asked. A
   session of a version that did not keep the stages shows its tasks only.
-* How the agent of the live goes on.
+* How the agent of the ui goes on.
   The page shows it on a session block: the agent, its model and the stages. While it plans its questions
   wait on the page, with their options and a field for your own answer, and so does the
   plan, with `start implementation` and `keep planning`; then it implements, and finalizes
@@ -251,16 +251,16 @@ lands in another file in silence. The agent uses them so that every agent does t
   what was left, or plans the open tasks when there was no approved plan. `tf session continue|restart <session>`
   does the same in a terminal. `continue in terminal` ends the agent
   while it waits. On its own row the block has the id of the Claude Code session: a click copies
-  `tf resume <session>`, to paste in a terminal, at any time. A session has one agent: when the live
+  `tf resume <session>`, to paste in a terminal, at any time. A session has one agent: when the ui
   still runs it in the background, `tf resume` ends that agent first, and the terminal goes on with
   its work in the same mode (the step it was in is done again). A session that is open in another
   terminal is not opened twice. The command sets `TF_AGENT_RUN` for
-  the session it opens, so the live knows the resumed session as the one it started: the block turns
+  the session it opens, so the ui knows the resumed session as the one it started: the block turns
   to `resumed`, and whatever tasks that session starts with, it stays one session on the page. A
   session resumed another way (the picker of `claude --resume`) is known by its Claude Code session: it
   goes on in the old one when it starts with one of its tasks. The
   server starts `claude` with the `PATH` of your login shell (`$SHELL -l -i`, asked once when the
-  server starts), so the `claude` your terminal finds is found wherever `tf live` was run from: a
+  server starts), so the `claude` your terminal finds is found wherever `tf ui` was run from: a
   terminal, an agent, an editor that never reads the startup files of the shell. The server answers only requests that name it as their host
   and, for a change, come from its own page or from the cli: a page of another site cannot make it
   start an agent.
@@ -283,9 +283,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   Each question is in the log of the session on the page, with its output, and the statistics of the session sum them by command:
   how many, how long they took, and how much the agent read. The ones of its subagents are not counted.
 * `tf plan add|prepare|list|answers|changes|commit|discard <session> ...` is the channel of plan mode: while the
-  agent plans it proposes the tasks it derives; they show on the live page, in
+  agent plans it proposes the tasks it derives; they show on the page, in
   the session, with the questions of the plan, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
-  proposals live in the memory of the live server, never in `.tf.db`). At the approval, `tf plan
+  proposals live in the memory of the server, never in `.tf.db`). At the approval, `tf plan
   commit` writes the proposals that stand and the answers in one batch
   under a lock of the file; every writer of a `tf.md` takes that lock, so two agents queue, and `tf
   plan changes <n>` tells an agent what the others wrote meanwhile. Each question you answered becomes
@@ -347,13 +347,13 @@ lands in another file in silence. The agent uses them so that every agent does t
     fails the plan stays with its session, which can be continued or restarted. `plan again` plans the tasks anew, `discard` forgets the plan and leaves
     the tasks. You may groom or plan one of the tasks again meanwhile: when that is done, or when another session began to implement one, the
     plan cannot start any more; a planning that broke off takes nothing from it.
-  * `queue`, beside `start implementation` and on a saved plan, saves the plan and has the live start it in its
+  * `queue`, beside `start implementation` and on a saved plan, saves the plan and has the ui start it in its
     turn, with the model and the agent you picked. Each project (the home folder of a `.tf`) has one queue of at most 10 plans, first
     in, first out: the first one starts when no implementation holds it, which is at once when nothing runs. A session holds
     the queue until it ends. How it ends is in its plan, so the queue goes on without you; only when that end no longer fits does it wait for your answer. When an implementation fails, the queue
     waits until you continue, restart or end that session. The card says `queued 2 of 5` and what it waits for, and
     `planned` lists the queue first. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the
-    next one starts. A restart of the live keeps the queue.
+    next one starts. A restart of the ui keeps the queue.
   * `add to plan` (`add 3 tasks to plan`) is on the card of a session while tasks are selected in the graph, until its plan is
     approved: the tasks join the session, and there is one plan for all of them. An agent that plans hears of them with its next question or
     plan, and thinks again, so the button asks you first. A plan or a question that waits for you goes back to the agent at once, with
@@ -361,9 +361,9 @@ lands in another file in silence. The agent uses them so that every agent does t
     you picked on the card. A session that grooms has `add to grooming`: each task is groomed by itself, and nothing begins again. A task of another
     project, of another running session or one that is done is not added: the hover says why.
 
-  While the page has a question, the terminal waits. It asks by itself, as without tf, when no live
+  While the page has a question, the terminal waits. It asks by itself, as without tf, when no ui
   runs, when no page is open, when you say so on the page, and after 10 minutes. Questions outside
-  plan mode come to the page only from a session it shows. For an agent the live started in the
+  plan mode come to the page only from a session it shows. For an agent the ui started in the
   background `tf host` does the same, with no terminal to go back to: Claude Code gives a `claude -p`
   its questions and the approval of its plan only when a program answers for the owner.
 
@@ -374,7 +374,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   is the login with a Claude subscription: it opens the browser, and the page has the address too and
   `cancel`. `log out` asks once more when sessions run, for they may fail; tf leaves them alone. With the
   details hidden a dot beside the chevron of the details says the state: green for logged in, red for not. All of it is `claude auth`: tf asks it
-  when the live starts, when a page connects and when an agent failed, and keeps nothing of the account.
+  when the ui starts, when a page connects and when an agent failed, and keeps nothing of the account.
 * When anything waits for you and the page is not in focus, the browser notifies you: a question, a plan to approve or to start,
   a grooming to accept, tasks to plan next, an agent that failed, a login. A click on the notification brings the page to the front and opens
   that session. Turn them on once with `notifications: turn on` under the account; turn them off in the site settings of the browser. The page
@@ -386,7 +386,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   draft of this session: you start its planning when you want, and by default it goes on in the same session and
   conversation. When you had put the session into the history, only the new tasks are in it again.
 * `tf session start <id>...`, `tf session update <session> <id> working|blocked|done` (or `--add <id>`), `tf session step <session> <n>`,
-  `tf session finalize <session>` (the work is done, and the end you chose begins) and `tf session end <session>` connect the agent to the running `tf live` (`<session>` is the number `start` prints, which never changes, or `-`: the agent's own running session): it hands its tasks over
+  `tf session finalize <session>` (the work is done, and the end you chose begins) and `tf session end <session>` connect the agent to the running `tf ui` (`<session>` is the number `start` prints, which never changes, or `-`: the agent's own running session): it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of
   several agents and projects show side by side. An agent has one running session: when it starts again
@@ -404,7 +404,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   the details of the session and in the details of the task. The tasks that your approved plan
   writes join the session, and so do the open tasks that block one of its tasks.
 
-  The live keeps the sessions of a task apart by rule, and says the reason when it refuses:
+  The ui keeps the sessions of a task apart by rule, and says the reason when it refuses:
 
   * a task is in one running session at most, and the next session starts when that one is over: its agent ended, or its grooming was accepted or discarded;
   * a session whose agent is gone does not hold a task: the next one takes it, and the old session ends;
@@ -417,7 +417,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   the task in order with no planning: a clear title and description, its tags and its links. A click opens the list of the models, and
   a click on one starts it, with one session for all of them (one for each project): `default` is the one the hook `groom` names (Haiku), and the pick is not
   kept for the next time. What it finds shows in the graph while it is written, dashed, for nothing of it is in `tf.md`: it is in the memory of the
-  live only, and a restart loses it. The card of the session has one line for it (`groom · 2 of 3 questions await your answer`), and a click on the card opens
+  server only, and a restart loses it. The card of the session has one line for it (`groom · 2 of 3 questions await your answer`), and a click on the card opens
   the full view of the session with the result. There you correct the texts, set the type (when the model finds that another one fits, it is
   suggested, and only your click changes it) and drop a tag or a link with a click, and see
   which model is recommended for the planning. What is unclear is asked as in a planning: each question is a dashed card, and the right bar, in the view of the session or on a click on the card,
@@ -615,7 +615,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   The layout of the page is the owner's: for each tab the place of every card, the zoom and the
   pan stay as they were left. An update of the tasks, a change of tab and a bar that
   opens or closes do not move them, and they are the same after a reload of the page and after
-  `tf live restart`: the page sends a change to the server once the layout has rested
+  `tf ui restart`: the page sends a change to the server once the layout has rested
   for half a second, and the server keeps it in `~/.tf/.tf.db`. A new card gets a place beside
   the cards it is linked to, the others stay, but for the trees that make room
   or go to their place in the order. The view moves only when the owner asks (space, the `fit` box, a
@@ -624,7 +624,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   `restart` of the areas, the sliders of the geometry of the tree), and once for a tab that has
   no layout yet. Two open pages do not follow each other's layout: the last change wins, and a
   reload shows it.
-  With no live view running the commands print nothing and succeed; only `tf plan commit` says so and
+  With no ui running the commands print nothing and succeed; only `tf plan commit` says so and
   fails.
 * every command takes `-h` or `--help`; `tf help [<command>]` prints the same.
 
@@ -663,7 +663,7 @@ tf list --root ~/dev/backend --state all -r auth
 * `-r` / `--regex` uses Rust regex syntax, case sensitive unless you add `(?i)`.
   `--scope header` searches the raw heading and chips (default), `text` the title and
   description, `all` the entire entry including notes.
-* `--search` finds a task as the search of the live page does, with the same code: the letters of
+* `--search` finds a task as the search of the page does, with the same code: the letters of
   each word in order inside one word, all the words in one sentence of the title or of the description, or
   a piece of the id. The closest title comes first, then the closest description. It goes with the filters, not with `--regex` or `--sort`.
 * `--sort file` preserves file order. `id` sorts numerically and `weight` by the number of
@@ -777,17 +777,17 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 
 | You type | The agent |
 |---|---|
-| `tf` | opens the live view (`tf live`, one for every project, the browser tab is named `tf live`) and waits for a message in the agent. A play on the live page starts an agent of its own. It picks nothing by itself: this is the entry of the tf session mode. |
-| `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (`[todo]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the live page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A job is never closed: its run counter goes up. |
+| `tf` | opens the ui (`tf ui`, one for every project, the browser tab is named `tf ui`) and waits for a message in the agent. A play on the page starts an agent of its own. It picks nothing by itself: this is the entry of the tf session mode. |
+| `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the ui (`[todo]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
-| `tf -p <session>` | implements the plan you saved in the session with that number, with no planning; the live runs it when you start a saved plan. |
+| `tf -p <session>` | implements the plan you saved in the session with that number, with no planning; the ui runs it when you start a saved plan. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
 | `tf -j <ref>` | runs the job (`!job`) with that id or description, following its description (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |
 
 After the first `tf` the session is a tf session: you just write. The agent decides whether a message is a
 question, a new task, a job or a follow-up, and records it (asking in one line when unclear); every task of
-the session shows in `tf live`.
+the session shows in `tf ui`.
 
 Edit `tf.md` yourself whenever you like. Add tasks, move them between the statuses by changing the
 pic, write the description under the header and add `C:` comments. The agent answers in `A:`
@@ -943,7 +943,7 @@ skill, or ask the owner for the key. Put the key in the branch name too.
   current folder, up to `~`, and lists the skills `.claude/skills/tf-<project>-*` beside them; the agent says which it
   found and loads those whose description fits the step it is on; it does it in every command, before plan mode;
 * Claude Code looks for skills up to the root of the repository only. So for a `.tf` above its repositories
-  (`~/dev/work` with a repository in `~/dev/work/api`) the live and `tf resume` start it with `--add-dir ~/dev/work`.
+  (`~/dev/work` with a repository in `~/dev/work/api`) the ui and `tf resume` start it with `--add-dir ~/dev/work`.
   **That also lets the agent read and edit files in all of that folder.** In a `claude` you start by hand the
   agent reads such a skill as a file: it works, but the statistics of the session have no tokens for it;
 * a `.tf` serves its file tree: a skill in `~/dev/work/.tf` works for every project below it, as
@@ -953,7 +953,7 @@ skill, or ask the owner for the key. Put the key in the branch name too.
 * it cannot override the owner's approval before a `tf.md` edit, plan mode
   and the owner's choice before a push to the default branch, nor the format of `tf.md`.
 
-**Session hooks**, for a small agent call the live makes by itself at a fixed point of a session: while you type a
+**Session hooks**, for a small agent call the ui makes by itself at a fixed point of a session: while you type a
 new task (`typing`), when you open the list of `plan` for tasks, before there is a session (`groom`), when a task is groomed (`grooming`) and when the
 result is ready (`groomed`), when its planning starts (`planning`), when its plan is ready (`planned`) and when its implementation is over
 (`implemented`). A hook is one file in any `.tf`, `.tf/hook/<name>.md`:

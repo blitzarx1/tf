@@ -1,10 +1,10 @@
-//! `tf host`: the permission host of an agent the live started. Claude Code gives a `claude -p` the
+//! `tf host`: the permission host of an agent the ui started. Claude Code gives a `claude -p` the
 //! tools that need a person (`AskUserQuestion`, `ExitPlanMode`) only when somebody answers for that
 //! person; the start line (`claude::start_line`) names this command as the one who does. It is an
 //! MCP server on stdin and stdout with one tool, `permission`: Claude Code calls it with the tool
 //! call that waits, and it returns the decision.
 //!
-//! A question and a plan go to the live (`POST /host`), which holds them until the owner answers on
+//! A question and a plan go to the ui (`POST /host`), which holds them until the owner answers on
 //! the page, however long it takes. Every other call is denied: there is nobody to ask.
 
 use crate::hook::{self, Reply};
@@ -16,9 +16,9 @@ use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
 pub const USAGE: &str = "usage: tf host <session>
-  Claude Code runs `tf host` by itself, for an agent the live started: an MCP server on stdin and
+  Claude Code runs `tf host` by itself, for an agent the ui started: an MCP server on stdin and
   stdout whose tool `permission` answers for the owner. The questions and the plan of the Claude
-  Code session <session> (a UUID) wait on the live page until the owner answers them there; any
+  Code session <session> (a UUID) wait on the page until the owner answers them there; any
   other call that asks for a permission is denied";
 
 /// The name of the server and of its tool, as Claude Code writes them in one word.
@@ -28,12 +28,12 @@ pub const TOOL: &str = "mcp__tf__permission";
 pub const LONGEST: u64 = i32::MAX as u64;
 
 /// What the agent is told when the page does not answer: the owner goes on in a terminal, or the
-/// live is gone.
+/// ui is gone.
 const OVER: &str = "Nobody answers here any more: the owner goes on with this session in a terminal. End the turn.";
 /// What it is told of a call that would ask for a permission.
 const NOBODY: &str = "This needs a permission, and an agent in the background has nobody to ask. Do not try it again: go on without it, or ask the owner what to do with AskUserQuestion.";
 
-/// The decision on the tool call `input`, from the reply of the live.
+/// The decision on the tool call `input`, from the reply of the ui.
 fn decision(input: &Value, reply: &Reply) -> Value {
     let mut out = json!({"behavior": "allow", "updatedInput": input});
     match reply {
@@ -68,14 +68,14 @@ fn decision(input: &Value, reply: &Reply) -> Value {
     out
 }
 
-/// Asks the live what the owner says to the call; it holds the request until they say it.
+/// Asks the ui what the owner says to the call; it holds the request until they say it.
 fn ask(session: &str, call: &Value) -> Option<Reply> {
     let request = Request {
         method: "POST",
         path: "/host".into(),
         body: json!({
             "hook_event_name": "PreToolUse",
-            // the live reads it for a question only: one asked in plan mode starts a session
+            // the ui reads it for a question only: one asked in plan mode starts a session
             "permission_mode": "default",
             "tool_name": call["tool_name"],
             "tool_input": call["input"],
@@ -104,7 +104,7 @@ fn answer(message: &Value, ask: &dyn Fn(&Value) -> Option<Reply>) -> Option<Valu
         "ping" => json!({}),
         "tools/list" => json!({"tools": [{
             "name": "permission",
-            "description": "Answers for the owner on the tf live page. Only Claude Code calls it.",
+            "description": "Answers for the owner on the tf ui page. Only Claude Code calls it.",
             "inputSchema": {"type": "object"},
         }]}),
         "tools/call" => {
@@ -207,7 +207,7 @@ mod tests {
             Some(Reply::Unsaved("no disk".into())),
         );
         assert_eq!(not["interrupt"], Value::Null);
-        // the owner goes on in a terminal, or the live is gone: the turn ends
+        // the owner goes on in a terminal, or the ui is gone: the turn ends
         for reply in [Some(Reply::Terminal), None] {
             let over = call("ExitPlanMode", plan.clone(), reply);
             assert_eq!(
@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(said["updatedInput"]["answers"]["Which?"], "my own");
         assert_eq!(said["updatedInput"]["questions"], input["questions"]);
         assert_eq!(said["updatedPermissions"], Value::Null);
-        // no reply of the live opens another tool
+        // no reply of the ui opens another tool
         let bash = call("Bash", json!({"command": "ls"}), Some(Reply::Start));
         assert_eq!(bash["behavior"], "deny");
     }

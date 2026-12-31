@@ -1344,9 +1344,9 @@ mod tests {
                 "what should happen to the next queued plans of a…",
             ),
             (
-                "the page of a session draws the title of `tf live --serve` wrong",
+                "the page of a session draws the title of `tf ui --serve` wrong",
                 "",
-                "the page of a session draws the title of tf live",
+                "the page of a session draws the title of tf ui",
             ),
         ] {
             assert_eq!(fit_title(title, end), cut);
@@ -1999,7 +1999,7 @@ mod tests {
     fn a_task_of_the_backlog_is_prepared_and_goes_where_it_is_told() {
         let src = "## [todo] a\n`1`\n\n## [backlog] old\n`2` `!bug` `cli`\n\nBody.\n\n## [backlog] c\n`3`\n\n## [done] d\n`4`\n";
         let n = NewTask {
-            tags: vec!["live".into()],
+            tags: vec!["ui".into()],
             desc: "New.".into(),
             after: vec![4],
             ..NewTask::default()
@@ -2019,10 +2019,7 @@ mod tests {
         ] {
             let d = run(to, "");
             assert_eq!(order(&d), order_of);
-            assert_eq!(
-                lines(&d, 2)[..3],
-                [head, "`2` `!bug` `cli` `live`\\", "`<4`"]
-            );
+            assert_eq!(lines(&d, 2)[..3], [head, "`2` `!bug` `cli` `ui`\\", "`<4`"]);
             let task = &d.tasks[d.find(2).unwrap()];
             assert_eq!(task.description(), "New.");
             assert_eq!(task.notes(), [('A', words.clone())]);

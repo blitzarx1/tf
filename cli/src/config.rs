@@ -42,7 +42,7 @@ the branch, what the options of the end may have, the commands of the deploy and
 
 /// What the settings mean, for the agent: only a project that has settings loads it.
 const MEANING: &str = "\
-The settings of this project (`tf config`, or `project settings` on the live page).
+The settings of this project (`tf config`, or `project settings` on the page).
 
 * branch: `session`
 * push: `offer`

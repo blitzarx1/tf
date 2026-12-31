@@ -1,4 +1,4 @@
-//! How a text finds a task: the one rule of `tf list --search` and of the searches of the live
+//! How a text finds a task: the one rule of `tf list --search` and of the searches of the ui
 //! page, so that both find the same tasks. Pure: the same input gives the same answer.
 
 /// The words of `text`, each with the place of its first letter, sentence by sentence. A sentence

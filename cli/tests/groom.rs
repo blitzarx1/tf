@@ -1,10 +1,10 @@
-//! The live grooms a task with the hook `groom` and writes the accepted result with its own `tf prepare`.
+//! The ui grooms a task with the hook `groom` and writes the accepted result with its own `tf prepare`.
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::{fs, net::TcpStream, process::Command, thread, time::Duration};
 
-/// A fake `$HOME` with a `claude` that says `said`; its live is stopped at the end, also when the test fails.
+/// A fake `$HOME` with a `claude` that says `said`; its server is stopped at the end, also when the test fails.
 struct Home(PathBuf);
 
 impl Home {
@@ -41,7 +41,7 @@ impl Home {
     }
 
     fn call(&self, method: &str, path: &str, body: &str) -> String {
-        let text = fs::read_to_string(self.0.join(".tf/.live")).unwrap();
+        let text = fs::read_to_string(self.0.join(".tf/.ui")).unwrap();
         let port = text.lines().find_map(|l| l.strip_prefix("port=")).unwrap();
         let mut s = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
         let n = body.len();
@@ -68,7 +68,7 @@ impl Home {
 
 impl Drop for Home {
     fn drop(&mut self) {
-        self.tf("live stop");
+        self.tf("ui stop");
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -78,7 +78,7 @@ fn an_accepted_result_is_in_the_file_as_tf_prepare_writes_it() {
     let said = r#"{"tags":["ui"],"after":[7],"before":[],"cause":[],"title":"a clear title","description":"it helps\n\n- a","type":"task","verdict":"rip","why":"7 did it","open":[]}"#;
     let md = "## [draft] raw words\n`30`\nas typed\n\n## [backlog] an old one\n`40`\nold text\n\n## [todo] ready\n`50`\nfirst text\n\n## [done] seven\n`7` `ui`\n";
     let h = Home::new(md, said);
-    assert!(h.tf("live restart --no-open --port 0"));
+    assert!(h.tf("ui restart --no-open --port 0"));
     let file = || fs::read_to_string(h.0.join(".tf/tf.md")).unwrap();
     for (session, id, to, line) in [
         (1, "30", "todo", "## [todo] a clear title\n"),
@@ -112,7 +112,7 @@ fn an_accepted_result_is_in_the_file_as_tf_prepare_writes_it() {
 fn an_edit_of_the_page_is_in_the_file_as_tf_edit_writes_it() {
     let md = "## [draft] raw words\n`30`\n\nas typed\n\n```\n    code\n```\n";
     let h = Home::new(md, "");
-    assert!(h.tf("live restart --no-open --port 0"));
+    assert!(h.tf("ui restart --no-open --port 0"));
     let old = "as typed\n\n```\ncode\n```";
     let edit = |was: &str, desc: &str| {
         let body = serde_json::json!({"title": "my words", "desc": desc, "was_title": was, "was_desc": old});

@@ -1,8 +1,8 @@
 [package]
-name = "tf-live"
+name = "tf-ui"
 version = "0.1.0"
 edition = "2021"
-description = "the live picture of the task graph of tf.md: an egui app for the browser"
+description = "the picture of the task graph of tf.md: an egui app for the browser"
 publish = false
 
 [lib]

@@ -1,5 +1,5 @@
-//! `tf live [--port <n>] [--no-open]`: the live picture of the task graph, one for the whole machine. A single server, bound to `127.0.0.1` only, serves the embedded ui
-//! (`live_assets`), the graph of every registered `.tf` as JSON (`/graph`) and the changes of it as
+//! `tf ui [--port <n>] [--no-open]`: the picture of the task graph, one for the whole machine. A single server, bound to `127.0.0.1` only, serves the embedded ui
+//! (`ui_assets`), the graph of every registered `.tf` as JSON (`/graph`) and the changes of it as
 //! server-sent events (`/events`), and it is where the agents meet the page: the sessions, the
 //! picks and the plays. It keeps the layout the owner made on the page (`/layout`). It never
 //! writes a `tf.md`.
@@ -9,10 +9,10 @@
 //! (`claude`). So any number of plans go on side by side. Implementations do so only when they
 //! cannot meet (`held`).
 //!
-//! `tf live` is a client: it asks the server recorded in `$HOME/.tf/.live` (port and pid) and,
-//! when none answers, starts one as a detached process (`tf live --serve`, output in
-//! `$HOME/.tf/.live.log`) under a lock, so that two callers never start two. The server outlives
-//! its caller; `tf live stop` stops it and `tf live restart` puts a new one in its place. The sessions outlive the server too: they are kept in the
+//! `tf ui` is a client: it asks the server recorded in `$HOME/.tf/.ui` (port and pid) and,
+//! when none answers, starts one as a detached process (`tf ui --serve`, output in
+//! `$HOME/.tf/.ui.log`) under a lock, so that two callers never start two. The server outlives
+//! its caller; `tf ui stop` stops it and `tf ui restart` puts a new one in its place. The sessions outlive the server too: they are kept in the
 //! store, `$HOME/.tf/.tf.db` (`store`), and the next server starts with them.
 //!
 //! The picture is the files on the disk (the index is read again on every poll, so a new `.tf`
@@ -26,8 +26,6 @@ use crate::groom::{self, Advice, For, Groom, Groomed, Guess};
 use crate::hook::{self, Event, Reply};
 use crate::images;
 use crate::index;
-use crate::live_assets;
-use crate::live_update::{self, Update};
 use crate::models::{self, Model};
 use crate::plan::{self, Plan};
 use crate::progress::{self, Look, Stage, Stay, Step, StepState, ALL};
@@ -42,6 +40,8 @@ use crate::task::{bare_title, check_tag, is_flag, TITLE};
 use crate::tfmd::graph::{Dir, Graph};
 use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Priority, Task};
 use crate::transcript::{self, Entry, Reading, Usage};
+use crate::ui_assets;
+use crate::ui_update::{self, Update};
 use crate::version;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -53,12 +53,12 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const USAGE: &str = "usage: tf live [--port <n>] [--no-open]
-       tf live stop
-       tf live restart [--port <n>] [--no-open]
-  One live serves every registered .tf (`tf roots`) and every agent. `tf live` asks the server
-  recorded in ~/.tf/.live; when none answers it starts one, detached (its output is in
-  ~/.tf/.live.log), prints the url and returns. The browser is opened only when no page is
+pub const USAGE: &str = "usage: tf ui [--port <n>] [--no-open]
+       tf ui stop
+       tf ui restart [--port <n>] [--no-open]
+  One ui serves every registered .tf (`tf roots`) and every agent. `tf ui` asks the server
+  recorded in ~/.tf/.ui; when none answers it starts one, detached (its output is in
+  ~/.tf/.ui.log), prints the url and returns. The browser is opened only when no page is
   connected to the server. The sessions, their history and the layout of the page are kept in
   ~/.tf/.tf.db: a server that starts finds them as the last one left them.
   The page shows the version of tf and updates it: the repository is asked for its version only on
@@ -82,7 +82,7 @@ struct Opts {
     no_open: bool,
     stop: bool,
     restart: bool,
-    /// Be the server, in the foreground: what `tf live` starts detached.
+    /// Be the server, in the foreground: what `tf ui` starts detached.
     serve: bool,
 }
 
@@ -155,7 +155,7 @@ fn projects(t: &Task, root: &Path, home: Option<&Path>) -> Vec<String> {
     out
 }
 
-/// The graph as the ui reads it (`live/src/model.rs`): the tasks of every source in one picture.
+/// The graph as the ui reads it (`ui/src/model.rs`): the tasks of every source in one picture.
 /// Tasks without an id or a pic are left out, and so are links to ids that no file has; of the
 /// tasks that share an id the one of the first source is drawn. A link may join tasks of two
 /// files. The tasks come grouped by tree (a connected component of the links), the biggest tree
@@ -1163,7 +1163,7 @@ fn shared_ids(sources: &[Source]) -> Vec<String> {
         .map(|((a, b), n)| {
             let (kept, dropped) = (index::tf_md(&sources[a].root), index::tf_md(&sources[b].root));
             format!(
-                "tf live: {} shares {n} task id(s) with {}: of those only the tasks of {} are drawn (see `tf sync`)",
+                "tf ui: {} shares {n} task id(s) with {}: of those only the tasks of {} are drawn (see `tf sync`)",
                 dropped.display(),
                 kept.display(),
                 kept.display()
@@ -1793,10 +1793,10 @@ impl RunState {
 }
 
 /// What a started agent says when the server stopped while it planned.
-const LOST: &str = "the live stopped while this agent planned, so the end of its plan was not seen: its output is in the log, and the line that resumes it works if it got that far";
+const LOST: &str = "the ui stopped while this agent planned, so the end of its plan was not seen: its output is in the log, and the line that resumes it works if it got that far";
 
 /// What an agent that implemented when the server stopped says: its process may still work.
-const UNSEEN: &str = "the live stopped while this agent implemented: it may still be working, and its end is not seen here";
+const UNSEEN: &str = "the ui stopped while this agent implemented: it may still be working, and its end is not seen here";
 
 /// What an agent says that the owner ended to go on in a terminal.
 const IN_TERMINAL: &str =
@@ -1828,7 +1828,7 @@ pub(crate) struct Start {
     logs: PathBuf,
     pub(crate) path: Option<String>,
     path_of: String,
-    /// Whether it may ask Claude Code about the account of this machine and change it: the server of `tf live` only,
+    /// Whether it may ask Claude Code about the account of this machine and change it: the server of `tf ui` only,
     /// so that no test does.
     pub(crate) account: bool,
     /// Whether the session hooks run; only a test switches them off.
@@ -1843,7 +1843,7 @@ impl Start {
         Start {
             logs,
             path: None,
-            path_of: "the process that started the live".into(),
+            path_of: "the process that started the ui".into(),
             hooks: true,
             account: false,
             tf: std::env::current_exe().unwrap_or_else(|_| "tf".into()),
@@ -1855,13 +1855,13 @@ impl Start {
     /// which.
     fn of_shell(logs: PathBuf, shell: Option<&Path>) -> Start {
         let Some(shell) = shell else {
-            eprintln!("tf live: $SHELL is not set: claude gets the PATH of this server");
+            eprintln!("tf ui: $SHELL is not set: claude gets the PATH of this server");
             return Start::inherit(logs);
         };
         match claude::shell_path(shell, SHELL_WAIT) {
             Ok(path) => {
                 let path_of = format!("`{} -l -i`", shell.display());
-                eprintln!("tf live: claude gets the PATH of {path_of}");
+                eprintln!("tf ui: claude gets the PATH of {path_of}");
                 Start {
                     path: Some(path),
                     path_of,
@@ -1870,7 +1870,7 @@ impl Start {
             }
             Err(e) => {
                 eprintln!(
-                    "tf live: `{} -l -i` gave no PATH ({e}): claude gets the PATH of this server",
+                    "tf ui: `{} -l -i` gave no PATH ({e}): claude gets the PATH of this server",
                     shell.display()
                 );
                 Start::inherit(logs)
@@ -1944,7 +1944,7 @@ pub(crate) struct State {
     all: String,
     /// Who Claude Code works for (`account`). In memory only.
     pub(crate) account: Account,
-    /// How far the update of tf from the page is (`live_update`).
+    /// How far the update of tf from the page is (`ui_update`).
     pub(crate) update: Update,
     /// How far each session is, by its id: a change is a point of its hooks (`points`).
     progress: HashMap<u64, Progress>,
@@ -2064,7 +2064,7 @@ impl State {
             return;
         }
         if let Err(e) = store.save_sessions(&real, &self.runs) {
-            eprintln!("tf live: the sessions are not saved: {e}");
+            eprintln!("tf ui: the sessions are not saved: {e}");
         }
         self.saved = (real, self.runs.clone());
     }
@@ -2106,7 +2106,7 @@ impl State {
             let saved = saved.and_then(|()| store.add_usage(claude, &used));
             let saved = saved.and_then(|()| store.add_skills(claude, &skills));
             if let Err(e) = saved.and_then(|()| store.add_code(claude, &code)) {
-                eprintln!("tf live: the log is not saved: {e}");
+                eprintln!("tf ui: the log is not saved: {e}");
             }
         }
         self.count_logs();
@@ -2243,7 +2243,7 @@ impl State {
         }
         for (claude, span) in gone {
             if let Some(Err(e)) = self.store.as_mut().map(|s| s.drop_log(&claude, &span)) {
-                eprintln!("tf live: a log is not dropped: {e}");
+                eprintln!("tf ui: a log is not dropped: {e}");
             }
         }
     }
@@ -2812,7 +2812,7 @@ impl State {
         let (all, broken) = session_hook::find(&s.root, home, &entries);
         for b in broken {
             if self.broken.insert(b.clone()) {
-                eprintln!("tf live: {b}");
+                eprintln!("tf ui: {b}");
             }
         }
         // the one that grooms is called for each task (`ask_groom`)
@@ -4594,7 +4594,7 @@ impl State {
                 }
             }
             Event::Ask { plan, questions } => {
-                // the host of a background agent cannot say the mode: the live knows it
+                // the host of a background agent cannot say the mode: the ui knows it
                 let planned = plan
                     || self
                         .planner(claude)
@@ -6226,7 +6226,7 @@ fn new_task(shared: &Shared, body: &[u8]) -> Result<String, String> {
     if let (Some(key), Some(store)) = (t.draft, st.store.as_mut()) {
         // the task is there: a text that stays in the stack is no reason to say that it is not
         if let Err(e) = store.drop_draft(key) {
-            eprintln!("tf live: the unfinished tasks: {e}");
+            eprintln!("tf ui: the unfinished tasks: {e}");
         }
     }
     st.refresh();
@@ -6313,7 +6313,7 @@ fn drafts(
         Ok(Some(json)) => respond(s, "200 OK", "application/json", &json),
         Ok(None) => respond(s, "404 Not Found", "text/plain", b"it is not kept any more"),
         Err(e) => {
-            eprintln!("tf live: the unfinished tasks: {e}");
+            eprintln!("tf ui: the unfinished tasks: {e}");
             respond(s, "500 Internal Server Error", "text/plain", e.as_bytes())
         }
     }
@@ -6579,7 +6579,7 @@ fn run_call(shared: &Arc<Shared>, n: u64) {
             }
         });
         let grooms = hook.name == groom::GROOM;
-        let said = service::call_live(
+        let said = service::call_ui(
             (&hook.prompt, &hook.model),
             input,
             &dir,
@@ -6617,7 +6617,7 @@ fn run_draft(shared: &Arc<Shared>, n: u64) {
                     st.render_and_tell(&hears);
                 }
             });
-            service::call_live(
+            service::call_ui(
                 (&hook.prompt, &hook.model),
                 input,
                 &dir,
@@ -6666,7 +6666,7 @@ fn watch(shared: &Arc<Shared>, mut child: std::process::Child, n: u64, path_of: 
     let left: Vec<String> = left.collect();
     let mut st = shared.state.lock().unwrap();
     st.procs.remove(&n);
-    let hint = "install it or put it on that PATH, then `tf live restart`";
+    let hint = "install it or put it on that PATH, then `tf ui restart`";
     let run = st.runs.iter().find(|r| r.n == n);
     let was = run.map(|r| r.state);
     let ended = run.is_some_and(|r| r.note == IN_TERMINAL);
@@ -6818,7 +6818,7 @@ fn events(s: &mut TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
 }
 
 /// What the page is told when it asks to end a session it may not end.
-const PAGE_ENDS: &str = "the page ends only the session of an agent the live started, with its plan ready or its process ended, and not resumed: `tf session end <session>` ends another";
+const PAGE_ENDS: &str = "the page ends only the session of an agent the ui started, with its plan ready or its process ended, and not resumed: `tf session end <session>` ends another";
 
 /// The largest body a request may carry: a list of ids, never more.
 const MAX_BODY: usize = 64 * 1024;
@@ -6849,7 +6849,7 @@ fn layout(s: &mut TcpStream, shared: &Shared, method: &str, body: &str) -> std::
     match done {
         Ok(text) => respond(s, "200 OK", "text/plain", text.as_bytes()),
         Err(e) if e.starts_with("the store") => {
-            eprintln!("tf live: the layout: {e}");
+            eprintln!("tf ui: the layout: {e}");
             respond(s, "500 Internal Server Error", "text/plain", e.as_bytes())
         }
         Err(e) => respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
@@ -7026,7 +7026,7 @@ const NO_OWN_SESSION: &str =
     "this conversation has no running session: `tf session start <task_id>...` starts one";
 
 /// What a plan command with the session `-` gets when its Claude Code session has no session here.
-const NO_OWN_PLAN: &str = "the live view has no plan of this session: a restart of the live loses the plans, propose it again with `tf plan add`";
+const NO_OWN_PLAN: &str = "the ui has no plan of this session: a restart of the ui loses the plans, propose it again with `tf plan add`";
 
 /// `/plan/<session>/...` and `/changes`: what an agent proposes in plan mode and what the owner
 /// makes of it on the page (`plan`), the approval of the plan included. Nothing here touches a `tf.md`.
@@ -7369,7 +7369,7 @@ fn resume(s: &mut TcpStream, shared: &Shared, method: &str, claude: &str) -> std
     }
     let mut st = shared.state.lock().unwrap();
     if st.last_of(claude).is_some_and(|x| x.talk.answers()) {
-        let why = b"its agent answers a message of the live page now: wait for the answer";
+        let why = b"its agent answers a message of the page now: wait for the answer";
         return respond(s, "409 Conflict", "text/plain", why);
     }
     let run = st.last_of(claude).and_then(|x| x.run);
@@ -7387,7 +7387,7 @@ fn resume(s: &mut TcpStream, shared: &Shared, method: &str, claude: &str) -> std
             }
         }
         if st.runs.iter().any(|r| r.n == n && r.state.runs()) {
-            let why = b"the agent the live runs on this session does not end";
+            let why = b"the agent the ui runs on this session does not end";
             return respond(s, "409 Conflict", "text/plain", why);
         }
     }
@@ -7514,7 +7514,7 @@ fn play(
     }
 }
 
-/// `GET /ping`: says that this is a tf live, its version, its pid, how many pages are connected,
+/// `GET /ping`: says that this is a tf ui, its version, its pid, how many pages are connected,
 /// and how long ago the browser was opened for it (`opened=` in seconds, nothing when never).
 fn ping_text(shared: &Shared) -> String {
     let opened = match shared.opened.load(Ordering::SeqCst) {
@@ -7522,7 +7522,7 @@ fn ping_text(shared: &Shared) -> String {
         at => now().saturating_sub(at).to_string(),
     };
     format!(
-        "tf live\nversion={}\npid={}\npages={}\nopened={opened}\n",
+        "tf ui\nversion={}\npid={}\npages={}\nopened={opened}\n",
         version::text(),
         std::process::id(),
         shared.pages.load(Ordering::SeqCst)
@@ -7736,7 +7736,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             p if p == "/update" || p.starts_with("/update/") => {
                 let what = p.strip_prefix("/update/").unwrap_or("update");
                 let done = match method {
-                    "POST" => live_update::clicked(shared, what),
+                    "POST" => ui_update::clicked(shared, what),
                     _ => Err("not found"),
                 };
                 let (status, text) = match done {
@@ -7786,10 +7786,10 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             &mut s,
             "200 OK",
             "text/html; charset=utf-8",
-            live_assets::INDEX_HTML,
+            ui_assets::INDEX_HTML,
         ),
-        "/tf_live.js" => respond(&mut s, "200 OK", "text/javascript", live_assets::JS),
-        "/tf_live_bg.wasm" => respond(&mut s, "200 OK", "application/wasm", live_assets::WASM),
+        "/tf_ui.js" => respond(&mut s, "200 OK", "text/javascript", ui_assets::JS),
+        "/tf_ui_bg.wasm" => respond(&mut s, "200 OK", "application/wasm", ui_assets::WASM),
         "/ping" => respond(&mut s, "200 OK", "text/plain", ping_text(shared).as_bytes()),
         "/graph" => {
             let all = query.split('&').any(|p| p == "all=1");
@@ -7869,7 +7869,7 @@ where
     let mut state = State::new(first, home, starter);
     if let Some(store) = store {
         if let Err(e) = state.keep_in(store) {
-            eprintln!("tf live: {e}: the sessions live in memory only");
+            eprintln!("tf ui: {e}: the sessions live in memory only");
         }
     }
     let shared = Arc::new(Shared {
@@ -7933,7 +7933,7 @@ fn open_browser(url: &str) {
         "xdg-open"
     };
     if Command::new(opener).arg(url).output().is_err() {
-        eprintln!("tf live: cannot run `{opener}`, open {url} yourself");
+        eprintln!("tf ui: cannot run `{opener}`, open {url} yourself");
     }
 }
 
@@ -7969,12 +7969,12 @@ impl Reader {
             let text = match std::fs::read_to_string(&path) {
                 Ok(t) => t,
                 Err(e) => {
-                    notes.insert(format!("tf live: {}: {e}", path.display()));
+                    notes.insert(format!("tf ui: {}: {e}", path.display()));
                     continue;
                 }
             };
             let tags = tags::read(&path).unwrap_or_else(|e| {
-                notes.insert(format!("tf live: {e}"));
+                notes.insert(format!("tf ui: {e}"));
                 Default::default()
             });
             let old = self.cache.get(&root);
@@ -8022,9 +8022,9 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-/// The record of the running server: `port=` and `pid=` in `$HOME/.tf/.live`.
+/// The record of the running server: `port=` and `pid=` in `$HOME/.tf/.ui`.
 pub fn record(home: &Path) -> PathBuf {
-    home.join(".tf").join(".live")
+    home.join(".tf").join(".ui")
 }
 
 /// The value of `key=` in the lines of the record or of a ping.
@@ -8066,10 +8066,10 @@ fn request(port: u16, method: &str, path: &str) -> Option<(u16, String)> {
     Some((status, body.to_string()))
 }
 
-/// Asks the port whether a tf live answers there.
+/// Asks the port whether a tf ui answers there.
 fn ping(port: u16) -> Option<Ping> {
     let (status, body) = request(port, "GET", "/ping")?;
-    if status != 200 || body.lines().next() != Some("tf live") {
+    if status != 200 || body.lines().next() != Some("tf ui") {
         return None;
     }
     Some(Ping {
@@ -8095,10 +8095,10 @@ const OPEN_GRACE: u64 = 10;
 /// Says where the server is and opens the browser when no page shows it.
 fn announce(port: u16, p: &Ping, opts: &Opts) {
     let url = format!("http://127.0.0.1:{port}/");
-    println!("tf live: {url}");
+    println!("tf ui: {url}");
     if p.version != version::text() {
         eprintln!(
-            "tf live: the server is tf {}, this is tf {}: `tf live restart` starts the new one (the sessions are kept in ~/.tf/.tf.db)",
+            "tf ui: the server is tf {}, this is tf {}: `tf ui restart` starts the new one (the sessions are kept in ~/.tf/.tf.db)",
             p.version,
             version::text()
         );
@@ -8110,29 +8110,29 @@ fn announce(port: u16, p: &Ping, opts: &Opts) {
     }
 }
 
-/// `tf live`: finds the running server or starts one, detached, and returns.
+/// `tf ui`: finds the running server or starts one, detached, and returns.
 fn connect(opts: &Opts) -> Result<(), String> {
-    let home = index::home().ok_or("tf live: $HOME is not set")?;
+    let home = index::home().ok_or("tf ui: $HOME is not set")?;
     if let Some((port, p)) = running(&home) {
         announce(port, &p, opts);
         return Ok(());
     }
     let tf = home.join(".tf");
-    let io = |what: &Path, e: std::io::Error| format!("tf live: {}: {e}", what.display());
+    let io = |what: &Path, e: std::io::Error| format!("tf ui: {}: {e}", what.display());
     std::fs::create_dir_all(&tf).map_err(|e| io(&tf, e))?;
     // one starts, the others wait for it: the lock is held until this call returns
-    let lock_path = tf.join(".live.lock");
+    let lock_path = tf.join(".ui.lock");
     let lock = std::fs::File::create(&lock_path).map_err(|e| io(&lock_path, e))?;
     lock.lock().map_err(|e| io(&lock_path, e))?;
     if let Some((port, p)) = running(&home) {
         announce(port, &p, opts);
         return Ok(());
     }
-    let log_path = tf.join(".live.log");
+    let log_path = tf.join(".ui.log");
     let log = std::fs::File::create(&log_path).map_err(|e| io(&log_path, e))?;
-    let exe = std::env::current_exe().map_err(|e| format!("tf live: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("tf ui: {e}"))?;
     let mut cmd = Command::new(exe);
-    cmd.args(["live", "--serve"]);
+    cmd.args(["ui", "--serve"]);
     if let Some(port) = opts.port {
         cmd.args(["--port", &port.to_string()]);
     }
@@ -8141,7 +8141,7 @@ fn connect(opts: &Opts) -> Result<(), String> {
         .stdout(log.try_clone().map_err(|e| io(&log_path, e))?)
         .stderr(log);
     detach(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("tf live: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("tf ui: {e}"))?;
     for _ in 0..100 {
         if let Some((port, p)) = running(&home) {
             announce(port, &p, opts);
@@ -8150,14 +8150,14 @@ fn connect(opts: &Opts) -> Result<(), String> {
         if let Ok(Some(status)) = child.try_wait() {
             let said = std::fs::read_to_string(&log_path).unwrap_or_default();
             return Err(format!(
-                "tf live: the server stopped at once ({status}): {}",
+                "tf ui: the server stopped at once ({status}): {}",
                 said.trim()
             ));
         }
         thread::sleep(Duration::from_millis(100));
     }
     Err(format!(
-        "tf live: the server did not answer in 10 seconds, see {}",
+        "tf ui: the server did not answer in 10 seconds, see {}",
         log_path.display()
     ))
 }
@@ -8182,16 +8182,16 @@ pub fn detach(cmd: &mut Command) {
 #[cfg(not(unix))]
 pub fn detach(_cmd: &mut Command) {}
 
-/// `tf live --serve`: the server, in the foreground of the process `tf live` starts detached.
+/// `tf ui --serve`: the server, in the foreground of the process `tf ui` starts detached.
 fn run_server(opts: &Opts) -> Result<(), String> {
-    let home = index::home().ok_or("tf live: $HOME is not set")?;
+    let home = index::home().ok_or("tf ui: $HOME is not set")?;
     let listener = match opts.port {
         Some(port) => TcpListener::bind(("127.0.0.1", port))
-            .map_err(|e| format!("tf live: cannot listen on 127.0.0.1:{port}: {e}"))?,
+            .map_err(|e| format!("tf ui: cannot listen on 127.0.0.1:{port}: {e}"))?,
         // the default port may be taken by something else: any free port then
         None => TcpListener::bind(("127.0.0.1", DEFAULT_PORT))
             .or_else(|_| TcpListener::bind(("127.0.0.1", 0)))
-            .map_err(|e| format!("tf live: cannot listen on 127.0.0.1: {e}"))?,
+            .map_err(|e| format!("tf ui: cannot listen on 127.0.0.1: {e}"))?,
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let mut reader = Reader::new(home.clone());
@@ -8202,11 +8202,11 @@ fn run_server(opts: &Opts) -> Result<(), String> {
         account: true,
         ..Start::of_shell(logs, shell.as_deref().map(Path::new))
     };
-    // the state of the live view outlives the server: the sessions are in the store
+    // the state of the ui outlives the server: the sessions are in the store
     let store = match Store::open(&store::file(&home)) {
         Ok(store) => Some(store),
         Err(e) => {
-            eprintln!("tf live: {e}: the sessions live in memory only");
+            eprintln!("tf ui: {e}: the sessions live in memory only");
             None
         }
     };
@@ -8222,9 +8222,9 @@ fn run_server(opts: &Opts) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, format!("port={port}\npid={}\n", std::process::id()))
         .and_then(|_| std::fs::rename(&tmp, &path))
-        .map_err(|e| format!("tf live: {}: {e}", path.display()))?;
+        .map_err(|e| format!("tf ui: {}: {e}", path.display()))?;
     eprintln!(
-        "tf live: http://127.0.0.1:{port}/ serves the .tf of {} (`tf roots`), tf {}",
+        "tf ui: http://127.0.0.1:{port}/ serves the .tf of {} (`tf roots`), tf {}",
         index::file(&home).display(),
         version::text()
     );
@@ -8233,13 +8233,13 @@ fn run_server(opts: &Opts) -> Result<(), String> {
     }
 }
 
-/// `tf live stop`: stops the server of the record. A record nothing answers for is stale: it is
+/// `tf ui stop`: stops the server of the record. A record nothing answers for is stale: it is
 /// dropped and nothing is killed, so a reused pid is never hit.
 fn stop() -> Result<(), String> {
-    let home = index::home().ok_or("tf live: $HOME is not set")?;
+    let home = index::home().ok_or("tf ui: $HOME is not set")?;
     let Some((port, p)) = running(&home) else {
         let _ = std::fs::remove_file(record(&home));
-        println!("tf live: no live is running");
+        println!("tf ui: no ui is running");
         return Ok(());
     };
     let killed = Command::new("kill")
@@ -8248,20 +8248,17 @@ fn stop() -> Result<(), String> {
         .map(|s| s.success())
         .unwrap_or(false);
     if !killed {
-        return Err(format!("tf live: cannot stop pid {} (port {port})", p.pid));
+        return Err(format!("tf ui: cannot stop pid {} (port {port})", p.pid));
     }
     for _ in 0..30 {
         if ping(port).is_none() {
             let _ = std::fs::remove_file(record(&home));
-            println!("tf live: stopped http://127.0.0.1:{port}/");
+            println!("tf ui: stopped http://127.0.0.1:{port}/");
             return Ok(());
         }
         thread::sleep(Duration::from_millis(100));
     }
-    Err(format!(
-        "tf live: pid {} still answers on port {port}",
-        p.pid
-    ))
+    Err(format!("tf ui: pid {} still answers on port {port}", p.pid))
 }
 
 /// How the new server of a restart is started, from the `port` of the old one and what it said: on
@@ -8276,9 +8273,9 @@ fn replacing(opts: Opts, port: u16, old: &Ping) -> Opts {
     }
 }
 
-/// `tf live restart`: `tf live stop`, then `tf live`. With no server running it only starts one.
+/// `tf ui restart`: `tf ui stop`, then `tf ui`. With no server running it only starts one.
 fn restart(opts: Opts) -> Result<(), String> {
-    let home = index::home().ok_or("tf live: $HOME is not set")?;
+    let home = index::home().ok_or("tf ui: $HOME is not set")?;
     let Some((port, old)) = running(&home) else {
         return connect(&opts);
     };
@@ -8286,7 +8283,7 @@ fn restart(opts: Opts) -> Result<(), String> {
     let opts = replacing(opts, port, &old);
     connect(&opts)?;
     if opts.port == Some(port) && old.pages > 0 && old.version != version::text() {
-        println!("tf live: the open page loads the new version by itself");
+        println!("tf ui: the open page loads the new version by itself");
     }
     Ok(())
 }
@@ -8558,7 +8555,7 @@ mod tests {
         assert!(json.matches("\"id\":7,").count() == 1);
         assert_eq!(
             shared_ids(&world()),
-            ["tf live: /h/dev/b/.tf/tf.md shares 1 task id(s) with /h/dev/a/.tf/tf.md: of those only the tasks of /h/dev/a/.tf/tf.md are drawn (see `tf sync`)"]
+            ["tf ui: /h/dev/b/.tf/tf.md shares 1 task id(s) with /h/dev/a/.tf/tf.md: of those only the tasks of /h/dev/a/.tf/tf.md are drawn (see `tf sync`)"]
         );
     }
 
@@ -8663,7 +8660,7 @@ mod tests {
         assert!(call(first, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         let before = sessions(first);
         assert!(before.contains("\"history\":[{\"id\":2,"), "{before}");
-        // another server over the same file, as after `tf live stop` and `tf live`: the same page
+        // another server over the same file, as after `tf ui stop` and `tf ui`: the same page
         let second = server();
         assert_eq!(sessions(second), before);
         // the running session goes on there: its agent speaks to the new server
@@ -9040,7 +9037,7 @@ mod tests {
     fn a_plan_is_proposed_answered_and_committed_through_the_server_and_never_stored() {
         let port = server(vec![src(P, DOC)]);
         let graph = |port| get(port, "/graph?all=1");
-        let add = "title: a proposal\ntag: live\nafter: 2\n\ndescribed";
+        let add = "title: a proposal\ntag: ui\nafter: 2\n\ndescribed";
         assert!(
             call(port, "POST", "/plan/1/add", add).starts_with("HTTP/1.1 404"),
             "no session"
@@ -9113,7 +9110,7 @@ mod tests {
     #[test]
     fn the_page_updates_tf_and_the_restart_waits_for_the_plans() {
         use std::os::unix::fs::PermissionsExt;
-        let home = std::env::temp_dir().join(format!("tf-live-update-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("tf-ui-update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let bin = home.join(".tf/bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -9175,7 +9172,7 @@ mod tests {
             thread::sleep(Duration::from_millis(50));
         }
         let told = std::fs::read_to_string(home.join("told")).unwrap();
-        assert_eq!(told, "live restart --no-open\n");
+        assert_eq!(told, "ui restart --no-open\n");
         // `restart now` does not wait for the plan
         std::fs::remove_file(home.join("told")).unwrap();
         let port = server_of(vec![src(P, DOC)], &home, no_start());
@@ -9251,12 +9248,12 @@ mod tests {
         let port = server(vec![src(P, "## [draft] raw\n`1`\n\n## [todo] open\n`2`\n")]);
         call(port, "POST", "/session", "1");
         let body =
-            |id: u64| format!("task: {id}\ntype: bug\ntitle: clear\ntag: live\nafter: 2\n\nwhat");
+            |id: u64| format!("task: {id}\ntype: bug\ntitle: clear\ntag: ui\nafter: 2\n\nwhat");
         assert!(call(port, "POST", "/plan/1/prepare", &body(1)).starts_with("HTTP/1.1 200"));
         assert!(call(port, "POST", "/plan/1/prepare", &body(2)).starts_with("HTTP/1.1 400"));
         assert!(call(port, "POST", "/plan/1/prepare", &body(9)).starts_with("HTTP/1.1 400"));
         let g = get(port, "/graph?all=1");
-        let want = "\"drafts\":[{\"id\":1,\"title\":\"clear\",\"type\":\"bug\",\"tags\":[\"live\"],\"after\":[\"2\"],\"before\":[],\"cause\":[],\"desc\":\"what\"}]";
+        let want = "\"drafts\":[{\"id\":1,\"title\":\"clear\",\"type\":\"bug\",\"tags\":[\"ui\"],\"after\":[\"2\"],\"before\":[],\"cause\":[],\"desc\":\"what\"}]";
         assert!(g.contains(want), "{g}");
         // the task itself is as the owner typed it, and so it is when the plan is forgotten
         assert!(g.contains("{\"id\":1,\"title\":\"raw\""), "{g}");
@@ -10040,7 +10037,7 @@ mod tests {
     /// on the disk, and a server over them whose `claude` is the script `script`. Returns the home and
     /// the port.
     fn desk(name: &str, script: &str) -> (PathBuf, u16) {
-        let home = std::env::temp_dir().join(format!("tf-live-{name}-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("tf-ui-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let home = {
             std::fs::create_dir_all(home.join(".tf")).unwrap();
@@ -10369,7 +10366,7 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
-    /// `desk`, with the files on the disk (a draft 3 in `dev/a`), read as the live reads them.
+    /// `desk`, with the files on the disk (a draft 3 in `dev/a`), read as the ui reads them.
     fn disk(name: &str, script: &str) -> (PathBuf, u16) {
         let (home, starter) = files(name, script);
         (home.clone(), disk_server(&home, starter))
@@ -10377,7 +10374,7 @@ mod tests {
 
     /// The files of `disk`, and how a server over them starts `claude`.
     fn files(name: &str, script: &str) -> (PathBuf, Start) {
-        let home = std::env::temp_dir().join(format!("tf-live-{name}-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("tf-ui-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         for (p, text) in [
             ("dev/a", "## [todo] a one\n`10`\\\n`<20`\n\n## [todo] a seven\n`7`\n\n## [todo] a three\n`3`\n"),
@@ -11748,7 +11745,7 @@ mod tests {
     }
 
     /// Plans the tasks 10 and 7 as the conversation `CLAUDE`, starts the plan with the words `with`,
-    /// and does what the hook of the agent does. Returns the reply of the live.
+    /// and does what the hook of the agent does. Returns the reply of the ui.
     fn start_a_plan(home: &Path, port: u16, with: &str) -> String {
         let root = home.join("dev/a");
         let who = format!("Tf-Root: {}\r\nTf-Claude: {CLAUDE}\r\n", root.display());
@@ -11782,7 +11779,7 @@ mod tests {
         call(port, "DELETE", "/session/1", "");
         assert!(!home.join("dev/said").exists());
         until(port, "\"log\":1");
-        // a terminal has no model the live knows: any other is a new agent
+        // a terminal has no model the ui knows: any other is a new agent
         assert!(start_a_plan(&home, port, "claude-haiku-5-5").ends_with(r#"{"save":true}"#));
         let json = until(port, "\"state\":\"implementing\"");
         assert!(json.contains("\"planned\":[]"), "{json}");
@@ -12171,7 +12168,7 @@ mod tests {
 
     #[test]
     fn what_an_agent_leaves_is_its_branch_and_what_it_did_not_commit() {
-        let dir = std::env::temp_dir().join(format!("tf-live-left-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("tf-ui-left-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let git = |args: &[&str]| {
@@ -13341,7 +13338,7 @@ esac"#;
     fn claude_is_started_with_the_path_of_the_shell_of_the_owner() {
         // a "shell" whose startup files add a folder: claude is there, and nowhere on the `PATH`
         // of this process
-        let home = crate::index::tests::tmp("live-shell-path");
+        let home = crate::index::tests::tmp("ui-shell-path");
         std::fs::create_dir_all(home.join("dev/a")).unwrap();
         let bin = fake_claude(&home, "echo planned $2");
         let start = |path: Option<String>| {
@@ -13494,7 +13491,7 @@ esac"#;
     }
 
     #[test]
-    fn a_ping_says_it_is_a_tf_live_and_counts_the_pages() {
+    fn a_ping_says_it_is_a_tf_ui_and_counts_the_pages() {
         let port = server(vec![src(P, DOC)]);
         let p = ping(port).unwrap();
         assert_eq!(
@@ -13512,7 +13509,7 @@ esac"#;
         assert_eq!(ping(port).unwrap().pages, 1);
         assert!(call(port, "POST", "/opened", "").starts_with("HTTP/1.1 200"));
         assert!(ping(port).unwrap().opened.is_some_and(|secs| secs < 5));
-        // nothing answers on a free port, and something else than a tf live is no tf live
+        // nothing answers on a free port, and something else than a tf ui is no tf ui
         let free = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = free.local_addr().unwrap().port();
         drop(free);
@@ -13521,7 +13518,7 @@ esac"#;
 
     #[test]
     fn the_record_names_the_server_only_while_that_process_answers() {
-        let home = std::env::temp_dir().join(format!("tf-live-record-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("tf-ui-record-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join(".tf")).unwrap();
         assert_eq!(running(&home), None);
@@ -13626,9 +13623,9 @@ esac"#;
         .unwrap();
 
         let page = get(port, "/");
-        assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("<title>tf live</title>"));
-        assert!(get(port, "/tf_live.js").contains("text/javascript"));
-        assert!(get(port, "/tf_live_bg.wasm").contains("application/wasm"));
+        assert!(page.starts_with("HTTP/1.1 200 OK") && page.contains("<title>tf ui</title>"));
+        assert!(get(port, "/tf_ui.js").contains("text/javascript"));
+        assert!(get(port, "/tf_ui_bg.wasm").contains("application/wasm"));
         assert!(get(port, "/nope").starts_with("HTTP/1.1 404"));
         assert!(get(port, "/graph").ends_with(&one(DOC, &[], false)));
         assert!(get(port, "/graph?all=1").ends_with(&one(DOC, &[], true)));
@@ -13656,7 +13653,7 @@ esac"#;
 
     #[test]
     fn the_reader_reads_every_registered_file_from_the_disk() {
-        let home = std::env::temp_dir().join(format!("tf-live-reader-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("tf-ui-reader-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let home = home.canonicalize().unwrap();

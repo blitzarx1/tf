@@ -20,8 +20,8 @@ before you plan, naming the value; the owner decides. A higher value wins over a
 3. **Local.** The local filesystem; later maybe a sqlite cache baked into the cli. A cache is
    derived from `tf.md`, rebuildable at any time, never the source of truth, and has no interface
    for the user (at most for extensions). It gives security and speed. The result of a command is
-   the same with the cache and without it. The state of the live view (the sessions and their logs, the
-   layout of the page) is not in `tf.md`: it lives in `$HOME/.tf/.tf.db`, written by the live server only; it
+   the same with the cache and without it. The state of the ui (the sessions and their logs, the
+   layout of the page) is not in `tf.md`: it lives in `$HOME/.tf/.tf.db`, written by the server only; it
    holds nothing about a task, and deleting it loses no task. A plan the owner saved for later is there
    too: its text only, for its tasks are written to `tf.md` when it is saved, so deleting the file loses
    the saved plans and no task. So is the queue of each project: the order in which its saved plans start. So are the last five texts of the window `new task` that were closed and not created:
@@ -39,7 +39,7 @@ an agent once, and is not written into the cli, the installer or the skills.
 
 ## times
 
-Every time shown in any interface (the live page, the cli, the skills) is in UTC and ends with `UTC`,
+Every time shown in any interface (the page, the cli, the skills) is in UTC and ends with `UTC`,
 each one by itself: `2026-10-18 11:00 UTC`. An age (`5m ago`) has no zone.
 
 ## deploy
@@ -48,7 +48,7 @@ The deploy of tf puts the finished work on this machine. It needs the work merge
 because `tf update` builds what is there:
 
 1. `tf update`: the skills, `base.md` and the cli in `$HOME/.tf`;
-2. `tf live restart`: the server and the page of the new version;
+2. `tf ui restart`: the server and the page of the new version;
 3. `tf session end -`: the session of the agent that deploys is there after the restart, and ends now;
 4. the open page loads the new version by itself, and an agent session that already runs keeps the old text of the skills.
 

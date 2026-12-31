@@ -1,4 +1,4 @@
-//! The live picture of the task graph of `tf.md`: an egui app for the browser.
+//! The picture of the task graph of `tf.md`: an egui app for the browser.
 //!
 //! The page calls `start(canvas_id)` once, `set_layout(text)` with the stored layout, then
 //! `set_graph(json)` with the graph (`model::Input`) and `set_highlight(json)` with an array of

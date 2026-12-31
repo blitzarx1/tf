@@ -1,4 +1,4 @@
-//! The session hooks: at fixed points of a session the live runs a small agent call by itself. A hook
+//! The session hooks: at fixed points of a session the ui runs a small agent call by itself. A hook
 //! is a markdown file, `<.tf>/hook/<name>.md`: its frontmatter says at which points it runs and with
 //! which model, and the text below is the prompt. They are found as the custom skills are, from the
 //! home folder of the session upwards, `$HOME/.tf` included, then the ones tf ships (`SHIPPED`); the

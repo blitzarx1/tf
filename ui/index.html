@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>tf live</title>
+    <title>tf ui</title>
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; }
       canvas { width: 100vw; height: 100vh; display: block; outline: none; }
@@ -14,13 +14,13 @@
     </style>
   </head>
   <body>
-    <canvas id="tf_live"></canvas>
+    <canvas id="tf_ui"></canvas>
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, take_notices, open_session, set_notify, take_notify, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, take_config, configured, take_seed, seeded, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, typing } from "./tf_live.js";
+      import init, { start, set_graph, take_notices, open_session, set_notify, take_notify, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, take_config, configured, take_seed, seeded, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, typing } from "./tf_ui.js";
       await init();
-      await start("tf_live");
+      await start("tf_ui");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
       // first graph, so that its cards are drawn where they were
       set_layout(await (await fetch("layout")).text());
@@ -71,14 +71,14 @@
               notify();
             } catch (e) {
               // the graph is there: a browser that refuses a notification is no reason to load it again
-              console.warn("tf live: no notification:", e);
+              console.warn("tf ui: no notification:", e);
             }
             // a server of another version has another page: load it, once the owner does not type
             const now = text.slice(0, 500).match(/"version":\{"now":"([^"]*)"/)?.[1];
             version ??= now;
             outdated = now !== version;
           } catch (e) {
-            console.warn("tf live: the graph is loaded again:", e);
+            console.warn("tf ui: the graph is loaded again:", e);
             stale = true;
             await pause(1000);
           }
@@ -158,7 +158,7 @@
           const said = await fetch("new", { method: "POST", body });
           created(said.ok, await said.text());
         } catch {
-          created(false, "the live does not answer: look whether the task is there before you create it again");
+          created(false, "the ui does not answer: look whether the task is there before you create it again");
         }
       }, 100);
       // the tasks that were typed and not created: one request at a time and in order, for one that is kept may
@@ -194,7 +194,7 @@
           const said = await fetch("propose", { method: "POST", body });
           proposed(number, said.ok, await said.text());
         } catch {
-          proposed(number, false, "the live does not answer");
+          proposed(number, false, "the ui does not answer");
         }
       }, 100);
       // the settings of a project: the server reads them, or writes what was changed
@@ -208,7 +208,7 @@
             : await fetch(`config?root=${encodeURIComponent(root)}`);
           configured(number, said.ok, await said.text());
         } catch {
-          configured(number, false, "the live does not answer");
+          configured(number, false, "the ui does not answer");
         }
       }, 100);
       // a new project: the server says which folders there are and what is in one, and seeds it
@@ -220,7 +220,7 @@
           const said = await fetch(url, body ? { method: "POST", body } : {});
           seeded(number, said.ok, await said.text());
         } catch {
-          seeded(number, false, "the live does not answer");
+          seeded(number, false, "the ui does not answer");
         }
       }, 50);
       // the image whose link the pointer is on, beside the pointer: on the side that has more room
@@ -261,7 +261,7 @@
             } catch {
               if (id) {
                 refused.add(id);
-                groom_refused(Number(id), "the live does not answer");
+                groom_refused(Number(id), "the ui does not answer");
               }
             }
           }

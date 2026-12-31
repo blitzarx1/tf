@@ -760,7 +760,7 @@ impl Tail {
                 if results.peek().is_some() {
                     return results.flat_map(|b| self.decided(v, b)).collect();
                 }
-                // the prompt of an agent the live started has no origin
+                // the prompt of an agent the ui started has no origin
                 let own = v["origin"]["kind"] == "human"
                     || v["origin"].is_null() && v["entrypoint"] == "sdk-cli";
                 let said = texts(content).into_iter().filter(|_| own);
@@ -1231,7 +1231,7 @@ mod tests {
     fn the_calls_of_tf_are_taken_out_of_a_shell_line() {
         // the line, its calls, whether another command wrote to the output
         let cases: [(&str, &[&str], bool); 22] = [
-            ("tf live --no-open", &["tf live --no-open"], false),
+            ("tf ui --no-open", &["tf ui --no-open"], false),
             ("cd /p && tf skills", &["tf skills"], false),
             (
                 "git status; tf list --all | head -5",
@@ -1269,7 +1269,7 @@ mod tests {
                 false,
             ),
             (
-                "cat > a <<EOF\ntf live\nEOF\ntf skills",
+                "cat > a <<EOF\ntf ui\nEOF\ntf skills",
                 &["tf skills"],
                 false,
             ),
@@ -1280,8 +1280,8 @@ mod tests {
             ),
             ("tf new a \\\n  -t b", &["tf new a -t b"], false),
             ("python3 - <<'E'\nx\nE\ntf done 1", &["tf done 1"], true),
-            ("grep -n 'x; tf live' a.md", &[], true),
-            ("echo \"a; tf live\"", &[], false),
+            ("grep -n 'x; tf ui' a.md", &[], true),
+            ("echo \"a; tf ui\"", &[], false),
             ("cargo run -- tf", &[], true),
             ("ls tf; tfx; ./tf.sh", &[], true),
             ("", &[], false),

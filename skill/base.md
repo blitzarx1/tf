@@ -19,7 +19,7 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 
 ## sessions
 
-* A **session** (or tf session) is a session of `tf live`: the tasks an agent works together. Its id is a
+* A **session** (or tf session) is a session of `tf ui`: the tasks an agent works together. Its id is a
   number tf gives it when it begins, and it never changes; the agent writes `-` for its own. An agent starts it with `tf session start` and ends its work with `tf session end`.
 * A task may go through several sessions, one after another (groomed in one, planned in the next), and is in one
   running session at most. The tasks the approved plan writes and the open blockers join a session,
@@ -33,9 +33,9 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * A session whose agent **failed** keeps its tasks and its approved plan until the owner continues it (`tf session
   continue <session>`), restarts it with a fresh agent (`restart`) or ends it. An ended session may be talked in: it stays ended.
 * A session and a task go through four **stages**: `groom`, `plan`, `implement`, `finalize` (the agent does what the
-  owner chose in the planning as the end, reported with `tf session finalize -`). The live knows them by rule. A **step** is an item of the list `## Steps` of the
+  owner chose in the planning as the end, reported with `tf session finalize -`). The ui knows them by rule. A **step** is an item of the list `## Steps` of the
   approved plan, reported with `tf session step - <n>`.
-* A **session hook** is a small agent call the live makes at a point of a session: `grooming`, `groomed`,
+* A **session hook** is a small agent call the ui makes at a point of a session: `grooming`, `groomed`,
   `planning`, `planned` or `implemented`, and `groom` and `typing` (a new task in the window of the page) before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
   and `tf session hooks` lists them. The title and the summary come from the hook `title`.
 * A **grooming** is the first step of a session, with no agent: the hook `groom` puts a draft or a task of the backlog in
@@ -50,7 +50,7 @@ square brackets, then a space and the title. What the task is, its type, is a pr
 (`## task type`), which no change of the status touches:
 
 * `[draft]` draft: an open task of the owner that is not prepared yet (`tf new` without `--agent`); the
-  agent proposes its title, description, tags, links and project in the plan, from the grooming the live makes as the first step of the session, and turns it to `[todo]`
+  agent proposes its title, description, tags, links and project in the plan, from the grooming the ui makes as the first step of the session, and turns it to `[todo]`
   at the approval (`tf plan commit`, `tf prepare`), which keeps the original words of the owner in an `A:` note.
   The owner may also have it groomed on the page, which does the same without a plan, or change its title and
   description there or with `tf edit`, which keeps no note: that command is the owner's, not the agent's;
@@ -212,7 +212,7 @@ line, the code lines 4 columns deeper than the fence, and three backticks again,
 where the text starts (column 0 in the description, column 3 in a field).
 
 An image of a task is a file in `images/` beside its `tf.md`. The description links to it with a line of its own,
-`![<name>](images/<file>)`, a paragraph by itself. The window `new task` of the live page writes both. An agent
+`![<name>](images/<file>)`, a paragraph by itself. The window `new task` of the page writes both. An agent
 that works the task opens the file (the path is relative to the folder of `tf.md`), and one that rewrites the
 description keeps these lines.
 
@@ -302,12 +302,12 @@ A: Run 3: the notes for `0.9.0` are in `CHANGELOG.md`.
 
 Tags are free: they need no registration, write them on the first header line after the id.
 
-A tag names an **area**: a topic or a concern (`cli`, `live`, `git`, `docs`), not a place in the graph
+A tag names an **area**: a topic or a concern (`cli`, `ui`, `git`, `docs`), not a place in the graph
 of links. The two are different structures:
 
 * the links make trees: strict, directed, about the order of the work, computed by the cli;
 * the tags make areas: flat and overlapping. A task has as many as it touches, an area spans many
-  tasks that no link joins, and two linked tasks may lie in different areas (a `live` task blocked by
+  tasks that no link joins, and two linked tasks may lie in different areas (a `ui` task blocked by
   a `cli` task). A link never carries a tag from one task to the other; the tags of the linked tasks
   are one hint for the choice, never a rule.
 
@@ -397,7 +397,7 @@ it, and it serves the file tree of that folder: a project has its own `.tf` (`<p
 The service files of tf (`skill/`, `bin/`), the index and the worktrees live in `$HOME/.tf`
 only.
 
-Making a `.tf` is called seeding (`tf init`, or `seed a project` on the live page): it starts with defaults and what the owner chose, and
+Making a `.tf` is called seeding (`tf init`, or `seed a project` on the page): it starts with defaults and what the owner chose, and
 is customized as the project grows.
 
 `$HOME/.tf` knows every other `.tf`: the index `$HOME/.tf/projects` lists their home folders, one
@@ -473,7 +473,7 @@ frontmatter and a `description`. `<project>` is the name of the home folder, low
 anything but letters and digits. `tf skills new <name> -d <description>` makes one.
 
 * Claude Code finds it by itself in a session started in that folder or below it, up to the root of the
-  repository. For a `.tf` above its repositories the live and `tf resume` start Claude Code with
+  repository. For a `.tf` above its repositories the ui and `tf resume` start Claude Code with
   `--add-dir <home folder>`, which also lets it read and edit files there; a `claude` started by hand reads
   the file that `tf skills` names;
 * `tf skills` lists them: it takes from the index every registered `.tf` whose home folder holds the
@@ -487,7 +487,7 @@ anything but letters and digits. `tf skills new <name> -d <description>` makes o
 * the `description` says when the skill applies (the step of the flow); the agent loads it only then;
 * the skill `tf-<project>-settings` has the settings of the project: the branch, which of push, merge and deploy the
   end of a session may offer, the commands of the deploy, the words of the owner. An agent that finds it loads it before it makes the
-  branch. `tf config` prints and writes them, and so does `project settings` on the live page; only the owner decides them;
+  branch. `tf config` prints and writes them, and so does `project settings` on the page; only the owner decides them;
 * a custom skill may extend, flavor or patch the behavior of the shipped skills; it cannot override
   rules 2, 3 and 10 of `tf` or the format of this file.
 

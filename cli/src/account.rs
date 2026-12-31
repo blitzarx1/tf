@@ -1,11 +1,11 @@
-//! The account of Claude Code on the live page: who is logged in, the login and the logout. All of it is
+//! The account of Claude Code on the page: who is logged in, the login and the logout. All of it is
 //! what `claude auth` says and does; tf keeps nothing of it. The email goes to the page of this machine
 //! only: it is in no log and not in `.tf.db`.
 //!
 //! Claude Code is asked at the start of the server, when a page connects, after a login or a logout, and when an
 //! agent failed, which may be for that. Nothing asks on a timer.
 
-use crate::live::{clean_env, signal_group, Shared};
+use crate::ui::{clean_env, signal_group, Shared};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};

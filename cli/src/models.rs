@@ -1,4 +1,4 @@
-//! The models the owner may pick for an agent of the live: one list, which the page and the prompt of
+//! The models the owner may pick for an agent of the ui: one list, which the page and the prompt of
 //! the recommendation get from here. The first one is the default of the planning and of the
 //! implementation. A model that is not in the list is refused, never passed on.
 

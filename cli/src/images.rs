@@ -1,5 +1,5 @@
 //! The images of a task: files in the folder `images` beside `tf.md`, which its description links to with a line
-//! `![<name>](images/<file>)`. The window of the live page brings them with a new task, and the page shows them.
+//! `![<name>](images/<file>)`. The window of the page brings them with a new task, and the page shows them.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

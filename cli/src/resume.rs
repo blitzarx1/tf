@@ -1,6 +1,6 @@
 //! `tf resume <session>`: opens a Claude Code session in this terminal, and sees to it that nobody
 //! else works on it. Two processes on one session write one transcript and do not see each other's
-//! work, so an agent the live runs in the background is ended first (`POST /resume`): the terminal
+//! work, so an agent the ui runs in the background is ended first (`POST /resume`): the terminal
 //! takes the work over, in the mode the agent was in, and goes on with it.
 
 use crate::index;
@@ -15,21 +15,21 @@ use std::time::Duration;
 
 pub const USAGE: &str = "usage: tf resume <session>
   Opens the Claude Code session <session> (a UUID) in this terminal, in the folder it was started
-  in; the live page copies this line at a click on the id of a session. One session has one agent:
-  when the live runs it in the background, that agent is ended first, and the terminal goes on with
+  in; the page copies this line at a click on the id of a session. One session has one agent:
+  when the ui runs it in the background, that agent is ended first, and the terminal goes on with
   its work, in the same mode (the step it was in is done again). A session that is open in another
   terminal is not opened a second time; one of `claude --bg` is attached to";
 
-/// What the live says of a session it hands over to a terminal.
+/// What the ui says of a session it hands over to a terminal.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Handed {
     /// The home folder the session works in.
     pub root: PathBuf,
-    /// The agent the live started for it, if it did.
+    /// The agent the ui started for it, if it did.
     pub run: Option<u64>,
     /// The mode its work goes on in, when it was cut.
     pub mode: Option<String>,
-    /// The live lost sight of the agent when it stopped: its process may still run.
+    /// The ui lost sight of the agent when it stopped: its process may still run.
     pub lost: bool,
 }
 
@@ -83,10 +83,10 @@ fn open_in(list: &str, session: &str) -> Option<Open> {
     }
 }
 
-/// Whether Claude Code has the session open somewhere, asked with the `PATH` `path` of the live.
+/// Whether Claude Code has the session open somewhere, asked with the `PATH` `path` of the ui.
 pub fn is_open(session: &str, path: Option<&str>) -> bool {
     let mut cmd = Command::new("claude");
-    crate::live::clean_env(&mut cmd, path);
+    crate::ui::clean_env(&mut cmd, path);
     asked(cmd, session).is_some()
 }
 
@@ -124,7 +124,7 @@ fn arguments(session: &str, cut: Option<&str>, dirs: &[PathBuf]) -> Vec<String> 
     args
 }
 
-/// Has the live end its agent on the session; None when no live runs or it does not know it.
+/// Has the ui end its agent on the session; None when no ui runs or it does not know it.
 fn hand_over(session: &str) -> Result<Option<Handed>, String> {
     let Some(port) = session::port() else {
         return Ok(None);
@@ -133,7 +133,7 @@ fn hand_over(session: &str) -> Result<Option<Handed>, String> {
         method: "POST",
         path: "/resume".into(),
         body: session.into(),
-        wait: crate::live::HAND_OVER.as_secs(),
+        wait: crate::ui::HAND_OVER.as_secs(),
     };
     match session::send_as(port, &request, Path::new("/"), None)? {
         Some((200, text)) => Ok(Some(Handed::decode(&text))),
@@ -152,7 +152,7 @@ fn become_it(mut cmd: Command) -> String {
 fn open(session: &str) -> Result<(), String> {
     let mut handed = hand_over(session)?.unwrap_or_default();
     let mut open = who_has(session);
-    // the live started it and lost sight of it: it is ended here, when it still runs
+    // the ui started it and lost sight of it: it is ended here, when it still runs
     if handed.lost {
         let agent = match open {
             Some(Open::Process(pid)) => Some(pid).filter(|p| !has_terminal(*p)),
@@ -194,7 +194,7 @@ fn open(session: &str) -> Result<(), String> {
         .current_dir(folder)
         .env_remove("TF_AGENT")
         .env_remove("TF_AGENT_RUN");
-    // the live knows the resumed session by it as the agent it started
+    // the ui knows the resumed session by it as the agent it started
     if let Some(n) = handed.run {
         cmd.env("TF_AGENT_RUN", n.to_string());
     }
@@ -226,7 +226,7 @@ mod tests {
     const ID: &str = "d746a8bc-01a1-4548-94b5-e74de1e25e00";
 
     #[test]
-    fn what_the_live_hands_over_is_read_as_it_was_written() {
+    fn what_the_ui_hands_over_is_read_as_it_was_written() {
         let all = Handed {
             root: "/h/my dev".into(),
             run: Some(7),

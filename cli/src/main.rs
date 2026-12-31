@@ -12,9 +12,6 @@ mod images;
 mod index;
 mod init;
 mod list;
-mod live;
-mod live_assets;
-mod live_update;
 mod models;
 mod plan;
 mod price;
@@ -31,6 +28,9 @@ mod tags;
 mod task;
 mod tfmd;
 mod transcript;
+mod ui;
+mod ui_assets;
+mod ui_update;
 mod update;
 mod version;
 mod work;
@@ -56,12 +56,12 @@ commands:
   context the headers of the tasks around the ones you work, level by level: tf context <task_id>... [--level cones|tags|project|all] [--limit N]
   work    what was done for a finished task: the files of its commits, their diff, its approved plan: tf work <task_id> [--diff [<path>...] | --plan]
   tags    list the tags with the number of their tasks and what each means, or describe one: tf tags [--tag <tag>]... [--search <text>] | set <tag> <description>
-  live    open the one live graph of every registered .tf: tf live [stop|restart] [--port <n>] [--no-open]
-  session hand the tasks of a plan to the running tf live: tf session start|update|end ...
+  ui      open the one graph of every registered .tf: tf ui [stop|restart] [--port <n>] [--no-open]
+  session hand the tasks of a plan to the running tf ui: tf session start|update|end ...
   plan    propose tasks while in plan mode, nothing written until the approval: tf plan add|prepare|commit ...
-  hook    what Claude Code runs as a hook, so that the live follows a session in plan mode: tf hook [--install]
-  host    what Claude Code runs for an agent the live started, so that its questions and its plan wait on the page: tf host <session>
-  resume  open a session of Claude Code in this terminal, in place of the agent the live runs on it: tf resume <session>
+  hook    what Claude Code runs as a hook, so that the ui follows a session in plan mode: tf hook [--install]
+  host    what Claude Code runs for an agent the ui started, so that its questions and its plan wait on the page: tf host <session>
+  resume  open a session of Claude Code in this terminal, in place of the agent the ui runs on it: tf resume <session>
   skills  list the custom skills of the nearest .tf and of the ones above it: tf skills
   config  the settings of the project, how its sessions work and end: tf config [<key> <value>|-]
   code    ask the codegraph index of the project, when it has one: tf code [explore|query|node|callers|callees|impact|affected|status ...]
@@ -75,8 +75,8 @@ commands:
 #[cfg(test)]
 const COMMANDS: [&str; 28] = [
     "init", "sync", "roots", "new", "prepare", "edit", "todo", "backlog", "done", "rip", "type",
-    "priority", "list", "deps", "context", "work", "tags", "live", "session", "plan", "hook",
-    "host", "resume", "skills", "config", "code", "update", "version",
+    "priority", "list", "deps", "context", "work", "tags", "ui", "session", "plan", "hook", "host",
+    "resume", "skills", "config", "code", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -99,7 +99,7 @@ fn help(cmd: &str) -> Option<String> {
         "context" => context::USAGE.to_string(),
         "work" => work::USAGE.to_string(),
         "tags" => tags::USAGE.to_string(),
-        "live" => live::USAGE.to_string(),
+        "ui" => ui::USAGE.to_string(),
         "session" => session::USAGE.to_string(),
         "plan" => plan::USAGE.to_string(),
         "hook" => hook::USAGE.to_string(),
@@ -174,7 +174,7 @@ fn main() -> ExitCode {
         Some("context") => context::run(&args[1..]),
         Some("work") => work::run(&args[1..]),
         Some("tags") => tags::run(&args[1..]),
-        Some("live") => live::run(&args[1..]),
+        Some("ui") => ui::run(&args[1..]),
         Some("session") => session::run(&args[1..]),
         Some("plan") => plan::run(&args[1..]),
         Some("hook") => hook::run(&args[1..]),

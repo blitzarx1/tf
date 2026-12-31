@@ -1,12 +1,12 @@
 //! How far a session or a task is, drawn in one way everywhere: the four stages of the life of a task, a
 //! row for each in the views (`list`), one short row on a card (`short`), and the steps of the plan under
-//! the implementation. The live says the looks (`cli/src/progress.rs`); here is nothing decided.
+//! the implementation. The ui says the looks (`cli/src/progress.rs`); here is nothing decided.
 
 use crate::model::{self, How};
 use crate::theme::{self, colors};
 use eframe::egui::{self, Color32, RichText};
 
-/// The stages, in the order the live sends them.
+/// The stages, in the order the ui sends them.
 pub const STAGES: [&str; 4] = ["groom", "plan", "implement", "finalize"];
 
 /// The place of the stage that has the steps.

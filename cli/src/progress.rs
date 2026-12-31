@@ -1,6 +1,6 @@
 //! How far a session and its tasks are, by rule: the four stages of the life of a task (`Stage`), when a
 //! session was in each (`Stay`), and the steps of its approved plan (`Step`). The server keeps them with
-//! the session (`live`, `store`); here is what follows from them, with no clock and no state.
+//! the session (`ui`, `store`); here is what follows from them, with no clock and no state.
 
 /// A stage of the life of a task, in its order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

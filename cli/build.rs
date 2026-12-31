@@ -2,10 +2,10 @@
 //! leading `v`), or the nearest earlier tag plus `-dev`, or empty without tags; the commit hash; and
 //! the unix time of the commit. Outside a git checkout all are empty.
 //!
-//! It also builds the live ui, the `live/` crate, for `wasm32-unknown-unknown`, runs
-//! `wasm-bindgen` on it and puts the page, the js and the wasm in `$OUT_DIR/live`, where
-//! `src/live_assets.rs` embeds them. The build fails, with the commands to run, when the target or
-//! `wasm-bindgen-cli` of the version in `live/Cargo.lock` is missing.
+//! It also builds the ui, the `ui/` crate, for `wasm32-unknown-unknown`, runs
+//! `wasm-bindgen` on it and puts the page, the js and the wasm in `$OUT_DIR/ui`, where
+//! `src/ui_assets.rs` embeds them. The build fails, with the commands to run, when the target or
+//! `wasm-bindgen-cli` of the version in `ui/Cargo.lock` is missing.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,7 +17,7 @@ fn git(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// The version of the `wasm-bindgen` crate that `live/Cargo.lock` pins: the CLI must match it.
+/// The version of the `wasm-bindgen` crate that `ui/Cargo.lock` pins: the CLI must match it.
 fn locked_wasm_bindgen(lock: &Path) -> String {
     let text = std::fs::read_to_string(lock).unwrap_or_else(|e| panic!("{}: {e}", lock.display()));
     let mut lines = text.lines();
@@ -39,12 +39,12 @@ fn run(cmd: &mut Command, what: &str) {
     }
 }
 
-fn build_live() {
-    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../live");
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("live");
-    // `tf update` and the installer build `live/` first, visibly, into the folder this names
+fn build_ui() {
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../ui");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("ui");
+    // `tf update` and the installer build `ui/` first, visibly, into the folder this names
     let target_dir =
-        std::env::var_os("TF_LIVE_TARGET_DIR").map_or_else(|| out.join("target"), PathBuf::from);
+        std::env::var_os("TF_UI_TARGET_DIR").map_or_else(|| out.join("target"), PathBuf::from);
     let version = locked_wasm_bindgen(&root.join("Cargo.lock"));
 
     let has_target = Command::new("rustc")
@@ -67,7 +67,7 @@ fn build_live() {
             }
         });
     if !has_target {
-        panic!("tf build: the wasm32 target is required for the live ui, install it: rustup target add wasm32-unknown-unknown");
+        panic!("tf build: the wasm32 target is required for the ui, install it: rustup target add wasm32-unknown-unknown");
     }
     let has_cli = Command::new("wasm-bindgen")
         .arg("--version")
@@ -76,7 +76,7 @@ fn build_live() {
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .is_some_and(|v| v.trim() == format!("wasm-bindgen {version}"));
     if !has_cli {
-        panic!("tf build: wasm-bindgen-cli {version} is required for the live ui, install it: cargo install wasm-bindgen-cli --version {version} --locked");
+        panic!("tf build: wasm-bindgen-cli {version} is required for the ui, install it: cargo install wasm-bindgen-cli --version {version} --locked");
     }
 
     run(
@@ -91,25 +91,25 @@ fn build_live() {
             .arg("--manifest-path")
             .arg(root.join("Cargo.toml"))
             .env("CARGO_TARGET_DIR", &target_dir),
-        "cargo build of the live ui",
+        "cargo build of the ui",
     );
     run(
         Command::new("wasm-bindgen")
             .args(["--target", "web", "--no-typescript", "--out-dir"])
             .arg(&out)
-            .arg(target_dir.join("wasm32-unknown-unknown/release/tf_live.wasm")),
+            .arg(target_dir.join("wasm32-unknown-unknown/release/tf_ui.wasm")),
         "wasm-bindgen",
     );
     std::fs::copy(root.join("index.html"), out.join("index.html")).unwrap();
-    println!("cargo:rerun-if-env-changed=TF_LIVE_TARGET_DIR");
+    println!("cargo:rerun-if-env-changed=TF_UI_TARGET_DIR");
     for p in ["src", "assets", "Cargo.toml", "Cargo.lock", "index.html"] {
-        println!("cargo:rerun-if-changed=../live/{p}");
+        println!("cargo:rerun-if-changed=../ui/{p}");
     }
     println!("cargo:rerun-if-changed=../search/src");
 }
 
 fn main() {
-    build_live();
+    build_ui();
     // only a semver tag is a version
     let semver = "--match=v[0-9]*.[0-9]*.[0-9]*";
     let tag = git(&["describe", "--tags", "--exact-match", semver])

@@ -3992,7 +3992,7 @@ impl App {
             let open = model::open_tasks(&self.input, s.id);
             ui.push_id(("play", place), |ui| self.play_button(ui, &open));
         }
-        // the live says which session the page may end
+        // the ui says which session the page may end
         let hint =
             "put this session into the history: its open tasks are free, and it has no next step. The \
                     id of its conversation still resumes it";
@@ -4002,7 +4002,7 @@ impl App {
     }
 
     /// The two ways on with a session whose agent failed: its conversation goes on, or a fresh agent begins its
-    /// work again. Under them stands what the agent left in the repositories, and why the live refused.
+    /// work again. Under them stands what the agent left in the repositories, and why the ui refused.
     fn failed_ui(&self, ui: &mut egui::Ui, s: &model::Session, place: &str) {
         let Some(left) = &s.left else { return };
         ui.add_space(4.0);
@@ -4051,7 +4051,7 @@ impl App {
         }
     }
 
-    /// Why the live did not start an agent for the session at the last click; mostly nothing.
+    /// Why the ui did not start an agent for the session at the last click; mostly nothing.
     fn refused_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
         let refused = self.start_refused.as_ref().filter(|r| r.0 == s.id);
         let why = refused.map_or(&s.refused, |r| &r.1);
@@ -4138,7 +4138,7 @@ impl App {
         }
     }
 
-    /// The model that works a session in a terminal; an agent of the live names its own.
+    /// The model that works a session in a terminal; an agent of the ui names its own.
     fn model_ui(ui: &mut egui::Ui, s: &model::Session) {
         let own = s.agent.as_ref();
         let own = own.is_some_and(|a| a.state != model::AgentState::Resumed);
@@ -4292,7 +4292,7 @@ impl App {
     /// The button that puts the plan into the queue of its project. True when it is clicked.
     fn queue_button(ui: &mut egui::Ui, s: &model::Session) -> bool {
         let text = RichText::new("queue").color(model::State::Planned.color());
-        let hint = "approve the plan, and start it in its turn: its tasks are written to tf.md now, and the live \
+        let hint = "approve the plan, and start it in its turn: its tasks are written to tf.md now, and the ui \
                     starts it by itself, with this model and agent, when the implementations before it in this \
                     project are over";
         let full = "the queue of the project is full: implement it now, or save it";
@@ -4318,7 +4318,7 @@ impl App {
         self.queued_how(q)
     }
 
-    /// The model and the way of a queued plan, as the live reads them.
+    /// The model and the way of a queued plan, as the ui reads them.
     fn queued_how(&self, q: &model::Queued) -> String {
         let model = self.input.models.iter().find(|m| m.name == q.model);
         let model = model.map_or("", |m| &m.id);
@@ -4345,7 +4345,7 @@ impl App {
             .to_string()
     }
 
-    /// The button that adds the picked tasks to what the session plans or grooms, while the live says that it may
+    /// The button that adds the picked tasks to what the session plans or grooms, while the ui says that it may
     /// (`Session::adds`). An agent that plans has to think again, so the owner confirms that; other picks ask anew.
     fn include_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
         let Some(adds) = s.adds else { return };
@@ -4436,7 +4436,7 @@ impl App {
                     let text = RichText::new("▶ start implementation").color(colors().ink);
                     let button = egui::Button::new(text.strong()).fill(model::Mode::Ready.color());
                     let hint =
-                        "the live starts an agent on this plan: it implements it with no planning";
+                        "the ui starts an agent on this plan: it implements it with no planning";
                     let may = saved.changed.is_empty() && s.held.is_empty();
                     let button = ui.add_enabled(may, button);
                     start = button.on_hover_text(hint).clicked();
@@ -5121,7 +5121,7 @@ impl App {
     }
 
     /// Under the log of a session that ended: the owner goes on talking in its conversation. The session stays
-    /// ended, and the answer comes in the log. The words are kept until the live took them.
+    /// ended, and the answer comes in the log. The words are kept until the ui took them.
     fn talk_ui(&mut self, ui: &mut egui::Ui, s: &model::Session) {
         if s.ended.is_none() || !(s.talks || s.answers || !s.mute.is_empty()) {
             return;
@@ -5279,7 +5279,7 @@ impl App {
         });
     }
 
-    /// An agent the live started in the background: its name, its model and what went wrong.
+    /// An agent the ui started in the background: its name, its model and what went wrong.
     fn started_ui(&self, ui: &mut egui::Ui, a: &model::Started) {
         use model::AgentState::*;
         let muted = colors().muted;
@@ -5306,7 +5306,7 @@ impl App {
 
     /// The id of a Claude Code session, short, on a row of its own: a click copies the line that
     /// resumes it (`resume`), to paste in a terminal; the row says `copied` for a moment. Nothing
-    /// when the live does not know the session.
+    /// when the ui does not know the session.
     fn session_id_ui(&self, ui: &mut egui::Ui, claude: &str, resume: &str) {
         if claude.is_empty() || resume.is_empty() {
             return;
@@ -6051,7 +6051,7 @@ impl App {
 
 impl App {
     /// The play button (`plan`): asks the agent of the project of the tasks to pick them and plan them (a
-    /// click over several projects goes to the agent of each). It plays the tasks the live lets a
+    /// click over several projects goes to the agent of each). It plays the tasks the ui lets a
     /// play take: the open ones that no agent has. Of a multiselect it plays those and says how
     /// many. When it can play none there is no button. Returns the lines of the tasks it does not take, each with the
     /// reason: the caller writes them under the button (`no_play_ui`).
@@ -6512,7 +6512,7 @@ impl App {
         ui.add(egui::Label::new(text).wrap());
     }
 
-    /// The model that is recommended and why, or `what` while the live looks for it (`looks`): one line, which is
+    /// The model that is recommended and why, or `what` while the ui looks for it (`looks`): one line, which is
     /// there before it says anything, so that nothing moves when it does. The hover has all of it.
     fn advice_ui(
         &self,
@@ -7272,7 +7272,7 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
             link(ui, "restart now", hint, "restart");
         }
         Update::Newer => {
-            let hint = "runs `tf update` and restarts the live; `main` has this version";
+            let hint = "runs `tf update` and restarts the ui; `main` has this version";
             link(ui, &format!("update to {}", v.note), hint, "update");
         }
         Update::Rest | Update::Latest | Update::Failed => {
@@ -7285,7 +7285,7 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
     }
 }
 
-/// The sign of the account: its colour and what it says; None while the live says nothing of it.
+/// The sign of the account: its colour and what it says; None while the ui says nothing of it.
 fn account_sign(a: &model::Account) -> Option<(Color32, String)> {
     let c = colors();
     match (a.doing.as_str(), a.state.as_str()) {
@@ -8353,12 +8353,12 @@ mod tests {
         assert_eq!(picked(&app), none);
         // a tag and a project do on a level too, and the level stays
         app.focus_on(1, 5.0);
-        app.filters.tags.sel.insert("live".into());
+        app.filters.tags.sel.insert("ui".into());
         app.drop_picks();
         assert_eq!((picked(&app), one(&app)), (none.clone(), Some(1)));
         app.focus_on(1, 5.0);
         assert!(app.filters.cut().is_empty() && app.selected == Some(1));
-        app.filters.projects.sel.insert("/live".into());
+        app.filters.projects.sel.insert("/ui".into());
         app.drop_picks();
         assert_eq!((picked(&app), one(&app)), (none.clone(), Some(1)));
         // what is typed in the box of the tags is no filter until a tag is chosen
@@ -8641,7 +8641,7 @@ mod tests {
 
     /// Two projects with a task each, and one with none.
     const ROOTS: &str = r#"{"roots":["dev/a","dev/b","dev/c"],"nodes":[
-        {"id":1,"title":"a","state":"todo","tags":["live"],"root":"dev/a","projects":["dev/a"]},
+        {"id":1,"title":"a","state":"todo","tags":["ui"],"root":"dev/a","projects":["dev/a"]},
         {"id":2,"title":"b","state":"todo","tags":["cli"],"root":"dev/b","projects":["dev/b"]}],
         "tags":[{"name":"docs","root":"dev/a","desc":"texts for people"}]}"#;
 
@@ -9251,8 +9251,8 @@ mod tests {
     }
 
     const TAGS: &str = r#"{"nodes":[
-        {"id":1,"title":"a","state":"todo","tags":["live"],"projects":["/x"]},
-        {"id":2,"title":"b","state":"todo","tags":["live","list"],"projects":["/y"]}],
+        {"id":1,"title":"a","state":"todo","tags":["ui"],"projects":["/x"]},
+        {"id":2,"title":"b","state":"todo","tags":["ui","list"],"projects":["/y"]}],
         "sessions":[{"id":1,"root":"p","tasks":[{"id":1}]},{"id":2,"root":"p","tasks":[{"id":2}]}]}"#;
 
     #[test]
@@ -9352,7 +9352,7 @@ mod tests {
         hit(&mut app, &ctx, egui::Key::ArrowDown);
         assert_eq!(app.overlay.unwrap().at, Some(0), "there is one name left");
         hit(&mut app, &ctx, egui::Key::Enter);
-        assert_eq!(tags(&app), ["list", "live"]);
+        assert_eq!(tags(&app), ["list", "ui"]);
         // a name that does not exist is not taken
         frame(&mut app, &ctx, vec![typed("zzz")]);
         hit(&mut app, &ctx, egui::Key::Enter);
@@ -9390,15 +9390,15 @@ mod tests {
     #[test]
     fn a_bar_shows_the_values_as_chips_and_a_click_takes_one_out() {
         let mut app = app(TAGS);
-        app.filters.tags.sel = BTreeSet::from(["list".to_string(), "live".to_string()]);
+        app.filters.tags.sel = BTreeSet::from(["list".to_string(), "ui".to_string()]);
         app.filters.tags.all = true;
         app.filters.text.sel = BTreeSet::from(["one".to_string()]);
-        let texts = click_text("live ×", |ui| app.filters_ui(ui));
+        let texts = click_text("ui ×", |ui| app.filters_ui(ui));
         let has = |t: &str| texts.iter().any(|(text, _)| text == t);
-        assert!(has("search") && has("one ×") && has("list ×") && !has("live ×"));
+        assert!(has("search") && has("one ×") && has("list ×") && !has("ui ×"));
         assert!(!has("and"), "one value has no mode");
         assert_eq!(app.filters.tags.sel, BTreeSet::from(["list".to_string()]));
-        app.session_tags.sel = BTreeSet::from(["list".to_string(), "live".to_string()]);
+        app.session_tags.sel = BTreeSet::from(["list".to_string(), "ui".to_string()]);
         app.session_tags.all = true;
         assert!(drawn_text(|ui| app.sessions_ui(ui)).contains("and"));
         // both tags are of the session 2 only, any of them of both
@@ -9411,7 +9411,7 @@ mod tests {
         assert_eq!(ids(&app), [1, 2]);
         assert_eq!(
             session_tag_counts(&app.input),
-            BTreeMap::from([("list", 1), ("live", 2)])
+            BTreeMap::from([("list", 1), ("ui", 2)])
         );
     }
 
@@ -9419,7 +9419,7 @@ mod tests {
     fn a_click_on_a_chip_of_the_details_opens_a_level_of_it() {
         let mut app = app(TAGS);
         app.click(2, false);
-        app.filter_by_tag("live".into(), 1.0);
+        app.filter_by_tag("ui".into(), 1.0);
         assert_eq!(app.levels.data(), Some(&HashSet::from([1, 2])));
         assert_eq!(app.selected, None);
         app.filter_by_project("/y".into(), 2.0);
@@ -9430,7 +9430,7 @@ mod tests {
         assert_eq!((app.levels.shown().len(), app.selected), (2, Some(2)));
         assert!(app.notice.is_some());
         // the chips of the levels are in the bar: a click takes the first back, with the one above
-        click_text("live ×", |ui| app.filters_ui(ui));
+        click_text("ui ×", |ui| app.filters_ui(ui));
         assert!(app.levels.is_empty() && app.filters.cut().is_empty());
     }
 
@@ -9494,7 +9494,7 @@ mod tests {
         };
         let plan = |id: u64| {
             format!(
-                r#"{{"session":{id},"drafts":[{{"id":{id},"title":"clear","type":"bug","tags":["old","live"],"after":["3"],"desc":"text"}}],
+                r#"{{"session":{id},"drafts":[{{"id":{id},"title":"clear","type":"bug","tags":["old","ui"],"after":["3"],"desc":"text"}}],
                 "questions":[{{"key":"q1","card":{0},"text":"{id}: which one?","awaits":"page"}},
                 {{"key":"q2","card":{1},"text":"{id}: how far?","awaits":"page","options":[{{"label":"all of it"}},{{"label":"a part"}}]}}]}}"#,
                 id * 10 + 1,
@@ -9517,7 +9517,7 @@ mod tests {
     }
 
     #[test]
-    fn the_groom_button_is_there_for_what_the_live_says_and_starts_with_a_model() {
+    fn the_groom_button_is_there_for_what_the_ui_says_and_starts_with_a_model() {
         let mut app = app(FOUR);
         app.input.nodes[1].groom = true;
         app.input.nodes[3].groom = true;
@@ -9642,7 +9642,7 @@ mod tests {
         };
         // while it runs: what it said so far, and a way out
         let runs = card("runs", "", 0);
-        assert!(runs.contains("groom\n") && runs.contains("live\n") && runs.contains("3 c\n"));
+        assert!(runs.contains("groom\n") && runs.contains("ui\n") && runs.contains("3 c\n"));
         // the buttons are there already, where they will be
         for part in ["discard", "accept as is", "groom again", "blocks\nnone\n"] {
             assert!(runs.contains(part), "no `{part}` in {runs}");
@@ -9652,7 +9652,7 @@ mod tests {
             "clear",
             "text",
             "type\ntask\nbug\nquestion\n",
-            "live ×",
+            "ui ×",
             "3 c ×",
             "3 did a part",
             "recommended for the planning: Small 5 · small · one place",
@@ -9717,7 +9717,7 @@ mod tests {
         assert_eq!(requests(), std::slice::from_ref(&accept));
         // a dropped chip is sent at once, with the rest as it is
         click_text("old ×", &mut draw);
-        let body = "task: 1\ntype: bug\ntitle: clear\ntag: live\nafter: 3\n\ntext";
+        let body = "task: 1\ntype: bug\ntitle: clear\ntag: ui\nafter: 3\n\ntext";
         assert_eq!(
             requests(),
             [("grooming/1/1/edit".to_string(), body.to_string())]
@@ -9726,7 +9726,7 @@ mod tests {
         click_text("question", &mut draw);
         let other = body
             .replace("bug", "question")
-            .replace("tag: live", "tag: old\ntag: live");
+            .replace("tag: ui", "tag: old\ntag: ui");
         assert_eq!(requests(), [("grooming/1/1/edit".to_string(), other)]);
         let suggests = groomed("ready", r#","fits":"question""#);
         let suggests = &suggests.input.sessions[0];
@@ -9746,7 +9746,7 @@ mod tests {
         click_text("accept as is", typed);
         let edit = body
             .replace("clear", "mine now")
-            .replace("tag: live", "tag: old\ntag: live");
+            .replace("tag: ui", "tag: old\ntag: ui");
         assert_eq!(
             requests(),
             [("grooming/1/1/edit".to_string(), edit), accept]
@@ -9941,7 +9941,7 @@ mod tests {
         let drawn = click_text("all of it", |ui| app.session_summary_ui(ui, &s));
         assert!(!drawn.iter().any(|(t, _)| t.contains("terminal")));
         assert_eq!(take_plan(), [(1, "answer", "q2 all of it".to_string())]);
-        // one is answered: `again` sends the words only, for the live has the answers
+        // one is answered: `again` sends the words only, for the ui has the answers
         let q = &mut app.input.plans[0].questions[1];
         (q.answer, q.awaits, q.change) = ("a part".into(), model::Awaits::No, true);
         assert!(card(&app).contains("groom · 1 of 2 questions await your answer\n"));
@@ -10332,14 +10332,14 @@ mod tests {
         app.input.grooms = look(r#"[{"ids":[1],"failed":"no answer in 120 s"}]"#);
         assert!(list(&app).contains("no recommendation: no answer in 120 s"));
         app.input.grooms = look(
-            r#"[{"ids":[1],"advice":{"model":"m-small","size":"small","why":"one place"},"guess":["tags live"]}]"#,
+            r#"[{"ids":[1],"advice":{"model":"m-small","size":"small","why":"one place"},"guess":["tags ui"]}]"#,
         );
         let text = list(&app);
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("no {s} in {text}"));
         assert!(at("Big 5") < at("Small 5") && at("Small 5") < at("recommended\n"));
         assert!(at("recommended\n") < at("small · one place"));
         assert_eq!(text.matches("recommended").count(), 1);
-        assert!(at("small · one place") < at("a first guess: tags live"));
+        assert!(at("small · one place") < at("a first guess: tags ui"));
         // for the implementation too, where it selects none, of a terminal too
         let json = r#"{"id":1,"mode":"plan ready","approve":true,"tasks":[{"id":1}],
             "advice":{"model":"m-small","size":"small","why":"the plan is complete"}}"#;
@@ -10361,7 +10361,7 @@ mod tests {
             drawn_text(|ui| App::model_ui(ui, &s))
         };
         assert_eq!(card(r#","mode":"planning""#), "Big 5\n");
-        // an agent of the live names its own
+        // an agent of the ui names its own
         let agent = r#","agent":{"name":"claude","state":"planning"}"#;
         assert_eq!(card(agent), "");
     }
@@ -10387,7 +10387,7 @@ mod tests {
         let agent = r#","agent":{"name":"claude","state":"plan ready","model":"Small 5"}"#;
         assert_eq!(said(&[start], agent), is("m-big fresh"));
         assert_eq!(said(&["Small 5", start], agent), is("m-small on"));
-        // the agent of the live may leave its place to a fresh one, and its conversation to another model
+        // the agent of the ui may leave its place to a fresh one, and its conversation to another model
         let how = is("m-small fresh");
         assert_eq!(said(&["Small 5", "fresh", start], agent), how);
         let goes = "goes on in its conversation";
@@ -10744,7 +10744,7 @@ mod tests {
         assert!(two.starts_with("2 tasks\n") && two.contains("1  a"));
         let none = first(r#"{"id":7,"tasks":[]}"#);
         assert!(none.starts_with("no task yet\n") && none.contains("what it proposes"));
-        // how far it is stands in one row, and an agent of the live has no word of its own for it
+        // how far it is stands in one row, and an agent of the ui has no word of its own for it
         let way = r#"{"id":1,"tasks":[],"agent":{"name":"claude","state":"implementing"},"progress":{
             "stages":[["done",1,2,3],["done",3,4,0],["now",5,0,0],["todo",0,0,0]],
             "steps":[{"text":"x","tasks":[1],"state":"done"},{"text":"y","tasks":[1],"state":"now"}]}}"#;
@@ -11371,7 +11371,7 @@ mod tests {
         let plan = format!(
             r#""sessions":[{{"id":1,"root":"dev/p","mode":"planning","tasks":[{{"id":1}},{{"id":2}}]}}],
             "plans":[{{"session":1,"proposals":[
-                {{"key":"p1","card":{},"title":"first","after":["2"],"tags":["live"]}},
+                {{"key":"p1","card":{},"title":"first","after":["2"],"tags":["ui"]}},
                 {{"key":"p2","card":{},"title":"second","after":["p1"]}},
                 {{"key":"p3","card":{},"title":"third","declined":true}}],
               "questions":[{{"key":"q1","card":{},"text":"which\none?","awaits":"page",
@@ -11580,7 +11580,7 @@ mod tests {
         let nodes = (1..).zip(states).map(|(id, state)| {
             format!(
                 r#"{{"id":{id},"title":"t{id}","state":"{state}","type":"{}","priority":"high",
-                "tags":["live","cli"],"projects":["dev/tf"],
+                "tags":["ui","cli"],"projects":["dev/tf"],
                 "progress":[["done",[]],["waits",[]],["now",[]],["todo",[]]]}}"#,
                 kinds[id % 4]
             )
@@ -11646,7 +11646,7 @@ mod tests {
         }
         // the same chip on the graph keeps its colour
         assert!(!theme::is_quiet());
-        let color = theme::tag("live");
+        let color = theme::tag("ui");
         assert_eq!(theme::chip_look(color), (color, colors().ink));
     }
 
@@ -11716,7 +11716,7 @@ mod tests {
             let t = app.input.nodes.iter().find(|t| t.id == id).unwrap();
             model::label(t, 64)
         };
-        assert_eq!(label(p1), "p1  · planning\nfirst\nlive");
+        assert_eq!(label(p1), "p1  · planning\nfirst\nui");
         assert_eq!(label(q1), "q1  · awaiting answer  · question\nwhich one?\n");
         // no play takes one
         assert!(!model::play_does(&app.input, &[p1, q1]).can);
@@ -12479,7 +12479,7 @@ mod tests {
         };
         let cut = Cut {
             texts: Values::texts(["a text that is longer than a chip"].into_iter(), false),
-            tags: Values::new(BTreeSet::from(["live".into(), "cli".into()]), false),
+            tags: Values::new(BTreeSet::from(["ui".into(), "cli".into()]), false),
             chips: model::Chips {
                 bug: true,
                 done: true,
@@ -12492,7 +12492,7 @@ mod tests {
         let want = [
             "a text that is longer t…",
             "cli",
-            "live",
+            "ui",
             "done",
             "bug",
             "low",
@@ -13275,7 +13275,7 @@ mod tests {
 
     #[test]
     fn the_names_of_a_group_are_fuzzy_matched_the_closest_first() {
-        let count = BTreeMap::from([("live", 3), ("cli", 9), ("delivery", 1), ("docs", 5)]);
+        let count = BTreeMap::from([("level", 3), ("cli", 9), ("delivery", 1), ("docs", 5)]);
         let none = BTreeSet::new();
         let names = |q: &str, chosen: &BTreeSet<String>| -> Vec<&str> {
             fit(&count, &[], chosen, q)
@@ -13284,13 +13284,13 @@ mod tests {
                 .collect()
         };
         // no text: every name, the busiest first
-        assert_eq!(names("", &none), ["cli", "docs", "live", "delivery"]);
+        assert_eq!(names("", &none), ["cli", "docs", "level", "delivery"]);
         // letters in order, not next to each other; the prefix beats the scattered match
-        assert_eq!(names("lv", &none), ["live", "delivery"]);
+        assert_eq!(names("lv", &none), ["level", "delivery"]);
         assert_eq!(names("zz", &none), Vec::<&str>::new());
         // a chosen name is not offered again
         assert_eq!(
-            names("lv", &BTreeSet::from(["live".to_string()])),
+            names("lv", &BTreeSet::from(["level".to_string()])),
             ["delivery"]
         );
     }
@@ -13298,26 +13298,26 @@ mod tests {
     #[test]
     fn a_tag_is_found_by_what_it_means_after_the_ones_found_by_name() {
         let json = r#"{"nodes":[],"tags":[
-            {"name":"live","root":"dev/a","desc":"The page in a browser."},
+            {"name":"ui","root":"dev/a","desc":"The page in a browser."},
             {"name":"docs","root":"dev/a","desc":"Texts, also of the cli."},
-            {"name":"live","root":"dev/b","desc":"The running site."}]}"#;
+            {"name":"ui","root":"dev/b","desc":"The running site."}]}"#;
         let input: Input = serde_json::from_str(json).unwrap();
-        let count = BTreeMap::from([("live", 3), ("cli", 1), ("docs", 5)]);
+        let count = BTreeMap::from([("ui", 3), ("cli", 1), ("docs", 5)]);
         let names = |q: &str| -> Vec<&str> {
             let fit = fit(&count, &input.tags, &BTreeSet::new(), q);
             fit.into_iter().map(|(g, _)| g).collect()
         };
         assert_eq!(names("cli"), ["cli", "docs"]);
-        assert_eq!(names("BROWSER"), ["live"]);
+        assert_eq!(names("BROWSER"), ["ui"]);
         // the description of any project
-        assert_eq!(names("running"), ["live"]);
+        assert_eq!(names("running"), ["ui"]);
         // the hover names the projects only when there are several
         assert_eq!(
             model::tag_hint(&input.tags, "docs"),
             "Texts, also of the cli."
         );
         assert_eq!(
-            model::tag_hint(&input.tags, "live"),
+            model::tag_hint(&input.tags, "ui"),
             "dev/a: The page in a browser.\ndev/b: The running site."
         );
         assert_eq!(model::tag_hint(&input.tags, "cli"), "");
@@ -13439,9 +13439,9 @@ mod tests {
     fn the_tab_of_the_tags_counts_what_passes_and_leaves_the_tasks_alone() {
         const TAGGED: &str = r#"{"all":true,"nodes":[
             {"id":1,"title":"a","state":"todo","root":"p","tags":["cli"]},
-            {"id":2,"title":"b","state":"done","root":"p","tags":["live"]},
-            {"id":3,"title":"c","state":"todo","root":"p","tags":["live"]}],
-            "edges":[[1,2]],"tags":[{"name":"live","root":"p","desc":"the page"}]}"#;
+            {"id":2,"title":"b","state":"done","root":"p","tags":["ui"]},
+            {"id":3,"title":"c","state":"todo","root":"p","tags":["ui"]}],
+            "edges":[[1,2]],"tags":[{"name":"ui","root":"p","desc":"the page"}]}"#;
         let count = |app: &App, name: &str| app.tag_view.tags.find("p", name).map(|n| n.count);
         let mut app = app(TAGGED);
         keep(&mut app);
@@ -13450,33 +13450,24 @@ mod tests {
         let ctx = egui::Context::default();
         app.set_view(View::Tags);
         frame(&mut app, &ctx, vec![]);
-        assert_eq!(
-            (count(&app, "cli"), count(&app, "live")),
-            (Some(1), Some(2))
-        );
-        assert_eq!(app.wires.len(), 1, "cli > live");
+        assert_eq!((count(&app, "cli"), count(&app, "ui")), (Some(1), Some(2)));
+        assert_eq!(app.wires.len(), 1, "cli > ui");
         assert_eq!(app.published, BTreeSet::from([1]), "only tasks are picked");
         assert!(app.layout.of(View::Tags).frame.is_some());
         assert!(app.layout.of(View::Tags).at.is_empty());
         // the card of the right bar
-        app.tag_view.selected = Some(("p".into(), "live".into()));
-        assert_eq!(app.shown_tag().map(|n| n.name.as_str()), Some("live"));
-        assert_eq!(
-            model::meaning(&app.input.tags, "p", "live"),
-            Some("the page")
-        );
+        app.tag_view.selected = Some(("p".into(), "ui".into()));
+        assert_eq!(app.shown_tag().map(|n| n.name.as_str()), Some("ui"));
+        assert_eq!(model::meaning(&app.input.tags, "p", "ui"), Some("the page"));
         assert_eq!(app.fit_ids().map(|ids| ids.len()), Some(2));
         // an update and a filter change the numbers, also with every task drawn in the other tabs
-        app.apply(serde_json::from_str(&TAGGED.replace("\"cli\"", "\"live\"")).unwrap());
+        app.apply(serde_json::from_str(&TAGGED.replace("\"cli\"", "\"ui\"")).unwrap());
         frame(&mut app, &ctx, vec![]);
-        assert_eq!((count(&app, "cli"), count(&app, "live")), (None, Some(3)));
+        assert_eq!((count(&app, "cli"), count(&app, "ui")), (None, Some(3)));
         app.apply(serde_json::from_str(TAGGED).unwrap());
         app.filters.chips.todo = true;
         frame(&mut app, &ctx, vec![]);
-        assert_eq!(
-            (count(&app, "cli"), count(&app, "live")),
-            (Some(1), Some(1))
-        );
+        assert_eq!((count(&app, "cli"), count(&app, "ui")), (Some(1), Some(1)));
         assert_eq!(app.shown_tag(), None, "a filter drops the selection");
         assert!(app.wires.is_empty(), "the link had a done end");
         app.filters.chips.todo = false;
@@ -13775,14 +13766,14 @@ mod tests {
             on(r#","mode":"implementing""#),
             agent("implementing"),
             on(r#","groomings":[{"id":1,"state":"ready","n":1}]"#),
-            // its draft is groomed first, with an agent of the live or of a terminal
+            // its draft is groomed first, with an agent of the ui or of a terminal
             on(r#","mode":"planning","grooms":[7]"#),
             r#"{"id":1,"tasks":[],"grooms":[7],"agent":{"name":"claude","state":"planning"}}"#
                 .to_string(),
             // said nothing yet, and an agent that is gone
             on(""),
             agent("failed"),
-            // the live started again: the tasks say it
+            // the ui started again: the tasks say it
             r#"{"id":1,"tasks":[{"id":1,"status":"working"}]}"#.to_string(),
         ];
         let json = format!(

@@ -11,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const USAGE: &str = "usage: tf init [--git] [--ignore] [--agents] [--grow] [--codegraph]
   Seeds the current project: creates its .tf folder (and its tf.md) and registers its home folder in
   the index, $HOME/.tf/projects; a .tf that exists already is only registered. The other commands
-  find a .tf by that index (`tf roots` prints it). The live page does the same with a form (`seed a
+  find a .tf by that index (`tf roots` prints it). The page does the same with a form (`seed a
   project`). A file that is there is never written over.
   --git        makes a git repository, when there is none
   --ignore     adds the .tf to .gitignore, so that its tasks are not in the history

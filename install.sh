@@ -2,7 +2,7 @@
 # Installs or updates tf in $HOME/.tf. It is not kept there: fetch and run it from the repository.
 #   curl -fsSL https://raw.githubusercontent.com/blitzarx1/tf/main/install.sh | bash
 # Running it again is the update. Needs git, cargo and a C compiler (SQLite is built into the cli),
-# and for the live ui the wasm32 target and
+# and for the ui the wasm32 target and
 # wasm-bindgen-cli (the build fails with the commands to install them); asks nothing. Never touches an existing
 # tf.md or .worktrees, and never makes $HOME/.tf a git repository.
 # TF_REPO overrides the repository to clone, TF_REF the branch or tag of it (default: the default
@@ -35,12 +35,12 @@ git clone -q --filter=blob:none ${TF_REF:+--branch "$TF_REF"} "$repo" "$tmp/tf"
 old="$(show_version "$tf/bin/tf")"
 
 # Build first: if it fails, nothing in $tf has changed.
-# The live ui is the long part and the nested cargo of build.rs is hidden: build it here, in sight.
-echo "building the live ui for wasm (the first build takes minutes)"
-CARGO_TARGET_DIR="$tmp/tf/live-target" cargo build --release --locked --target wasm32-unknown-unknown \
-	--manifest-path "$tmp/tf/live/Cargo.toml"
+# The ui is the long part and the nested cargo of build.rs is hidden: build it here, in sight.
+echo "building the ui for wasm (the first build takes minutes)"
+CARGO_TARGET_DIR="$tmp/tf/ui-target" cargo build --release --locked --target wasm32-unknown-unknown \
+	--manifest-path "$tmp/tf/ui/Cargo.toml"
 echo "building tf"
-TF_LIVE_TARGET_DIR="$tmp/tf/live-target" cargo build --release --manifest-path "$tmp/tf/cli/Cargo.toml"
+TF_UI_TARGET_DIR="$tmp/tf/ui-target" cargo build --release --manifest-path "$tmp/tf/cli/Cargo.toml"
 echo "installing"
 new="$(show_version "$tmp/tf/cli/target/release/tf")"
 
@@ -89,7 +89,7 @@ add_line() {
 }
 add_line "$HOME/CLAUDE.md" "@.tf/skill/AGENTS.md"                             # Claude Code imports it
 
-# The hooks of Claude Code: the live follows a session in plan mode. Settings that cannot be read are
+# The hooks of Claude Code: the ui follows a session in plan mode. Settings that cannot be read are
 # left alone, and the cli says so.
 "$tf/bin/tf" hook --install || true
 

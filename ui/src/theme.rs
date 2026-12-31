@@ -532,12 +532,12 @@ mod tests {
                 assert!(is_quiet(), "an inner one does not end the outer");
                 assert_eq!(full(|| colors().green), DARK.green);
                 assert!(is_quiet());
-                (colors().green, tag("live"), project("/tf"))
+                (colors().green, tag("ui"), project("/tf"))
             });
             assert_eq!(in_the_bar, (DARK.text, DARK.grey, DARK.grey));
             assert!(!is_quiet());
             assert_eq!(colors().green, DARK.green);
-            assert!(hue_of(tag("live")) > QUIET_HUE);
+            assert!(hue_of(tag("ui")) > QUIET_HUE);
         });
         out.textures_delta.clear();
     }

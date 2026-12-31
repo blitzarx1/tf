@@ -116,7 +116,7 @@ pub struct Card {
 }
 
 impl Card {
-    /// `5 [done] the login (tags: live)`.
+    /// `5 [done] the login (tags: ui)`.
     fn head(&self) -> String {
         let tags = match self.tags.is_empty() {
             true => String::new(),
@@ -630,7 +630,7 @@ impl Guess {
         }
     }
 
-    /// `tags live, cli · after 5 the login`, on one line; `title` names a task.
+    /// `tags ui, cli · after 5 the login`, on one line; `title` names a task.
     pub fn line(&self, title: impl Fn(u64) -> String) -> String {
         let links = |word: &str, ids: &[u64]| {
             let one = |id: &u64| format!("{id} {}", cut(&title(*id), 50));
@@ -703,8 +703,8 @@ mod tests {
     }
 
     const ANSWER: &str = r#"Here: {"size":"Small","model":"claude-sonnet-5-6","why":"one  place","tasks":[
-        {"id":7,"tags":["live","magic","live"],"after":[3,99,7],"before":["5"],"cause":[]},
-        {"id":8,"tags":["live"]}, {"id":9,"tags":["magic"]}]}"#;
+        {"id":7,"tags":["ui","magic","ui"],"after":[3,99,7],"before":["5"],"cause":[]},
+        {"id":8,"tags":["ui"]}, {"id":9,"tags":["magic"]}]}"#;
 
     #[test]
     fn a_recommendation_is_read_and_one_that_names_no_model_of_the_list_is_none() {
@@ -735,13 +735,13 @@ mod tests {
     #[test]
     fn a_guess_keeps_the_tags_and_the_tasks_that_exist() {
         let known = |id: u64| [3, 5, 7].contains(&id);
-        let all = Guess::read(ANSWER, &[7, 9], |t| t == "live", known);
+        let all = Guess::read(ANSWER, &[7, 9], |t| t == "ui", known);
         assert_eq!(all.len(), 1);
         let one = &all[0];
-        assert_eq!((one.id, &one.tags[..]), (7, &["live".to_string()][..]));
+        assert_eq!((one.id, &one.tags[..]), (7, &["ui".to_string()][..]));
         assert_eq!((&one.after[..], &one.before[..]), (&[3][..], &[5][..]));
         let line = one.line(|id| format!("task {id}"));
-        assert_eq!(line, "tags live · after 3 task 3 · before 5 task 5");
+        assert_eq!(line, "tags ui · after 3 task 3 · before 5 task 5");
         assert!(Guess::read("no json", &[7], |_| true, |_| true).is_empty());
     }
 
@@ -777,10 +777,10 @@ mod tests {
         input.others = (1..40).map(|i| card(i, "the login", "")).collect();
         input.others.push(card(50, "an address", "login"));
         assert_eq!(ids(&input), [50]);
-        input.tags.insert("live".into(), "the page".into());
+        input.tags.insert("ui".into(), "the page".into());
         let text = input.text();
         assert!(text.starts_with("point: groom\n\n# The models\n"), "{text}");
-        assert!(text.contains("\n* live: the page\n") && text.contains("* 50 [done] an address"));
+        assert!(text.contains("\n* ui: the page\n") && text.contains("* 50 [done] an address"));
         assert!(!text.contains("What blocks them"));
         // whatever is long in it, a call reads no more than it may
         input.tasks[0].text = "t ".repeat(40_000);
@@ -792,7 +792,7 @@ mod tests {
     }
 
     const GROOMED: &str = r##"```json
-{"tags": ["live", "magic"], "after": [3, 99, 7], "before": ["5"], "cause": [], "title": "the \"login\" page",
+{"tags": ["ui", "magic"], "after": [3, 99, 7], "before": ["5"], "cause": [], "title": "the \"login\" page",
  "description": "Why.\n\n## [todo] not a task\n\n* a {b}\n</details>", "type": "bug", "verdict": "rip", "why": "5  did it", "open": [{"question": "which page?", "options": ["the  first", "", "both"]}, "", "why?", {"question": "x", "options": ["one"]}]}
 ```"##;
 
@@ -802,8 +802,8 @@ mod tests {
 
     #[test]
     fn a_groomed_task_keeps_what_exists_and_its_text_is_no_other_task() {
-        let all = Groomed::read(GROOMED, 7, |t| t == "live", known).unwrap();
-        assert_eq!(all.links.tags, ["live"]);
+        let all = Groomed::read(GROOMED, 7, |t| t == "ui", known).unwrap();
+        assert_eq!(all.links.tags, ["ui"]);
         assert_eq!(
             (&all.links.after[..], &all.links.before[..]),
             (&[3][..], &[5][..])
@@ -832,10 +832,10 @@ mod tests {
 
     #[test]
     fn an_unfinished_answer_shows_whole_values_only_and_ends_as_the_whole_one() {
-        let whole = Groomed::read(GROOMED, 7, |t| t == "live", known).unwrap();
+        let whole = Groomed::read(GROOMED, 7, |t| t == "ui", known).unwrap();
         let mut seen: Vec<Groomed> = Vec::new();
         for (i, _) in GROOMED.char_indices().chain([(GROOMED.len(), ' ')]) {
-            let now = Groomed::unfinished(&GROOMED[..i], 7, |t| t == "live", known);
+            let now = Groomed::unfinished(&GROOMED[..i], 7, |t| t == "ui", known);
             assert!(now.title.is_empty() || now.title == whole.title, "{now:?}");
             assert!(now.desc.is_empty() || now.desc == whole.desc, "{now:?}");
             assert!(whole.links.tags.starts_with(&now.links.tags));
@@ -846,7 +846,7 @@ mod tests {
         }
         assert_eq!(seen.last(), Some(&whole));
         // the tags stand before the links, the links before the texts
-        assert!(seen[1].links.tags == ["live"] && seen[1].links.after.is_empty());
+        assert!(seen[1].links.tags == ["ui"] && seen[1].links.after.is_empty());
         assert!(seen[2].links.after == [3] && seen[2].title.is_empty());
         // a number that may go on is no id yet
         assert_eq!(complete(r#"{"after":[3, 17"#), Some(json!({"after": [3]})));

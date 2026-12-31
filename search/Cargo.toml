@@ -2,7 +2,7 @@
 name = "tf-search"
 version = "0.1.0"
 edition = "2021"
-description = "how tf searches its tasks: one code for the cli and for the live page"
+description = "how tf searches its tasks: one code for the cli and for the page"
 publish = false
 
 [dependencies]

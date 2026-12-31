@@ -24,11 +24,11 @@ pub enum State {
     Done,
     Rip,
     Backlog,
-    /// An open task a running session holds: a state of the live only, never in `tf.md`.
+    /// An open task a running session holds: a state of the ui only, never in `tf.md`.
     InProgress,
-    /// A task an agent proposes in plan mode: a state of the live only, never in `tf.md`.
+    /// A task an agent proposes in plan mode: a state of the ui only, never in `tf.md`.
     Planning,
-    /// An open task of a saved plan, ready to implement: a state of the live only, never in `tf.md`.
+    /// An open task of a saved plan, ready to implement: a state of the ui only, never in `tf.md`.
     Planned,
 }
 
@@ -65,7 +65,7 @@ impl State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-    /// A plain task: the live leaves it out, and no mark says it.
+    /// A plain task: the ui leaves it out, and no mark says it.
     #[default]
     Task,
     Bug,
@@ -254,7 +254,7 @@ pub enum Next {
     Finalize,
 }
 
-/// Where a session that ended stands in the bar, in the word of the live. The order is the one of the bar.
+/// Where a session that ended stands in the bar, in the word of the ui. The order is the one of the bar.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Block {
@@ -289,7 +289,7 @@ impl Block {
     }
 }
 
-/// What a click on `add to plan` does to a session, in the word of the live.
+/// What a click on `add to plan` does to a session, in the word of the ui.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Adds {
@@ -322,17 +322,17 @@ pub struct Session {
     /// The unix time the session ended or was dropped; None while it runs.
     #[serde(default)]
     pub ended: Option<u64>,
-    /// The agent the live started for it in the background, when it did.
+    /// The agent the ui started for it in the background, when it did.
     #[serde(default)]
     pub agent: Option<Started>,
-    /// The page may end it: the live says so for a session of an agent it started whose plan
+    /// The page may end it: the ui says so for a session of an agent it started whose plan
     /// waits, or whose process ended and that nobody resumed.
     #[serde(default)]
     pub ends: bool,
     /// The owner chose how it ends, and the agent does that now.
     #[serde(default)]
     pub finalizing: bool,
-    /// The Claude Code session the agent works in (a UUID); empty when the live does not know it.
+    /// The Claude Code session the agent works in (a UUID); empty when the ui does not know it.
     #[serde(default)]
     pub claude: String,
     /// The shell line that resumes that session in a terminal; empty with no `claude`.
@@ -345,7 +345,7 @@ pub struct Session {
     /// The tasks it grooms, with no agent: what it makes of each is a rework in its plan.
     #[serde(default)]
     pub groomings: Vec<Grooming>,
-    /// What the owner does next with it, in the word of the live; None while it waits for nothing.
+    /// What the owner does next with it, in the word of the ui; None while it waits for nothing.
     #[serde(default)]
     pub next: Option<Next>,
     /// Whether the owner may add tasks to what it plans or grooms; None when not.
@@ -373,7 +373,7 @@ pub struct Session {
     /// Why the start with another model did not go on after its plan was saved; mostly empty.
     #[serde(default)]
     pub refused: String,
-    /// The name of the model of the terminal that works it; empty for an agent of the live, which has its own.
+    /// The name of the model of the terminal that works it; empty for an agent of the ui, which has its own.
     #[serde(default)]
     pub model: String,
     /// The model recommended for the implementation of its plan.
@@ -393,7 +393,7 @@ pub struct Session {
     #[serde(default)]
     pub commits: Vec<String>,
     /// What it used while it planned and while it implemented, a row for each model; None when the
-    /// live does not know.
+    /// ui does not know.
     #[serde(default)]
     pub stats: Option<[Vec<Row>; 2]>,
     /// What the calls of the service model for it used, a row for each model; it is in no other sum.
@@ -474,7 +474,7 @@ pub struct Queued {
     pub model: String,
 }
 
-/// How far a stage or a step is, in the word of the live.
+/// How far a stage or a step is, in the word of the ui.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum How {
@@ -531,7 +531,7 @@ pub struct Progress {
     pub steps: Vec<Step>,
 }
 
-/// The last word of a session hook: a small agent call the live makes at the points of a session.
+/// The last word of a session hook: a small agent call the ui makes at the points of a session.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct HookText {
     pub name: String,
@@ -576,7 +576,7 @@ impl Used {
     }
 }
 
-/// What a model used, as the live sends it: its short name (empty when it is not known) and the
+/// What a model used, as the ui sends it: its short name (empty when it is not known) and the
 /// numbers of `Used` in their order.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "(String, u64, u64, u64, u64, u64, u64)")]
@@ -600,7 +600,7 @@ impl From<(String, u64, u64, u64, u64, u64, u64)> for Row {
     }
 }
 
-/// What was done while a skill was the one that was loaded last, as the live sends it: its name (empty for
+/// What was done while a skill was the one that was loaded last, as the ui sends it: its name (empty for
 /// the answers of no skill), the numbers of `Used`, how often it was used, and whether it is a custom one.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(from = "(String, u64, u64, u64, u64, u64, u64, u64, bool)")]
@@ -675,7 +675,7 @@ pub fn short_time(secs: u64) -> String {
     }
 }
 
-/// What the live says of a saved plan.
+/// What the ui says of a saved plan.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct SavedPlan {
     /// The tasks that were changed since it was saved: with one of them the plan is outdated.
@@ -712,7 +712,7 @@ impl Mode {
     }
 }
 
-/// What a session is at now, whoever says it: its Claude Code, the agent of the live, or its tasks.
+/// What a session is at now, whoever says it: its Claude Code, the agent of the ui, or its tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Grooming,
@@ -779,7 +779,7 @@ impl Phase {
             (_, Some(Mode::Planning)) => Some(planning),
             (_, Some(Mode::Ready)) => Some(Phase::Planning),
             (_, Some(Mode::Implementing)) => Some(Phase::Implementing),
-            // the live started again and the agent has not spoken since
+            // the ui started again and the agent has not spoken since
             _ => {
                 let begun = s.finalizing || s.tasks.iter().any(|t| t.status != Status::Pending);
                 begun.then_some(Phase::Implementing)
@@ -791,12 +791,12 @@ impl Phase {
 /// The first id that names no task (`plan::TRANSIENT` of the cli): the cards of a plan.
 pub const TRANSIENT: u64 = 1 << 52;
 
-/// Whether `id` names what only the live knows, and no task.
+/// Whether `id` names what only the ui knows, and no task.
 pub fn transient(id: u64) -> bool {
     id >= TRANSIENT
 }
 
-/// How far an agent the live started is. While its process runs: it plans, its plan waits for the
+/// How far an agent the ui started is. While its process runs: it plans, its plan waits for the
 /// owner, it implements. Then it is done, or stopped with no approved plan, or it failed; it is
 /// resumed once the owner opened its session in a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -850,7 +850,7 @@ impl AgentState {
     }
 }
 
-/// An agent the live started in the background for a play: its name, how far it is, the file its
+/// An agent the ui started in the background for a play: its name, how far it is, the file its
 /// output went to and, for a failed one, what went wrong.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Started {
@@ -896,7 +896,7 @@ pub struct Task {
     /// It has an open blocker.
     #[serde(default)]
     pub blocked: bool,
-    /// Why a play does not take it, as the live says it; empty when it does.
+    /// Why a play does not take it, as the ui says it; empty when it does.
     #[serde(default)]
     pub noplay: String,
     /// An agent has it: it is in a running session.
@@ -925,7 +925,7 @@ pub struct Task {
     /// The tags that rework adds: `tf.md` does not have them yet.
     #[serde(skip)]
     pub new_tags: Vec<String>,
-    /// It may be groomed, as the live says: a draft, a task of the backlog or an open one, which is groomed again,
+    /// It may be groomed, as the ui says: a draft, a task of the backlog or an open one, which is groomed again,
     /// that no agent has. The first two may be edited then.
     #[serde(default)]
     pub groom: bool,
@@ -997,7 +997,7 @@ pub struct Note {
 /// goes from the blocking task to the blocked one.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Input {
-    /// The models the owner may pick for an agent of the live, the default first.
+    /// The models the owner may pick for an agent of the ui, the default first.
     #[serde(default)]
     pub models: Vec<Model>,
     /// The looks at tasks that no session has yet.
@@ -1081,11 +1081,11 @@ pub struct Groom {
     pub failed: String,
 }
 
-/// Who Claude Code works for, in the word of the live; empty while it does not know.
+/// Who Claude Code works for, in the word of the ui; empty while it does not know.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Account {
-    /// `in`, `out` or `unknown`; empty when the live says nothing of it.
+    /// `in`, `out` or `unknown`; empty when the ui says nothing of it.
     pub state: String,
     pub email: String,
     /// The subscription: `max`.
@@ -1203,7 +1203,7 @@ pub struct Rework {
 }
 
 impl Rework {
-    /// The rework as the live reads it (`plan::parse_prepare` of the cli).
+    /// The rework as the ui reads it (`plan::parse_prepare` of the cli).
     pub fn body(&self) -> String {
         let title: Vec<&str> = self.title.split_whitespace().collect();
         let (kind, title) = (self.kind.name(), title.join(" "));
@@ -1615,7 +1615,7 @@ pub struct LogEntry {
 }
 
 impl Input {
-    /// Every session the live has: the running ones, the saved plans, the history.
+    /// Every session the ui has: the running ones, the saved plans, the history.
     pub fn all_sessions(&self) -> impl Iterator<Item = &Session> {
         let rest = self.planned.iter().chain(&self.history);
         self.sessions.iter().chain(rest)
@@ -1752,7 +1752,7 @@ pub fn code_block(text: &str) -> String {
 /// What a click on the play button of the tasks `ids` does.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Play {
-    /// The tasks the play takes, in the order of `ids`: the ones the live gives no `noplay`.
+    /// The tasks the play takes, in the order of `ids`: the ones the ui gives no `noplay`.
     pub ids: Vec<u64>,
     /// Whether the click plays anything: a task is taken.
     pub can: bool,
@@ -1763,11 +1763,11 @@ pub struct Play {
     /// The session that has all of the taken tasks, whose conversation may go on instead, and how many open
     /// tasks it has: these are planned then.
     pub on: Option<(u64, usize)>,
-    /// A line for each task that is not taken: its id and why, in the words of the live.
+    /// A line for each task that is not taken: its id and why, in the words of the ui.
     pub skipped: Vec<String>,
 }
 
-/// What a play of the tasks `ids` does. Which tasks it takes is the word of the live (`noplay`). They get a new
+/// What a play of the tasks `ids` does. Which tasks it takes is the word of the ui (`noplay`). They get a new
 /// session in each project, whatever session had them before; the owner may go on in the one that has them all.
 pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     let picked = |id: &u64| input.nodes.iter().find(|t| t.id == *id);
@@ -1854,7 +1854,7 @@ pub fn images(text: &str) -> (String, Vec<(String, String)>) {
     (rest.join("\n").trim_end().to_string(), images)
 }
 
-/// The tasks of `ids` that may be groomed, in the word of the live, as they are picked. An open one is none: it is
+/// The tasks of `ids` that may be groomed, in the word of the ui, as they are picked. An open one is none: it is
 /// groomed again by itself, with the words of the owner.
 pub fn groomable(input: &Input, ids: &[u64]) -> Vec<u64> {
     let may = |id: &u64| {
@@ -1995,11 +1995,11 @@ pub struct Chips {
     pub backlog: bool,
     pub done: bool,
     pub rip: bool,
-    /// Only the live knows it: an open task a running session holds.
+    /// Only the ui knows it: an open task a running session holds.
     pub in_progress: bool,
-    /// Only the live knows it: a task an agent proposes in plan mode.
+    /// Only the ui knows it: a task an agent proposes in plan mode.
     pub planning: bool,
-    /// Only the live knows it: an open task of a saved plan.
+    /// Only the ui knows it: an open task of a saved plan.
     pub planned: bool,
     /// The types.
     pub task: bool,
@@ -2769,16 +2769,16 @@ mod tests {
             {"id":2,"title":"b","state":"todo"},{"id":3,"title":"c","state":"todo"}],"edges":[[2,1]]"#;
         let plan = format!(
             r#""plans":[{{"session":1,"proposals":[{{"key":"p1","card":{},"title":"new","after":["1"]}}],
-            "drafts":[{{"id":1,"title":"clear","tags":["old","live"],"after":["2","p1","99"],"before":["3"],"desc":"text"}}]}}]"#,
+            "drafts":[{{"id":1,"title":"clear","tags":["old","ui"],"after":["2","p1","99"],"before":["3"],"desc":"text"}}]}}]"#,
             TRANSIENT + 2
         );
         let read = |s: String| with_plans(serde_json::from_str(&s).unwrap());
         let i = read(format!("{{{nodes},{plan}}}"));
         let t = &i.nodes[0];
         assert_eq!((t.title.as_str(), t.body.as_str()), ("clear", "text"));
-        assert_eq!(t.tags, ["old", "live"]);
+        assert_eq!(t.tags, ["old", "ui"]);
         // what the file has is not new
-        assert_eq!(t.new_tags, ["live"]);
+        assert_eq!(t.new_tags, ["ui"]);
         assert_eq!(i.new_links, [(TRANSIENT + 2, 1), (1, 3)]);
         assert!(t.reworked && t.state == State::Draft);
         assert_eq!(t.notes[0].text, "Original wording: raw\n\nwords");
@@ -3154,7 +3154,7 @@ mod tests {
         i.nodes[1].root = "dev/b".into();
         i.nodes[2].root = "dev/c".into();
         let (a, b, c) = (i.nodes[0].id, i.nodes[1].id, i.nodes[2].id);
-        // nobody anywhere: the live starts claude
+        // nobody anywhere: the ui starts claude
         let play = play_does(&i, &[a]);
         assert!(play.can);
         assert_eq!(play.lines, ["dev/a: starts claude"]);
@@ -3201,13 +3201,13 @@ mod tests {
     }
 
     #[test]
-    fn a_play_takes_the_tasks_the_live_lets_it_take() {
+    fn a_play_takes_the_tasks_the_ui_lets_it_take() {
         let mut i = input();
         for t in &mut i.nodes {
             t.root = "dev/a".into();
         }
         let (a, b, c) = (i.nodes[0].id, i.nodes[1].id, i.nodes[2].id);
-        // the live says which task has no play and why: the page only repeats it
+        // the ui says which task has no play and why: the page only repeats it
         i.nodes[1].noplay = "done: only an open task is played".into();
         i.nodes[2].noplay = "locked: a task of the running session 7".into();
         i.nodes[2].locked = true;
@@ -3245,7 +3245,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_carries_the_agent_the_live_started() {
+    fn a_session_carries_the_agent_the_ui_started() {
         let i: Input = serde_json::from_str(
             r#"{"nodes":[],"sessions":[
                 {"id":1,"root":"dev/a","claude":"u-1","resume":"tf resume u-1","tasks":[],"agent":{"name":"claude","state":"plan ready",
@@ -3479,7 +3479,7 @@ mod tests {
     }
 
     #[test]
-    fn in_progress_is_a_state_of_the_live_with_its_own_chip_colour_and_session() {
+    fn in_progress_is_a_state_of_the_ui_with_its_own_chip_colour_and_session() {
         let i: Input = serde_json::from_str(
             r#"{"nodes":[
                 {"id":1,"title":"held","state":"inprogress","locked":true,"session":"u-1","resume":"tf resume u-1"},

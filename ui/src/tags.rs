@@ -301,10 +301,10 @@ mod tests {
 
     #[test]
     fn only_a_change_of_area_is_an_arrow() {
-        let tasks = [(1, "p", "live cli"), (2, "p", "live graph")];
+        let tasks = [(1, "p", "ui cli"), (2, "p", "ui graph")];
         let t = all(&input(&tasks, &[(1, 2)]));
         assert_eq!(named(&t, &t.forward), ["cli>graph"]);
-        let tasks = [(1, "p", "live cli"), (2, "p", "live cli")];
+        let tasks = [(1, "p", "ui cli"), (2, "p", "ui cli")];
         let t = all(&input(&tasks, &[(1, 2)]));
         assert_eq!(t.arrows().count(), 0);
     }

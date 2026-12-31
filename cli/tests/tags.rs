@@ -82,13 +82,12 @@ fn a_tag_is_described_listed_found_and_shown_to_who_writes_it() {
     assert_eq!(h.tf(&["tags", "--search", "eleven"]).1, "");
 
     // the writer sees both tags, and the one with no description stops nothing
-    let (code, out, _) = h.tf(&["new", "b", "--agent", "-t", "cli", "live"]);
+    let (code, out, _) = h.tf(&["new", "b", "--agent", "-t", "cli", "ui"]);
     assert_eq!(code, 0);
-    let want = format!(
-        "tag cli: {TEN}\ntag live: no description: tf tags set live \"<10 to 30 words>\"\n"
-    );
+    let want =
+        format!("tag cli: {TEN}\ntag ui: no description: tf tags set ui \"<10 to 30 words>\"\n");
     assert!(out.starts_with("created ") && out.ends_with(&want), "{out}");
-    assert!(h.tf(&["tags"]).1.contains("live\t1\tno description"));
+    assert!(h.tf(&["tags"]).1.contains("ui\t1\tno description"));
     // the owner knows what they typed
     let (_, out, _) = h.tf(&["new", "c", "-t", "cli"]);
     assert!(!out.contains("tag cli"), "{out}");

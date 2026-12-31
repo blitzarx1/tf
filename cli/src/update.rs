@@ -334,10 +334,10 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
     if !manifest.is_file() {
         return Err(format!("no cli/ in {repo}"));
     }
-    // The live ui is the long part, and the nested cargo of `build.rs` is hidden by cargo: build it
+    // The ui is the long part, and the nested cargo of `build.rs` is hidden by cargo: build it
     // here, in sight, and let `build.rs` find it in the same target folder.
-    let live_target = clone.join("live-target");
-    println!("building the live ui for wasm (the first build takes minutes)");
+    let ui_target = clone.join("ui-target");
+    println!("building the ui for wasm (the first build takes minutes)");
     sh(
         Command::new("cargo")
             .args([
@@ -348,16 +348,16 @@ fn update_from(repo: &str, tmp: &Path, home: &Path, tf: &Path) -> Result<(), Str
                 "wasm32-unknown-unknown",
             ])
             .arg("--manifest-path")
-            .arg(clone.join("live/Cargo.toml"))
-            .env("CARGO_TARGET_DIR", &live_target),
-        "cargo build of the live ui",
+            .arg(clone.join("ui/Cargo.toml"))
+            .env("CARGO_TARGET_DIR", &ui_target),
+        "cargo build of the ui",
     )?;
     println!("building tf");
     sh(
         Command::new("cargo")
             .args(["build", "--release", "--manifest-path"])
             .arg(&manifest)
-            .env("TF_LIVE_TARGET_DIR", &live_target),
+            .env("TF_UI_TARGET_DIR", &ui_target),
         "cargo build",
     )?;
     println!("installing");

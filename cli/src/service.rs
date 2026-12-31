@@ -5,7 +5,7 @@
 //! The call is `claude -p` with no tools, no hooks and no transcript: it reads its input on stdin, answers
 //! with a text and changes nothing.
 
-use crate::{live, price};
+use crate::{price, ui};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -34,7 +34,7 @@ pub fn cut(s: &str, most: usize) -> String {
 }
 
 /// The arguments of `claude` for a call: no tools, no customizations (so no hook of tf either) and no
-/// transcript. With `live` the answer comes in pieces, as it is written.
+/// transcript. With `ui` the answer comes in pieces, as it is written.
 fn arguments(prompt: &str, model: &str, live: bool) -> Vec<String> {
     let fixed = [
         "-p",
@@ -118,11 +118,11 @@ pub fn call(
     path: Option<&str>,
     limit: Duration,
 ) -> Result<Said, String> {
-    call_live(prompt, input, dir, path, limit, None)
+    call_ui(prompt, input, dir, path, limit, None)
 }
 
 /// `call`, with `heard` for the answer while it is written.
-pub fn call_live(
+pub fn call_ui(
     (prompt, model): (&str, &str),
     input: String,
     dir: &Path,
@@ -136,7 +136,7 @@ pub fn call_live(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    live::clean_env(&mut cmd, path);
+    ui::clean_env(&mut cmd, path);
     // it and what it starts are one group, which is killed as one
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd
@@ -173,7 +173,7 @@ pub fn call_live(
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < until => thread::sleep(Duration::from_millis(50)),
             _ => {
-                live::signal_group("-KILL", child.id());
+                ui::signal_group("-KILL", child.id());
                 let _ = child.wait();
                 return Err(format!("no answer in {} s", limit.as_secs_f32()));
             }

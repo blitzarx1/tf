@@ -1,5 +1,5 @@
 //! Seeding: a folder becomes a project of tf, set up as the owner chose. `tf init` and the window `seed a project`
-//! of the live page both call `seed`, so the same choices write the same files. It looks at all of them before it
+//! of the page both call `seed`, so the same choices write the same files. It looks at all of them before it
 //! writes, makes only what is not there, and no model takes part.
 
 use crate::tfmd::World;

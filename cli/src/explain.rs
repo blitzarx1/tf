@@ -1,4 +1,4 @@
-//! What a call of `tf` does, in plain words: the log of a session on the live page says it in place of
+//! What a call of `tf` does, in plain words: the log of a session on the page says it in place of
 //! the command. By rule, from the arguments only: the same call always reads the same.
 
 /// The words of a call up to its first pipe, without the quotes.
@@ -272,10 +272,10 @@ pub fn explain(call: &str) -> String {
             (_, Some(q)) => format!("search the tags for \"{q}\""),
             _ => "list the tags and what they mean".into(),
         },
-        "live" => match first {
-            Some("stop") => "stop the live view".into(),
-            Some("restart") => "restart the live view".into(),
-            _ => "see that the live view runs".into(),
+        "ui" => match first {
+            Some("stop") => "stop the ui".into(),
+            Some("restart") => "restart the ui".into(),
+            _ => "see that the ui runs".into(),
         },
         "session" => session(&a),
         "plan" => plan(&a),

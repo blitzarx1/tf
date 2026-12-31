@@ -39,7 +39,7 @@ pub const USAGE: &str =
   --limit counts the whole output; --next takes one file (no --all, one --root at most).
   -r, --regex RE   match a Rust regular expression
   --scope SCOPE    header (default), text (title and description), all (including notes)
-  --search TEXT    find tasks as the live page does: the letters of each word in order inside one
+  --search TEXT    find tasks as the page does: the letters of each word in order inside one
                    word (fuzzy: `srch` finds `search`), all the words in one sentence of the title
                    or of the description, or a piece of the id; the closest title first, then the
                    closest description (no --regex, no --sort)

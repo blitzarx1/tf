@@ -1,8 +1,8 @@
-//! `tf hook`: what Claude Code tells the live by itself. Claude Code runs it as a hook, with the
-//! event as JSON on stdin; the command tells the live that a session plans, hands it the questions
+//! `tf hook`: what Claude Code tells the ui by itself. Claude Code runs it as a hook, with the
+//! event as JSON on stdin; the command tells the ui that a session plans, hands it the questions
 //! of the model (`AskUserQuestion`) and the plan that waits for its approval (`ExitPlanMode`), and
 //! for those two waits for what the owner does on the page. What it prints is the decision of the
-//! hook. With nothing to say (no live view, no page open, `answer in terminal`, no answer in time)
+//! hook. With nothing to say (no ui, no page open, `answer in terminal`, no answer in time)
 //! it prints nothing, and Claude Code asks in the terminal as it does without tf.
 //!
 //! A plan approved on the page always goes on in the auto mode. The hook that waits (`PreToolUse`)
@@ -28,16 +28,16 @@ use std::process::ExitCode;
 pub const USAGE: &str = "usage: tf hook
        tf hook --install
   Claude Code runs `tf hook` by itself, with the event as JSON on stdin. It tells the running tf
-  live that a session is in plan mode (its card shows at once), and hands it the questions of the
+  ui that a session is in plan mode (its card shows at once), and hands it the questions of the
   model and the plan that waits for its approval: the owner answers on the page, and the command
-  gives the answer to Claude Code. With no live view, with no page open, after `answer in terminal`
+  gives the answer to Claude Code. With no ui, with no page open, after `answer in terminal`
   on the page and after 10 minutes with no answer it prints nothing: the question is asked in the
   terminal, as without tf. A plan approved on the page goes on in the auto mode; one approved in
   the terminal goes on in the mode chosen there. Questions outside plan mode go to the page only for a session it shows.
   A turn that ends in plan mode with no approval asked is sent back to the model, once.
   --install  write the hooks into ~/.claude/settings.json; everything else in the file stays";
 
-/// How long the live waits for the owner, in seconds.
+/// How long the ui waits for the owner, in seconds.
 pub const WAIT: u64 = 600;
 /// The time Claude Code gives the hook: longer than the wait, so that the wait ends by itself.
 const TIMEOUT: u64 = WAIT + 20;
@@ -49,12 +49,12 @@ pub enum Event {
     Prompt { plan: bool },
     /// The model enters plan mode.
     Enter,
-    /// The model asks: the live may answer.
+    /// The model asks: the ui may answer.
     Ask {
         plan: bool,
         questions: Vec<Question>,
     },
-    /// The plan is ready and waits for its approval: the live may give it.
+    /// The plan is ready and waits for its approval: the ui may give it.
     Exit { text: String },
     /// Claude Code is about to ask in the terminal for the approval of the plan: the owner may have
     /// given it on the page already.
@@ -74,7 +74,7 @@ fn text(v: &Value, key: &str) -> String {
 }
 
 impl Event {
-    /// The event of the JSON of a hook; None for one the live has no use for, and for the events of
+    /// The event of the JSON of a hook; None for one the ui has no use for, and for the events of
     /// a subagent, which carry the session of the agent that started it.
     pub fn read(v: &Value) -> Option<Event> {
         if v["agent_id"].is_string() {
@@ -136,7 +136,7 @@ fn question(q: &Value) -> Question {
     }
 }
 
-/// What the live says to a hook that waited.
+/// What the ui says to a hook that waited.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
     /// Nothing: Claude Code asks in the terminal.
@@ -146,7 +146,7 @@ pub enum Reply {
     /// The plan is approved for later: it is kept, and nothing is implemented now. The process that
     /// gets it writes the tasks of the plan (`plan::save`).
     Save,
-    /// `Save` went wrong, and why: never said by the live, only by that process to the model.
+    /// `Save` went wrong, and why: never said by the ui, only by that process to the model.
     Unsaved(String),
     /// The plan is not approved, with what the owner says.
     Keep(String),
@@ -228,15 +228,15 @@ impl Reply {
 }
 
 /// What stands before the words of an owner who does not approve a plan; the log finds them by it.
-pub const KEEP_WORDS: &str = "Their words, from the tf live page:\n";
+pub const KEEP_WORDS: &str = "Their words, from the tf ui page:\n";
 
 /// What the model is told when the owner saves the plan. The turn is stopped as well; a model that
 /// goes on all the same has nothing to do. The owner reads it too: Claude Code shows the reason of a
 /// deny as an error of the hook, so it starts with the outcome.
-pub const SAVED: &str = "The plan is saved, nothing failed: its tasks are in tf.md. The owner starts and follows it on the tf live page, where another agent implements it in the background, not in this terminal. Do nothing more for it, and end the turn.";
+pub const SAVED: &str = "The plan is saved, nothing failed: its tasks are in tf.md. The owner starts and follows it on the tf ui page, where another agent implements it in the background, not in this terminal. Do nothing more for it, and end the turn.";
 
 /// What the terminal of the owner shows as the reason of the stop.
-const SAVED_STOP: &str = "tf: the plan is saved. Start and follow it on the live page: it runs in the background, not in this terminal";
+const SAVED_STOP: &str = "tf: the plan is saved. Start and follow it on the page: it runs in the background, not in this terminal";
 
 /// What the model is told when a question of its plan names no cause. The owner reads it too, as the
 /// reason of a deny, so it starts with the outcome.
@@ -246,7 +246,7 @@ pub const NO_CAUSE: &str = "tf: the owner has not seen the questions yet, ask th
 pub const NO_END: &str = "tf: the owner has not seen the plan yet, ask first how the session ends. Ask it with AskUserQuestion and the header `End session`, with the options the skill tf-followup says (rule 8), write the answer into the plan as the section `## End` before `## Steps`, and call ExitPlanMode again. The implementation then does that end and does not ask.";
 
 /// What stands before the changed answers of an owner; the log finds them by it.
-pub const CHANGED_WORDS: &str = "The new answers, from the tf live page:\n";
+pub const CHANGED_WORDS: &str = "The new answers, from the tf ui page:\n";
 
 /// What the model is told when the owner changed answers it has already.
 pub fn changed(list: &[(String, String)]) -> String {
@@ -256,7 +256,7 @@ pub fn changed(list: &[(String, String)]) -> String {
 }
 
 /// What stands before the tasks an owner added to a planning; the log finds them by it.
-pub const ADDED_WORDS: &str = "The new tasks, from the tf live page:\n";
+pub const ADDED_WORDS: &str = "The new tasks, from the tf ui page:\n";
 
 /// What the model is told when the owner added tasks to its planning, and had answered a part of what it asked.
 pub fn added(tasks: &[(u64, String)], given: &[(String, String)]) -> String {
@@ -282,7 +282,7 @@ pub fn unsaved(why: &str) -> String {
 }
 
 /// The reply with what it asks this process to do done: `Save` writes the tasks of the plan of the
-/// session `claude` to the `tf.md` at `path` and has the live keep the plan.
+/// session `claude` to the `tf.md` at `path` and has the ui keep the plan.
 pub fn act(reply: Reply, port: u16, path: &Path, claude: &str) -> Reply {
     match reply {
         Reply::Save => match plan::save(port, path, claude) {
@@ -296,7 +296,7 @@ pub fn act(reply: Reply, port: u16, path: &Path, claude: &str) -> Reply {
 /// What the model is told when the owner does not approve the plan and says `text`.
 pub fn keep(text: &str) -> String {
     match text.trim() {
-        "" => "The owner does not approve the plan yet and keeps planning (said on the tf live page, with no words): ask what to change.".to_string(),
+        "" => "The owner does not approve the plan yet and keeps planning (said on the tf ui page, with no words): ask what to change.".to_string(),
         t => format!("The owner does not approve the plan yet and keeps planning. {KEEP_WORDS}{t}"),
     }
 }
@@ -321,7 +321,7 @@ fn permit(input: &Value, reply: &Reply) -> Option<Value> {
     })
 }
 
-/// The decision of the hook for the tool call `input`, from the reply of the live; None when the
+/// The decision of the hook for the tool call `input`, from the reply of the ui; None when the
 /// hook has nothing to say. An approved plan is allowed by `permit`, which can set the mode. The input goes back whole: Claude Code takes the decision only with it.
 fn decision(input: &Value, reply: &Reply) -> Option<Value> {
     let allow = |input: Value| json!({"permissionDecision": "allow", "updatedInput": input});
@@ -372,7 +372,7 @@ fn sent_back(v: &Value) -> bool {
         && !works_on(v)
 }
 
-/// What of the event the live gets: nothing of the prompt, of the transcript and of the paths.
+/// What of the event the ui gets: nothing of the prompt, of the transcript and of the paths.
 fn sent(v: &Value) -> Value {
     let mut out = json!({});
     for key in [
@@ -391,7 +391,7 @@ fn sent(v: &Value) -> Value {
     out
 }
 
-/// One event: tells the live and returns what the hook prints. A hook never fails: what goes wrong
+/// One event: tells the ui and returns what the hook prints. A hook never fails: what goes wrong
 /// is a hook with nothing to say.
 fn tell(v: &Value) -> Option<String> {
     if sent_back(v) {
@@ -402,7 +402,7 @@ fn tell(v: &Value) -> Option<String> {
     if event == Event::Rest && works_on(v) {
         return None;
     }
-    // for an agent the live started `tf host` asks: it waits as long as the owner needs
+    // for an agent the ui started `tf host` asks: it waits as long as the owner needs
     if (event.waits() || event == Event::Permit) && std::env::var_os("TF_AGENT").is_some() {
         return None;
     }
@@ -439,7 +439,7 @@ const HOOKS: [(&str, &str, u64, &str); 6] = [
         "PreToolUse",
         "EnterPlanMode|ExitPlanMode|AskUserQuestion",
         TIMEOUT,
-        "tf live: waits for you on the page (`answer in terminal` there asks here)",
+        "tf ui: waits for you on the page (`answer in terminal` there asks here)",
     ),
     ("PermissionRequest", "ExitPlanMode", 10, ""),
     ("PostToolUse", "ExitPlanMode|AskUserQuestion", 10, ""),
@@ -633,7 +633,7 @@ mod tests {
         let stop = json!({"hook_event_name": "Stop", "permission_mode": "plan",
             "stop_hook_active": true, "background_tasks": []});
         assert_eq!(Event::read(&stop), Some(Event::Rest));
-        // the live reads it from what it gets
+        // the ui reads it from what it gets
         assert_eq!(Event::read(&sent(&stop)), Some(Event::Rest));
         assert!(!sent_back(&stop) && !works_on(&stop));
         let mut busy = stop.clone();
@@ -647,7 +647,7 @@ mod tests {
     }
 
     #[test]
-    fn the_live_gets_no_prompt() {
+    fn the_ui_gets_no_prompt() {
         let v = sent(&ask());
         assert!(v.get("prompt").is_none() && v.get("session_id").is_none());
         assert_eq!(Event::read(&v), Event::read(&ask()));
@@ -666,7 +666,7 @@ mod tests {
         let why = &saved["hookSpecificOutput"]["permissionDecisionReason"];
         for said in [why, &saved["stopReason"]] {
             let said = said.as_str().unwrap();
-            assert!(said.contains("plan is saved") && said.contains("live page"));
+            assert!(said.contains("plan is saved") && said.contains("page"));
         }
         let not = decision(&input, &Reply::Unsaved("no disk".into())).unwrap();
         assert_eq!(not["continue"], Value::Null);

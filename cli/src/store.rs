@@ -1,21 +1,21 @@
-//! The store of the live view: `$HOME/.tf/.tf.db`, a SQLite file. It holds the state of the live
+//! The store of the ui: `$HOME/.tf/.tf.db`, a SQLite file. It holds the state of the ui
 //! view only, which no `tf.md` has: the sessions and the agents the server started for them, the logs
 //! of the sessions (`transcript`), the plans the owner saved, the layout the owner made on the
 //! page, and the last tasks that were typed on it and not created. It holds nothing about a task: the tasks of a saved plan are in `tf.md`, and the store has
 //! the text of the plan and a mark of each. So deleting it loses the saved plans, these unfinished texts and no task. The
-//! live server is its only writer.
+//! server is its only writer.
 //!
 //! The layout goes in and out as lines of text, applied in order (the page has the same format in
-//! `live/src/layout.rs`): `view <view> <zoom> <pan x> <pan y>`, `card <view> <task> <x> <y>` and
+//! `ui/src/layout.rs`): `view <view> <zoom> <pan x> <pan y>`, `card <view> <task> <x> <y>` and
 //! `reset <view>`, which forgets the zoom, the pan and every place of a view; and `theme <name>`, the
 //! theme of the page.
 //!
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
 
-use crate::live::{HookText, Part, Queued, Run, RunState, Saved, Session, Status};
 use crate::progress::{Stage, Stay, Step, StepState};
 use crate::transcript::{CodeUse, Entry, Kind, SkillUse, Usage};
+use crate::ui::{HookText, Part, Queued, Run, RunState, Saved, Session, Status};
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 use std::ops::Range;

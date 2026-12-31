@@ -272,7 +272,7 @@ mod tests {
     #[test]
     fn the_file_reads_back_as_it_was_written() {
         let long = [TEN; 3].join(" ");
-        let d = all(&[("live", &long), ("cli", TEN)]);
+        let d = all(&[("ui", &long), ("cli", TEN)]);
         let text = render("", &d);
         assert!(text.starts_with("## `cli`\n\none two"), "{text}");
         assert!(text.lines().all(|l| l.chars().count() <= 100));
@@ -301,10 +301,10 @@ mod tests {
     #[test]
     fn the_tags_stand_by_their_tasks_and_a_search_puts_the_names_first() {
         let doc = Document::parse(
-            "## [todo] a\n`1` `cli` `live`\n\n## [done] b\n`2` `live`\n\n## [todo] j\n`3` `!job` `live` `docs`\n",
+            "## [todo] a\n`1` `cli` `ui`\n\n## [done] b\n`2` `ui`\n\n## [todo] j\n`3` `!job` `ui` `docs`\n",
         );
         let browser = format!("{TEN} the cli in a browser");
-        let d = all(&[("live", &browser), ("new", TEN), ("docs", "too short")]);
+        let d = all(&[("ui", &browser), ("new", TEN), ("docs", "too short")]);
         let r = |only: &[&str], q| {
             let only: Vec<String> = only.iter().map(|s| s.to_string()).collect();
             rows(&doc, &d, &only, q)
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(
             r(&[], None),
             [
-                format!("live\t3\t{browser}"),
+                format!("ui\t3\t{browser}"),
                 "cli\t1\tno description".into(),
                 "docs\t1\ttoo short (2 words: it should have 10 to 30)".into(),
                 format!("new\t0\t{TEN}"),
@@ -322,9 +322,9 @@ mod tests {
             let of = |l: String| l.split('\t').next().unwrap().to_string();
             r(&[], Some(q)).into_iter().map(of).collect()
         };
-        // `cli` by its name, `live` by its description
-        assert_eq!(names("cli"), ["cli", "live"]);
-        assert_eq!(names("Browser"), ["live"]);
+        // `cli` by its name, `ui` by its description
+        assert_eq!(names("cli"), ["cli", "ui"]);
+        assert_eq!(names("Browser"), ["ui"]);
         assert!(names("zz").is_empty());
         assert_eq!(r(&["cli"], None), ["cli\t1\tno description"]);
     }
