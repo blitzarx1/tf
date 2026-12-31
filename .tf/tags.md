@@ -20,7 +20,7 @@ the project.
 
 ## `dynamic-plan-mode`
 
-Planning together with the owner on the live page: proposals, questions, approval, saved plans and
+Planning together with the owner on the page: proposals, questions, approval, saved plans and
 starting their implementation.
 
 ## `emacs`
@@ -35,7 +35,7 @@ closed tasks.
 
 ## `filters`
 
-The filters of the live page: which tasks are shown, faded or hidden by their status, type,
+The filters of the page: which tasks are shown, faded or hidden by their status, type,
 priority, tags, project, text and time.
 
 ## `format`
@@ -60,7 +60,7 @@ how the owner corrects and accepts it.
 
 ## `ilayer`
 
-The interaction layers of the live page: the stack of levels that a focus, a search or a filter
+The interaction layers of the page: the stack of levels that a focus, a search or a filter
 opens, its branches, and the list that shows them.
 
 ## `install`
@@ -73,11 +73,6 @@ files they place.
 Work that is repeated: the job type, its parameters, its script and run counter, and the jobs this
 project has.
 
-## `live`
-
-The live page and its server: what the owner sees and clicks in the browser, the sessions bar, the
-details and the filters.
-
 ## `session`
 
 The life of a session: its title and summary, its hooks, its phases, how it starts, ends and runs
@@ -88,7 +83,12 @@ again, and which conversation it belongs to.
 The instructions an agent follows: the shipped skills, their rules and steps, and how custom skills
 of the owner refine them.
 
+## `ui`
+
+The page of tf and its server, in the native window and in the browser: what the owner sees and
+clicks, the sessions bar, the details and the filters.
+
 ## `wizard`
 
-The window of the live page that creates a task: its fields, what it offers while the owner types,
+The window of the page that creates a task: its fields, what it offers while the owner types,
 and what it sends to the server.
