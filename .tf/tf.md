@@ -437,8 +437,8 @@ A: Original wording: lets have separate section for queued sessions. now they ar
 
    the queued section should be splitted by projects as queuese are parallel per project
 
-A: the sessions bar has a section `queued` right after `running`: a line for each project, by name, and
-   under it its plans in the order they start. The page does it alone (`sessions_ui` in
+A: the sessions bar has a section `queued` right after `running`: a line for each project, by name,
+   and under it its plans in the order they start. The page does it alone (`sessions_ui` in
    `ui/src/app.rs`); the server and its blocks are as they were.
 
    The owner chose: close, commit, push, merge into main and push, deploy. Committed in c5dce71, merge
