@@ -358,7 +358,7 @@ lands in another file in silence. The agent uses them so that every agent does t
     in, first out: the first one starts when no implementation holds it, which is at once when nothing runs. A session holds
     the queue until it ends. How it ends is in its plan, so the queue goes on without you; only when that end no longer fits does it wait for your answer. When an implementation fails, the queue
     waits until you continue, restart or end that session. The card says `queued 2 of 5` and what it waits for, and
-    `planned` lists the queue first. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the
+    the section `queued` of the sessions bar lists the queues, project by project, each in its order. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the
     next one starts. A restart of the ui keeps the queue.
   * `add to plan` (`add 3 tasks to plan`) is on the card of a session while tasks are selected in the graph, until its plan is
     approved: the tasks join the session, and there is one plan for all of them. An agent that plans hears of them with its next question or
@@ -445,7 +445,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   to every `POST /play`. The lock ends with the session; one that
   no agent works has an `end` button on its block, which puts it into the history, and the page ends no other. The
   hint of the button names the projects in which a session starts. The page shows a block
-  per session in the left bar, with its number (`#12`, for `tf -p` and `tf session`) and its project: the running ones, then the ended ones by the last stage
+  per session in the left bar, with its number (`#12`, for `tf -p` and `tf session`) and its project: the running ones, then the `queued` ones, project by project, then the other ended ones by the last stage
   they completed (`implemented`, `planned`, `groomed`; `stopped` for one that completed none and has an open task), then the `history`: the ones that finalized, the ones you ended, and
   the ones whose tasks went on in a later session or are closed (the last 150 are kept, in `~/.tf/.tf.db`); the search of the bar (`ctrl+/`) hides the sessions
   that do not match its text: a part of its number, of the Claude session id or of the project, its title or its summary, the

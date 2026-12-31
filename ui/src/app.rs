@@ -3826,7 +3826,8 @@ impl App {
 
     /// The left bar: the running sessions (a pulsing mark, its title, its tasks in the order of the
     /// plan with their status and how long ago the agent spoke; a silent one is never removed by a
-    /// timer), then the ended ones by how far they came (`model::Block`), the history last.
+    /// timer), then the queued ones by project, for each has a queue of its own, then the other
+    /// ended ones by how far they came (`model::Block`), the history last.
     fn sessions_ui(&mut self, ui: &mut egui::Ui) {
         let muted = colors().muted;
         ui.add_space(6.0);
@@ -3854,11 +3855,8 @@ impl App {
         }
         let [running, planned, history] = self.visible_sessions();
         let mut ended = [planned, history].concat();
-        // the queue first, in its order, then what ended last
-        ended.sort_by_key(|s| {
-            let turn = s.queued.as_ref().map_or(u64::MAX, |q| q.at as u64);
-            (turn, std::cmp::Reverse(s.ended))
-        });
+        // what ended last is first
+        ended.sort_by_key(|s| std::cmp::Reverse(s.ended));
         if running.is_empty() && ended.is_empty() {
             ui.add_space(4.0);
             ui.label(RichText::new("no session matches").small().color(muted));
@@ -3872,6 +3870,26 @@ impl App {
                 .request_repaint_after(std::time::Duration::from_millis(250));
             ui.label(theme::heavy(ui, "running"));
             for s in running {
+                self.session_block(ui, s, &mut select, &mut whole);
+            }
+        }
+        // a plan whose tasks went on in a later session is history, also when it is still in the queue
+        let (queued, ended): (Vec<_>, Vec<_>) = ended
+            .into_iter()
+            .partition(|s| s.block == model::Block::Planned && s.queued.is_some());
+        if !queued.is_empty() {
+            ui.add_space(10.0);
+            ui.label(theme::heavy(ui, "queued"));
+        }
+        let mut queues: BTreeMap<&str, Vec<&model::Session>> = BTreeMap::new();
+        for s in queued {
+            queues.entry(&s.root).or_default().push(s);
+        }
+        for (root, mut queue) in queues {
+            queue.sort_by_key(|s| s.queued.as_ref().map(|q| q.at));
+            ui.add_space(4.0);
+            ui.label(RichText::new(root).small().monospace().color(muted));
+            for s in queue {
                 self.session_block(ui, s, &mut select, &mut whole);
             }
         }
@@ -11010,7 +11028,7 @@ mod tests {
             one(15, 50, r#""block":"implemented","ends":true"#),
             one(16, 40, r#""block":"planned","next":"plan","ends":true"#),
         ];
-        // the queue stands first, in its order, although its first plan is the oldest
+        // the queue stands before them, in its order, although its first plan is the oldest
         let queued = |id: u64, ended: u64, at: u64| {
             let q = format!(
                 r#""block":"planned","next":"start","saved":{{}},"queued":{{"at":{at},"of":2}}"#
@@ -11030,7 +11048,7 @@ mod tests {
         let mut app = app(&json);
         let text = drawn_text(|ui| app.sessions_ui(ui));
         let names =
-            "implemented s15 planned s18 s19 s16 s17 groomed s13 stopped s14 history s11 s12";
+            "queued s18 s19 implemented s15 planned s16 s17 groomed s13 stopped s14 history s11 s12";
         let lines = text.lines().filter(|l| names.split(' ').any(|n| n == *l));
         assert_eq!(lines.collect::<Vec<_>>().join(" "), names);
         let (_, history) = text.split_once("\nhistory\n").unwrap();
@@ -11038,6 +11056,46 @@ mod tests {
         for step in ["▶", "\nplan\n", "end\n", "plan again", "discard"] {
             assert!(!history.contains(step), "`{step}` in {history}");
         }
+    }
+
+    #[test]
+    fn the_queued_sessions_stand_by_project_each_queue_in_its_order() {
+        let one = |id: u64, root: &str, block: &str, at: u64| {
+            format!(
+                r#"{{"id":{id},"title":"s{id}","root":"{root}","ended":{id},"block":"{block}","saved":{{}},"queued":{{"at":{at},"of":2}},"tasks":[]}}"#
+            )
+        };
+        let planned = [
+            one(21, "dev/b", "planned", 1),
+            one(22, "dev/a", "planned", 2),
+            one(23, "dev/b", "planned", 2),
+            one(24, "dev/a", "planned", 1),
+        ]
+        .join(",");
+        // its tasks went on in a later session, and the queue did not come to it yet
+        let gone = one(25, "dev/a", "history", 1);
+        let json = format!(
+            r#"{{"nodes":[],"sessions":[{{"id":20,"title":"s20","tasks":[]}}],"planned":[{planned}],"history":[{gone}]}}"#
+        );
+        let mut app = app(&json);
+        let shown = |app: &mut App| {
+            let text = drawn_text(|ui| app.sessions_ui(ui));
+            let word = |l: &&str| {
+                let title = l
+                    .strip_prefix('s')
+                    .is_some_and(|n| n.parse::<u64>().is_ok());
+                title || ["running", "queued", "planned", "history", "dev/a", "dev/b"].contains(l)
+            };
+            text.lines().filter(word).collect::<Vec<_>>().join(" ")
+        };
+        // a card names its project under its title
+        assert_eq!(
+            shown(&mut app),
+            "running s20 queued dev/a s24 dev/a s22 dev/a dev/b s21 dev/b s23 dev/b history s25 dev/a"
+        );
+        // with no plan in a queue there is no section
+        app.input.planned.clear();
+        assert_eq!(shown(&mut app), "running s20 history s25 dev/a");
     }
 
     #[test]
