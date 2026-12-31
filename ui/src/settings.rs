@@ -5,7 +5,7 @@
 use crate::app::flat_text;
 use crate::model::Input;
 use crate::new_task::{keep_keys, quiet};
-use crate::theme::colors;
+use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
 
 /// How far the window is.
@@ -92,7 +92,7 @@ impl Values {
                     ui.label(*key).on_hover_text(*hint);
                 });
                 for (value, says) in of {
-                    let b = ui.selectable_label(now == value, *says);
+                    let b = theme::choice(ui, now == value, *says);
                     if b.on_hover_text(*hint).clicked() {
                         *now = value.to_string();
                     }
@@ -279,7 +279,7 @@ impl ProjectSettings {
                         .width(width * 0.5);
                     let list = list.show_ui(ui, |ui| {
                         for root in input.roots.iter().filter(|r| *r != HOME) {
-                            if ui.selectable_label(*root == self.root, root).clicked() {
+                            if theme::choice(ui, *root == self.root, root).clicked() {
                                 other = Some(root.clone());
                             }
                         }

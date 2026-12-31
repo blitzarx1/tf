@@ -241,6 +241,18 @@ pub fn quiet<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> 
     content(ui)
 }
 
+/// One of several names, of which `on` is the one that is picked: it has the colours of the text the other way round,
+/// so it is seen on every ground, also on the card of the session in focus. egui's own fill of what is selected is
+/// left alone, for a marked text has it too.
+pub fn choice(ui: &mut egui::Ui, on: bool, text: impl Into<RichText>) -> egui::Response {
+    let c = colors();
+    let text = text.into();
+    ui.add(match on {
+        true => egui::Button::selectable(true, text.color(c.ink)).fill(c.text),
+        false => egui::Button::selectable(false, text),
+    })
+}
+
 /// The fill of a chip of the colour `color`, and the text on it.
 pub fn chip_look(color: Color32) -> (Color32, Color32) {
     let c = colors();
@@ -444,6 +456,13 @@ mod tests {
                 check(&format!("muted on {what}"), c.muted, under, 4.5);
             }
             check("ink on muted", c.ink, c.muted, 4.5);
+            // a choice that is picked, and its fill on what is under it
+            for (what, c) in [("a choice", c), ("a quiet choice", quiet_of(theme))] {
+                check(what, c.ink, c.text, 7.0);
+                for under in [c.panel, c.paper, c.paper_hot] {
+                    check(&format!("the fill of {what}"), c.text, under, 7.0);
+                }
+            }
             // on the panel and on the card of the session in focus
             for (what, x) in [("link", c.link), ("faded link", c.link_faded)] {
                 check(what, x, c.panel, 4.5);

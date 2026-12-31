@@ -4485,7 +4485,7 @@ impl App {
             ui.label(RichText::new("agent").small().color(colors().muted));
             let hint = "a new session with a conversation of its own: the agent reads the plan or the tasks and \
                         nothing else, which costs least";
-            let fresh = ui.selectable_label(!on, "fresh");
+            let fresh = theme::choice(ui, !on, "fresh");
             if fresh.on_hover_text(hint).clicked() {
                 pick = Some(false);
             }
@@ -4494,7 +4494,7 @@ impl App {
                 None => "goes on in its conversation".into(),
             };
             let hint = "the same session goes on: the agent remembers all that was said, and reads all of it again";
-            if ui.selectable_label(on, name).on_hover_text(hint).clicked() {
+            if theme::choice(ui, on, name).on_hover_text(hint).clicked() {
                 pick = Some(true);
             }
         });
@@ -5225,8 +5225,12 @@ impl App {
         };
         for (i, o) in q.options.iter().enumerate() {
             if q.multi {
+                let ink = ui.visuals().strong_text_color();
                 let mut on = marked.contains(&i);
-                if ui.checkbox(&mut on, option_text(ui, &o.label)).changed() {
+                if ui
+                    .checkbox(&mut on, option_text(ui, &o.label, ink))
+                    .changed()
+                {
                     if on {
                         marked.insert(i);
                     } else {
@@ -5235,12 +5239,22 @@ impl App {
                 }
             } else {
                 let (danger, _) = model::Danger::of(&o.label);
-                let mut b = egui::Button::new(option_text(ui, &o.label)).wrap();
+                // the answer there is looks as every choice that is picked (`theme::choice`)
+                let on = given.contains(&i);
+                let ink = if on {
+                    colors().ink
+                } else {
+                    ui.visuals().strong_text_color()
+                };
+                let mut b = egui::Button::new(option_text(ui, &o.label, ink)).wrap();
+                if on {
+                    b = b.fill(colors().text);
+                }
                 if let Some(danger) = danger {
                     b = b.stroke(egui::Stroke::new(1.0, danger.color()));
                 }
                 let b = b.min_size(egui::vec2(ui.available_width(), 28.0));
-                if ui.add(b.selected(given.contains(&i))).clicked() {
+                if ui.add(b.selected(on)).clicked() {
                     answer(o.label.clone());
                 }
             }
@@ -6152,7 +6166,7 @@ impl App {
                     true => theme::heavy(ui, view.name()),
                     false => RichText::new(view.name()),
                 };
-                if ui.selectable_label(next == view, name).clicked() {
+                if theme::choice(ui, next == view, name).clicked() {
                     next = view;
                 }
             }
@@ -7112,7 +7126,7 @@ impl App {
             ui.label(RichText::new("model").small().color(colors().muted));
             if let Some(own) = own {
                 let hint = "the agent in the terminal goes on, with the model it runs with";
-                let b = ui.selectable_label(picked.is_empty(), own);
+                let b = theme::choice(ui, picked.is_empty(), own);
                 if b.on_hover_text(hint).clicked() {
                     pick = None;
                 }
@@ -7124,7 +7138,7 @@ impl App {
                     true => RichText::new(&m.name).color(colors().green),
                     false => RichText::new(&m.name),
                 };
-                let b = ui.selectable_label(picked == m.id, name);
+                let b = theme::choice(ui, picked == m.id, name);
                 if b.on_hover_text(hint).clicked() {
                     pick = Some(m.id.clone()).filter(|m| pick.as_ref() != Some(m));
                 }
@@ -8627,12 +8641,12 @@ fn pop_list<R>(
 pub fn groom_model_row(ui: &mut egui::Ui, models: &[model::Model], picked: &mut String) {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("model").small().color(colors().muted));
-        let b = ui.selectable_label(picked.is_empty(), "default");
+        let b = theme::choice(ui, picked.is_empty(), "default");
         if b.on_hover_text(GROOM_DEFAULT).clicked() {
             picked.clear();
         }
         for m in models {
-            let b = ui.selectable_label(*picked == m.id, &m.name);
+            let b = theme::choice(ui, *picked == m.id, &m.name);
             if b.on_hover_text(model_hint(m)).clicked() {
                 *picked = m.id.clone();
             }
@@ -8722,8 +8736,8 @@ fn filter_chip(ui: &mut egui::Ui, on: &mut bool, text: &str, color: Color32, hin
 }
 
 /// The label of an option of a question. A mark of danger in front of it (`[warning]`, `[danger]`) is a
-/// badge in its colour; the answer that is sent has the label as the agent wrote it.
-fn option_text(ui: &egui::Ui, label: &str) -> egui::text::LayoutJob {
+/// badge in its colour, the rest is in `ink`; the answer that is sent has the label as the agent wrote it.
+fn option_text(ui: &egui::Ui, label: &str, ink: Color32) -> egui::text::LayoutJob {
     let (danger, rest) = model::Danger::of(label);
     let format = |color: Color32| egui::TextFormat {
         font_id: egui::TextStyle::Button.resolve(ui.style()),
@@ -8739,7 +8753,7 @@ fn option_text(ui: &egui::Ui, label: &str) -> egui::text::LayoutJob {
         job.append(&format!(" {} ", danger.name()), 0.0, badge);
     }
     let gap = if danger.is_some() { 8.0 } else { 0.0 };
-    job.append(rest, gap, format(ui.visuals().strong_text_color()));
+    job.append(rest, gap, format(ink));
     job
 }
 
@@ -12485,6 +12499,70 @@ mod tests {
         app.click(2, false);
         app.hold_focus();
         assert!(*app.focus() == all && app.shown_session().is_none());
+    }
+
+    #[test]
+    fn what_is_picked_is_seen_on_the_card_of_the_session_in_focus() {
+        // the texts of the bar on a fill in the colour of the text, after a click on `click`
+        fn picked(app: &mut App, ctx: &egui::Context, click: Option<&str>) -> Vec<String> {
+            let mut frame = |events: Vec<egui::Event>| {
+                let size = egui::vec2(700.0, 2000.0);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    App::sessions_bar(ui, &mut true, |ui| app.sessions_ui(ui));
+                });
+                out.textures_delta.clear();
+                let (mut fills, mut texts) = (Vec::new(), Vec::new());
+                for s in &out.shapes {
+                    match &s.shape {
+                        egui::Shape::Rect(r) if r.fill == colors().text => fills.push(r.rect),
+                        egui::Shape::Text(t) => {
+                            texts.push((t.galley.text().to_string(), t.visual_bounding_rect()))
+                        }
+                        _ => {}
+                    }
+                }
+                (fills, texts)
+            };
+            frame(Vec::new());
+            if let Some(click) = click {
+                let (_, texts) = frame(Vec::new());
+                let pos = texts.iter().find(|(t, _)| t == click).unwrap().1.center();
+                frame(vec![egui::Event::PointerMoved(pos)]);
+                for pressed in [true, false] {
+                    frame(vec![egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    }]);
+                }
+            }
+            let (fills, texts) = frame(Vec::new());
+            let on = |r: &egui::Rect| fills.iter().any(|f| f.contains_rect(*r));
+            let all = texts.into_iter().filter(|(_, r)| on(r));
+            // the button that starts has this fill always
+            all.map(|(t, _)| t)
+                .filter(|t| !t.starts_with('▶'))
+                .collect()
+        }
+        let mut app = App::blank();
+        let more = r#","ended":5,"block":"planned","takes":true,"saved":{"changed":[]}"#;
+        let tasks = r#"{"id":3},{"id":4}"#;
+        with_session(&mut app, &session_in("planned", 3, tasks, more), 3, false);
+        app.input.models = serde_json::from_str(MODELS).unwrap();
+        app.focus_session(3, 1.0);
+        app.hold_focus();
+        assert!(app.focused_session().is_some());
+        assert_ne!(colors().text, colors().paper_hot);
+        let ctx = egui::Context::default();
+        assert_eq!(picked(&mut app, &ctx, None), ["Big 5", "fresh"]);
+        let small = picked(&mut app, &ctx, Some("Small 5"));
+        assert_eq!(small, ["Small 5", "fresh"]);
     }
 
     #[test]

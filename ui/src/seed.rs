@@ -5,7 +5,7 @@
 use crate::app::flat_input;
 use crate::new_task::{keep_keys, quiet};
 use crate::settings::{text_ui, Values};
-use crate::theme::colors;
+use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
 use serde::Deserialize;
 
@@ -298,7 +298,7 @@ impl SeedProject {
                 for (path, is) in &rows {
                     ui.horizontal(|ui| {
                         let here = self.place.as_ref().is_some_and(|p| p.root == *path);
-                        if ui.selectable_label(here, path).clicked() {
+                        if theme::choice(ui, here, path).clicked() {
                             self.typed = path.clone();
                             named = true;
                         }
