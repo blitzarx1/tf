@@ -4499,6 +4499,47 @@ impl App {
         self.markdown
             .show(ui, (&self.input, self.updates), &self.links, &q.text);
         ui.add_space(6.0);
+        self.ask_ui(ui, goal, q, others, "bar");
+    }
+
+    /// The questions `asked` of the session `goal` in its view or in the one of a task (`place`), where they are
+    /// answered as on their cards: an open one has its options, an answered one its answer.
+    fn asks_ui<'a>(
+        &self,
+        ui: &mut egui::Ui,
+        goal: u64,
+        asked: impl Iterator<Item = &'a model::PlanQuestion>,
+        place: &str,
+    ) {
+        let asked: Vec<_> = asked.collect();
+        for q in &asked {
+            let waits =
+                |x: &&&model::PlanQuestion| x.key != q.key && x.awaits == model::Awaits::Page;
+            let others = asked.iter().filter(waits).count();
+            ui.add_space(6.0);
+            let heavy = q.answer.is_empty();
+            let look = |t: RichText| if heavy { t.strong() } else { t };
+            self.line(ui, &q.text, look);
+            ui.push_id(("ask", place, &q.key), |ui| {
+                self.ask_ui(ui, goal, q, others, place)
+            });
+        }
+        if !asked.is_empty() {
+            ui.add_space(6.0);
+        }
+    }
+
+    /// What stands under the text of a question: its answer, its options and the field for another one. `place`
+    /// is where: `bar` for its own card, which also says what was offered.
+    fn ask_ui(
+        &self,
+        ui: &mut egui::Ui,
+        goal: u64,
+        q: &model::PlanQuestion,
+        others: usize,
+        place: &str,
+    ) {
+        let muted = colors().muted;
         // the line is there before the answer is: the options under it keep their place
         let (text, color) = match q.answer.as_str() {
             "" => ("not answered yet".to_string(), muted),
@@ -4506,7 +4547,7 @@ impl App {
         };
         ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
         if !q.answer.is_empty() {
-            let open = q.change && self.change_ui(ui, goal, q);
+            let open = q.change && self.change_ui(ui, goal, q, place);
             let small = |ui: &mut egui::Ui, text: &str| {
                 ui.add(egui::Label::new(RichText::new(text).small().color(muted)).wrap());
             };
@@ -4526,7 +4567,7 @@ impl App {
                     "changed: the agent gets it with its next question or plan",
                 );
             }
-            if open {
+            if open || place != "bar" {
                 return;
             }
         }
@@ -4542,13 +4583,19 @@ impl App {
             }
             return;
         }
-        self.answer_ui(ui, goal, q, "bar", "your own answer");
+        self.answer_ui(ui, goal, q, place, "your own answer");
     }
 
     /// The button that opens the options of an answered question again, and them while it is open: until
     /// the answer is another one. Whether it is open.
-    fn change_ui(&self, ui: &mut egui::Ui, goal: u64, q: &model::PlanQuestion) -> bool {
-        let id = egui::Id::unique(("plan change", goal, &q.key));
+    fn change_ui(
+        &self,
+        ui: &mut egui::Ui,
+        goal: u64,
+        q: &model::PlanQuestion,
+        place: &str,
+    ) -> bool {
+        let id = egui::Id::unique(("plan change", place, goal, &q.key));
         let opened = ui.data(|d| d.get_temp::<String>(id));
         let mut open = opened.is_some_and(|answer| answer == q.answer);
         let text = if open {
@@ -4572,7 +4619,8 @@ impl App {
         }
         if open {
             ui.add_space(6.0);
-            self.answer_ui(ui, goal, q, "change", "your own answer");
+            let place = format!("change {place}");
+            self.answer_ui(ui, goal, q, &place, "your own answer");
         }
         open
     }
@@ -4671,6 +4719,12 @@ impl App {
         memory::scroll(ui, &format!("session {}", s.id), area, |ui| {
             self.title_ui(ui, s);
             self.next_ui(ui, s, "summary", None);
+            // the ones of a grooming are beside its result
+            if s.ended.is_none() && s.groomings.is_empty() {
+                let plan = self.input.plans.iter().filter(|p| p.goal == s.id);
+                let asked = plan.flat_map(|p| &p.questions).filter(|q| !q.ends);
+                self.asks_ui(ui, s.id, asked, "summary");
+            }
             if let Some(started) = &s.agent {
                 self.started_ui(ui, started);
             }
@@ -6062,14 +6116,7 @@ impl App {
         if !why.is_empty() {
             small(ui, why, colors().warn);
         }
-        // the view of the session lists its cards itself
-        if place == "task" {
-            for q in self.groom_asks(s.id, g.id) {
-                if self.asked_ui(ui, q) {
-                    self.links.click.set(Some(q.card));
-                }
-            }
-        }
+        self.asks_ui(ui, s.id, self.groom_asks(s.id, g.id), place);
         // the result as it stands with what the owner typed, and whether that differs from what the server has
         let mut result = None;
         let plan = self.input.plans.iter().find(|p| p.goal == s.id);
@@ -9702,6 +9749,10 @@ mod tests {
         let drawn = click_text("a part", |ui| app.question_ui(ui, 1, &q, 1));
         assert!(!drawn.iter().any(|(t, _)| t.contains("terminal")));
         assert_eq!(take_plan(), [(1, "answer", "q2 a part".to_string())]);
+        // the view has them too, beside the result
+        let drawn = click_text("all of it", |ui| app.session_summary_ui(ui, &s));
+        assert!(!drawn.iter().any(|(t, _)| t.contains("terminal")));
+        assert_eq!(take_plan(), [(1, "answer", "q2 all of it".to_string())]);
         // one is answered: `again` sends the words only, for the live has the answers
         let q = &mut app.input.plans[0].questions[1];
         (q.answer, q.awaits, q.change) = ("a part".into(), model::Awaits::No, true);
@@ -11046,7 +11097,7 @@ mod tests {
         // opened for the answer it has, it closes when the answer is another one
         let mut opened = |q: &model::PlanQuestion, with: &str| {
             drawn_text(|ui| {
-                let id = egui::Id::unique(("plan change", 1u64, &q.key));
+                let id = egui::Id::unique(("plan change", "bar", 1u64, &q.key));
                 ui.data_mut(|d| d.insert_temp(id, with.to_string()));
                 app.question_ui(ui, 1, q, 0)
             })
@@ -11063,6 +11114,44 @@ mod tests {
         // the plan is approved: the answer stands
         q.change = false;
         assert!(!opened(&q, "a").contains("the answer\n") && !opened(&q, "a").contains("send"));
+    }
+
+    #[test]
+    fn the_view_of_a_planning_has_its_questions_with_their_options() {
+        let mut app = planning();
+        let mut q = app.input.plans[0].questions[0].clone();
+        q.options[0].label = "the first way".into();
+        q.options[1].label = "the second way".into();
+        let more = |key: &str, text: &str| model::PlanQuestion {
+            key: key.into(),
+            text: text.into(),
+            ..q.clone()
+        };
+        let mut done = more("q2", "how far?");
+        (done.answer, done.awaits, done.change) = ("half".into(), model::Awaits::No, true);
+        done.options[0].label = "not offered any more".into();
+        let mut end = more("q3", "how does it end?");
+        (end.ends, end.awaits) = (true, model::Awaits::No);
+        app.input.plans[0].questions = vec![q, done, end];
+        let s = app.input.sessions[0].clone();
+        take_plan();
+        let drawn = click_text("the second way", |ui| app.session_summary_ui(ui, &s));
+        assert_eq!(
+            take_plan(),
+            [(1, "answer", "q1 the second way".to_string())]
+        );
+        let has = |text: &str| drawn.iter().any(|(t, _)| t == text);
+        assert!(has("the first way") && has("answered: half") && has("change the answer"));
+        assert!(!has("not offered any more") && !has("how does it end?"));
+        // an ended session asks nothing, and the card of a running one has the links only
+        let ended = model::Session {
+            ended: Some(5),
+            ..s.clone()
+        };
+        let view = drawn_text(|ui| app.session_summary_ui(ui, &ended));
+        assert!(!view.contains("the first way"), "{view}");
+        let card = drawn_text(|ui| app.session_block(ui, &s, &mut None, &mut None));
+        assert!(card.contains("awaiting answer") && !card.contains("the first way"));
     }
 
     #[test]
