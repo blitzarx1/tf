@@ -2799,6 +2799,15 @@ impl App {
         (filtered.len() < self.input.nodes.len()).then_some(filtered)
     }
 
+    /// What stays lit in the levels under the open one: the tasks of the open level. No hover, no pick and no
+    /// filter that is still picked changes it, for these levels are a background.
+    fn rest_lit(&self) -> Option<HashSet<u64>> {
+        if !self.cli_highlight.is_empty() {
+            return Some(self.cli_highlight.clone());
+        }
+        self.levels.data().cloned()
+    }
+
     /// A click on a tag chip of the details: a level of this tag opens. It is one value, with nothing to pick
     /// beside it. The selection goes.
     fn filter_by_tag(&mut self, tag: String, now: f64) {
@@ -2873,10 +2882,16 @@ impl App {
     /// Colours the cards and marks the selected ones, by the state each is in.
     fn paint(&mut self) {
         let (lit, picks) = (self.lit(), self.marked());
+        let rest = self.rest_lit();
         let (input, focus) = (&self.input, self.focus().clone());
-        model::paint(&mut self.graph, input, &focus, &picks, lit.as_ref());
-        for l in &mut self.lifts {
-            model::paint(&mut l.graph, input, &focus, &picks, lit.as_ref());
+        let lower = self.lifts.iter_mut().map(|l| &mut l.graph);
+        let mut graphs: Vec<_> = std::iter::once(&mut self.graph).chain(lower).collect();
+        // only the open level, the last one, reacts to the pointer and to the picks
+        if let Some(top) = graphs.pop() {
+            model::paint(top, input, &focus, &picks, lit.as_ref());
+        }
+        for g in graphs {
+            model::paint(g, input, &focus, &BTreeSet::new(), rest.as_ref());
         }
         card::set_focused(focus);
         let waits = |t: &&model::Task| {
@@ -3024,7 +3039,7 @@ impl App {
                 }
             });
             let wires = own.map_or(&self.wires, |l| &l.wires);
-            self.wire_shapes(wires, meta, area, &mut out);
+            self.wire_shapes(wires, self.rest_lit(), meta, area, &mut out);
         }
         out.append(&mut self.air_shapes(ui, area, meta));
         out
@@ -3083,23 +3098,24 @@ impl App {
         let mut painter = ui.painter_at(area);
         let mut shapes = Vec::new();
         let wires = self.lifts.last().map_or(&self.wires, |l| &l.wires);
-        self.wire_shapes(wires, meta, area, &mut shapes);
+        self.wire_shapes(wires, self.lit(), meta, area, &mut shapes);
         painter.multiply_opacity(self.wires_seen(ui.input(|i| i.time)));
         painter.extend(shapes);
     }
 
-    /// The shapes of `wires`: the links between lit tasks bright, the others dimmed. In the tab
+    /// The shapes of `wires`: the links between the tasks `lit` bright, the others dimmed. In the tab
     /// `tags` the arrows of the selected tag are the bright ones.
     fn wire_shapes(
         &self,
         wires: &[route::Wire],
+        lit: Option<HashSet<u64>>,
         meta: &MetadataFrame,
         area: egui::Rect,
         out: &mut Vec<egui::Shape>,
     ) {
         let picked = self.tag(&self.tag_view.selected).map(|n| n.id);
         let tags = self.view == View::Tags;
-        let lit = if tags { None } else { self.lit() };
+        let lit = lit.filter(|_| !tags);
         let faded = lit.is_some() || (tags && picked.is_some());
         let bright = |w: &route::Wire| match (tags, picked) {
             (true, Some(id)) => w.from == id || w.to == id,
@@ -9583,7 +9599,13 @@ mod tests {
             };
             let mut out = Vec::new();
             let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0));
-            app.wire_shapes(&[wire], &MetadataFrame::new(None), area, &mut out);
+            app.wire_shapes(
+                &[wire],
+                app.lit(),
+                &MetadataFrame::new(None),
+                area,
+                &mut out,
+            );
             // the last one is the head
             out.len() - 1
         };
@@ -12396,6 +12418,57 @@ mod tests {
         app.selected = Some(1);
         app.card_hover = Some(4);
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, 3, 4])));
+    }
+
+    #[test]
+    fn a_hover_and_a_pick_change_the_open_level_only() {
+        let ctx = egui::Context::default();
+        let mut app = chain();
+        app.focus_on(8, 0.0);
+        app.focus_on(7, 0.0);
+        app.raise(0.0);
+        assert_eq!(app.lifts.len(), 2);
+        app.unpick();
+        // the look of every card, by level, and the wires under the open level
+        let looks = |app: &mut App| {
+            app.paint();
+            let graphs = std::iter::once(&app.graph).chain(app.lifts.iter().map(|l| &l.graph));
+            let look = |g: &TaskGraph| -> Vec<_> {
+                let nodes = g.nodes_iter();
+                nodes
+                    .map(|(_, n)| (n.payload().0, n.color(), n.selected()))
+                    .collect()
+            };
+            graphs.map(look).collect::<Vec<_>>()
+        };
+        let ground = |app: &App| {
+            let mut out = String::new();
+            let mut drawn = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(9e3, 900.0));
+                let shapes = app.ground_shapes(ui, area, &MetadataFrame::new(None));
+                out = format!("{shapes:?}");
+            });
+            drawn.textures_delta.clear();
+            out
+        };
+        let (was, under) = (looks(&mut app), ground(&app));
+        // the first time a text is laid out differs from the next ones
+        let under = if ground(&app) == under {
+            under
+        } else {
+            ground(&app)
+        };
+        for act in [
+            |app: &mut App| app.card_hover = Some(1),
+            |app: &mut App| app.selected = Some(2),
+            |app: &mut App| app.filters.chips.bug = true,
+        ] {
+            act(&mut app);
+            let now = looks(&mut app);
+            assert_eq!(now[..2], was[..2]);
+            assert_eq!(ground(&app), under);
+        }
+        assert_ne!(looks(&mut app)[2], was[2], "the open level reacts");
     }
 
     #[test]
