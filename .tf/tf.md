@@ -66,35 +66,6 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [todo] highlight the selected model in every ui
-`1798715612` `!bug` `live` `session`\
-`<1798642395` `<1798716059` `<1798716060` `^1798642395`
-
-The owner cannot see which model is selected. The background of the selected model is highlighted in
-every UI where a model is selected.
-
-<details><summary>A</summary>
-
-A: Original wording: i dont see what model is selected. let the selected model background be
-   highlighted in any ui
-
-</details>
-
-## [todo] reorder queued sessions by drag and drop
-`1798715665` `live` `session`\
-`<1798714111` `<1798642701` `<1798716058`
-
-Add the possibility to change the order of the queued sessions by drag and drop.
-
-* The order is changed in the section `queued` of the sessions bar, inside the queue of one project.
-* The new order is the order in which the queued plans start.
-
-<details><summary>A</summary>
-
-A: Original wording: add possibilit to change queue order with drag and drop for queued sessions
-
-</details>
-
 ## [backlog] tf cli
 `1796916239` `cli`\
 `<1796916238` `<1796901684` `<1796901683` `<1796916240` `<1796916241` `<1796916242` `<1796916243`
@@ -235,6 +206,64 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] reorder queued sessions by drag and drop
+`1798715665` `live` `session`\
+`<1798714111` `<1798642701` `<1798716058`\
+`69a2bf24-5ab1-45b3-a851-7ca8e7bef500` `@a2a4584`
+
+Add the possibility to change the order of the queued sessions by drag and drop.
+
+* The order is changed in the section `queued` of the sessions bar, inside the queue of one project.
+* The new order is the order in which the queued plans start.
+
+<details><summary>A · A</summary>
+
+A: Original wording: add possibilit to change queue order with drag and drop for queued sessions
+
+A: The card of a queued session is dragged over another one of its project, and a line shows where
+   it goes.
+
+   * over the upper half it goes before that card, over the lower half after it; the first one may
+     be moved too;
+   * near an end of the bar the list scrolls while a card is dragged, and escape cancels;
+   * the server keeps the order, also over a restart, and refuses a move when a plan has left the
+     queue;
+   * other than planned: a plan that is put behind another one while its start is checked does not
+     start.
+
+   Branch `highlight-the-selected-model-in-every-ui`, merged into `main` and deployed, as the owner
+   chose:
+   https://github.com/blitzarx1/tf/compare/highlight-the-selected-model-in-every-ui?expand=1
+
+</details>
+
+## [done] highlight the selected model in every ui
+`1798715612` `!bug` `live` `session`\
+`<1798642395` `<1798716059` `<1798716060` `^1798642395`\
+`69a2bf24-5ab1-45b3-a851-7ca8e7bef500` `@0a8c409`
+
+The owner cannot see which model is selected. The background of the selected model is highlighted in
+every UI where a model is selected.
+
+<details><summary>A · A</summary>
+
+A: Original wording: i dont see what model is selected. let the selected model background be
+   highlighted in any ui
+
+A: What is picked has the colours of the text the other way round, on every choice of the page.
+
+   The cause: `bf37158` gave the picked model the same fill as the card of the session in focus.
+
+   It is used for the models, the agent (`fresh` or `goes on`), the tabs, the project settings, the
+   lists of projects and folders, and, other than planned, for the given answer of a question, which
+   had the same fault.
+
+   Branch `highlight-the-selected-model-in-every-ui`, merged into `main` and deployed, as the owner
+   chose:
+   https://github.com/blitzarx1/tf/compare/highlight-the-selected-model-in-every-ui?expand=1
+
+</details>
 
 ## [done] regroom a queued task before implementing it
 `1798714816` `!bug` `dynamic-plan-mode` `grooming` `skill`\
