@@ -168,7 +168,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   chip when it has one, relative to `~` (`dev/app`). The picture is the `tf.md` on the disk,
   whatever branch is checked out: nothing is compared with git, and a closed task unblocks the next
   ones at once. It never writes a `tf.md`; the port and the pid are in `~/.tf/.ui`, the
-  output of the server in `~/.tf/.ui.log`. `tf ui stop` stops the server;
+  output of the server in `~/.tf/.ui.log`. `tf stop` stops the server, and so does
+  `stop the server` on the page: when agent sessions or queued plans still work both name them and ask first
+  (`--yes` does not ask, and without a terminal the command refuses). The agents that implement go on after a stop;
   `tf ui restart` (with the same options as `tf ui`) stops it and starts a new one on the same
   port, for example after `tf update`: an open page connects to it by itself, and loads itself again
   when the version is another one (not while you type). Under the logo four numbers

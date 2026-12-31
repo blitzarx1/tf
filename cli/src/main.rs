@@ -22,6 +22,7 @@ mod service;
 mod session;
 mod session_hook;
 mod skills;
+mod stop;
 mod store;
 mod sync;
 mod tags;
@@ -56,7 +57,8 @@ commands:
   context the headers of the tasks around the ones you work, level by level: tf context <task_id>... [--level cones|tags|project|all] [--limit N]
   work    what was done for a finished task: the files of its commits, their diff, its approved plan: tf work <task_id> [--diff [<path>...] | --plan]
   tags    list the tags with the number of their tasks and what each means, or describe one: tf tags [--tag <tag>]... [--search <text>] | set <tag> <description>
-  ui      open the one graph of every registered .tf: tf ui [stop|restart] [--port <n>] [--no-open]
+  ui      open the one graph of every registered .tf: tf ui [restart] [--port <n>] [--no-open]
+  stop    stop the server of tf ui, after a question when sessions or queued plans still work: tf stop [--yes]
   session hand the tasks of a plan to the running tf ui: tf session start|update|end ...
   plan    propose tasks while in plan mode, nothing written until the approval: tf plan add|prepare|commit ...
   hook    what Claude Code runs as a hook, so that the ui follows a session in plan mode: tf hook [--install]
@@ -73,10 +75,10 @@ commands:
 
 /// The commands that have a help text of their own.
 #[cfg(test)]
-const COMMANDS: [&str; 28] = [
+const COMMANDS: [&str; 29] = [
     "init", "sync", "roots", "new", "prepare", "edit", "todo", "backlog", "done", "rip", "type",
-    "priority", "list", "deps", "context", "work", "tags", "ui", "session", "plan", "hook", "host",
-    "resume", "skills", "config", "code", "update", "version",
+    "priority", "list", "deps", "context", "work", "tags", "ui", "stop", "session", "plan", "hook",
+    "host", "resume", "skills", "config", "code", "update", "version",
 ];
 
 /// The help of a command: its usage and what its options do.
@@ -100,6 +102,7 @@ fn help(cmd: &str) -> Option<String> {
         "work" => work::USAGE.to_string(),
         "tags" => tags::USAGE.to_string(),
         "ui" => ui::USAGE.to_string(),
+        "stop" => stop::USAGE.to_string(),
         "session" => session::USAGE.to_string(),
         "plan" => plan::USAGE.to_string(),
         "hook" => hook::USAGE.to_string(),
@@ -175,6 +178,7 @@ fn main() -> ExitCode {
         Some("work") => work::run(&args[1..]),
         Some("tags") => tags::run(&args[1..]),
         Some("ui") => ui::run(&args[1..]),
+        Some("stop") => stop::run(&args[1..]),
         Some("session") => session::run(&args[1..]),
         Some("plan") => plan::run(&args[1..]),
         Some("hook") => hook::run(&args[1..]),

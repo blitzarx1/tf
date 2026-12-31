@@ -243,7 +243,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     is one ui for the whole machine, with the tasks of every registered `.tf` and the
     sessions of every agent; `tf ui` starts its server when none runs, opens the tab `tf ui`
     when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
-    a play starts a Claude Code in the background, in plan mode, in a new session or in the one its tasks have; so many plans go on at once. Never stop or restart it (`tf ui stop`,
+    a play starts a Claude Code in the background, in plan mode, in a new session or in the one its tasks have; so many plans go on at once. Never stop or restart it (`tf stop`,
     `tf ui restart`) unless the owner asks: the agents of other sessions talk to it, and their questions wait on it
     (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). An option
     with a deploy that restarts it, chosen by the owner at the end of a session, is such an ask. A

@@ -12,7 +12,7 @@
 //! `tf ui` is a client: it asks the server recorded in `$HOME/.tf/.ui` (port and pid) and,
 //! when none answers, starts one as a detached process (`tf ui --serve`, output in
 //! `$HOME/.tf/.ui.log`) under a lock, so that two callers never start two. The server outlives
-//! its caller; `tf ui stop` stops it and `tf ui restart` puts a new one in its place. The sessions outlive the server too: they are kept in the
+//! its caller; `tf stop` stops it and `tf ui restart` puts a new one in its place. The sessions outlive the server too: they are kept in the
 //! store, `$HOME/.tf/.tf.db` (`store`), and the next server starts with them.
 //!
 //! The picture is the files on the disk (the index is read again on every poll, so a new `.tf`
@@ -48,13 +48,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 pub const USAGE: &str = "usage: tf ui [--port <n>] [--no-open]
-       tf ui stop
        tf ui restart [--port <n>] [--no-open]
   One ui serves every registered .tf (`tf roots`) and every agent. `tf ui` asks the server
   recorded in ~/.tf/.ui; when none answers it starts one, detached (its output is in
@@ -67,7 +66,7 @@ pub const USAGE: &str = "usage: tf ui [--port <n>] [--no-open]
   task while no session runs there, else it starts Claude Code in the background, so plans go on
   side by side. An implementation starts from the page only when no other one runs in the same
   repository and none works or waits for a task it works or waits for.
-  stop      stop the server
+  `tf stop` stops the server.
   restart   stop the server and start a new one, on the same port when --port gives no other; an
             open page finds it by itself, so the browser is opened only when there is none
   --port    the port on 127.0.0.1 of a server that is started (default 7878, else a free one)
@@ -80,7 +79,6 @@ const KEEP_ALIVE: Duration = Duration::from_secs(5);
 struct Opts {
     port: Option<u16>,
     no_open: bool,
-    stop: bool,
     restart: bool,
     /// Be the server, in the foreground: what `tf ui` starts detached.
     serve: bool,
@@ -88,10 +86,6 @@ struct Opts {
 
 fn parse_args(args: &[String]) -> Result<Opts, ()> {
     let mut o = Opts::default();
-    if args.first().map(String::as_str) == Some("stop") {
-        o.stop = true;
-        return if args.len() == 1 { Ok(o) } else { Err(()) };
-    }
     o.restart = args.first().map(String::as_str) == Some("restart");
     let mut it = args.iter().skip(o.restart as usize);
     while let Some(a) = it.next() {
@@ -3845,6 +3839,28 @@ impl State {
         names.into_iter().collect()
     }
 
+    /// What still works, a line for each running session and one for the queued plans: what the owner should know
+    /// before the server stops. Empty when nothing does.
+    fn work(&self) -> String {
+        let home = self.home.as_deref();
+        let on = self.sessions.iter();
+        let on = on.filter(|s| s.ended.is_none() || s.talk.answers());
+        let mut out = String::new();
+        for s in on {
+            let title = match s.title.as_str() {
+                "" => format!("session {}", s.id),
+                title => title.to_string(),
+            };
+            out.push_str(&format!("* {title} ({})\n", index::label(&s.root, home)));
+        }
+        match self.sessions.iter().filter(|s| s.queued.is_some()).count() {
+            0 => {}
+            1 => out.push_str("* 1 plan in a queue\n"),
+            n => out.push_str(&format!("* {n} plans in a queue\n")),
+        }
+        out
+    }
+
     /// The home folder of the `.tf` that holds the task: the first source that has the id.
     fn owner(&self, id: u64) -> Option<&Path> {
         self.sources
@@ -6768,6 +6784,8 @@ pub(crate) struct Shared {
     pages: AtomicUsize,
     /// The unix time the browser was last opened for this server; 0 when never.
     opened: AtomicU64,
+    /// The server ends at once: each page is told.
+    stopping: AtomicBool,
 }
 
 fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io::Result<()> {
@@ -6801,9 +6819,14 @@ fn events(s: &mut TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         let (guard, timeout) = shared
             .changed
             .wait_timeout_while(shared.state.lock().unwrap(), KEEP_ALIVE, |st| {
-                st.version == seen
+                st.version == seen && !shared.stopping.load(Ordering::SeqCst)
             })
             .unwrap();
+        if shared.stopping.load(Ordering::SeqCst) {
+            drop(guard);
+            s.write_all(b"event: stopped\ndata:\n\n")?;
+            return s.flush();
+        }
         if timeout.timed_out() {
             drop(guard);
             // an event, not a comment: the page has to see that the stream lives
@@ -7514,6 +7537,39 @@ fn play(
     }
 }
 
+/// `POST /stop`: ends this process. While something still works (`State::work`) the answer is what, with 409,
+/// unless the body is `yes`. The pages hear of it first, so that they do not take it for a lost connection.
+fn stop_request(
+    s: &mut TcpStream,
+    shared: &Shared,
+    method: &str,
+    body: &str,
+) -> std::io::Result<()> {
+    if method != "POST" {
+        return respond(s, "405 Method Not Allowed", "text/plain", b"POST only");
+    }
+    let work = shared.state.lock().unwrap().work();
+    if !work.is_empty() && body.trim() != "yes" {
+        return respond(s, "409 Conflict", "text/plain", work.as_bytes());
+    }
+    let home = {
+        // under the lock, so that no stream misses it
+        let st = shared.state.lock().unwrap();
+        shared.stopping.store(true, Ordering::SeqCst);
+        shared.changed.notify_all();
+        st.home.clone()
+    };
+    if let Some(home) = home {
+        let _ = std::fs::remove_file(record(&home));
+    }
+    let _ = respond(s, "200 OK", "text/plain", b"ok");
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    thread::sleep(Duration::from_millis(300));
+    // nobody writes to the store while the state is held
+    let _st = shared.state.lock().unwrap();
+    std::process::exit(0);
+}
+
 /// `GET /ping`: says that this is a tf ui, its version, its pid, how many pages are connected,
 /// and how long ago the browser was opened for it (`opened=` in seconds, nothing when never).
 fn ping_text(shared: &Shared) -> String {
@@ -7613,7 +7669,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let posts = [
         "/play", "/groom", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
-        "/update", "/new", "/propose", "/drafts", "/config", "/seed",
+        "/update", "/new", "/propose", "/drafts", "/config", "/seed", "/stop",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -7755,6 +7811,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 let who = (root, claude.as_deref());
                 hook_request(&mut s, shared, &body, who, path == "/host")
             }
+            "/stop" => stop_request(&mut s, shared, method, &body),
             "/opened" => {
                 shared.opened.store(now(), Ordering::SeqCst);
                 respond(&mut s, "200 OK", "text/plain", b"ok")
@@ -7791,6 +7848,10 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
         "/tf_ui.js" => respond(&mut s, "200 OK", "text/javascript", ui_assets::JS),
         "/tf_ui_bg.wasm" => respond(&mut s, "200 OK", "application/wasm", ui_assets::WASM),
         "/ping" => respond(&mut s, "200 OK", "text/plain", ping_text(shared).as_bytes()),
+        "/work" => {
+            let work = shared.state.lock().unwrap().work();
+            respond(&mut s, "200 OK", "text/plain", work.as_bytes())
+        }
         "/graph" => {
             let all = query.split('&').any(|p| p == "all=1");
             let st = shared.state.lock().unwrap();
@@ -7878,6 +7939,7 @@ where
         changed: Condvar::new(),
         pages: AtomicUsize::new(0),
         opened: AtomicU64::new(0),
+        stopping: AtomicBool::new(false),
     });
     if let Some(home) = home_of_logs {
         let shared = Arc::clone(&shared);
@@ -8004,9 +8066,7 @@ pub fn run(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let result = if opts.stop {
-        stop()
-    } else if opts.restart {
+    let result = if opts.restart {
         restart(opts)
     } else if opts.serve {
         run_server(&opts)
@@ -8050,13 +8110,14 @@ struct Ping {
 }
 
 /// One request to `127.0.0.1:port`: the status and the body; None when nothing answers.
-fn request(port: u16, method: &str, path: &str) -> Option<(u16, String)> {
+pub fn request(port: u16, method: &str, path: &str, body: &str) -> Option<(u16, String)> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
     write!(
         s,
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
     )
     .ok()?;
     let mut out = String::new();
@@ -8068,7 +8129,7 @@ fn request(port: u16, method: &str, path: &str) -> Option<(u16, String)> {
 
 /// Asks the port whether a tf ui answers there.
 fn ping(port: u16) -> Option<Ping> {
-    let (status, body) = request(port, "GET", "/ping")?;
+    let (status, body) = request(port, "GET", "/ping", "")?;
     if status != 200 || body.lines().next() != Some("tf ui") {
         return None;
     }
@@ -8089,6 +8150,16 @@ fn running(home: &Path) -> Option<(u16, Ping)> {
     ping(port).filter(|p| p.pid == pid).map(|p| (port, p))
 }
 
+/// The port of the server that runs, for the other commands.
+pub fn running_port(home: &Path) -> Option<u16> {
+    running(home).map(|(port, _)| port)
+}
+
+/// Whether a server still answers on the port.
+pub fn answers(port: u16) -> bool {
+    ping(port).is_some()
+}
+
 /// The browser is opened again only after this many seconds: a page takes a moment to connect.
 const OPEN_GRACE: u64 = 10;
 
@@ -8105,7 +8176,7 @@ fn announce(port: u16, p: &Ping, opts: &Opts) {
     }
     let fresh = p.opened.is_some_and(|secs| secs < OPEN_GRACE);
     if !opts.no_open && p.pages == 0 && !fresh {
-        let _ = request(port, "POST", "/opened");
+        let _ = request(port, "POST", "/opened", "");
         open_browser(&url);
     }
 }
@@ -8233,7 +8304,7 @@ fn run_server(opts: &Opts) -> Result<(), String> {
     }
 }
 
-/// `tf ui stop`: stops the server of the record. A record nothing answers for is stale: it is
+/// The first half of a restart: stops the server of the record. A record nothing answers for is stale: it is
 /// dropped and nothing is killed, so a reused pid is never hit.
 fn stop() -> Result<(), String> {
     let home = index::home().ok_or("tf ui: $HOME is not set")?;
@@ -8273,7 +8344,7 @@ fn replacing(opts: Opts, port: u16, old: &Ping) -> Opts {
     }
 }
 
-/// `tf ui restart`: `tf ui stop`, then `tf ui`. With no server running it only starts one.
+/// `tf ui restart`: stops the server, then `tf ui`. With no server running it only starts one.
 fn restart(opts: Opts) -> Result<(), String> {
     let home = index::home().ok_or("tf ui: $HOME is not set")?;
     let Some((port, old)) = running(&home) else {
@@ -8660,7 +8731,7 @@ mod tests {
         assert!(call(first, "DELETE", "/session/2", "").starts_with("HTTP/1.1 200"));
         let before = sessions(first);
         assert!(before.contains("\"history\":[{\"id\":2,"), "{before}");
-        // another server over the same file, as after `tf ui stop` and `tf ui`: the same page
+        // another server over the same file, as after `tf stop` and `tf ui`: the same page
         let second = server();
         assert_eq!(sessions(second), before);
         // the running session goes on there: its agent speaks to the new server
@@ -10404,6 +10475,7 @@ mod tests {
             changed: Condvar::new(),
             pages: AtomicUsize::new(0),
             opened: AtomicU64::new(0),
+            stopping: AtomicBool::new(false),
         })
     }
 
@@ -13572,8 +13644,7 @@ esac"#;
         assert!(
             a(&["--port", "x"]).is_err() && a(&["--ref", "main"]).is_err() && a(&["go"]).is_err()
         );
-        assert!(a(&["stop"]).unwrap().stop);
-        assert!(a(&["stop", "--all"]).is_err() && a(&["stop", "x"]).is_err());
+        assert!(a(&["stop"]).is_err());
         let o = a(&["restart", "--port", "9", "--no-open"]).unwrap();
         assert_eq!((o.restart, o.port, o.no_open), (true, Some(9), true));
         assert!(a(&["restart"]).unwrap().restart && !a(&[]).unwrap().restart);

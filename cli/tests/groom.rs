@@ -68,7 +68,7 @@ impl Home {
 
 impl Drop for Home {
     fn drop(&mut self) {
-        self.tf("ui stop");
+        self.tf("stop --yes");
         let _ = fs::remove_dir_all(&self.0);
     }
 }

@@ -102,6 +102,9 @@ thread_local! {
     static NEW: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     /// What the server is to be asked about the unfinished tasks, in order.
     static DRAFTS: RefCell<Vec<Ask>> = const { RefCell::new(Vec::new()) };
+    static STOP: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// What still works while the owner is asked whether the server stops all the same.
+    static WORK: RefCell<String> = const { RefCell::new(String::new()) };
     /// What a model is asked about the task that is typed: its number and the body of a request.
     static PROPOSE: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
     /// What the server is asked about the settings of a project.
@@ -156,6 +159,16 @@ pub fn take_end() -> Option<u64> {
 /// `restart`.
 pub fn take_update() -> Option<&'static str> {
     UPDATE.with(Cell::take)
+}
+
+/// The click on `stop the server`: `stop`, or `stop yes` when the owner said so after the question.
+pub fn take_stop() -> Option<&'static str> {
+    STOP.with(Cell::take)
+}
+
+/// What still works, as the server says it when it was asked to stop: the page asks the owner.
+pub fn set_work(work: &str) {
+    WORK.with(|w| *w.borrow_mut() = work.trim().to_string());
 }
 
 /// What the owner clicked in the row of the account, if anything since the last call: `login`, `cancel` or `logout`.
@@ -5821,6 +5834,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             self.theme_ui(ui);
             version_ui(ui, &version);
+            stop_ui(ui);
         });
         account_ui(ui, &self.input);
         notify_ui(ui);
@@ -7282,6 +7296,42 @@ fn version_ui(ui: &mut egui::Ui, v: &model::Version) {
             let hint = "asks the repository of tf which version `main` has";
             link(ui, "check for updates", hint, "check");
         }
+    }
+}
+
+/// The link that stops the server, and the question before it when something still works.
+fn stop_ui(ui: &mut egui::Ui) {
+    let link = ui.link(RichText::new("stop the server").small());
+    let hint = "ends the server of tf on this machine; `tf ui` starts it again";
+    if link.on_hover_text(hint).clicked() {
+        STOP.with(|s| s.set(Some("stop")));
+    }
+    let work = WORK.with(|w| w.borrow().clone());
+    if work.is_empty() {
+        return;
+    }
+    let id = egui::Id::unique("sure of the stop");
+    let asked = egui::Modal::new(id).show(ui.ctx(), |ui| {
+        ui.set_max_width(420.0);
+        ui.label(RichText::new("still working").strong());
+        ui.label(work.replace("* ", ""));
+        ui.add_space(4.0);
+        let means = "the agents that implement go on, but the page does not see their end; the plans that are being \
+                     made are lost; the queue goes on with the next `tf ui`";
+        ui.label(RichText::new(means).color(colors().warn));
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if ui.button("stop all the same").clicked() {
+                STOP.with(|s| s.set(Some("stop yes")));
+                ui.close();
+            }
+            if ui.button("keep it running").clicked() {
+                ui.close();
+            }
+        });
+    });
+    if asked.should_close() {
+        set_work("");
     }
 }
 
@@ -13877,6 +13927,27 @@ mod tests {
         click_all(&["notifications: turn on"], notify_ui);
         assert!(take_notify() && !take_notify());
         set_notify("");
+    }
+
+    #[test]
+    fn a_stop_beside_work_is_asked_once_more() {
+        let said = |texts: &[&str]| {
+            let _ = take_stop();
+            click_all(texts, stop_ui);
+            take_stop()
+        };
+        assert_eq!(said(&["stop the server"]), Some("stop"));
+        // the server answered that something still works
+        set_work("* the login (dev/a)\n* 2 plans in a queue\n");
+        // the window has its size after a frame
+        let drawn = click_all(&["still working"], stop_ui);
+        let text: String = drawn.into_iter().map(|(t, _)| t).collect();
+        assert!(text.contains("the login (dev/a)") && text.contains("2 plans in a queue"));
+        assert_eq!(said(&["keep it running"]), None);
+        assert!(!drawn_text(stop_ui).contains("still working"));
+        set_work("* the login (dev/a)\n");
+        assert_eq!(said(&["stop all the same"]), Some("stop yes"));
+        assert!(!drawn_text(stop_ui).contains("still working"));
     }
 
     #[test]

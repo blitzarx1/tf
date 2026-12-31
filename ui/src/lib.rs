@@ -253,6 +253,18 @@ mod web {
         crate::app::take_update().unwrap_or_default().into()
     }
 
+    /// The click on `stop the server` (`stop`, or `stop yes` after the question), or an empty string.
+    #[wasm_bindgen]
+    pub fn take_stop() -> String {
+        crate::app::take_stop().unwrap_or_default().into()
+    }
+
+    /// What still works, as the server said when it was asked to stop.
+    #[wasm_bindgen]
+    pub fn set_work(work: &str) {
+        crate::app::set_work(work);
+    }
+
     /// What the owner clicked in the row of the account (`login`, `cancel`, `logout`), or an empty string.
     #[wasm_bindgen]
     pub fn take_account() -> String {

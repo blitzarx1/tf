@@ -273,10 +273,10 @@ pub fn explain(call: &str) -> String {
             _ => "list the tags and what they mean".into(),
         },
         "ui" => match first {
-            Some("stop") => "stop the ui".into(),
             Some("restart") => "restart the ui".into(),
             _ => "see that the ui runs".into(),
         },
+        "stop" => "stop the ui".into(),
         "session" => session(&a),
         "plan" => plan(&a),
         "hook" => "tell the page what Claude Code does".into(),
