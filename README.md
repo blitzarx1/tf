@@ -490,7 +490,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   closed, `bug` with `done` the closed ones. A job shows with `job`, or with no chip on. A card has
   the colour of the status, and in its corner a filled badge of the type in the colour of its chip (a plain task has
   none): one letter, `b` for a bug, `q` for a question, `j` for a job, and the pointer on it says the word.
-  A link to a task in the bars has the same badge before it, with no colour. In the card of a session a done task is
+  The bars show no type of a task: the card that opens over a link has it. In the card of a session a done task is
   `✔ done`, and only a cancelled one is struck through, as its title is on its card.
   Both bars are almost monochrome: what is active is heavier and filled, what matters less is faded, and the
   state of a task is a word before its link. A colour is left to the `tf` mark, to the links (paler for a task that is closed

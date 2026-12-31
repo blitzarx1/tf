@@ -2774,8 +2774,8 @@ impl App {
     }
 
     /// A link to the task `id`: while the pointer is on it the card of the task looks selected
-    /// (`Links`) and its card is beside the pointer; with `preview` the right bar shows the task too (`link_preview`). The badge of the
-    /// type of the task stands before it, and `word`, what is said of the task and is no link. The link has
+    /// (`Links`) and its card is beside the pointer; with `preview` the right bar shows the task too (`link_preview`). `word`
+    /// stands before it: what is said of the task and is no link. The link has
     /// the colour of a link whatever the state is, faded for a task that is closed or in the backlog.
     fn task_link(
         &self,
@@ -2786,26 +2786,20 @@ impl App {
         preview: bool,
     ) -> egui::Response {
         let task = self.input.nodes.iter().find(|t| t.id == id);
-        let kind = task.map(|t| t.kind).filter(|k| *k != model::Kind::Task);
         let text = text.color(refs::link_color(task.is_some_and(refs::rests)));
-        let r = if kind.is_none() && word.is_none() {
-            ui.link(text)
-        } else {
+        let r = if let Some(word) = word {
             let row = ui.horizontal_wrapped(|ui| {
                 // a row of signs around it has a smaller gap
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if let Some(word) = word {
-                    if word.check {
-                        progress::sign(ui, model::How::Done, 12.0);
-                    }
-                    ui.label(word.text);
+                if word.check {
+                    progress::sign(ui, model::How::Done, 12.0);
                 }
-                if let Some(kind) = kind {
-                    link_badge(ui, kind);
-                }
+                ui.label(word.text);
                 ui.link(text)
             });
             row.inner
+        } else {
+            ui.link(text)
         };
         if r.hovered() {
             self.links.hover.set(Some(id));
@@ -5770,9 +5764,6 @@ impl App {
         let (id, title, tags) = (task.id, task.title.clone(), task.tags.clone());
         let projects = task.projects.clone();
         let (status, color) = task.status();
-        // the badge of the type stands beside the status; the one of a job is its status already
-        let kind = task.kind;
-        let own = kind.name() == status;
         let priority = task.priority;
         let (body, notes) = (task.body.clone(), task.notes.clone());
         let task_session = (task.session.clone(), task.resume.clone());
@@ -5822,12 +5813,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let text = |t: String, c: Color32| RichText::new(t).color(c).monospace();
-                let status = if own { "" } else { status };
                 ui.label(text(format!("{id}  {status}"), color));
-                if let Some(badge) = kind_badge(kind) {
-                    ui.add_space(if own { 0.0 } else { 8.0 });
-                    ui.add(badge);
-                }
                 if let Some(p) = priority {
                     ui.add_space(8.0);
                     let chip = chip(p.name(), p.color()).sense(egui::Sense::hover());
@@ -8043,20 +8029,6 @@ fn state_word(t: &model::Task) -> Word {
         check: false,
         text: RichText::new(t.status().0).small().color(colors().muted),
     }
-}
-
-/// The badge of a type before a link to a task: the one of its card (`card::badge`), and the pointer
-/// on it says the word.
-fn link_badge(ui: &mut egui::Ui, kind: model::Kind) {
-    let size = egui::Vec2::splat(card::BADGE);
-    let (at, r) = ui.allocate_exact_size(size, egui::Sense::hover());
-    ui.painter().extend(card::badge(ui.ctx(), at, kind, |c| c));
-    r.on_hover_text(kind.name());
-}
-
-/// The badge of a type, as its filter looks when it is on; a plain task has none.
-fn kind_badge(kind: model::Kind) -> Option<egui::Button<'static>> {
-    Some(chip(kind.name(), kind.color()?).sense(egui::Sense::hover()))
 }
 
 /// A small button in the colour of a tag, or in the neutral look of the bars.
@@ -11269,11 +11241,13 @@ mod tests {
         app.route();
         let wires: BTreeSet<_> = app.wires.iter().map(|w| (w.from, w.to)).collect();
         assert_eq!(wires, BTreeSet::from([(1, 2), (4, 2), (1, 3)]));
-        // a link to a task with a type has its badge
+        // a link says no type, and the details of a task neither: the row of the filter is the one that does
         let said =
             |id| drawn_text(|ui| drop(app.task_link(ui, None, RichText::new("it"), id, false)));
-        assert_eq!((said(3), said(4)), ("b\nit\n".into(), "q\nit\n".into()));
-        assert_eq!(said(1), "it\n");
+        assert_eq!((said(3), said(1)), ("it\n".to_string(), "it\n".into()));
+        app.selected = Some(3);
+        let text = drawn_text(|ui| app.panel(ui));
+        assert_eq!(text.matches("\nbug\n").count(), 1, "{text}");
     }
 
     /// Every colour of a shape.
@@ -11419,7 +11393,7 @@ mod tests {
         let s: model::Session = serde_json::from_str(json).unwrap();
         let card = drawn_text(|ui| app.session_card(ui, &s, &mut None));
         assert!(card.contains("\ndone\n3  c"), "{card}");
-        assert!(card.contains("rip\nb\n2  b"), "{card}");
+        assert!(card.contains("rip\n2  b"), "{card}");
     }
 
     #[test]
