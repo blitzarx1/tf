@@ -1,20 +1,20 @@
-//! The interaction levels: a stack over the base, which is every task. A focus, a search or a
-//! filter opens a level that works only with the tasks of the level below it. The other paths that
-//! were taken are kept beside the current one, as branches.
+//! The interaction levels: a stack over the base. A focus, a search or a filter opens a level that works
+//! only with the tasks of the level below it. The base is every task, or a custom base layer: levels that
+//! the owner saved as one (`Saved`), which stay until they are deleted.
 //!
 //! A level is a recipe (`By`), not a fixed set: its tasks are counted again from the level below at
-//! each update (`Levels::refresh`), so a new task joins the levels it belongs to. This module has no
+//! each update (`Levels::refresh`), so a new task joins the levels it belongs to. A saved layer is a list of
+//! such recipes, worked through from every task. This module has no
 //! state of the page and draws nothing: the same calls give the same levels.
 
 use crate::model::{self, Chips, Facet, Input, Presets, Side, Span, Values};
-use crate::seen::Path;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 
-/// The most levels of a branch; the base is not counted.
+/// The most levels over the base, which is not counted.
 pub const DEPTH: usize = 10;
-/// The most branches: the next one pushes out the one that was not opened for the longest time.
-pub const BRANCHES: usize = 3;
+/// The most saved layers: the next one pushes out the one that was opened the longest time ago.
+pub const SAVED: usize = 5;
 
 /// A filter as a value: what the owner confirmed together.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,19 +121,25 @@ impl Level {
         }
     }
 
-    /// Counts its tasks again. `below` are the levels it stands on, which are counted.
-    fn count_on(&mut self, below: &[Level], input: &Input) {
+    /// Counts its tasks again. `below` are the levels it stands on, which are counted; the ones of an open
+    /// saved layer too.
+    fn count_on(&mut self, below: &[&Level], input: &Input) {
         self.about = tasks(&self.by, input, below.last().map(|l| &l.set));
         let nodes = input.nodes.iter().map(|t| t.id);
         let open: HashSet<u64> = nodes.filter(|id| self.unfolded.contains(id)).collect();
         self.set = open.iter().chain(&self.about).copied().collect();
-        let all = below.iter().chain([&*self]);
+        let all = below.iter().copied().chain([&*self]);
         let pass = all.fold(open.clone(), |left, l| match &l.by {
             By::Filter(cut) if !left.is_empty() => cut.pass(input, Some(&left)),
             _ => left,
         });
         let left_out = |id: &u64| !pass.contains(id) && !self.about.contains(id);
         self.faded = open.into_iter().filter(left_out).collect();
+    }
+
+    /// It focuses tasks that are all gone.
+    fn lost(&self) -> bool {
+        matches!(self.by, By::Focus { .. }) && self.about.is_empty()
     }
 
     /// Its number as its chip has it: the tasks it is about, of all that it shows when cones are unfolded.
@@ -176,7 +182,7 @@ pub enum Cone {
     Empty,
 }
 
-/// The branch has `DEPTH` levels already: nothing was opened.
+/// There are `DEPTH` levels already: nothing was opened.
 #[derive(Debug, PartialEq)]
 pub struct Full;
 
@@ -194,88 +200,174 @@ fn tasks(by: &By, input: &Input, below: Option<&HashSet<u64>>) -> BTreeSet<u64> 
     }
 }
 
-/// Counts the tasks of all `levels`, the lowest first. A focus whose tasks are all gone closes, with the
-/// levels above it.
-fn count(levels: &mut Vec<Level>, input: &Input) {
+/// Counts the tasks of all `levels`, the lowest first, on the levels `base` of an open saved layer. A focus
+/// whose tasks are all gone closes, with the levels above it.
+fn count(base: &[Level], levels: &mut Vec<Level>, input: &Input) {
     for i in 0..levels.len() {
         let (below, rest) = levels.split_at_mut(i);
-        rest[0].count_on(below, input);
-        if matches!(rest[0].by, By::Focus { .. }) && rest[0].about.is_empty() {
+        let below: Vec<&Level> = base.iter().chain(&*below).collect();
+        rest[0].count_on(&below, input);
+        if rest[0].lost() {
             levels.truncate(i);
             return;
         }
     }
 }
 
-/// What a click on a level does. The hint of the click and the click itself both go by it.
+/// A custom base layer as it is kept: its name, none when it has the chips of its filters, and what it is
+/// made of, the lowest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Body {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub steps: Vec<Recipe>,
+}
+
+/// The same with its number, and when it was opened last: a greater one is later.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    pub id: u64,
+    pub opened: u64,
+    pub body: Body,
+}
+
+/// A custom base layer: levels that the owner saved as one. It has at least one step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub id: u64,
+    pub name: Option<String>,
+    steps: Vec<Level>,
+    opened: u64,
+}
+
+impl Saved {
+    fn of(r: Record) -> Option<Saved> {
+        (!r.body.steps.is_empty()).then(|| Saved {
+            id: r.id,
+            name: r.body.name,
+            steps: r.body.steps.into_iter().map(Level::of).collect(),
+            opened: r.opened,
+        })
+    }
+
+    pub fn record(&self) -> Record {
+        Record {
+            id: self.id,
+            opened: self.opened,
+            body: Body {
+                name: self.name.clone(),
+                steps: self.steps.iter().map(Level::recipe).collect(),
+            },
+        }
+    }
+
+    pub fn steps(&self) -> &[Level] {
+        &self.steps
+    }
+
+    /// The layer as one level: its last step, which has the tasks that passed them all.
+    pub fn level(&self) -> &Level {
+        &self.steps[self.steps.len() - 1]
+    }
+
+    fn count(&mut self, input: &Input) {
+        for i in 0..self.steps.len() {
+            let (below, rest) = self.steps.split_at_mut(i);
+            rest[0].count_on(&below.iter().collect::<Vec<_>>(), input);
+        }
+    }
+}
+
+/// What a click on a chip of the list does. The hint of the click and the click itself both go by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Nothing,
-    /// To the top level of another branch.
-    Switch,
-    /// To the level, with nothing above it.
-    Open,
-    /// To the level; so many above it stay, and the next level starts a branch.
-    Split(usize),
-    /// To the level; so many above it are deleted.
-    Cut(usize),
+    /// The layer is open; so many levels are deleted.
+    Open(usize),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Branch {
-    levels: Vec<Level>,
-    /// How many of its levels are open.
-    at: usize,
-}
+/// A focus of cards of a plan alone: they have no id that lasts, so it is not saved.
+#[derive(Debug, PartialEq)]
+pub struct Passing;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Levels {
-    /// The one opened last is the first.
-    branches: Vec<Branch>,
-    /// The first branch is the current one; else the page is at the base with no branch.
-    current: bool,
-    /// The tasks folded away at the base. A level from the base finds them all the same.
+    /// The custom base layers, in the order they were made.
+    saved: Vec<Saved>,
+    /// The saved layer that is the base; None is every task.
+    base: Option<u64>,
+    /// The levels over the base, the lowest first. The last one is open.
+    stack: Vec<Level>,
+    /// The tasks folded away at the base of every task. A level from there finds them all the same.
     hidden: BTreeSet<u64>,
+    /// The saved layers that changed since `take_changed`, a deleted one too.
+    changed: BTreeSet<u64>,
     /// Counts the changes.
     pub changes: u64,
 }
 
 impl Levels {
-    /// The branches as what opened their levels, and whether the first one is open.
-    pub fn paths(&self) -> (Vec<Path>, bool) {
-        let path = |b: &Branch| Path {
-            levels: b.levels.iter().map(Level::recipe).collect(),
-            at: b.at,
-        };
-        (self.branches.iter().map(path).collect(), self.current)
+    /// The levels over the base as what opened them.
+    pub fn recipes(&self) -> Vec<Recipe> {
+        self.stack.iter().map(Level::recipe).collect()
     }
 
-    /// The levels of `paths` (another page). They have no tasks before `refresh` counts them.
-    pub fn of(paths: Vec<Path>, current: bool) -> Levels {
-        let branch = |p: Path| {
-            let levels: Vec<Level> = p.levels.into_iter().take(DEPTH).map(Level::of).collect();
-            let at = p.at.min(levels.len());
-            Branch { levels, at }
-        };
-        let mut branches: Vec<Branch> = paths.into_iter().map(branch).collect();
-        branches.retain(|b| !b.levels.is_empty());
-        branches.truncate(BRANCHES);
-        Levels {
-            current: current && !branches.is_empty(),
-            branches,
-            changes: 1,
-            ..Default::default()
-        }
+    /// Opens what another page showed: the saved layer `base`, which this page may not have yet, with
+    /// `levels` over it. They have no tasks before `refresh` counts them.
+    pub fn show(&mut self, base: Option<Record>, levels: Vec<Recipe>) {
+        self.base = base.and_then(Saved::of).map(|b| {
+            let id = b.id;
+            if self.find(id).is_none() {
+                self.saved.push(b);
+            }
+            id
+        });
+        self.stack = levels.into_iter().take(DEPTH).map(Level::of).collect();
+        self.changes += 1;
     }
 
-    /// The open levels of the current branch, the lowest first; none at the base.
-    pub fn shown(&self) -> &[Level] {
-        let first = self.branches.first().filter(|_| self.current);
-        first.map_or(&[], |b| &b.levels[..b.at])
+    /// Takes the saved layers from the store. They have no tasks before `refresh` counts them.
+    pub fn load(&mut self, saved: Vec<Record>) {
+        self.saved = saved.into_iter().filter_map(Saved::of).collect();
+        self.saved.sort_by_key(|s| s.id);
+        self.changes += 1;
+    }
+
+    /// The saved layers that changed since the last call, for the store; None for a deleted one.
+    pub fn take_changed(&mut self) -> Vec<(u64, Option<Record>)> {
+        let ids = std::mem::take(&mut self.changed);
+        let now = |id| (id, self.find(id).map(Saved::record));
+        ids.into_iter().map(now).collect()
+    }
+
+    pub fn saved(&self) -> &[Saved] {
+        &self.saved
+    }
+
+    pub fn find(&self, id: u64) -> Option<&Saved> {
+        self.saved.iter().find(|s| s.id == id)
+    }
+
+    /// The saved layer that is the base.
+    pub fn custom(&self) -> Option<&Saved> {
+        self.base.and_then(|id| self.find(id))
+    }
+
+    /// The levels over the base, the lowest first.
+    pub fn stack(&self) -> &[Level] {
+        &self.stack
+    }
+
+    /// The open levels, the lowest first, each of them a layer over the graph; an open saved layer is the
+    /// first one. None at the base of every task.
+    pub fn shown(&self) -> Vec<&Level> {
+        let base = self.custom().map(Saved::level);
+        base.into_iter().chain(&self.stack).collect()
     }
 
     pub fn top(&self) -> Option<&Level> {
-        self.shown().last()
+        let base = || self.custom().map(Saved::level);
+        self.stack.last().or_else(base)
     }
 
     /// The tasks the next level works with; None is every task.
@@ -283,209 +375,241 @@ impl Levels {
         self.top().map(|l| &l.set)
     }
 
-    /// No level is there, open or not.
-    pub fn is_empty(&self) -> bool {
-        self.branches.is_empty()
-    }
-
-    /// The filters of the open levels, each with the depth of its level, from 1.
+    /// The filters of the levels over the base, each with the depth of its level, from 1. A saved layer is one
+    /// thing: its filters are not among them.
     pub fn cuts(&self) -> impl Iterator<Item = (usize, &Cut)> {
-        let shown = self.shown().iter().enumerate();
-        shown.filter_map(|(i, l)| match &l.by {
+        let stack = self.stack.iter().enumerate();
+        stack.filter_map(|(i, l)| match &l.by {
             By::Filter(cut) => Some((i + 1, cut)),
             By::Focus { .. } => None,
         })
     }
 
-    /// Opens a level on the open one. Levels that are above it stay as a branch of their own.
+    /// Opens a level on the open one.
     pub fn open(&mut self, by: By, input: &Input) -> Result<(), Full> {
-        let below = self.shown().to_vec();
-        if below.len() >= DEPTH {
+        if self.stack.len() >= DEPTH {
             return Err(Full);
         }
         let mut level = Level::new(by);
+        let base = self.custom().map_or(&[][..], Saved::steps);
+        let below: Vec<&Level> = base.iter().chain(&self.stack).collect();
         level.count_on(&below, input);
-        match self.branches.first_mut().filter(|_| self.current) {
-            Some(b) if b.at == b.levels.len() => {
-                b.levels.push(level);
-                b.at += 1;
-            }
-            _ => {
-                let mut levels = below;
-                levels.push(level);
-                self.start(levels);
-            }
-        }
+        self.stack.push(level);
         self.changes += 1;
         Ok(())
     }
 
-    /// A new branch is the current one, and the last one may go for it.
-    fn start(&mut self, levels: Vec<Level>) {
-        let at = levels.len();
-        self.branches.insert(0, Branch { levels, at });
-        self.branches.truncate(BRANCHES);
-        self.current = true;
-    }
-
     /// Focuses the tasks `ids`. They stay the same level when the open one focuses them already.
-    /// When none of them is in its data they are focused from the base, in a branch of their own;
-    /// it takes the place of a branch that is only a focus, so that a walk from one focus to the
-    /// next leaves the other branches alone.
+    /// When none of them is in its data they are focused from every task, and the open levels go.
     pub fn focus(
         &mut self,
         ids: BTreeSet<u64>,
         session: Option<(u64, String)>,
         input: &Input,
     ) -> Result<(), Full> {
-        let first = self.branches.first_mut().filter(|_| self.current);
-        if let Some(b) = first {
-            let top = b.at.checked_sub(1).map(|i| &mut b.levels[i].by);
-            if let Some(By::Focus {
-                ids: old,
-                session: s,
-            }) = top
-            {
-                if *old == ids {
-                    *s = session;
-                    self.changes += 1;
-                    return Ok(());
-                }
+        if let Some(By::Focus {
+            ids: old,
+            session: s,
+        }) = self.stack.last_mut().map(|l| &mut l.by)
+        {
+            if *old == ids {
+                *s = session;
+                self.changes += 1;
+                return Ok(());
             }
         }
         let inside = |data: &HashSet<u64>| ids.iter().any(|id| data.contains(id));
-        let outside = !self.data().is_none_or(inside);
-        let by = By::Focus { ids, session };
-        if !outside {
-            return self.open(by, input);
+        if !self.data().is_none_or(inside) {
+            self.base();
         }
-        let mut level = Level::new(by);
-        level.count_on(&[], input);
-        let only_a_focus =
-            |b: &Branch| matches!(&b.levels[..], [l] if matches!(l.by, By::Focus { .. }));
-        if self.branches.first().is_some_and(only_a_focus) {
-            self.branches.remove(0);
+        self.open(By::Focus { ids, session }, input)
+    }
+
+    /// What a click on the chip `depth` of a row does. The row is the one of the saved layer `row`, or the one
+    /// of every task with None; its chip 0 is the base, and only the row of the base in use has more.
+    fn step(&self, row: Option<u64>, depth: usize) -> Step {
+        match self.stack.len() {
+            n if row != self.base => Step::Open(n),
+            n if depth >= n => Step::Nothing,
+            n => Step::Open(n - depth),
         }
-        self.start(vec![level]);
+    }
+
+    /// A click on a chip: see `step`.
+    pub fn go(&mut self, row: Option<u64>, depth: usize) {
+        let gone = row.is_some_and(|id| self.find(id).is_none());
+        if gone || self.step(row, depth) == Step::Nothing {
+            return;
+        }
+        if row == self.base {
+            self.stack.truncate(depth);
+        } else {
+            self.stack.clear();
+            self.base = row;
+            self.opened();
+        }
+        self.changes += 1;
+    }
+
+    /// The saved layer in use is the one opened last.
+    fn opened(&mut self) {
+        let last = self.saved.iter().map(|s| s.opened).max().unwrap_or(0);
+        let base = self.base;
+        if let Some(s) = self.saved.iter_mut().find(|s| Some(s.id) == base) {
+            s.opened = last + 1;
+            self.changed.insert(s.id);
+        }
+    }
+
+    /// What `go` would do, in words.
+    pub fn says(&self, row: Option<u64>, depth: usize) -> String {
+        let what = match (depth, row) {
+            (0, None) => "the base",
+            (0, Some(_)) => "this saved layer",
+            _ => "this level",
+        };
+        let above = match row == self.base {
+            true => "above it",
+            false => "that are open",
+        };
+        match self.step(row, depth) {
+            Step::Nothing => format!("{what} is open"),
+            Step::Open(0) => format!("opens {what}"),
+            Step::Open(1) if row == self.base => {
+                format!("opens {what} and deletes the level above it")
+            }
+            Step::Open(1) => format!("opens {what} and deletes the level that is open"),
+            Step::Open(n) => format!("opens {what} and deletes the {n} levels {above}"),
+        }
+    }
+
+    /// One level down; the one that was open is deleted. From a saved layer it goes to every task, and the
+    /// layer stays saved.
+    pub fn down(&mut self) {
+        match self.stack.len().checked_sub(1) {
+            Some(depth) => self.go(self.base, depth),
+            None => self.go(None, 0),
+        }
+    }
+
+    /// To every task: the levels are deleted, and a saved layer stays saved.
+    pub fn base(&mut self) {
+        self.go(None, 0);
+    }
+
+    /// Takes back the filter of the level `depth`: the level below it is open, and the ones from it on
+    /// are deleted.
+    pub fn reopen(&mut self, depth: usize) -> Cut {
+        let level = self.stack.get(depth.wrapping_sub(1));
+        let Some(By::Filter(cut)) = level.map(|l| l.by.clone()) else {
+            return Cut::default();
+        };
+        self.go(self.base, depth - 1);
+        cut
+    }
+
+    /// Saves the open levels and the filter `cut` over them as one layer, which is the base then. `now` is the
+    /// unix time: the layer has its number from it.
+    pub fn save(&mut self, cut: Cut, now: u64, input: &Input) -> Result<(), Passing> {
+        let mut steps: Vec<Recipe> = self.open_steps().map(Level::recipe).collect();
+        steps.push(Level::new(By::Filter(cut)).recipe());
+        self.keep(steps, None, now)?;
+        self.stack.clear();
+        self.count(input);
+        Ok(())
+    }
+
+    /// Saves the chips `from` to `to` of the row in use as one layer with this name, which is the base then. The
+    /// levels above them stay on it, the ones below are left out; a saved layer among them stays saved too.
+    pub fn merge(
+        &mut self,
+        (from, to): (usize, usize),
+        name: Option<String>,
+        now: u64,
+        input: &Input,
+    ) -> Result<(), Passing> {
+        let base = self.custom().filter(|_| from == 0);
+        let base = base.map_or(&[][..], Saved::steps);
+        let to = to.min(self.stack.len());
+        let levels = &self.stack[from.saturating_sub(1).min(to)..to];
+        let steps = base.iter().chain(levels).map(Level::recipe).collect();
+        self.keep(steps, name, now)?;
+        self.stack.drain(..to);
+        self.count(input);
+        Ok(())
+    }
+
+    fn open_steps(&self) -> impl Iterator<Item = &Level> {
+        let base = self.custom().map_or(&[][..], Saved::steps);
+        base.iter().chain(&self.stack)
+    }
+
+    /// A new saved layer, which is the base now. The sixth pushes out the one that was opened the longest time
+    /// ago. No session is kept and no card of a plan: both are gone one day, and their number is another one's.
+    fn keep(
+        &mut self,
+        mut steps: Vec<Recipe>,
+        name: Option<String>,
+        now: u64,
+    ) -> Result<(), Passing> {
+        for s in &mut steps {
+            s.unfolded.retain(|id| !model::transient(*id));
+            if let By::Focus { ids, session } = &mut s.by {
+                *session = None;
+                ids.retain(|id| !model::transient(*id));
+                if ids.is_empty() {
+                    return Err(Passing);
+                }
+            }
+        }
+        let last = self.saved.iter().map(|s| s.id).max().unwrap_or(0);
+        let id = now.max(last + 1);
+        let body = Body { name, steps };
+        let Some(new) = Saved::of(Record {
+            id,
+            opened: 0,
+            body,
+        }) else {
+            return Err(Passing);
+        };
+        self.saved.push(new);
+        self.base = Some(id);
+        self.opened();
+        while self.saved.len() > SAVED {
+            let oldest = self.saved.iter().min_by_key(|s| (s.opened, s.id));
+            let Some(id) = oldest.map(|s| s.id) else {
+                break;
+            };
+            self.saved.retain(|s| s.id != id);
+            self.changed.insert(id);
+        }
         self.changes += 1;
         Ok(())
     }
 
-    /// The branches, the one opened last first: their levels, and how many of them are open. Only the
-    /// current branch has open ones.
-    pub fn rows(&self) -> impl Iterator<Item = (&[Level], Option<usize>)> {
-        let rows = self.branches.iter().enumerate();
-        rows.map(|(i, b)| (&b.levels[..], (i == 0 && self.current).then_some(b.at)))
-    }
-
-    /// The page is at the base and no branch has it open: the list shows the base alone, over the
-    /// branches that are kept.
-    pub fn alone(&self) -> bool {
-        self.rows().all(|(_, at)| at.is_none())
-    }
-
-    /// What a click on the level `depth` (0 is the base) of the branch `row` does; with `keep` nothing is
-    /// deleted.
-    fn step(&self, row: usize, depth: usize, keep: bool) -> Step {
-        if row > 0 || !self.current {
-            return Step::Switch;
-        }
-        let b = &self.branches[0];
-        match b.levels.len().saturating_sub(depth) {
-            0 if b.at == depth => Step::Nothing,
-            above if keep && above > 0 && b.at == depth => Step::Nothing,
-            0 => Step::Open,
-            above if keep => Step::Split(above),
-            above => Step::Cut(above),
+    /// Gives the saved layer `id` another name; None is the chips of its filters.
+    pub fn rename(&mut self, id: u64, name: Option<String>) {
+        if let Some(s) = self.saved.iter_mut().find(|s| s.id == id) {
+            s.name = name;
+            self.changed.insert(id);
+            self.changes += 1;
         }
     }
 
-    /// A click on a level: see `step`.
-    pub fn go(&mut self, row: usize, depth: usize, keep: bool) {
-        if row >= self.branches.len() {
-            return;
+    /// Deletes the saved layer `id`; from an open one the page goes to every task.
+    pub fn delete(&mut self, id: u64) {
+        if self.base == Some(id) {
+            self.base();
         }
-        match self.step(row, depth, keep) {
-            Step::Nothing => return,
-            Step::Switch => {
-                let mut b = self.branches.remove(row);
-                b.at = b.levels.len();
-                // the levels over a split are whole again in the branch that is left
-                if let Some(left) = self.branches.first_mut() {
-                    left.at = left.levels.len();
-                }
-                self.branches.insert(0, b);
-                self.current = true;
-            }
-            Step::Open | Step::Split(_) => self.branches[0].at = depth,
-            Step::Cut(_) if depth == 0 => {
-                self.branches.remove(0);
-                self.current = false;
-            }
-            Step::Cut(_) => {
-                let b = &mut self.branches[0];
-                b.levels.truncate(depth);
-                b.at = depth;
-            }
-        }
+        self.saved.retain(|s| s.id != id);
+        self.changed.insert(id);
         self.changes += 1;
-    }
-
-    /// What `go` would do, in words.
-    pub fn says(&self, row: usize, depth: usize, keep: bool) -> String {
-        let levels = |n: usize| match n {
-            1 => "the level above it".to_string(),
-            n => format!("the {n} levels above it"),
-        };
-        let what = if depth == 0 { "the base" } else { "this level" };
-        match self.step(row, depth, keep) {
-            Step::Nothing => format!("{what} is open"),
-            Step::Switch => "opens the top level of this branch; nothing is deleted".into(),
-            Step::Open => format!("opens {what}"),
-            Step::Split(n) => format!(
-                "opens {what} and keeps {}: the next level starts a new branch",
-                levels(n)
-            ),
-            Step::Cut(n) => {
-                let kept = if n == 1 { "it is" } else { "they are" };
-                format!(
-                    "opens {what} and deletes {}; with ctrl {kept} kept",
-                    levels(n)
-                )
-            }
-        }
-    }
-
-    /// One level down; the one that was open is deleted. Nothing at the base.
-    pub fn down(&mut self) {
-        if let Some(depth) = self.shown().len().checked_sub(1) {
-            self.go(0, depth, false);
-        }
-    }
-
-    /// To the base: the levels of the current branch are deleted.
-    pub fn base(&mut self) {
-        if self.current {
-            self.go(0, 0, false);
-        }
-    }
-
-    /// Takes back the filter of the level `depth`: the level below it is open, and the ones from it on
-    /// are deleted, or stay for their branch when levels above the open one are kept.
-    pub fn reopen(&mut self, depth: usize) -> Cut {
-        let level = self.shown().get(depth.wrapping_sub(1));
-        let Some(By::Filter(cut)) = level.map(|l| l.by.clone()) else {
-            return Cut::default();
-        };
-        let split = self.branches[0].at < self.branches[0].levels.len();
-        self.go(0, depth - 1, split);
-        cut
     }
 
     /// The focus of a session follows it. `now` gives, for the id and the Claude Code session of one,
     /// what it is now with its tasks; None when it is gone, and then its tasks stay in focus alone.
     pub fn follow(&mut self, now: impl Fn(u64, &str) -> Option<(u64, String, BTreeSet<u64>)>) {
-        for l in self.branches.iter_mut().flat_map(|b| &mut b.levels) {
+        for l in &mut self.stack {
             let By::Focus { ids, session } = &mut l.by else {
                 continue;
             };
@@ -499,24 +623,44 @@ impl Levels {
     }
 
     /// Counts the tasks of every level again. A focus whose tasks are all gone closes, with the levels
-    /// above it.
+    /// above it. A saved layer keeps such a focus: its tasks may come back with their project.
     pub fn refresh(&mut self, input: &Input, now: u64) {
         self.changes += 1;
         let there: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
         self.hidden.retain(|id| there.contains(id));
-        for b in &mut self.branches {
-            for l in &mut b.levels {
-                l.unfolded.retain(|id| there.contains(id));
-                match &mut l.by {
-                    By::Focus { ids, .. } => ids.retain(|id| there.contains(id)),
-                    By::Filter(cut) => *cut = std::mem::take(cut).at(now),
-                }
+        for l in &mut self.stack {
+            l.unfolded.retain(|id| there.contains(id));
+            if let By::Focus { ids, .. } = &mut l.by {
+                ids.retain(|id| there.contains(id));
             }
-            count(&mut b.levels, input);
-            b.at = b.at.min(b.levels.len());
         }
-        self.current &= self.branches.first().is_some_and(|b| !b.levels.is_empty());
-        self.branches.retain(|b| !b.levels.is_empty());
+        let steps = self.saved.iter_mut().flat_map(|s| &mut s.steps);
+        for l in steps.chain(&mut self.stack) {
+            if let By::Filter(cut) = &mut l.by {
+                *cut = std::mem::take(cut).at(now);
+            }
+        }
+        for s in &mut self.saved {
+            s.count(input);
+        }
+        self.count(input);
+    }
+
+    /// Counts the base in use and the levels over it.
+    fn count(&mut self, input: &Input) {
+        let base = self.base;
+        let base = self.saved.iter_mut().find(|s| Some(s.id) == base);
+        let Some(base) = base else {
+            self.base = None;
+            return count(&[], &mut self.stack, input);
+        };
+        base.count(input);
+        if base.steps.iter().any(Level::lost) {
+            self.stack.clear();
+            self.base = None;
+            return;
+        }
+        count(&base.steps, &mut self.stack, input);
     }
 
     /// The tasks folded away at the base; they are hidden only there.
@@ -568,17 +712,21 @@ impl Levels {
         });
     }
 
-    /// Changes the unfolded tasks of the open level, or the hidden ones of the base (then `f` gets true).
-    /// Everything of the branch is counted again: levels above the open one may be kept.
+    /// Changes the unfolded tasks of the open level, or the hidden ones of the base of every task (then `f`
+    /// gets true). A saved layer in use keeps what is unfolded in it.
     fn change(&mut self, input: &Input, f: impl FnOnce(&mut BTreeSet<u64>, bool)) {
         self.changes += 1;
-        let open = self.branches.first_mut().filter(|_| self.current);
-        let Some(b) = open.filter(|b| b.at > 0) else {
+        let base = self.base;
+        if let Some(l) = self.stack.last_mut() {
+            f(&mut l.unfolded, false);
+        } else if let Some(s) = self.saved.iter_mut().find(|s| Some(s.id) == base) {
+            self.changed.insert(s.id);
+            let last = s.steps.len() - 1;
+            f(&mut s.steps[last].unfolded, false);
+        } else {
             return f(&mut self.hidden, true);
-        };
-        f(&mut b.levels[b.at - 1].unfolded, false);
-        count(&mut b.levels, input);
-        b.at = b.at.min(b.levels.len());
+        }
+        self.count(input);
     }
 }
 
@@ -608,6 +756,13 @@ mod tests {
             texts: Values::texts([q].into_iter(), false),
             ..Default::default()
         })
+    }
+
+    fn text_cut(q: &str) -> Cut {
+        match text(q) {
+            By::Filter(cut) => cut,
+            By::Focus { .. } => unreachable!(),
+        }
     }
 
     fn bugs() -> Cut {
@@ -660,34 +815,35 @@ mod tests {
         l.down();
         l.down();
         assert_eq!(data(&l), None);
-        assert!(l.is_empty());
+        assert!(l.shown().is_empty());
         // a focus on a filter has only the tasks that passed it
         l.open(By::Filter(bugs()), &input()).unwrap();
         focus(&mut l, &[2]);
         assert_eq!(data(&l), set(&[2]));
         l.base();
-        assert!(l.is_empty() && l.top().is_none());
+        assert!(l.shown().is_empty() && l.top().is_none());
     }
 
     #[test]
     fn the_levels_are_the_same_in_another_page() {
         let mut l = levels();
         focus_wide(&mut l, 2);
-        l.open(By::Filter(bugs()), &input()).unwrap();
-        // a branch beside it, and the filter above the open level is kept
-        l.go(0, 1, true);
-        l.open(text("t1"), &input()).unwrap();
-        l.go(1, 0, true);
-        l.go(0, 1, true);
-        let (paths, current) = l.paths();
-        assert_eq!(paths.len(), 2);
-        let json = serde_json::to_string(&paths).unwrap();
-        let mut other = Levels::of(serde_json::from_str(&json).unwrap(), current);
-        other.refresh(&input(), 0);
-        assert_eq!(other.branches, l.branches);
-        assert_eq!(data(&other), data(&l));
-        // nothing is there to show
-        assert!(Levels::of(Vec::new(), true).top().is_none());
+        l.save(bugs(), 100, &input()).unwrap();
+        l.open(text("t2"), &input()).unwrap();
+        let shown = (l.custom().map(Saved::record), l.recipes());
+        let json = serde_json::to_string(&shown).unwrap();
+        let (base, stack): (Option<Record>, Vec<Recipe>) = serde_json::from_str(&json).unwrap();
+        // the page that opens may have the saved layer already
+        for has in [false, true] {
+            let mut other = levels();
+            if has {
+                other.load(l.saved().iter().map(Saved::record).collect());
+            }
+            other.show(base.clone(), stack.clone());
+            other.refresh(&input(), 0);
+            assert_eq!((&other.saved, &other.stack), (&l.saved, &l.stack));
+            assert_eq!(data(&other), data(&l));
+        }
     }
 
     #[test]
@@ -727,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn a_focus_outside_the_data_starts_from_the_base_and_replaces_a_lone_focus() {
+    fn a_focus_outside_the_data_starts_again_from_every_task() {
         let mut l = levels();
         focus(&mut l, &[2]);
         focus(&mut l, &[2]);
@@ -736,17 +892,12 @@ mod tests {
         focus(&mut l, &[1]);
         assert_eq!((l.shown().len(), data(&l)), (2, set(&[1])));
         focus(&mut l, &[7]);
-        assert_eq!((l.branches.len(), data(&l)), (2, set(&[7])));
+        assert_eq!((l.shown().len(), data(&l)), (1, set(&[7])));
+        // from a saved layer too, which stays saved
+        l.save(Cut::default(), 100, &input()).unwrap();
         focus(&mut l, &[8]);
-        assert_eq!((l.branches.len(), data(&l)), (2, set(&[8])));
-        // the branch that was left is there
-        l.base();
-        assert_eq!((l.branches.len(), data(&l)), (1, None));
-    }
-
-    /// The levels of each branch and how many are open.
-    fn rows(l: &Levels) -> Vec<(usize, Option<usize>)> {
-        l.rows().map(|(all, at)| (all.len(), at)).collect()
+        assert_eq!((l.shown().len(), data(&l)), (1, set(&[8])));
+        assert!(l.custom().is_none() && l.saved().len() == 1);
     }
 
     fn stack(n: usize) -> Levels {
@@ -757,101 +908,178 @@ mod tests {
         l
     }
 
+    /// The ids of the saved layers.
+    fn ids(l: &Levels) -> Vec<u64> {
+        l.saved().iter().map(|s| s.id).collect()
+    }
+
     #[test]
-    fn a_split_makes_a_branch_only_with_its_first_new_level() {
-        let mut l = stack(3);
-        l.go(0, 1, true);
-        assert_eq!(rows(&l), [(3, Some(1))]);
-        // back to the top: nothing was split
-        l.go(0, 3, true);
-        assert_eq!(rows(&l), [(3, Some(3))]);
-        l.go(0, 1, true);
+    fn the_picks_are_saved_with_the_levels_they_stand_on() {
+        let mut l = levels();
+        focus_wide(&mut l, 2);
+        l.save(bugs(), 100, &input()).unwrap();
+        assert_eq!((data(&l), l.stack().len()), (set(&[2]), 0));
+        let s = l.custom().unwrap();
+        assert_eq!((s.id, s.steps().len(), &s.name), (100, 2, &None));
+        assert!(l.cuts().next().is_none(), "its values are no picks");
+        // a level on it works with its tasks, and one more is saved with all of them
+        l.open(text("t3"), &input()).unwrap();
+        assert_eq!(data(&l), set(&[]));
+        l.down();
+        l.save(text_cut("t2"), 100, &input()).unwrap();
+        assert_eq!(
+            ids(&l),
+            [100, 101],
+            "a number of its own in the same second"
+        );
+        assert_eq!(
+            (l.custom().unwrap().steps().len(), data(&l)),
+            (3, set(&[2]))
+        );
+        // esc goes to every task, and both stay
+        l.down();
+        assert_eq!((data(&l), l.saved().len()), (None, 2));
+        // a new task joins, and a filter fades what is unfolded over it
+        let mut next = input();
+        next.nodes[0].kind = model::Kind::Bug;
+        l.go(Some(100), 0);
+        l.refresh(&next, 0);
+        assert_eq!(data(&l), set(&[1, 2]));
+        l.unfold(&BTreeSet::from([3]), &next);
+        assert_eq!(l.top().unwrap().faded, HashSet::from([3]));
+        focus(&mut l, &[2]);
+        l.unfold(&BTreeSet::from([3]), &next);
+        assert_eq!(l.top().unwrap().faded, HashSet::from([3]), "on it too");
+    }
+
+    #[test]
+    fn a_merge_leaves_out_what_is_below_and_keeps_what_is_above() {
+        let mut l = levels();
+        focus_wide(&mut l, 2);
         l.open(By::Filter(bugs()), &input()).unwrap();
-        assert_eq!(rows(&l), [(2, Some(2)), (3, None)]);
-        // from the base too
-        l.go(0, 0, true);
-        assert_eq!((rows(&l), data(&l)), (vec![(2, Some(0)), (3, None)], None));
-        l.open(text("t1"), &input()).unwrap();
-        assert_eq!(rows(&l), [(1, Some(1)), (2, None), (3, None)]);
-        // a split at its tenth level is no limit for the levels under it
-        let mut l = stack(DEPTH);
-        l.go(0, 2, true);
-        assert_eq!(l.open(text("t"), &input()), Ok(()));
-        assert_eq!(rows(&l), [(3, Some(3)), (DEPTH, None)]);
+        l.open(text("t"), &input()).unwrap();
+        l.open(text("t2"), &input()).unwrap();
+        let name = Some("the bugs".to_string());
+        l.merge((2, 3), name.clone(), 100, &input()).unwrap();
+        assert_eq!((l.stack().len(), data(&l)), (1, set(&[2])));
+        l.down();
+        assert_eq!(data(&l), set(&[2, 4, 6, 8]), "the focus is left out");
+        assert_eq!(l.custom().unwrap().name, name);
+        // the saved layer is one of the merged ones, and stays saved
+        l.open(text("t4"), &input()).unwrap();
+        l.merge((0, 1), None, 100, &input()).unwrap();
+        assert_eq!((data(&l), ids(&l)), (set(&[4]), vec![100, 101]));
+        assert_eq!(l.custom().unwrap().steps().len(), 3);
+        // another name, and none
+        l.rename(101, name.clone());
+        assert_eq!(l.custom().unwrap().name, name);
+        l.rename(101, None);
+        assert_eq!(l.custom().unwrap().name, None);
     }
 
     #[test]
-    fn a_plain_click_deletes_what_is_above_and_the_base_the_whole_row() {
-        let mut l = stack(3);
-        l.go(0, 1, false);
-        assert_eq!(rows(&l), [(1, Some(1))]);
-        let mut l = stack(3);
-        l.go(0, 2, true);
-        l.go(0, 2, false);
-        assert_eq!(rows(&l), [(2, Some(2))], "also after a split");
-        l.go(0, 1, true);
-        l.open(text("t"), &input()).unwrap();
-        l.go(0, 0, false);
-        assert_eq!((rows(&l), data(&l)), (vec![(2, None)], None));
-        // the next level starts a row, and the other one stays
-        l.open(text("t"), &input()).unwrap();
-        assert_eq!(rows(&l), [(1, Some(1)), (2, None)]);
-    }
-
-    #[test]
-    fn a_click_on_another_row_opens_its_top_and_the_fourth_pushes_out_the_oldest() {
-        for keep in [false, true] {
-            // rows of 1, 2 and 3 levels, the last one opened first
-            let mut l = stack(3);
-            l.go(0, 1, true);
-            l.open(text("t"), &input()).unwrap();
-            l.go(0, 0, true);
-            l.open(text("t"), &input()).unwrap();
-            assert_eq!(rows(&l), [(1, Some(1)), (2, None), (3, None)]);
-            l.go(2, 1, keep);
-            assert_eq!(rows(&l), [(3, Some(3)), (1, None), (2, None)]);
-            // the one of 2 levels was not opened for the longest time
-            l.go(0, 0, true);
-            l.open(text("t"), &input()).unwrap();
-            assert_eq!(rows(&l), [(1, Some(1)), (3, None), (1, None)]);
-            // at the base every row is another one, the first too
+    fn the_sixth_pushes_out_the_one_opened_longest_ago_and_a_deleted_one_is_gone() {
+        let mut l = levels();
+        for i in 1..=SAVED as u64 {
             l.base();
-            l.go(0, 0, keep);
-            assert_eq!(rows(&l), [(3, Some(3)), (1, None)]);
+            l.save(bugs(), i, &input()).unwrap();
         }
+        l.go(Some(1), 0);
+        l.take_changed();
+        l.save(bugs(), 9, &input()).unwrap();
+        assert_eq!(ids(&l), [1, 3, 4, 5, 9]);
+        let changed: Vec<_> = l.take_changed();
+        let there: Vec<_> = changed.iter().map(|(id, r)| (*id, r.is_some())).collect();
+        assert_eq!(there, [(2, false), (9, true)]);
+        assert!(l.take_changed().is_empty());
+        // the open one goes, with the levels on it
+        l.open(text("t2"), &input()).unwrap();
+        l.delete(9);
+        assert_eq!((data(&l), ids(&l)), (None, vec![1, 3, 4, 5]));
+        // another one leaves the levels as they are
+        l.open(text("t2"), &input()).unwrap();
+        l.delete(3);
+        assert_eq!((data(&l), ids(&l)), (set(&[2]), vec![1, 4, 5]));
+        assert_eq!(l.take_changed().len(), 2);
     }
 
     #[test]
-    fn the_hint_says_what_the_click_does() {
-        for split in [None, Some(0), Some(2)] {
-            let mut l = stack(3);
-            l.go(0, 2, true);
-            l.open(text("t"), &input()).unwrap();
-            l.open(text("t"), &input()).unwrap();
-            if let Some(at) = split {
-                l.go(0, at, true);
+    fn a_session_and_a_card_of_a_plan_are_not_saved() {
+        let mut next = input();
+        let card = (0..).find(|n| model::transient(u64::MAX - n)).unwrap();
+        let card = u64::MAX - card;
+        next.nodes[7].id = card;
+        let mut l = levels();
+        let session = Some((9, "c".to_string()));
+        l.focus(BTreeSet::from([2, card]), session, &next).unwrap();
+        l.save(Cut::default(), 100, &next).unwrap();
+        let By::Focus { ids, session } = &l.custom().unwrap().steps()[0].by else {
+            panic!("a focus")
+        };
+        assert_eq!((ids, session), (&BTreeSet::from([2]), &None));
+        l.base();
+        l.focus(BTreeSet::from([card]), None, &next).unwrap();
+        let was = l.clone();
+        assert_eq!(l.save(bugs(), 101, &next), Err(Passing));
+        assert_eq!(l, was);
+    }
+
+    #[test]
+    fn a_saved_focus_waits_for_tasks_that_are_gone() {
+        let mut l = levels();
+        focus(&mut l, &[7]);
+        l.merge((1, 1), None, 100, &input()).unwrap();
+        let mut less = input();
+        less.nodes.retain(|t| t.id != 7);
+        l.refresh(&less, 0);
+        assert_eq!((data(&l), ids(&l)), (None, vec![100]));
+        l.refresh(&input(), 0);
+        l.go(Some(100), 0);
+        assert_eq!(data(&l), set(&[7]));
+    }
+
+    #[test]
+    fn a_click_deletes_what_is_above_and_the_hint_says_it() {
+        // the rows of every task, of the open saved layer, and of another one
+        let make = |open: bool| {
+            let mut l = levels();
+            for id in [1, 2] {
+                l.base();
+                l.save(bugs(), id, &input()).unwrap();
             }
-            let was = rows(&l);
-            for (row, depth) in (0..2).flat_map(|r| (0..=was[r].0).map(move |d| (r, d))) {
-                for keep in [false, true] {
-                    let (says, mut next) = (l.says(row, depth, keep), l.clone());
-                    next.go(row, depth, keep);
-                    let count = |l: &Levels| rows(l).iter().map(|r| r.0).sum::<usize>();
-                    let gone = count(&l) - count(&next);
-                    let case = format!("{split:?} {row} {depth} {keep}: {says}");
-                    assert_eq!(says.contains("deletes"), gone > 0, "{case}");
-                    if gone > 1 {
-                        assert!(says.contains(&format!("the {gone} levels")), "{case}");
-                    }
-                    assert_eq!(says.contains("is open"), next == l, "{case}");
-                    assert_eq!(says.contains("branch;"), row > 0, "{case}");
-                    let splits = rows(&next)[..]
-                        .first()
-                        .is_some_and(|r| r.1.unwrap_or(r.0) < r.0);
-                    assert!(!says.contains("starts a new branch") || splits, "{case}");
+            l.go(open.then_some(1), 0);
+            for _ in 0..3 {
+                l.open(text("t"), &input()).unwrap();
+            }
+            l
+        };
+        for open in [false, true] {
+            let l = make(open);
+            for (row, depth) in [
+                (None, 0),
+                (Some(1), 0),
+                (Some(2), 0),
+                (l.base, 1),
+                (l.base, 2),
+                (l.base, 3),
+            ] {
+                let (says, mut next) = (l.says(row, depth), l.clone());
+                next.go(row, depth);
+                assert_eq!(next.base, row);
+                assert_eq!(next.stack.len(), depth);
+                let gone = 3 - depth;
+                let case = format!("{open} {row:?} {depth}: {says}");
+                assert_eq!(says.contains("deletes"), gone > 0, "{case}");
+                if gone > 1 {
+                    assert!(says.contains(&format!("the {gone} levels")), "{case}");
                 }
+                assert_eq!(says.contains("is open"), next == l && gone == 0, "{case}");
             }
         }
+        let mut l = stack(2);
+        let was = l.clone();
+        l.go(Some(77), 0);
+        assert_eq!(l, was, "no such layer");
     }
 
     #[test]
@@ -866,7 +1094,7 @@ mod tests {
         next.nodes[0].kind = model::Kind::Bug;
         l.refresh(&next, 0);
         assert_eq!(data(&l), set(&[1, 2]), "it matches now");
-        let counts: Vec<String> = l.shown().iter().map(Level::count).collect();
+        let counts: Vec<String> = l.shown().into_iter().map(Level::count).collect();
         assert_eq!(counts, ["1 of 3", "2"]);
         next.nodes.retain(|t| t.id != 1);
         l.refresh(&next, 0);
@@ -874,7 +1102,7 @@ mod tests {
         next.nodes.retain(|t| t.id != 2);
         l.refresh(&next, 0);
         assert_eq!(data(&l), None);
-        assert!(l.is_empty(), "the focus and what is above it close");
+        assert!(l.shown().is_empty(), "the focus and what is above it close");
     }
 
     #[test]

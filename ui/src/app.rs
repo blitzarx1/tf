@@ -632,6 +632,11 @@ pub struct App {
     /// What the tasks of the levels were counted for: the update of the tasks and
     /// focus and the day.
     levels_for: (u64, u64),
+    /// The chips of the list of the layers that are selected: their row (`Levels::go`), the one that was clicked
+    /// first and the one at the other end.
+    layer_pick: Option<(Option<u64>, usize, usize)>,
+    /// The name that is typed for them, while its input is open.
+    naming: Option<String>,
     /// The last days the page opens with, a look of the base and no level: the older tasks fade while
     /// nothing is picked there. None once the owner switched it off.
     look: Option<model::Span>,
@@ -892,6 +897,8 @@ impl App {
             filters: Filters::default(),
             levels: Levels::default(),
             levels_for: (0, 0),
+            layer_pick: None,
+            naming: None,
             look: None,
             axis: None,
             session_text: Pick::default(),
@@ -997,6 +1004,10 @@ impl App {
                 Msg::Seen(seen) => self.to_show = Some(seen),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
+                    self.levels
+                        .load(self.layout.bases.values().cloned().collect());
+                    // they are counted with the next look at the levels
+                    self.levels_for = (0, 0);
                     self.restore_frame = true;
                     if !self.input.nodes.is_empty() {
                         self.rebuild();
@@ -1247,14 +1258,13 @@ impl App {
 
     /// What the owner sees, for another page.
     fn seen(&self) -> Seen {
-        let (branches, current) = self.levels.paths();
         Seen {
             tab: self.view.name().into(),
             filters: self.filters.cut(),
             look: self.look.is_some(),
-            branches,
+            base: self.levels.custom().map(levels::Saved::record),
+            levels: self.levels.recipes(),
             hidden: self.levels.hidden().clone(),
-            current,
         }
     }
 
@@ -1269,7 +1279,7 @@ impl App {
         if seen.look {
             self.open_filters(now_secs());
         }
-        self.levels = Levels::of(seen.branches, seen.current);
+        self.levels.show(seen.base, seen.levels);
         self.levels.hide(seen.hidden);
         self.wires_for = None;
         // they are counted, and the view flies to the open one
@@ -1794,7 +1804,7 @@ impl App {
 
     /// `bounds` with room over them for the list of the levels, which is over the top of the graph.
     fn under_list(&self, mut bounds: egui::Rect, size: egui::Vec2) -> egui::Rect {
-        let rows = self.levels.rows().count() + usize::from(self.levels.alone());
+        let rows = self.levels.saved().len() + 1;
         let zoom = focus::fit(bounds, size, MAX_FIT_ZOOM).zoom;
         bounds.min.y -= LAYERS_ROW * rows as f32 / zoom;
         bounds
@@ -1850,6 +1860,7 @@ impl App {
         }
         self.way.homing = false;
         self.unmarked = false;
+        self.layer_pick = None;
         if self.view != View::Tags {
             if base && self.way.before.is_none() {
                 self.way.before = self.eye;
@@ -1870,11 +1881,100 @@ impl App {
         true
     }
 
+    /// The open levels and the picks over them become one saved layer, the base from then on. Nothing to pick,
+    /// or nothing found, saves none.
+    fn save_picks(&mut self, now: f64) -> bool {
+        self.way.due = None;
+        self.count_levels();
+        let cut = self.filters.cut();
+        if cut.is_empty() {
+            return false;
+        }
+        if cut.pass(&self.input, self.levels.data()).is_empty() {
+            self.notice = Some(("nothing matches in this level", now + NOTICE_SECS));
+            return false;
+        }
+        let base = self.levels.data().is_none();
+        let saved = self.levels.save(cut, now_secs(), &self.input);
+        if !self.saved(saved, base, now) {
+            return false;
+        }
+        self.filters.clear();
+        true
+    }
+
+    /// The selected layers become one saved layer with this name, or the one that is saved already gets it. An
+    /// empty name is the chips of its filters.
+    fn save_layers(&mut self, name: &str, now: f64) {
+        let Some((row, from, to)) = self.layer_picks() else {
+            return;
+        };
+        self.layer_pick = None;
+        let name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
+        match row {
+            Some(id) if to == 0 => self.levels.rename(id, name),
+            _ => {
+                let to = (from, to);
+                let saved = self.levels.merge(to, name, now_secs(), &self.input);
+                self.saved(saved, false, now);
+            }
+        }
+    }
+
+    /// A layer was saved and is open: the view flies to it. The cards of a plan alone cannot be saved.
+    fn saved(&mut self, saved: Result<(), levels::Passing>, base: bool, now: f64) -> bool {
+        if saved.is_err() {
+            let text = "a card of a plan has no task yet: it cannot be saved";
+            self.notice = Some((text, now + NOTICE_SECS));
+            return false;
+        }
+        self.session_landed = true;
+        self.opened(Ok(()), base, now)
+    }
+
+    /// The selected chips of the list: their row, the first and the last. None when they are not there any more.
+    fn layer_picks(&self) -> Option<(Option<u64>, usize, usize)> {
+        let (row, a, b) = self.layer_pick?;
+        let (from, to) = (a.min(b), a.max(b));
+        let there = row.is_none_or(|id| self.levels.find(id).is_some());
+        let base = self.levels.custom().map(|s| s.id);
+        let levels = match row == base {
+            true => self.levels.stack().len(),
+            false => 0,
+        };
+        (there && to <= levels && (row.is_some() || from > 0)).then_some((row, from, to))
+    }
+
+    /// A click with shift on a chip of the list: it is selected, or the selection goes to it along its row. The
+    /// base of every task is no layer to save.
+    fn pick_layer(&mut self, row: Option<u64>, depth: usize) {
+        if row.is_none() && depth == 0 {
+            return;
+        }
+        self.layer_pick = match self.layer_pick.filter(|_| self.layer_picks().is_some()) {
+            Some((of, a, b)) if of == row && (a, b) == (depth, depth) => None,
+            Some((of, a, _)) if of == row => Some((row, a, depth)),
+            _ => Some((row, depth, depth)),
+        };
+    }
+
+    /// The saved layers that changed go to the server with the layout.
+    fn keep_bases(&mut self) {
+        let changed = self.levels.take_changed();
+        if !changed.is_empty() {
+            LAYOUT.with(|out| {
+                self.layout
+                    .set_bases(changed, &mut out.borrow_mut(), now_ms())
+            });
+        }
+    }
+
     /// Another level is open after one was closed: the view flies to it, or at the base back to where it
     /// was before the first level.
     fn left(&mut self, now: f64) {
         self.way.homing = false;
         self.unmarked = false;
+        self.layer_pick = None;
         if self.view == View::Tags {
             return;
         }
@@ -1888,10 +1988,12 @@ impl App {
         }
     }
 
-    /// Esc: the picks of the filters go first, then the open level. A clicked session with no card has no
+    /// Esc: the selection of the layers goes first, then the picks of the filters, then the open level. A clicked session with no card has no
     /// level, and is in focus until then.
     fn step_down(&mut self, now: f64) {
-        if !self.filters.cut().is_empty() {
+        if self.layer_picks().is_some() {
+            self.layer_pick = None;
+        } else if !self.filters.cut().is_empty() {
             self.filters.clear();
         } else if self.levels.data().is_some() {
             self.levels.down();
@@ -2116,7 +2218,7 @@ impl App {
     }
 
     /// Esc, `r` and enter, when nothing else takes the keys: one level down, to the base, and the picks
-    /// become a level. Esc in a replay ends only that.
+    /// become a level. Ctrl+enter saves: the selected layers, once they have a name, else the picks. Esc in a replay ends only that.
     fn level_keys(&mut self, ctx: &egui::Context) {
         let (now, esc, reset) = ctx.input(|i| {
             let reset = i.key_pressed(egui::Key::R) && !i.modifiers.any();
@@ -2128,7 +2230,19 @@ impl App {
         }
         // a button that has the keyboard takes the enter for itself
         let free = ctx.memory(|m| m.focused().is_none());
-        if free && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if free && ctrl_enter(ctx) {
+            match self.layer_picks() {
+                Some((Some(id), _, 0)) => {
+                    let name = self.levels.find(id).and_then(|s| s.name.clone());
+                    self.naming = Some(name.unwrap_or_default());
+                }
+                Some(_) => self.naming = Some(String::new()),
+                None => {
+                    self.save_picks(now);
+                }
+            }
+            ctx.request_repaint();
+        } else if free && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             self.confirm(now);
             ctx.request_repaint();
         }
@@ -2244,7 +2358,7 @@ impl App {
             members: l.set.intersection(&shown).copied().collect(),
             settings: self.settings.clone(),
         };
-        let keys = levels.iter().map(key);
+        let keys = levels.into_iter().map(key);
         keys.take_while(|k| !k.members.is_empty()).collect()
     }
 
@@ -3692,7 +3806,8 @@ impl App {
                     }
                     if o.by == By::Text {
                         if let Some(found) = &found {
-                            ui.label(RichText::new(format!("enter: {found}")).small().weak());
+                            let text = format!("enter: {found} · ctrl+enter: apply custom");
+                            ui.label(RichText::new(text).small().weak());
                         }
                         return;
                     }
@@ -3723,7 +3838,16 @@ impl App {
             (o.by, o.at) = (by, None);
             self.pick(o.of, by).query = rest;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if o.of == Of::Tasks && ctrl_enter(ctx) {
+            // a typed name is taken as with enter, and everything that is picked is saved
+            if o.by != By::Text && !self.pick(o.of, o.by).query.trim().is_empty() {
+                let name = self.names(o.of, o.by).into_iter().nth(o.at.unwrap_or(0));
+                let pick = self.pick(o.of, o.by);
+                pick.sel.extend(name.map(|(name, _)| name));
+                pick.query.clear();
+            }
+            close = self.save_picks(ctx.input(|i| i.time));
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             let empty = self.pick(o.of, o.by).query.trim().is_empty();
             if empty && o.at.is_none() {
                 // the tags and the projects that were taken are one level
@@ -5672,55 +5796,122 @@ impl App {
         }
     }
 
-    /// The branches of the levels over the top of the graph, a row each, the one opened last first. A chip
-    /// says what opened its level; the first one is the base. The open level has the golden border, and the
-    /// ones above it are dimmed.
+    /// The layers over the top of the graph: a row for every task, and one for each saved layer under it. The row
+    /// of the base in use goes on with the levels over it. A chip says what opened its level; the open level has
+    /// the golden border.
     fn layers_ui(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        let (now, ctrl) = ctx.input(|i| (i.time, i.modifiers.ctrl));
-        let mut go = None;
+        let (now, shift) = ctx.input(|i| (i.time, i.modifiers.shift));
+        let picks = self.layer_picks();
+        let base = self.levels.custom().map(|s| s.id);
+        let (mut clicked, mut deleted, mut picked) = (None, None, None::<egui::Rect>);
         egui::Area::new(egui::Id::unique("layers"))
             .fixed_pos(rect.left_top() + egui::vec2(8.0, 8.0))
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 ui.set_max_width((rect.width() - 16.0).max(40.0));
-                if self.levels.alone() {
-                    let r = self.layer_chip(ui, None, None, true, false);
-                    r.on_hover_text(self.layer_says("the base is open".into(), None));
-                }
-                for (row, (levels, at)) in self.levels.rows().enumerate() {
+                let saved = self.levels.saved().iter().map(|s| Some(s.id));
+                for row in std::iter::once(None).chain(saved) {
+                    let levels = if row == base {
+                        self.levels.stack().len()
+                    } else {
+                        0
+                    };
                     let line = egui::ScrollArea::horizontal().id_salt(("layers", row));
                     line.show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            for depth in 0..=levels.len() {
-                                let level = depth.checked_sub(1).map(|i| &levels[i]);
-                                let open = at == Some(depth);
-                                let dim = at.is_none_or(|at| depth > at);
-                                let r = self.layer_chip(ui, Some((row, depth)), level, open, dim);
-                                // some browsers on macOS send a click with ctrl as the right button
-                                let right = ctrl && r.secondary_clicked();
-                                let says = self.levels.says(row, depth, ctrl);
-                                let says = self.layer_says(says, level);
-                                if r.on_hover_text(says).clicked() || right {
-                                    go = Some((row, depth));
+                            for depth in 0..=levels {
+                                let look = ChipLook {
+                                    open: row == base && depth == levels,
+                                    dim: row != base,
+                                    picked: picks.is_some_and(|(of, from, to)| {
+                                        of == row && (from..=to).contains(&depth)
+                                    }),
+                                };
+                                let (r, gone) = self.layer_chip(ui, (row, depth), look);
+                                if look.picked {
+                                    picked = Some(picked.map_or(r.rect, |p| p.union(r.rect)));
                                 }
+                                if r.clicked() {
+                                    clicked = Some((row, depth));
+                                }
+                                deleted = row.filter(|_| gone).or(deleted);
                             }
                         });
                     });
                 }
             });
-        if let Some((row, depth)) = go {
-            let was = self.levels.changes;
-            self.go(row, depth, ctrl, now);
-            if self.levels.changes != was {
-                ctx.request_repaint();
+        self.naming_ui(ctx, picked, now);
+        let was = (self.levels.changes, self.layer_pick);
+        match (deleted, clicked) {
+            (Some(id), _) => {
+                let open = base == Some(id);
+                self.levels.delete(id);
+                if open {
+                    self.session_landed = true;
+                    self.left(now);
+                }
             }
+            (None, Some((row, depth))) if shift => self.pick_layer(row, depth),
+            (None, Some((row, depth))) => self.go(row, depth, now),
+            (None, None) => {}
+        }
+        if (self.levels.changes, self.layer_pick) != was {
+            ctx.request_repaint();
         }
     }
 
-    /// A click on a level of the list.
-    fn go(&mut self, row: usize, depth: usize, keep: bool, now: f64) {
+    /// The input of the name over the selected chips, at `over`. Enter saves them, esc and a click beside it
+    /// close it.
+    fn naming_ui(&mut self, ctx: &egui::Context, over: Option<egui::Rect>, now: f64) {
+        let (Some(mut name), Some(over)) = (self.naming.take(), over) else {
+            return;
+        };
+        let (enter, esc) = ctx.input(|i| {
+            let key = |k| i.key_pressed(k);
+            (key(egui::Key::Enter), key(egui::Key::Escape))
+        });
+        let id = egui::Id::unique("layer-name");
+        let area = egui::Area::new(egui::Id::unique("layer-naming"))
+            .fixed_pos(over.left_top())
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_width(over.width().clamp(220.0, 420.0));
+                    flat_input(ui, &mut name, "a name; none: its filters", id);
+                    let hint = "enter saves the selected layers as one, esc closes";
+                    ui.label(RichText::new(hint).small().weak());
+                });
+            });
+        if enter {
+            self.save_layers(&name, now);
+            ctx.request_repaint();
+            return;
+        }
+        let beside = ctx.input(|i| {
+            let at = i.pointer.interact_pos();
+            i.pointer.any_click() && at.is_some_and(|p| !area.response.rect.contains(p))
+        });
+        if esc || beside {
+            ctx.request_repaint();
+            return;
+        }
+        if !ctx.memory(|m| m.has_focus(id)) {
+            ctx.memory_mut(|m| m.request_focus(id));
+            ctx.request_repaint();
+        }
+        self.naming = Some(name);
+    }
+
+    /// A click on a chip of the list. A saved layer none of whose tasks is here does not open.
+    fn go(&mut self, row: Option<u64>, depth: usize, now: f64) {
+        self.count_levels();
+        let layer = row.and_then(|id| self.levels.find(id));
+        if layer.is_some_and(|s| s.level().set.is_empty()) {
+            self.notice = Some(("no task is in this layer now", now + NOTICE_SECS));
+            return;
+        }
         let (was, base) = (self.levels.changes, self.levels.data().is_none());
-        self.levels.go(row, depth, keep);
+        self.levels.go(row, depth);
         if self.levels.changes == was {
             return;
         }
@@ -5732,35 +5923,44 @@ impl App {
         }
     }
 
-    /// The chip of a level: the values of its filter in the colours they have in the bar, all in one outline,
-    /// or the title of what is focused, and how many tasks it has. With no `id` it is the base alone.
+    /// The chip `depth` of the row `row` (see `Levels::go`): what its level is made of, all in one outline, and
+    /// how many tasks it has. A saved layer has an `x` under the pointer; returns whether it was clicked, too.
     fn layer_chip(
         &self,
         ui: &mut egui::Ui,
-        id: Option<(usize, usize)>,
-        level: Option<&levels::Level>,
-        open: bool,
-        dim: bool,
-    ) -> egui::Response {
-        let line = match open {
-            true => egui::Stroke::new(2.0, colors().gold),
-            // as wide, so that a chip does not move when it opens
-            false => egui::Stroke::new(2.0, colors().muted.gamma_multiply(0.35)),
+        (row, depth): (Option<u64>, usize),
+        look: ChipLook,
+    ) -> (egui::Response, bool) {
+        const X: f32 = 12.0;
+        let saved = row.filter(|_| depth == 0);
+        let saved = saved.and_then(|id| self.levels.find(id));
+        let level = match depth {
+            0 => saved.map(levels::Saved::level),
+            _ => self.levels.stack().get(depth - 1),
+        };
+        let values = match saved {
+            Some(s) => self.saved_values(s),
+            None => self.layer_values(level),
+        };
+        let line = match look {
+            ChipLook { picked: true, .. } => colors().selected,
+            ChipLook { open: true, .. } => colors().gold,
+            _ => colors().muted.gamma_multiply(0.35),
         };
         let frame = egui::Frame::new()
             .fill(colors().panel)
-            .stroke(line)
+            // always as wide, so that a chip does not move when it opens
+            .stroke(egui::Stroke::new(2.0, line))
             .corner_radius(12.0)
             .inner_margin(egui::Margin::symmetric(4, 3));
-        let r = ui.scope(|ui| {
-            if dim {
+        let drawn = ui.scope(|ui| {
+            if look.dim && !look.picked {
                 ui.multiply_opacity(0.5);
             }
             frame.show(ui, |ui| {
-                // a row of its own: the base alone is in no row
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    for (text, color) in self.layer_values(level) {
+                    for (text, color) in values {
                         ui.add(chip(&text, color).sense(egui::Sense::hover()));
                     }
                     let count = match level {
@@ -5769,25 +5969,67 @@ impl App {
                     };
                     let count = egui::RichText::new(count).small().color(colors().muted);
                     ui.add(egui::Label::new(count).selectable(false));
+                    if saved.is_some() {
+                        ui.add_space(X - 4.0);
+                    }
                 })
             })
         });
         // the whole outline is the button
-        let rect = r.inner.response.rect;
-        ui.interact(
-            rect,
-            ui.scope_id().with(("layer", id)),
-            egui::Sense::click(),
-        )
+        let rect = drawn.inner.response.rect;
+        let id = ui.scope_id().with(("layer", row, depth));
+        let r = ui.interact(rect, id, egui::Sense::click());
+        let mut gone = false;
+        if saved.is_some() && r.contains_pointer() {
+            let at = rect.with_min_x(rect.right() - X - 4.0);
+            let x = ui.interact(at, id.with("x"), egui::Sense::click());
+            let color = match x.hovered() {
+                true => colors().text,
+                false => colors().muted,
+            };
+            let font = egui::FontId::proportional(13.0);
+            let center = egui::Align2::CENTER_CENTER;
+            ui.painter().text(at.center(), center, "×", font, color);
+            gone = x.on_hover_text("deletes this saved layer").clicked();
+        }
+        // the hint would lie over the input of the name
+        let r = match self.naming {
+            Some(_) => r,
+            None => r.on_hover_text(self.layer_says((row, depth), level, saved)),
+        };
+        (r, gone)
     }
 
-    /// The hint of a level: its numbers and what a click does.
-    fn layer_says(&self, click: String, level: Option<&levels::Level>) -> String {
+    /// The hint of a chip: its whole name, its numbers and what a click does.
+    fn layer_says(
+        &self,
+        (row, depth): (Option<u64>, usize),
+        level: Option<&levels::Level>,
+        saved: Option<&levels::Saved>,
+    ) -> String {
+        let name = saved.and_then(|s| s.name.as_deref());
         let count = match level {
             Some(l) => l.count_says(),
             None => format!("{} tasks", self.input.nodes.len()),
         };
-        format!("{count}\n{click}")
+        let click = self.levels.says(row, depth);
+        let save = match (level, saved) {
+            (None, _) => "",
+            (_, Some(_)) => "shift+click selects it, then ctrl+enter gives it a name",
+            _ => "shift+click selects it, then ctrl+enter saves what is selected as one layer",
+        };
+        let lines = [name.unwrap_or_default(), &count, &click, save];
+        let lines: Vec<&str> = lines.into_iter().filter(|l| !l.is_empty()).collect();
+        lines.join("\n")
+    }
+
+    /// The chips of a saved layer, in gray as the one of every task: its name, else what its levels have.
+    fn saved_values(&self, s: &levels::Saved) -> Vec<(String, Color32)> {
+        if let Some(name) = &s.name {
+            return vec![(short(name, 2 * LAYER_CHARS), colors().grey)];
+        }
+        let all = s.steps().iter().flat_map(|l| self.layer_values(Some(l)));
+        all.map(|(text, _)| (text, colors().grey)).collect()
     }
 
     /// The texts and the colours of the chips of a level; None is the base.
@@ -5962,12 +6204,12 @@ impl App {
         }
     }
 
-    /// The button that makes one level of all that is picked, with the number of its tasks. With no pick it is
-    /// there and does nothing.
+    /// The buttons that make one level of all that is picked, with the number of its tasks, and that save it as a
+    /// layer with the open levels under it. With no pick they are there and do nothing.
     fn apply_ui(&mut self, ui: &mut egui::Ui, now: f64) {
         let bare = self.filters.cut().is_empty();
         let found = self.filtered().len();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let button = egui::Button::new(match bare {
                 true => "apply".to_string(),
                 false => found_text(found),
@@ -5982,6 +6224,15 @@ impl App {
             ui.label(RichText::new("enter").small().weak());
             if r.clicked() {
                 self.confirm(now);
+                ui.ctx().request_repaint();
+            }
+            let custom = ui.add_enabled(found > 0 && !bare, egui::Button::new("apply custom"));
+            let hint =
+                "save the open levels and all that is picked as one layer, which stays in the list";
+            let custom = custom.on_hover_text(hint).on_disabled_hover_text(none);
+            ui.label(RichText::new("ctrl+enter").small().weak());
+            if custom.clicked() {
+                self.save_picks(now);
                 ui.ctx().request_repaint();
             }
         });
@@ -7141,7 +7392,7 @@ impl eframe::App for App {
             pan: meta.pan,
         });
         // esc closes an open menu, and no level with it
-        if !writes && !searches && self.menu.is_none() {
+        if !writes && !searches && self.menu.is_none() && self.naming.is_none() {
             self.level_keys(ui.ctx());
         }
         self.drop_picks();
@@ -7151,6 +7402,7 @@ impl eframe::App for App {
         }
         // a level may have taken the filters
         self.drop_picks();
+        self.keep_bases();
         let seen = Some(self.seen());
         SEEN.with(|s| *s.borrow_mut() = seen);
         let shown = self.shown_session().filter(|s| s.log > 0);
@@ -8458,6 +8710,27 @@ pub(crate) fn chip(text: &str, color: Color32) -> egui::Button<'static> {
     round(RichText::new(text).color(ink), fill)
 }
 
+/// How a chip of the list of the layers looks.
+#[derive(Clone, Copy)]
+struct ChipLook {
+    open: bool,
+    /// It is in a row whose base is not in use.
+    dim: bool,
+    picked: bool,
+}
+
+/// Takes an enter with ctrl, on every system, from the keys of this frame.
+fn ctrl_enter(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|i| {
+        let was = i.events.len();
+        i.events.retain(|e| {
+            !matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. }
+                if modifiers.ctrl)
+        });
+        was != i.events.len()
+    })
+}
+
 /// The form of a chip.
 fn round(text: RichText, fill: Color32) -> egui::Button<'static> {
     egui::Button::new(text.size(12.0))
@@ -9629,7 +9902,7 @@ mod tests {
             (app.filters.text.query.as_str(), open(&app).is_some()),
             ("Zzz", true)
         );
-        assert!(app.notice.is_some() && app.levels.is_empty());
+        assert!(app.notice.is_some() && app.levels.shown().is_empty());
         app.filters.text.query.clear();
         frame(&mut app, &ctx, vec![]);
         frame(&mut app, &ctx, vec![typed("B"), enter]);
@@ -9729,7 +10002,7 @@ mod tests {
         assert!(app.notice.is_some());
         // the chips of the levels are in the bar: a click takes the first back, with the one above
         click_text("ui ×", |ui| app.filters_ui(ui));
-        assert!(app.levels.is_empty() && app.filters.cut().is_empty());
+        assert!(app.levels.shown().is_empty() && app.filters.cut().is_empty());
     }
 
     /// A session with the tasks 1 and 2 that plans: it proposes p1 (after 2), p2 (after p1)
@@ -12631,7 +12904,7 @@ mod tests {
         app.filters.chips.bug = true;
         draw(&mut app, &ctx, 1.0, 2.0);
         assert_eq!(lit(&app), Some(BTreeSet::from([8])));
-        assert!(app.levels.is_empty() && app.lifts.is_empty() && app.flight.is_none());
+        assert!(app.levels.shown().is_empty() && app.lifts.is_empty() && app.flight.is_none());
         press(&mut app, &ctx, 2.05, &[egui::Key::Enter]);
         // only the found one, with none of its neighbours
         assert_eq!(lifted(&app), BTreeSet::from([8]));
@@ -12689,7 +12962,7 @@ mod tests {
         // the interval goes on by itself
         app.open_filters(1_798_600_000 + 86400);
         draw(&mut app, &ctx, 2.0, 3.0);
-        assert!(app.way.due.is_none() && app.levels.is_empty() && app.lifts.is_empty());
+        assert!(app.way.due.is_none() && app.levels.shown().is_empty() && app.lifts.is_empty());
         assert!(app.way.before.is_none());
     }
 
@@ -12727,7 +13000,7 @@ mod tests {
         assert!(app.motion.is_none() && in_sight(&app));
         press(&mut app, &ctx, 8.05, &[egui::Key::Escape]);
         draw(&mut app, &ctx, 8.1, 10.0);
-        assert!(app.levels.is_empty() && app.lifts.is_empty());
+        assert!(app.levels.shown().is_empty() && app.lifts.is_empty());
     }
 
     #[test]
@@ -12760,7 +13033,7 @@ mod tests {
         let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
         let out = (corner - egui::vec2(8.0, 8.0)).to_vec2() * zoom + egui::vec2(x, y);
         click_at(&mut app, &ctx, out.to_pos2());
-        assert!(app.levels.is_empty() && app.lifts.is_empty() && app.picks().is_empty());
+        assert!(app.levels.shown().is_empty() && app.lifts.is_empty() && app.picks().is_empty());
     }
 
     #[test]
@@ -12813,7 +13086,7 @@ mod tests {
         assert_eq!(app.levels.shown().len(), 2);
         // a click on a value of the first level: its values are picks, and both levels are gone
         let texts = click_filter(&mut app, "done");
-        assert!(app.levels.is_empty());
+        assert!(app.levels.shown().is_empty());
         assert!(app.filters.chips.backlog && !app.filters.chips.done && !app.filters.chips.bug);
         assert!(texts.contains(&"apply · 1 task".to_string()));
         // with no value left there is nothing to apply
@@ -12822,18 +13095,28 @@ mod tests {
         // nothing is found: the button is off
         click_filter(&mut app, "rip");
         click_filter(&mut app, "nothing matches");
-        assert!(app.levels.is_empty() && app.filters.chips.rip);
+        assert!(app.levels.shown().is_empty() && app.filters.chips.rip);
     }
 
-    /// Clicks `text` in the list of the levels, with ctrl when `ctrl` is true.
-    fn click_layer(app: &mut App, ctx: &egui::Context, text: &str, ctrl: bool) {
+    /// Where `text` is in the list of the layers, and not on a card or in a bar.
+    fn layer_at(app: &mut App, ctx: &egui::Context, text: &str) -> Option<egui::Pos2> {
+        let mut all = texts_at(app, ctx, text).into_iter();
+        all.rfind(|p| p.y < 200.0)
+    }
+
+    /// Clicks `text` in the list of the layers, with shift when `shift` is true.
+    fn click_layer(app: &mut App, ctx: &egui::Context, text: &str, shift: bool) {
         // a list that has just come takes a frame to know its size
         for _ in 0..2 {
             frame(app, ctx, vec![]);
         }
-        let pos = text_at(app, ctx, text).unwrap_or_else(|| panic!("no `{text}`"));
-        let modifiers = match ctrl {
-            true => egui::Modifiers::CTRL,
+        let pos = layer_at(app, ctx, text).unwrap_or_else(|| panic!("no `{text}`"));
+        click_with(app, ctx, pos, shift);
+    }
+
+    fn click_with(app: &mut App, ctx: &egui::Context, pos: egui::Pos2, shift: bool) {
+        let modifiers = match shift {
+            true => egui::Modifiers::SHIFT,
             false => egui::Modifiers::NONE,
         };
         let button = |pressed| egui::Event::PointerButton {
@@ -12853,62 +13136,177 @@ mod tests {
         frame(app, ctx, vec![keys(egui::Modifiers::NONE)]);
     }
 
+    /// Presses enter with ctrl.
+    fn hit_ctrl_enter(app: &mut App, ctx: &egui::Context) {
+        let modifiers = egui::Modifiers::CTRL;
+        let key = |pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        let keys = |m| egui::Event::ModifiersChanged(m);
+        frame(app, ctx, vec![keys(modifiers), key(true)]);
+        frame(app, ctx, vec![key(false), keys(egui::Modifiers::NONE)]);
+    }
+
+    fn open_text(app: &mut App, text: &str) {
+        let cut = Cut {
+            texts: Values::texts([text].into_iter(), false),
+            ..Default::default()
+        };
+        assert!(app.open_filter(cut, 1.0));
+    }
+
+    /// The names of the saved layers, and how many levels are over the base.
+    fn rows(app: &App) -> (Vec<Option<&str>>, usize) {
+        let names = app.levels.saved().iter().map(|s| s.name.as_deref());
+        (names.collect(), app.levels.stack().len())
+    }
+
     #[test]
-    fn the_list_goes_to_a_level_and_a_click_with_ctrl_starts_a_branch() {
+    fn the_list_goes_to_a_level_and_has_a_row_for_each_saved_layer() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
-        let level = |app: &mut App, text: &str| {
-            let cut = Cut {
-                texts: Values::texts([text].into_iter(), false),
-                ..Default::default()
-            };
-            assert!(app.open_filter(cut, 1.0));
-        };
-        let rows = |app: &App| -> Vec<(usize, Option<usize>)> {
-            app.levels.rows().map(|(all, at)| (all.len(), at)).collect()
-        };
         // a closed bar leaves no other chip of the texts on the page
         app.right_open = false;
         // the base is there with no level, and a click on it changes nothing
         let was = app.levels.changes;
         click_layer(&mut app, &ctx, "all", false);
-        assert_eq!((app.levels.changes, rows(&app)), (was, vec![]));
-        // the count is right of the chip, also when the base is alone
-        let beside = |app: &mut App, count: &str| {
-            let all = text_at(app, &ctx, "all").unwrap();
+        assert_eq!((app.levels.changes, rows(&app)), (was, (vec![], 0)));
+        // the count is right of the chip
+        let beside = |app: &mut App, name: &str, count: &str| {
+            let name = text_at(app, &ctx, name).unwrap();
             let count = text_at(app, &ctx, count).unwrap_or_else(|| panic!("no `{count}`"));
             assert!(
-                count.x > all.x && (count.y - all.y).abs() < 4.0,
-                "{all} {count}"
+                count.x > name.x && (count.y - name.y).abs() < 4.0,
+                "{name} {count}"
             );
         };
-        beside(&mut app, "8");
+        beside(&mut app, "all", "8");
         focus_wide(&mut app, 8, 1.0);
-        beside(&mut app, "8");
+        beside(&mut app, "all", "8");
         assert!(text_at(&mut app, &ctx, "1 of 8").is_some());
-        level(&mut app, "t");
-        level(&mut app, "t6");
-        assert_eq!(rows(&app), [(3, Some(3))]);
-        click_layer(&mut app, &ctx, "t", true);
-        assert_eq!(rows(&app), [(3, Some(2))]);
-        level(&mut app, "t7");
-        assert_eq!(rows(&app), [(3, Some(3)), (3, None)]);
-        // the other row
-        click_layer(&mut app, &ctx, "t6", false);
-        assert_eq!(app.levels.data(), Some(&HashSet::from([6])));
-        assert_eq!(rows(&app), [(3, Some(3)), (3, None)]);
-        // a plain click deletes the levels above, and the base the row
+        open_text(&mut app, "t");
+        open_text(&mut app, "t6");
         click_layer(&mut app, &ctx, "t", false);
-        assert_eq!(rows(&app), [(2, Some(2)), (3, None)]);
+        assert_eq!(rows(&app), (vec![], 2), "what is above goes");
+        // the picks are saved with the levels under them
+        app.filters.text.query = "t7".into();
+        assert!(app.save_picks(2.0));
+        assert_eq!(
+            (rows(&app), app.levels.data()),
+            ((vec![None], 0), Some(&HashSet::from([7])))
+        );
+        assert!(app.filters.cut().is_empty());
+        let under = |app: &mut App, up: &str, down: &str| {
+            let (up, down) = (layer_at(app, &ctx, up), layer_at(app, &ctx, down));
+            assert!(down.unwrap().y - up.unwrap().y > LAYERS_ROW * 0.7);
+        };
+        frame(&mut app, &ctx, vec![]);
+        under(&mut app, "all", "t7");
         click_layer(&mut app, &ctx, "all", false);
-        assert_eq!((rows(&app), app.levels.data()), (vec![(3, None)], None));
-        // the base stands alone over the branch that is kept
-        app.set_view(View::Tags);
-        click_layer(&mut app, &ctx, "all", false);
-        assert_eq!((rows(&app), app.levels.data()), (vec![(3, None)], None));
+        assert_eq!((rows(&app), app.levels.data()), ((vec![None], 0), None));
         // the tab of the tags has the list too
+        app.set_view(View::Tags);
         click_layer(&mut app, &ctx, "t7", false);
         assert_eq!(app.levels.data(), Some(&HashSet::from([7])));
+        // esc goes to every task, and the layer stays
+        hit(&mut app, &ctx, egui::Key::Escape);
+        assert_eq!((rows(&app), app.levels.data()), ((vec![None], 0), None));
+    }
+
+    #[test]
+    fn selected_layers_get_a_name_and_become_one() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.right_open = false;
+        for text in ["t", "t6", "6"] {
+            open_text(&mut app, text);
+        }
+        // the base is no layer to save
+        click_layer(&mut app, &ctx, "all", true);
+        assert_eq!(app.layer_picks(), None);
+        // the neighbours between the two chips are selected too, and esc takes only that back
+        click_layer(&mut app, &ctx, "6", true);
+        click_layer(&mut app, &ctx, "t", true);
+        assert_eq!(app.layer_picks(), Some((None, 1, 3)));
+        hit(&mut app, &ctx, egui::Key::Escape);
+        assert_eq!((app.layer_picks(), rows(&app)), (None, (vec![], 3)));
+        click_layer(&mut app, &ctx, "t", true);
+        click_layer(&mut app, &ctx, "t6", true);
+        hit_ctrl_enter(&mut app, &ctx);
+        assert_eq!(app.naming.as_deref(), Some(""));
+        // esc closes the input alone
+        hit(&mut app, &ctx, egui::Key::Escape);
+        assert!(app.naming.is_none() && app.layer_picks().is_some());
+        assert_eq!(rows(&app), (vec![], 3));
+        hit_ctrl_enter(&mut app, &ctx);
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![typed("my r")]);
+        hit(&mut app, &ctx, egui::Key::Enter);
+        // the level above stays on it
+        assert_eq!(rows(&app), (vec![Some("my r")], 1));
+        assert!(app.naming.is_none() && app.layer_picks().is_none());
+        // a saved layer alone gets another name; an empty one is the chips of its filters
+        click_layer(&mut app, &ctx, "my r", true);
+        hit_ctrl_enter(&mut app, &ctx);
+        assert_eq!(app.naming.as_deref(), Some("my r"));
+        app.naming = Some(" ".into());
+        hit(&mut app, &ctx, egui::Key::Enter);
+        assert_eq!(rows(&app), (vec![None], 1));
+        assert_eq!(app.saved_values(&app.levels.saved()[0]).len(), 2);
+    }
+
+    #[test]
+    fn ctrl_enter_saves_the_picks_and_the_layers_come_back_with_the_page() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        LAYOUT.with(|out| *out.borrow_mut() = Outbox::default());
+        app.filters.chips.bug = true;
+        hit_ctrl_enter(&mut app, &ctx);
+        assert_eq!(rows(&app), (vec![None], 0), "a plain enter opens a level");
+        // from the search, with the text that is typed there
+        slash(&mut app, &ctx);
+        frame(&mut app, &ctx, vec![typed("t8")]);
+        hit_ctrl_enter(&mut app, &ctx);
+        assert!(app.overlay.is_none());
+        assert_eq!(rows(&app), (vec![None, None], 0));
+        // with no pick there is nothing to save
+        hit_ctrl_enter(&mut app, &ctx);
+        assert_eq!(rows(&app), (vec![None, None], 0));
+        frame(&mut app, &ctx, vec![]);
+        let sent = take_layout(true).unwrap();
+        let bases = sent.lines().filter(|l| l.starts_with("base "));
+        assert_eq!(bases.count(), 2, "{sent}");
+        let mut next = filtered_page(&ctx);
+        send(Msg::Layout(sent));
+        frame(&mut next, &ctx, vec![]);
+        assert_eq!(rows(&next), (vec![None, None], 0));
+        let id = next.levels.saved()[1].id;
+        next.go(Some(id), 0, 1.0);
+        assert_eq!(next.levels.data(), Some(&HashSet::from([8])));
+    }
+
+    #[test]
+    fn the_x_of_a_saved_layer_deletes_it() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.right_open = false;
+        app.filters.text.query = "t7".into();
+        assert!(app.save_picks(1.0));
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        assert!(text_at(&mut app, &ctx, "×").is_none());
+        let pos = layer_at(&mut app, &ctx, "t7").unwrap();
+        for _ in 0..2 {
+            frame(&mut app, &ctx, vec![egui::Event::PointerMoved(pos)]);
+        }
+        let x = text_at(&mut app, &ctx, "×").unwrap();
+        click_with(&mut app, &ctx, x + egui::vec2(2.0, 4.0), false);
+        assert_eq!((rows(&app), app.levels.data()), ((vec![], 0), None));
     }
 
     #[test]
@@ -12963,13 +13361,13 @@ mod tests {
         app.filters.span.set_from((1, 8), 6);
         press(&mut app, &ctx, 1.25, &[]);
         press(&mut app, &ctx, 1.5, &[]);
-        assert!(app.levels.is_empty(), "it moved again");
+        assert!(app.levels.shown().is_empty(), "it moved again");
         press(&mut app, &ctx, 1.6, &[]);
         assert_eq!(app.levels.data(), Some(&HashSet::from([6, 7, 8])));
         app.go_base(2.0);
         app.filters.presets = model::Presets::opening();
         draw(&mut app, &ctx, 2.0, 3.0);
-        assert!(app.levels.is_empty());
+        assert!(app.levels.shown().is_empty());
     }
 
     #[test]
@@ -12982,7 +13380,7 @@ mod tests {
         frame(&mut app, &ctx, vec![typed("lis")]);
         hit(&mut app, &ctx, egui::Key::Enter);
         assert!(
-            app.levels.is_empty() && app.overlay.is_some(),
+            app.levels.shown().is_empty() && app.overlay.is_some(),
             "it is only taken"
         );
         hit(&mut app, &ctx, egui::Key::Enter);

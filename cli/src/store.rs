@@ -1,14 +1,15 @@
 //! The store of the ui: `$HOME/.tf/.tf.db`, a SQLite file. It holds the state of the ui
 //! view only, which no `tf.md` has: the sessions and the agents the server started for them, the logs
 //! of the sessions (`transcript`), the plans the owner saved, the layout the owner made on the
-//! page, and the last tasks that were typed on it and not created. It holds nothing about a task: the tasks of a saved plan are in `tf.md`, and the store has
-//! the text of the plan and a mark of each. So deleting it loses the saved plans, these unfinished texts and no task. The
+//! page with the custom base layers they saved there, and the last tasks that were typed on it and not created. It holds nothing about a task: the tasks of a saved plan are in `tf.md`, and the store has
+//! the text of the plan and a mark of each. So deleting it loses the saved plans, the custom base layers, these unfinished texts and no task. The
 //! server is its only writer.
 //!
 //! The layout goes in and out as lines of text, applied in order (the page has the same format in
 //! `ui/src/layout.rs`): `view <view> <zoom> <pan x> <pan y>`, `card <view> <task> <x> <y>` and
 //! `reset <view>`, which forgets the zoom, the pan and every place of a view; and `theme <name>`, the
-//! theme of the page.
+//! theme of the page. A custom base layer is `base <id> <opened> <json>`, and `nobase <id>` deletes it: the store knows
+//! no more of the json than that it is one.
 //!
 //! The tables are made when they are missing. There is no migration: when a version of tf changes
 //! them, the file of the earlier version is deleted by hand.
@@ -157,6 +158,11 @@ CREATE TABLE IF NOT EXISTS theme (
     one  INTEGER PRIMARY KEY CHECK (one = 1), -- the page has one theme
     name TEXT NOT NULL          -- dark, light
 );
+CREATE TABLE IF NOT EXISTS base_layer (
+    id     INTEGER PRIMARY KEY, -- a custom base layer that the owner saved on the page
+    opened INTEGER NOT NULL,    -- the one with the largest was opened last
+    body   TEXT NOT NULL        -- its name and what it is made of, as the JSON of the page
+);
 CREATE TABLE IF NOT EXISTS new_draft (
     key  INTEGER PRIMARY KEY,   -- a task that was typed in the window of the page and is not created
     pos  INTEGER NOT NULL,      -- the place in the stack, the largest is the top
@@ -222,6 +228,8 @@ enum Change<'a> {
     Card(&'a str, u64, [f64; 2]),
     Reset(&'a str),
     Theme(&'a str),
+    Base(i64, i64, &'a str),
+    NoBase(i64),
 }
 
 /// The change the line says, or what is wrong with it.
@@ -229,6 +237,7 @@ fn change(line: &str) -> Result<Change<'_>, String> {
     let bad = || format!("not a line of a layout: `{line}`");
     let w: Vec<&str> = line.split_whitespace().collect();
     // the name of a view is a short lowercase word: the page names its tabs, the store keeps any
+    let id = |s: &str| s.parse::<i64>().map_err(|_| bad());
     let view = |s: &'_ str| {
         let ok = !s.is_empty() && s.len() <= 16 && s.bytes().all(|b| b.is_ascii_lowercase());
         ok.then_some(()).ok_or_else(bad)
@@ -252,6 +261,13 @@ fn change(line: &str) -> Result<Change<'_>, String> {
             Ok(Change::Reset(v))
         }
         ["theme", name @ ("dark" | "light")] => Ok(Change::Theme(name)),
+        // the json is the rest of the line, with its spaces as they are
+        ["base", n, opened, ..] => {
+            let body = line.splitn(4, ' ').nth(3).ok_or_else(bad)?;
+            serde_json::from_str::<serde_json::Value>(body).map_err(|_| bad())?;
+            Ok(Change::Base(id(n)?, id(opened)?, body))
+        }
+        ["nobase", n] => Ok(Change::NoBase(id(n)?)),
         _ => Err(bad()),
     }
 }
@@ -1005,7 +1021,7 @@ impl Store {
         write().map_err(|e: rusqlite::Error| format!("the store: {e}"))
     }
 
-    /// The stored layout as lines: the theme when one was chosen, the views by name, then the cards by view and task.
+    /// The stored layout as lines: the theme when one was chosen, the custom base layers by id, the views by name, then the cards by view and task.
     pub fn layout(&self) -> Result<String, String> {
         self.read_layout().map_err(|e| format!("the store: {e}"))
     }
@@ -1016,6 +1032,15 @@ impl Store {
         let mut rows = theme.query([])?;
         while let Some(r) = rows.next()? {
             text.push_str(&format!("theme {}\n", r.get::<_, String>(0)?));
+        }
+        let mut bases = self
+            .db
+            .prepare("SELECT id, opened, body FROM base_layer ORDER BY id")?;
+        let mut rows = bases.query([])?;
+        while let Some(r) = rows.next()? {
+            let (id, opened): (i64, i64) = (r.get(0)?, r.get(1)?);
+            let body: String = r.get(2)?;
+            text.push_str(&format!("base {id} {opened} {body}\n"));
         }
         let mut views = self
             .db
@@ -1063,6 +1088,13 @@ impl Store {
                     "INSERT OR REPLACE INTO theme (one, name) VALUES (1, ?1)",
                     params![name],
                 )?,
+                Change::Base(id, opened, body) => tx.execute(
+                    "INSERT OR REPLACE INTO base_layer (id, opened, body) VALUES (?1, ?2, ?3)",
+                    params![id, opened, body],
+                )?,
+                Change::NoBase(id) => {
+                    tx.execute("DELETE FROM base_layer WHERE id = ?1", params![id])?
+                }
                 Change::Reset(view) => {
                     tx.execute("DELETE FROM card WHERE view = ?1", params![view])?;
                     tx.execute("DELETE FROM view WHERE name = ?1", params![view])?
@@ -1282,6 +1314,24 @@ mod tests {
         drop(store);
         let store = Store::open(&file.0).unwrap();
         assert!(store.layout().unwrap().ends_with("card tree 8 4 4\n"));
+    }
+
+    #[test]
+    fn the_custom_base_layers_outlive_the_store_as_the_page_wrote_them() {
+        let file = TempDb::new("bases");
+        let mut store = Store::open(&file.0).unwrap();
+        // the spaces of a name are its own
+        let (one, two) = (r#"{"name":"the  bugs","steps":[]}"#, r#"{"steps":[ 1 ]}"#);
+        let sent = format!("base 7 1 {one}\nbase 5 2 {two}\nbase 6 3 {{}}\nnobase 6\n");
+        store.apply_layout(&sent).unwrap();
+        store.apply_layout(&format!("base 7 4 {one}\n")).unwrap();
+        for bad in ["base 8 1 {\n", "base 8 1\n", "base x 1 {}\n", "nobase\n"] {
+            assert!(store.apply_layout(bad).is_err(), "{bad}");
+        }
+        drop(store);
+        let store = Store::open(&file.0).unwrap();
+        let all = format!("base 5 2 {two}\nbase 7 4 {one}\n");
+        assert_eq!(store.layout().unwrap(), all);
     }
 
     #[test]

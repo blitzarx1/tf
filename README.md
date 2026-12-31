@@ -193,8 +193,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   what you and the agent said and the `tf` calls the agent made, with their output, read from the
   transcript Claude Code keeps in `~/.claude/projects` (no other tool call, no output of one, no
   thinking), and the tokens and the time the session used. It goes with its session, and never
-  leaves the machine. The text of the saved plans is kept there as well. The file holds nothing about a task:
-  deleting it loses the sessions, the layout, the saved plans and no
+  leaves the machine. The text of the saved plans and the custom base layers of the page are kept there as well. The file holds nothing about a task:
+  deleting it loses the sessions, the layout, the saved plans, the custom base layers and no
   task (the logs of sessions that are gone with it are not read again). An agent the server had started and that still planned when the server stopped is
   shown as `failed` (its plan has nobody to approve it), and one that implemented as `stopped` (it
   may still work), with the line that resumes it.
@@ -589,15 +589,22 @@ lands in another file in silence. The agent uses them so that every agent does t
   nothing opens nothing.
   Esc closes the search, then drops the picks, then goes one level down; `r` and a click on empty space beside the layer go to the base,
   and the picks go too. A click on empty space inside the layer keeps it open: it takes only the selection and the golden
-  border of the focus. Folding and unfolding open and close no level. At the base the view flies back to where it was, unless you moved it by hand meanwhile. A branch has at
-  most 10 levels, and the page says so when you want one more. A focus of tasks that are not in the open level starts from
-  the base, in a branch of its own.
-  The branches are listed over the top of the graph, a row each, the one opened last first, at most 3: the next one pushes out
-  the one you did not open for the longest time. A chip is a level, named by its filter or by what is focused; `all` is the base, always there, and the open
+  border of the focus. Folding and unfolding open and close no level. At the base the view flies back to where it was, unless you moved it by hand meanwhile. There are at
+  most 10 levels over a base, and the page says so when you want one more. A focus of tasks that are not in the open level starts
+  again from every task.
+  The levels are listed over the top of the graph. A chip is a level, named by its filter or by what is focused; `all` is the base, always there, and the open
   level has a golden border. The number on a chip is how many tasks it has: `873` of `all`, `2 of 14` for two focused tasks
-  in a layer that shows 14, `5` found by a filter. A click on a level of the first row opens it and deletes the ones above it; with ctrl (on
-  every system, not cmd) they are kept, and the next level you open starts a new branch. A click in another row opens
-  its top level. The pointer on a chip says what the click will do. A reload forgets the levels.
+  in a layer that shows 14, `5` found by a filter. A click on a level opens it and deletes the ones above it. The pointer on a chip says what the
+  click will do. A reload forgets the levels, but not the saved layers.
+  **Custom base layers.** `apply custom`, or ctrl+enter (ctrl on every system, not cmd), also from the search, saves what you picked together with the open levels
+  under it as one layer. It gets a row of its own under `all`, in gray, and is the base of the levels you open next: its values are no picks, and the bar
+  does not take them apart. A click on it opens it again, and esc or `all` goes back to every task. It is a recipe and no list of tasks: new tasks join it. It
+  keeps the cones you unfold in it.
+  Shift+click selects a chip of the list, and a second one selects its neighbours up to there, in one row. Ctrl+enter then opens an input for a name over them (esc
+  closes it), and enter saves the selected layers as one: the levels above them stay on it, the ones below are left out. With no name a
+  layer has the chips of its filters. Ctrl+enter on one saved layer renames it. An older saved layer that goes into a new one stays too.
+  At most 5 are saved: the sixth pushes out the one you did not open for the longest time, and the `x` on a chip deletes it. They are kept in
+  `~/.tf/.tf.db`, so they survive a reload and a restart. The session of a focus is not saved, only its tasks, and a card of a plan cannot be saved.
   The id of a task is a link wherever the page writes one: in a description, a note, a plan, the log, the reason of a
   refusal. The pointer on it shows the card of the task beside it, as on a link and on the chip of a task, and a click
   focuses the task. An id inside of a command, a path or a block of code stays text.

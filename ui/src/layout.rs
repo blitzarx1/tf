@@ -10,12 +10,17 @@
 //! card <view> <task id> <x> <y>
 //! reset <view>
 //! theme <dark|light>
+//! base <id> <opened> <json>
+//! nobase <id>
 //! ```
 //!
 //! `reset` forgets the layout of a view: its zoom, its pan and every place. A place is the centre
 //! of a card in the units of the canvas; the pan is where the zero of the canvas is on the page,
 //! in points from the corner of the page, so a bar that is open or closed does not move it.
+//! `base` is a custom base layer (`levels::Record`): its number, when it was opened last, and its name
+//! and steps as JSON, which are the rest of the line. `nobase` deletes it.
 
+use crate::levels::Record;
 use crate::model::{transient, View};
 use crate::theme;
 use eframe::egui::Theme;
@@ -54,6 +59,8 @@ pub fn frame(zoom: f32, pan_x: f32, pan_y: f32) -> Frame {
 pub struct Layout {
     /// The choice of the owner; none when they never made one.
     pub theme: Option<Theme>,
+    /// The custom base layers, by their number.
+    pub bases: BTreeMap<u64, Record>,
     tree: Kept,
     areas: Kept,
     tags: Kept,
@@ -106,6 +113,18 @@ impl Layout {
                 ["theme", name] => {
                     layout.theme = theme::by_name(name).or(layout.theme);
                 }
+                ["base", id, opened, ..] => {
+                    let body = line.splitn(4, ' ').nth(3);
+                    let body = body.and_then(|b| serde_json::from_str(b).ok());
+                    if let (Ok(id), Ok(opened), Some(body)) = (id.parse(), opened.parse(), body) {
+                        layout.bases.insert(id, Record { id, opened, body });
+                    }
+                }
+                ["nobase", id] => {
+                    if let Ok(id) = id.parse::<u64>() {
+                        layout.bases.remove(&id);
+                    }
+                }
                 _ => {}
             }
         }
@@ -117,6 +136,18 @@ impl Layout {
         self.theme = Some(theme);
         out.theme = Some(theme);
         out.changed_at = now;
+    }
+
+    /// Takes the custom base layers that changed; None is a deleted one.
+    pub fn set_bases(&mut self, changed: Vec<(u64, Option<Record>)>, out: &mut Outbox, now: f64) {
+        for (id, base) in changed {
+            match &base {
+                Some(r) => self.bases.insert(id, r.clone()),
+                None => self.bases.remove(&id),
+            };
+            out.bases.insert(id, base);
+            out.changed_at = now;
+        }
     }
 
     /// Takes what the page shows in `view` now: its zoom and pan, and the places of the drawn
@@ -186,6 +217,7 @@ pub struct Outbox {
     areas: Pending,
     tags: Pending,
     theme: Option<Theme>,
+    bases: BTreeMap<u64, Option<Record>>,
     changed_at: f64,
 }
 
@@ -203,7 +235,8 @@ impl Outbox {
     /// to send or the layout is still changing. What it gives is sent: it is not given again.
     pub fn take(&mut self, now: f64, force: bool) -> Option<String> {
         let views = [&self.tree, &self.areas, &self.tags];
-        if views.iter().all(|p| p.is_empty()) && self.theme.is_none() {
+        let rest = self.theme.is_none() && self.bases.is_empty();
+        if views.iter().all(|p| p.is_empty()) && rest {
             return None;
         }
         if !force && now - self.changed_at < DEBOUNCE_MS {
@@ -212,6 +245,14 @@ impl Outbox {
         let mut text = String::new();
         if let Some(chosen) = self.theme.take() {
             text.push_str(&format!("theme {}\n", theme::name(chosen)));
+        }
+        for (id, base) in std::mem::take(&mut self.bases) {
+            let body = base.map(|r| (r.opened, serde_json::to_string(&r.body)));
+            match body {
+                Some((opened, Ok(body))) => text.push_str(&format!("base {id} {opened} {body}\n")),
+                Some((_, Err(_))) => {}
+                None => text.push_str(&format!("nobase {id}\n")),
+            }
         }
         for view in View::ALL {
             let (name, p) = (view.name(), std::mem::take(self.of_mut(view)));
@@ -331,6 +372,47 @@ mod tests {
         assert_eq!(Layout::parse(&sent), l);
         l.reset(View::Tags, true, &mut out, 0.0);
         assert_eq!(out.take(0.0, true).as_deref(), Some("reset tags\n"));
+    }
+
+    #[test]
+    fn a_custom_base_layer_is_one_line_and_comes_back_as_it_was() {
+        use crate::levels::{Body, By, Cut, Recipe};
+        let (mut l, mut out) = (Layout::default(), Outbox::default());
+        let cut = Cut {
+            texts: crate::model::Values::texts(["two  words"].into_iter(), false),
+            ..Default::default()
+        };
+        let ids = [3, 4].into();
+        let step = |by, unfolded: &[u64]| Recipe {
+            by,
+            unfolded: unfolded.iter().copied().collect(),
+        };
+        let steps = vec![
+            step(By::Focus { ids, session: None }, &[5]),
+            step(By::Filter(cut), &[]),
+        ];
+        let name = Some("a name\nof  two lines".to_string());
+        let record = |id| Record {
+            id,
+            opened: 2,
+            body: Body {
+                name: name.clone(),
+                steps: steps.clone(),
+            },
+        };
+        let both = vec![(8, Some(record(8))), (9, Some(record(9)))];
+        l.set_bases(both, &mut out, 0.0);
+        let mut sent = out.take(0.0, true).unwrap();
+        assert_eq!(sent.lines().count(), 2, "{sent}");
+        assert_eq!(Layout::parse(&sent), l);
+        l.set_bases(vec![(9, None)], &mut out, 0.0);
+        let gone = out.take(0.0, true).unwrap();
+        assert_eq!(gone, "nobase 9\n");
+        sent.push_str(&gone);
+        assert_eq!(Layout::parse(&sent), l);
+        assert_eq!(l.bases.into_keys().collect::<Vec<_>>(), [8]);
+        // one that the page cannot read is skipped
+        assert!(Layout::parse("base 1 1 {}\nbase 1 1\n").bases.is_empty());
     }
 
     #[test]

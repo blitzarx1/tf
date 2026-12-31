@@ -25,7 +25,8 @@ before you plan, naming the value; the owner decides. A higher value wins over a
    holds nothing about a task, and deleting it loses no task. A plan the owner saved for later is there
    too: its text only, for its tasks are written to `tf.md` when it is saved, so deleting the file loses
    the saved plans and no task. So is the queue of each project: the order in which its saved plans start. So are the last five texts of the window `new task` that were closed and not created:
-   they are no tasks yet, and deleting the file loses them.
+   they are no tasks yet, and deleting the file loses them. And so are the custom base layers of the page: each is
+   the filters and the focused tasks that the owner saved as one layer, and deleting the file loses them and no task.
 4. **Small context.** An agent loads what its step needs and nothing twice: the cost of a step is what its
    agent reads. A feature says what it adds to the context of an agent, and what it saves; where a long
    conversation and a fresh agent both work, the owner sees the size and chooses.

@@ -4,7 +4,7 @@
 //! A level goes as what opened it and what is unfolded in it (`Recipe`), never with its tasks: the other page counts them itself. The places of the
 //! cards and the zoom are not here, for every page has them from the stored layout.
 
-use crate::levels::{Cut, Recipe};
+use crate::levels::{Cut, Recipe, Record};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -16,17 +16,10 @@ pub struct Seen {
     pub filters: Cut,
     /// The older tasks fade at the base, as the page opens.
     pub look: bool,
-    /// The levels, by branch, the one opened last first.
-    pub branches: Vec<Path>,
-    /// The tasks folded away at the base.
-    pub hidden: BTreeSet<u64>,
-    /// The first branch is open; else the page is at the base.
-    pub current: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Path {
+    /// The custom base layer in use, whole: the other page may load before the store has it.
+    pub base: Option<Record>,
+    /// The levels over the base, the lowest first.
     pub levels: Vec<Recipe>,
-    /// How many of them are open.
-    pub at: usize,
+    /// The tasks folded away at the base of every task.
+    pub hidden: BTreeSet<u64>,
 }
