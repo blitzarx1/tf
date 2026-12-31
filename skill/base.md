@@ -426,21 +426,17 @@ A task goes to the `.tf` of its project; one that spans several projects goes to
 their nearest common ancestor folder if it has one, else to `$HOME/.tf`; a task whose project folder
 does not exist stays in `$HOME/.tf`.
 
-* A task that changes files of a project is worked in one of two ways, and a worktree is only for
-  work that spans several repositories:
+* A task that changes files of a project is worked in one of two ways. Which one is known when the work
+  starts, not when it is planned, and nobody is asked about it:
 
-  * one project (one git repository): no clone and no worktree; the agent works on the session
-    branch in the project folder (`Branches` below), changes the code and commits only there. It
-    records the branch in an `A:` note of the task. When the working tree has uncommitted changes
-    (other than in `.tf`, which is bookkeeping and goes with the closing commit), the agent never
-    touches them on its own: the plan of the task that opens the session branch, in plan mode, asks
-    the owner what to do with them, once for the session, with the options built
-    from the context, for example: take them into the task (they come to the session branch and
-    are committed with it); commit them first, as a separate commit on the session branch; stash
-    them and restore them after the work; or work in a clone (the worktree below), which leaves
-    them out of the branch. The answer is part of the approved plan and is recorded in the `A:`
-    note;
-  * several projects, that is several git repositories: a worktree, always in
+  * one project (one git repository) with nothing uncommitted: no clone and no worktree; the agent
+    works on the session branch, made from the default branch, in the project folder (`Branches`
+    below), changes the code and commits only there. It records the branch in an `A:` note of the
+    task. Changes in `.tf` do not count: they are bookkeeping and go with the closing commit;
+  * one project with uncommitted changes that are not of this session, or where git refuses to check
+    out the default branch, and several projects, that is several git repositories: a worktree, a
+    clone on its default branch, so the changes of others are neither touched nor waited for. The commands of `tf` that
+    write `tf.md` still run in the project folder, never in the clone. The worktree is always in
     `$HOME/.tf/.worktrees`, whichever `.tf` holds the task and never anywhere else. The agent
     makes sure it exists, creates in it a folder named by the task id (`.worktrees/<id>`) and
     clones each project it needs into that folder, as `<id>/<project>/`; the code is changed
@@ -454,8 +450,9 @@ does not exist stays in `$HOME/.tf`.
   starts (project folder), or right after cloning (worktree), the agent creates the session branch
   (named from the title of that task, lowercase words joined by `-`, or by the project's own branch
   convention, or the existing branch the owner names) and commits only there. Every later task of
-  the session is committed on the same branch, and the owner is not asked about it again: neither
-  which branch, nor what to do with uncommitted changes. With several repositories there is one
+  the session is committed on the same branch, and the owner is not asked about it: neither
+  which branch, nor what to do with uncommitted changes. An end that merges leaves the default branch
+  checked out in the project folder, with nothing uncommitted outside `.tf`: the next plan of the queue starts there. With several repositories there is one
   branch per repository, with the same name; a task that first touches a repository creates the
   branch there. A new session makes a new branch. A session that runs again goes on with its branch
   while that is not merged into the default branch, else it makes a new one, named from the first new

@@ -356,7 +356,14 @@ lands in another file in silence. The agent uses them so that every agent does t
   * `queue`, beside `start implementation` and on a saved plan, saves the plan and has the ui start it in its
     turn, with the model and the agent you picked. Each project (the home folder of a `.tf`) has one queue of at most 10 plans, first
     in, first out: the first one starts when no implementation holds it, which is at once when nothing runs. The button says the place
-    the plan will get: `queue as #3`. A session holds
+    the plan will get: `queue as #3`.
+    Only a plan whose end merges may be queued: at its end the work is in the default branch, that branch is checked
+    out and nothing is uncommitted (changes in `.tf` do not count), for the next plan starts there. The plan says it in its `## End`, `Queue: yes` or `Queue: no,
+    <reason>`; the button is off, with the reason, for any other, which you can still start or save. `tf plan check <file>|-`
+    makes the same check. When the session ends, the ui looks at the repository: `tf session end` is refused while it is not as the plan
+    promised, unless the agent says why with `--left "<why>"`. A project with `merge: never` has no queue, unless its `branch` is `current`.
+    A plan may start long after it was made, so its first step is to regroom it: the agent compares the repository with the commit the plan
+    was made on, adapts the plan, and asks you only when something you approved has to change. A session holds
     the queue until it ends. How it ends is in its plan, so the queue goes on without you; only when that end no longer fits does it wait for your answer. When an implementation fails, the queue
     waits until you continue, restart or end that session. The card says `queued 2 of 5` and what it waits for, and
     the section `queued` of the sessions bar lists the queues, project by project, each in its order. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the
@@ -803,7 +810,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 | `tf` | opens the ui (`tf ui`, one for every project) and waits for a message in the agent. A play on the page starts an agent of its own. It picks nothing by itself: this is the entry of the tf session mode. |
 | `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the ui (`[todo]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
-| `tf -p <session>` | implements the plan you saved in the session with that number, with no planning; the ui runs it when you start a saved plan. |
+| `tf -p <session>` | implements the plan you saved in the session with that number, with no new planning: it compares the plan with the repository as it is now, adapts it, and asks only when something you approved has to change; the ui runs it when you start a saved plan. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
 | `tf -j <ref>` | runs the job (`!job`) with that id or description, following its description (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |
@@ -931,11 +938,10 @@ does not exist stays in `~/.tf`.
 
 A task that changes the files of one project is worked on the session branch in the project folder
 itself: one branch per session, shared by all its tasks and never asked about again. If the working
-tree has uncommitted changes, the first plan asks you once what to do with them: take
-them into the task, commit them first as a separate commit, stash them and restore them, or work in
-a clone.
+tree has uncommitted changes that are not of the session when the work starts, the agent leaves them alone and works in
+a clone of the default branch. The planning does not ask about them: they may be gone when the plan starts.
 
-Only a task that needs several projects (several git repositories) gets a folder in
+Such a task, and one that needs several projects (several git repositories), gets a folder in
 `~/.tf/.worktrees/<task id>/` (`<id1>-<id2>/` when several tasks share it) with a fresh clone of
 each project it needs (`<task id>/<project>/`, link from the project's `origin`, or the agent asks
 for it).

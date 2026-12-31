@@ -36,7 +36,10 @@ session (`tf skills`); if not, do it before the report.
    short, the goal stays open. With a ui session (rule 12 of `tf`) send `tf session update -
    <id> done` for each task closed. `tf session end -` is the very last action, when
    everything the owner chose is done: the commits, the pushes, the merge and the deploy (rule 8,
-   Deploy). Until then the page shows the session as running, for it is. The owner goes on with a task that
+   Deploy). An end that merges also leaves the default branch checked out in the project folder. When the plan was saved and
+   said `Queue: yes`, `tf session end -` is refused while another branch is checked out there or something
+   is uncommitted outside `.tf`: finish it. Only when the cause is not of your work (changes that were there before, for which you
+   worked in a clone) end with `tf session end - --left "<why>"`, and say so in the report. Until then the page shows the session as running, for it is. The owner goes on with a task that
    stays open from the card of the session. Later follow-ups (rule 6) keep the last choice unless the owner
    says otherwise.
 
@@ -80,6 +83,13 @@ session (`tf skills`); if not, do it before the report.
    label of the option word for word, or the owner's own words, and the commands of a deploy, for the agent
    that implements the plan may have nothing but its text. The ui sends back a plan that did not ask. When the
    owner changes the answer, change the section.
+
+   **Queue.** Only a plan whose end merges may be queued: at its end everything is committed, the work is in the default
+   branch, that branch is checked out and nothing is uncommitted outside `.tf`, for the next plan starts there. `## End` says it in one
+   line of its own, by the answer: `Queue: yes` for an end that merges into the default branch, for a plan that
+   changes no repository, and for one that commits where the settings say `branch: current`; else `Queue: no, <reason>`
+   (`Queue: no, it only commits`). The text of the question in the planning says which of the options may be queued. The
+   owner may start or save any other plan, but not queue it: `tf plan check` and the queue refuse it.
 
    Outside the planning ask only where the owner still has to choose what happens next (rule 5, recording a job run
    with no plan, after a follow-up): report in chat first, then ask.

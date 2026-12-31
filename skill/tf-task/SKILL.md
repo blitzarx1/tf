@@ -22,13 +22,10 @@ and before reading the code; the plan names the custom skills it applies, or say
 3. Task or bug (`!bug`; find its root cause first, and name it in the plan before the fix, with
    the task whose work caused it, which the bug gets as `^<id>`, or say that none did): its
    description and its `C:` are the spec (`A:` holds earlier agent notes). Project files are
-   changed only as `## projects` says: on the session branch in the project folder, or, only when
-   the task spans several repositories, in the task's
-   worktree folder (which project or projects it needs, from its project chips or the spec, and
-   which of the two ways applies, is part of the plan). With one project whose working tree has
-   uncommitted changes and no session branch yet, ask the owner in the plan (`AskUserQuestion` in plan mode) what to do with
-   them, giving the options of `## projects`; never decide it, and never touch them before the
-   answer.
+   changed only as `## projects` says: on the session branch in the project folder, or in the task's
+   worktree folder. Which project or projects it needs, from its project chips or the spec, is part of the plan;
+   which of the two ways applies is seen when the work starts, by the rule there, and is no question
+   of the plan.
    Run `tf deps <id>` and `tf deps -r <id>` first (`## deps` of `tf`): the plan names what comes
    before the task and what the task affects. Then widen the context by the levels of rule 1 of
    `tf`, from `tf context <id>` outwards, and stop at the first level that is enough. For a finished task

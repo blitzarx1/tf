@@ -347,12 +347,19 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     keeps its text by itself, and your turn ends; do nothing more for it (no `tf plan commit`, no
     `tf session end`). Another agent implements it with nothing but that text and the tasks, so
     write every plan complete: the files, the decisions with their reasons, the answers of the
-    owner, the verification. The last section of every plan is `## Steps`, a numbered list of what is done in
+    owner, the verification. It may start long after it was made, on a repository that has moved. So the repository as
+    it is now is the source of truth of the planning, and what is only so today is no question: never ask about the
+    branch that is checked out, uncommitted changes or the work of another session, for the start settles them by
+    rule (`base.md`, `## projects`). The first line under the title of every plan is `Base: <short commit of each repository>,
+    <date and time> UTC`, and its first step is always `1. regroom: compare with the base (<id>)` (`### tf -p`).
+    The last section of every plan is `## Steps`, a numbered list of what is done in
     which order, each step in one short line with its task at the end, by the id or the key:
     `2. the table and its queries (1790000001)`, `3. the docs (p1)`. Three to twelve steps, each one a piece
     of work whose end is seen. The page draws them as the progress of the implementation. A turn that ends in plan mode with neither is sent back to you once by the hook. How the session ends is the last question of
     every plan, with the header `End session` (`tf-followup`, rule 8: load it for the options); the answer is in the plan as `## End`, before
-    `## Steps`, and is written as no task. A plan that did not ask is sent back to you by the hook. The owner declines, renames
+    `## Steps`, and is written as no task. `## End` has one line `Queue: yes` or `Queue: no, <reason>`: only a plan whose
+    end merges may be queued (`tf-followup`, rule 8). Run `tf plan check <file of the plan>` before you end the plan: the
+    queue makes the same check, and refuses a plan with no such line. A plan that did not ask is sent back to you by the hook. The owner declines, renames
     and answers on the page: read it with `tf plan answers -` and `tf plan list -` before
     you finish the plan, and plan with what stands. Run `tf plan changes <n>` (`n` is the number
     it printed last, `0` the first time) before the plan is final and after the approval: it lists
@@ -451,10 +458,21 @@ in a terminal too.
    prints the tasks and the plan. When it fails the plan is outdated or gone: change nothing, say
    which tasks were changed, and ask with `AskUserQuestion` whether to plan them again (`tf -t`).
 2. `tf session start <id>...` with the tasks of the plan, in its order.
-3. Implement what the plan says, in its order. The plan is your context: do not investigate again what
-   it settles, and load more only by the levels of rule 1. The code may have moved since: when the
-   plan does not fit it any more in a way that changes what the owner approved, stop and ask.
-4. Close each task and end the session as `## End` of the plan and `tf-followup` say (rule 5), without asking.
+3. Regroom: the first step of every plan, also of one that starts right at its approval, where it mostly finds nothing. The
+   repository as it is now is the source of truth, and the plan is adapted to it:
+   * `git log --oneline <base>..` and `git diff --stat <base>` in each repository, with the commit of the line `Base:` (when
+     git does not know it any more, `git log --since` with its time), and `tf list --state done --limit 20` for the tasks that were closed since;
+   * nothing of it touches what the plan names: go on at once. Else read the files the plan names that changed, and
+     the closed tasks it builds on, and no more;
+   * what leaves the approved result and decisions as they are you adapt by yourself (moved code, another name, a
+     helper that is there now), and say it in the `A:` note of the task;
+   * ask with `AskUserQuestion`, all in one call, only when something the owner approved has to change (a decision, the
+     scope, the result, the end), or when a task is done already or makes no sense any more. A question stops the
+     implementation in the background and the queue behind it: ask nothing else.
+4. Implement what the plan says, in its order. The plan is your context: but for the regrooming do not investigate again
+   what it settles, and load more only by the levels of rule 1. When you find later that something the owner
+   approved has to change, ask then, by the same measure.
+5. Close each task and end the session as `## End` of the plan and `tf-followup` say (rule 5), without asking.
 
 ### `tf <n>`
 
