@@ -66,51 +66,6 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [todo] regroom a queued task before implementing it
-`1798714816` `!bug` `dynamic-plan-mode` `grooming` `skill`\
-`<1798642701` `<1798204223` `<1798715567` `<1798715568` `<1798715569` `<1798715570` `^1798642701`
-
-Now that a project has a queue of planned tasks, a plan may start long after it was made. The
-planning agent must be aware of it.
-
-- The current state of the repo is the source of truth. The planning does not ask what to do with
-  the branch and the uncommitted changes it happens to see, as in the screenshot.
-- When a queued plan starts in its turn, the first thing it does is to groom its tasks again, to
-  compensate for the possible diff since they were planned.
-- This diff compensation grooming is a part of the core tf skills and the first step of each plan.
-- It asks only ultra important questions, so that the implementation in the background is not broken
-  in vain.
-
-![Screenshot 2026-12-31 at 12.57.02 PM.png](images/1798714816-1.png)
-
-<details><summary>A</summary>
-
-A: Original wording: regroom a queued task before planning it
-
-   now that we have queue functionality planning agent should be aware about it and do not ask the
-   questions i've shown. it should take the curretn state of the repo as source of truth and whne
-   queued and it turn start first thing it needs to do is to groom the task again to compensate for
-   the possible diff from the last time the tasks was planned. it should be added to core tf skills,
-   and the diff compensation grooming should be the first step of each plan. diff compensation
-   grooming should ask questions only ultra important, not to break the background implementation
-   feature invain.
-
-   ![Screenshot 2026-12-31 at 12.57.02 PM.png](images/1798714816-1.png)
-
-</details>
-
-## [todo] only a plan whose end merges may be queued
-`1798715567` `dynamic-plan-mode` `cli` `live`\
-`<1798642701` `<1798647610`
-
-A queued plan has to leave the repository ready for the next one: its work merged into the default
-branch, that branch checked out and nothing uncommitted.
-
-- The cli validates it when a plan is added to the queue, and refuses any other end with the reason.
-  Such a plan can still be started or saved.
-- When the session of a queued plan ends, the state of its repositories is checked too.
-- It is said explicitly in the skills, in the settings and in what a newly seeded project gets.
-
 ## [todo] highlight the selected model in every ui
 `1798715612` `!bug` `live` `session`\
 `<1798642395` `<1798716059` `<1798716060` `^1798642395`
@@ -280,6 +235,89 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] regroom a queued task before implementing it
+`1798714816` `!bug` `dynamic-plan-mode` `grooming` `skill`\
+`<1798642701` `<1798204223` `<1798715567` `<1798715568` `<1798715569` `<1798715570` `^1798642701`\
+`fa827aca-caac-4b3c-b770-a40444e16e9a` `@f4f8fe3`
+
+Now that a project has a queue of planned tasks, a plan may start long after it was made. The
+planning agent must be aware of it.
+
+- The current state of the repo is the source of truth. The planning does not ask what to do with
+  the branch and the uncommitted changes it happens to see, as in the screenshot.
+- When a queued plan starts in its turn, the first thing it does is to groom its tasks again, to
+  compensate for the possible diff since they were planned.
+- This diff compensation grooming is a part of the core tf skills and the first step of each plan.
+- It asks only ultra important questions, so that the implementation in the background is not broken
+  in vain.
+
+![Screenshot 2026-12-31 at 12.57.02 PM.png](images/1798714816-1.png)
+
+<details><summary>A · A</summary>
+
+A: Original wording: regroom a queued task before planning it
+
+   now that we have queue functionality planning agent should be aware about it and do not ask the
+   questions i've shown. it should take the curretn state of the repo as source of truth and whne
+   queued and it turn start first thing it needs to do is to groom the task again to compensate for
+   the possible diff from the last time the tasks was planned. it should be added to core tf skills,
+   and the diff compensation grooming should be the first step of each plan. diff compensation
+   grooming should ask questions only ultra important, not to break the background implementation
+   feature invain.
+
+   ![Screenshot 2026-12-31 at 12.57.02 PM.png](images/1798714816-1.png)
+
+A: the first step of every plan regrooms it, and the planning asks nothing about the checkout.
+
+   * a plan names the commit it was made on (`Base:`), and `tf -p` compares the repository with it;
+   * the agent adapts the plan by itself, and asks only when something you approved has to change;
+   * with uncommitted changes of others at the start it works in a clone of the default branch.
+
+   Regrooming of this plan: `live` was renamed to `ui` and sessions have their own ids since it was
+   made. Only names of files and commands changed.
+
+   Committed in f4f8fe3 on the branch `regroom-a-queued-task-before-implementing-it`. Closed by the
+   option `[danger] close, commit, push, merge into main and push, deploy`:
+   https://github.com/blitzarx1/tf/compare/regroom-a-queued-task-before-implementing-it?expand=1
+
+   Deploy: `tf update`, then `tf ui restart`.
+
+   Note: an agent session that already runs keeps the old text of the skills.
+
+</details>
+
+## [done] only a plan whose end merges may be queued
+`1798715567` `dynamic-plan-mode` `cli` `live`\
+`<1798642701` `<1798647610`\
+`fa827aca-caac-4b3c-b770-a40444e16e9a` `@4b10846`
+
+A queued plan has to leave the repository ready for the next one: its work merged into the default
+branch, that branch checked out and nothing uncommitted.
+
+- The cli validates it when a plan is added to the queue, and refuses any other end with the reason.
+  Such a plan can still be started or saved.
+- When the session of a queued plan ends, the state of its repositories is checked too.
+- It is said explicitly in the skills, in the settings and in what a newly seeded project gets.
+
+<details><summary>A</summary>
+
+A: only a plan whose end merges may be queued, and the cli checks it.
+
+   * `## End` of a plan has one line, `Queue: yes` or `Queue: no, <reason>`;
+   * `tf plan check <file>|-` and the queue read it with the same function, and the button `queue`
+     is off with the reason;
+   * `tf session end` is refused while a repository is not on its default branch or has uncommitted
+     changes outside `.tf`; `--left "<why>"` ends it all the same;
+   * the settings, their form and the draft `grow the seed` say it.
+
+   Committed in 4b10846 on the branch `regroom-a-queued-task-before-implementing-it`. Closed by the
+   option `[danger] close, commit, push, merge into main and push, deploy`:
+   https://github.com/blitzarx1/tf/compare/regroom-a-queued-task-before-implementing-it?expand=1
+
+   Note: a plan saved before this has no such line. It can be started, but not queued.
+
+</details>
 
 ## [done] queue button shows the position it will get
 `1798714923` `dynamic-plan-mode` `live`\
