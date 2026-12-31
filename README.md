@@ -453,28 +453,33 @@ lands in another file in silence. The agent uses them so that every agent does t
   keeps only the sessions of the chosen projects or tags; a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by`, `blocks`, `caused by` and `caused`,
   or in the list of a multiselect) and a click of the middle button on a card: the task is
-  selected, its card has a golden border, and it goes up to a layer above the graph with its whole
-  cones: every task that blocks it and every one it blocks, however many links away.
-  The layer has a tree layout of its own, so these tasks stand close to each other however many
-  columns are between them in the graph, which lies under it in a shade. A focus shows them whatever the
-  chips say, but only what the level below has (see the levels below). The layer is laid out anew for each focus, and its cards cannot be dragged;
+  selected, its card has a golden border, and it goes up to a layer above the graph, alone: its cones are folded.
+  The left cone of a task is every task that blocks it, the right one every task it blocks, however many links away.
+  The layer has a tree layout of its own, so its tasks stand close to each other however many
+  columns are between them in the graph, which lies under it in a shade. A focus shows its tasks whatever the
+  chips say, but only the ones the level below shows (see the levels below). The layer is laid out anew for each focus, and its cards cannot be dragged;
   the graph under it keeps its places. The view flies to the layer in two steps: a zoom out until the
   task is on the screen, none when it is there already, and a fit to the whole layer. The cards rise
   from their places in the graph while the shade comes, and go back down when the level closes; from one
   level to the next the cards that stay move to their new places. A change of tab makes the layers anew. You can pan and
   zoom in a layer, and space fits it again. A click on another card only selects it, and the level stays.
-  A dashed link says which task another one came from, `^`, in the colour of its type, and
-  orders nothing; the solid ones say what blocks what. Both bars hide: drag the edge of a bar under its least
+  A dashed link in the colour of a type says which task another one came from, `^`, and
+  orders nothing; the solid ones say what blocks what. A gray link of short dashes stands for folded tasks: the one at its left
+  blocks the one at its right only through tasks that are not shown. The pointer on it says how many are between, and a double click unfolds them. Both bars hide: drag the edge of a bar under its least
   width, or press `[` or `]`. A chevron in the bottom corner of the graph opens a hidden bar again.
   A right click on a card opens the menu of its task: `new prev` opens the window of a new task that blocks this one, and
   `new next` of one that this one blocks. A closed task gets no `new prev`, and a card of a plan has no menu.
+  Under them `cones` folds and unfolds the left and the right cone of the task, each by itself, with the number of tasks it brings or hides.
+  An unfolded cone is always the whole one, also with tasks that the level below does not have; the ones that do not pass the
+  filters of the open levels are faded. What the layer is about, the focused or the found tasks, is never folded away. The base folds in the same way,
+  though it starts unfolded: `r` at the base, or a reload, unfolds everything there.
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected, lights its whole cones, whatever the filters say, and
   fades the rest (of the open level only: the ones under it are a still background), and the right bar shows its details while it stays there (so does a task link of a
   session card). Then the details of the
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the
-  view flies to them with their cones, and the card of the session has a bright border and a lighter fill while
+  view flies to them, and the card of the session has a bright border and a lighter fill while
   its level is open, also when it has no task yet. The session stays focused when its status changes, also when
   its proposals become tasks. The details then have a summary of the session, with no
   links, and its log (its times are in UTC): your messages, the ones of the agent, the questions with your answers, the
@@ -573,7 +578,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   card is in one of four states: focused, selected, lit (the normal one) or faded; a selection
   and a focus light the whole cones of their tasks, whatever the filters say, and fade the rest.
   **Levels.** A focus, a search and a filter each open a level, and a level works only with the tasks of the one below:
-  focus some tasks, and a search looks only in their trees. The base is every task. Each open level is a layer
+  focus some tasks, and a search looks only through the ones that the layer shows, so unfold a cone to search in it. The base is every task, also the ones folded there. Each open level is a layer
   with a border over the shaded ones under it, and the view flies to it. The tasks that a filter found are not selected: no
   agent gets them as picks, and they have no golden border. New tasks join the levels they belong to.
   The chips, the tags and the projects you pick are a preview, which only fades the other tasks, until you press `apply` (it does nothing while there is no pick) or enter:
@@ -584,13 +589,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   nothing opens nothing.
   Esc closes the search, then drops the picks, then goes one level down; `r` and a click on empty space beside the layer go to the base,
   and the picks go too. A click on empty space inside the layer keeps it open: it takes only the selection and the golden
-  border of the focus. At the base the view flies back to where it was, unless you moved it by hand meanwhile. A branch has at
+  border of the focus. Folding and unfolding open and close no level. At the base the view flies back to where it was, unless you moved it by hand meanwhile. A branch has at
   most 10 levels, and the page says so when you want one more. A focus of tasks that are not in the open level starts from
   the base, in a branch of its own.
   The branches are listed over the top of the graph, a row each, the one opened last first, at most 3: the next one pushes out
   the one you did not open for the longest time. A chip is a level, named by its filter or by what is focused; `all` is the base, always there, and the open
   level has a golden border. The number on a chip is how many tasks it has: `873` of `all`, `2 of 14` for two focused tasks
-  in a level of 14, `5` found by a filter. A click on a level of the first row opens it and deletes the ones above it; with ctrl (on
+  in a layer that shows 14, `5` found by a filter. A click on a level of the first row opens it and deletes the ones above it; with ctrl (on
   every system, not cmd) they are kept, and the next level you open starts a new branch. A click in another row opens
   its top level. The pointer on a chip says what the click will do. A reload forgets the levels.
   The id of a task is a link wherever the page writes one: in a description, a note, a plan, the log, the reason of a

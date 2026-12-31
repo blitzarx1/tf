@@ -1708,27 +1708,11 @@ pub fn cone(input: &Input, id: u64) -> HashSet<u64> {
     cones(input, &BTreeSet::from([id]))
 }
 
-/// The union of the cones of `ids`: what a multiselect highlights and a focus lifts. One walk each way,
-/// however many tasks it starts from.
+/// The union of the cones of `ids`: what a hover and a multiselect light. One walk each way, however many
+/// tasks it starts from.
 pub fn cones(input: &Input, ids: &BTreeSet<u64>) -> HashSet<u64> {
-    let mut out: HashSet<u64> = ids.iter().copied().collect();
-    for forward in [true, false] {
-        let mut next: HashMap<u64, Vec<u64>> = HashMap::new();
-        for (a, b) in &input.edges {
-            let (from, to) = if forward { (a, b) } else { (b, a) };
-            next.entry(*from).or_default().push(*to);
-        }
-        let mut stack: Vec<u64> = ids.iter().copied().collect();
-        let mut seen: HashSet<u64> = ids.iter().copied().collect();
-        while let Some(at) = stack.pop() {
-            for to in next.get(&at).into_iter().flatten() {
-                if seen.insert(*to) {
-                    stack.push(*to);
-                }
-            }
-        }
-        out.extend(seen);
-    }
+    let mut out = reach(input, ids, Side::Left);
+    out.extend(reach(input, ids, Side::Right));
     for (a, b) in &input.causes {
         if ids.contains(a) {
             out.insert(*b);
@@ -1739,6 +1723,81 @@ pub fn cones(input: &Input, ids: &BTreeSet<u64>) -> HashSet<u64> {
     }
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
     out.retain(|t| known.contains(t));
+    out
+}
+
+/// A half of the cones of a task, as the page draws them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// What blocks it, directly or through others.
+    Left,
+    /// What it blocks.
+    Right,
+}
+
+/// The tasks each task is linked to on the `side`.
+fn steps(input: &Input, side: Side) -> HashMap<u64, Vec<u64>> {
+    let mut next: HashMap<u64, Vec<u64>> = HashMap::new();
+    for (a, b) in &input.edges {
+        let (from, to) = if side == Side::Right { (a, b) } else { (b, a) };
+        next.entry(*from).or_default().push(*to);
+    }
+    next
+}
+
+/// `ids` and every task on the `side` of them, along the links that order the work.
+fn reach(input: &Input, ids: &BTreeSet<u64>, side: Side) -> HashSet<u64> {
+    let next = steps(input, side);
+    let mut stack: Vec<u64> = ids.iter().copied().collect();
+    let mut seen: HashSet<u64> = ids.iter().copied().collect();
+    while let Some(at) = stack.pop() {
+        let to = next.get(&at).into_iter().flatten();
+        stack.extend(to.copied().filter(|to| seen.insert(*to)));
+    }
+    seen
+}
+
+/// The cone of the task `id` on the `side`, without the task itself. Where a task came from is in none.
+pub fn half(input: &Input, id: u64, side: Side) -> BTreeSet<u64> {
+    let of = reach(input, &BTreeSet::from([id]), side);
+    let nodes = input.nodes.iter().map(|t| t.id);
+    nodes.filter(|t| *t != id && of.contains(t)).collect()
+}
+
+/// The tasks on any way from the task `a` to the task `b` it blocks, without the two.
+pub fn between(input: &Input, a: u64, b: u64) -> BTreeSet<u64> {
+    let left = half(input, b, Side::Left);
+    let mut out = half(input, a, Side::Right);
+    out.retain(|t| *t != b && left.contains(t));
+    out
+}
+
+/// The pairs of the tasks `shown` where the first blocks the second only through tasks that are not
+/// shown, sorted: no link joins the two, and one way between them has no shown task on it.
+pub fn bridges(input: &Input, shown: &HashSet<u64>) -> Vec<(u64, u64)> {
+    let next = steps(input, Side::Right);
+    let to = |id: u64| next.get(&id).into_iter().flatten().copied();
+    let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+    let mut out = Vec::new();
+    for a in shown.iter().copied() {
+        let direct: HashSet<u64> = to(a).collect();
+        let hidden = |id: &u64| !shown.contains(id) && known.contains(id);
+        let mut stack: Vec<u64> = direct.iter().copied().filter(hidden).collect();
+        let mut seen: HashSet<u64> = stack.iter().copied().collect();
+        while let Some(at) = stack.pop() {
+            for b in to(at).filter(|b| *b != a) {
+                if !seen.insert(b) {
+                    continue;
+                }
+                if hidden(&b) {
+                    stack.push(b);
+                } else if shown.contains(&b) && !direct.contains(&b) {
+                    out.push((a, b));
+                }
+            }
+        }
+    }
+    out.sort_unstable();
     out
 }
 
@@ -3603,6 +3662,34 @@ mod tests {
             .nodes
             .iter()
             .any(|t| t.state == State::Draft));
+    }
+
+    #[test]
+    fn a_bridge_joins_what_only_folded_tasks_join() {
+        let input = |edges: &str| -> Input {
+            let nodes: Vec<String> = (1..=6)
+                .map(|i| format!(r#"{{"id":{i},"title":"t","state":"todo"}}"#))
+                .collect();
+            let nodes = nodes.join(",");
+            serde_json::from_str(&format!(r#"{{"nodes":[{nodes}],"edges":{edges}}}"#)).unwrap()
+        };
+        let of = |i: &Input, shown: &[u64]| bridges(i, &shown.iter().copied().collect());
+        let chain = input("[[1,2],[2,3],[3,4],[4,5]]");
+        assert_eq!(of(&chain, &[1, 2, 3, 4, 5]), []);
+        assert_eq!(of(&chain, &[1, 5]), [(1, 5)]);
+        assert_eq!(of(&chain, &[1, 3, 5]), [(1, 3), (3, 5)], "none from 1 to 5");
+        assert_eq!(between(&chain, 1, 5), BTreeSet::from([2, 3, 4]));
+        // two ways that rejoin are one bridge
+        let fork = input("[[1,2],[1,3],[2,4],[3,4],[2,5]]");
+        assert_eq!(of(&fork, &[1, 4, 5]), [(1, 4), (1, 5)]);
+        assert_eq!(between(&fork, 1, 4), BTreeSet::from([2, 3]));
+        // a link beside the way is enough, and a circle ends
+        assert_eq!(of(&input("[[1,2],[2,3],[1,3]]"), &[1, 3]), []);
+        assert_eq!(of(&input("[[1,2],[2,3],[3,2]]"), &[1]), []);
+        // a half has no cause
+        let mut caused = input("[[1,2]]");
+        caused.causes.push((3, 2));
+        assert_eq!(half(&caused, 2, Side::Left), BTreeSet::from([1]));
     }
 
     #[test]

@@ -32,10 +32,10 @@ use crate::areas;
 use crate::card;
 use crate::focus::{self, Flight, Frame};
 use crate::layout::{self, Layout, Outbox};
-use crate::levels::{self, Cut, Levels};
+use crate::levels::{self, Cone, Cut, Levels};
 use crate::lift::{self, Motion, Spot};
 use crate::memory;
-use crate::model::{self, Facet, Input, TaskGraph, View, TITLE_CHARS};
+use crate::model::{self, Facet, Input, Side, TaskGraph, View, TITLE_CHARS};
 use crate::new_task::{self, Ask, Link, NewTask, Stage};
 use crate::progress;
 use crate::refs::{self, Links, Texts};
@@ -520,6 +520,9 @@ fn short(text: &str, chars: usize) -> String {
 
 /// How long the page says why no level opened, in seconds.
 const NOTICE_SECS: f64 = 3.0;
+
+/// How close to a bridge the pointer is on it, in points.
+const BRIDGE_REACH: f32 = 6.0;
 
 /// The way of the view between the levels, and the rest of a slider before it opens one.
 #[derive(Default)]
@@ -1250,6 +1253,7 @@ impl App {
             filters: self.filters.cut(),
             look: self.look.is_some(),
             branches,
+            hidden: self.levels.hidden().clone(),
             current,
         }
     }
@@ -1266,6 +1270,8 @@ impl App {
             self.open_filters(now_secs());
         }
         self.levels = Levels::of(seen.branches, seen.current);
+        self.levels.hide(seen.hidden);
+        self.wires_for = None;
         // they are counted, and the view flies to the open one
         self.levels.refresh(&self.input, now_secs());
         self.way.changed = self.levels.top().is_some();
@@ -2074,7 +2080,10 @@ impl App {
 
     /// The tasks the open level is about; none at the base.
     fn lifted(&self) -> BTreeSet<u64> {
-        self.levels.top().map(|l| l.up()).unwrap_or_default()
+        self.levels
+            .top()
+            .map(|l| l.up().clone())
+            .unwrap_or_default()
     }
 
     /// Opens the level of the filters once a slider of the time has rested, at the time `now`. The other picks
@@ -2127,6 +2136,10 @@ impl App {
             // the view is fitted, not taken back
             self.way.stay();
             self.go_base(now);
+            if !self.levels.hidden().is_empty() {
+                self.levels.hide(BTreeSet::new());
+                self.wires_for = None;
+            }
             ctx.request_repaint();
         }
     }
@@ -2227,7 +2240,7 @@ impl App {
         let shown = self.shown_ids();
         let key = |l: &levels::Level| LiftKey {
             updates: self.updates,
-            up: l.up(),
+            up: l.up().clone(),
             members: l.set.intersection(&shown).copied().collect(),
             settings: self.settings.clone(),
         };
@@ -2243,7 +2256,12 @@ impl App {
         was: Option<&Lift>,
         below: &HashMap<u64, egui::Pos2>,
     ) -> Lift {
-        let layer = model::only(&self.input, &key.members);
+        let mut layer = model::only(&self.input, &key.members);
+        let mut graph = model::build(&layer, self.settings.title_chars);
+        // a task stands left of the one it blocks through folded tasks too
+        layer
+            .edges
+            .extend(model::bridges(&self.input, &key.members));
         let s = &self.settings;
         let step = egui::vec2(s.card_w + s.level_gap, s.card_h + s.row_gap);
         let mut at = lift::places(&layer, below, step);
@@ -2257,7 +2275,6 @@ impl App {
             fixed = own.filter_map(|id| Some((*id, *below.get(id)?))).collect();
         }
         lift::anchor(&mut at, &fixed);
-        let mut graph = model::build(&layer, self.settings.title_chars);
         let nodes: Vec<_> = graph
             .nodes_iter()
             .map(|(i, n)| (i, n.payload().0))
@@ -2379,14 +2396,19 @@ impl App {
                 }
                 seen.filter(|(_, s)| *s < 1.0).collect()
             }
-            // the ground is drawn without the cards that are still in the air
-            None => air.keys().map(|id| (*id, 0.0)).collect(),
+            // the ground is drawn without the cards that are still in the air, and the folded ones
+            None => {
+                let folded = self.levels.hidden().iter();
+                air.keys().chain(folded).map(|id| (*id, 0.0)).collect()
+            }
         });
     }
 
-    /// The places of the cards on the ground.
+    /// The places of the cards on the ground. A folded one keeps its place in the graph, and has none here.
     fn ground(&self) -> HashMap<u64, egui::Pos2> {
+        let hidden = self.levels.hidden();
         let nodes = self.graph.nodes_iter();
+        let nodes = nodes.filter(|(_, n)| !hidden.contains(&n.payload().0));
         nodes.map(|(_, n)| (n.payload().0, n.location())).collect()
     }
 
@@ -2431,7 +2453,11 @@ impl App {
     fn cards(&self) -> HashMap<u64, egui::Rect> {
         match (self.view, self.lifts.last()) {
             (View::Tags, _) => placed(&self.tag_view.graph),
-            (_, None) => placed(&self.graph),
+            (_, None) => {
+                let mut cards = placed(&self.graph);
+                cards.retain(|id, _| !self.levels.hidden().contains(id));
+                cards
+            }
             (_, Some(l)) => {
                 let size = egui::Vec2::from(card::size());
                 let card = |at: &egui::Pos2| egui::Rect::from_center_size(*at, size);
@@ -2530,7 +2556,10 @@ impl App {
             });
             let (w, h) = card::size();
             let hit = at.filter(|_| over_page).and_then(|at| {
-                let top = self.graph.nodes_iter().filter(|(_, n)| {
+                let nodes = self.graph.nodes_iter();
+                let hidden = self.levels.hidden();
+                let nodes = nodes.filter(|(_, n)| !hidden.contains(&n.payload().0));
+                let top = nodes.filter(|(_, n)| {
                     egui::Rect::from_center_size(n.location(), egui::vec2(w, h))
                         .contains(at.to_pos2())
                 });
@@ -2746,8 +2775,15 @@ impl App {
             _ => None,
         };
         let popup = egui::Popup::context_menu(graph).open_memory(set);
-        let link = popup.show(|ui| task.and_then(|t| Self::new_linked_ui(ui, t)));
-        let Some(link) = link.map(|l| l.inner) else {
+        let asked = popup.show(|ui| {
+            let Some(t) = task else {
+                return (None, None);
+            };
+            let link = Self::new_linked_ui(ui, t);
+            ui.separator();
+            (link, self.cones_ui(ui, t.id))
+        });
+        let Some((link, fold)) = asked.map(|a| a.inner) else {
             self.menu = None;
             return;
         };
@@ -2760,6 +2796,106 @@ impl App {
             self.new_task.open_linked(root, link, id);
             ui.ctx().request_repaint();
         }
+        if let (Some((side, unfold)), Some(id)) = (fold, self.menu) {
+            self.fold(&model::half(&self.input, id, side), unfold);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The block `cones` of the menu of the task `id`: a button for each half of its cones. Returns the half
+    /// that was clicked, and whether it is to be unfolded.
+    fn cones_ui(&self, ui: &mut egui::Ui, id: u64) -> Option<(Side, bool)> {
+        ui.label(RichText::new("cones").small().color(colors().muted));
+        let mut out = None;
+        let sides = [
+            (
+                Side::Left,
+                "left",
+                "what blocks this task",
+                "nothing blocks this task",
+            ),
+            (
+                Side::Right,
+                "right",
+                "what this task blocks",
+                "this task blocks nothing",
+            ),
+        ];
+        for (side, name, what, none) in sides {
+            let cone = self.levels.cone(id, side, &self.input);
+            let (text, unfold) = match cone {
+                Cone::Folded(n) => (format!("unfold {name} cone ({n})"), true),
+                Cone::Open(n) => (format!("fold {name} cone ({n})"), false),
+                Cone::Held | Cone::Empty => (format!("fold {name} cone"), false),
+            };
+            let why = match cone {
+                Cone::Held => "all of it is what the layer is about, which stays",
+                _ => none,
+            };
+            let on = matches!(cone, Cone::Folded(_) | Cone::Open(_));
+            let hint = match unfold {
+                true => format!("show {what}, directly or through others"),
+                false => format!("hide {what}, directly or through others"),
+            };
+            let r = ui.add_enabled(on, egui::Button::new(text));
+            if r.on_hover_text(hint).on_disabled_hover_text(why).clicked() {
+                out = Some((side, unfold));
+            }
+        }
+        out
+    }
+
+    /// Shows or hides the tasks `ids` in the open level, or at the base. A pick that is hidden goes.
+    fn fold(&mut self, ids: &BTreeSet<u64>, unfold: bool) {
+        match unfold {
+            true => self.levels.unfold(ids, &self.input),
+            false => self.levels.fold(ids, &self.input),
+        }
+        self.wires_for = None;
+        self.multi.retain(|id| self.levels.shows(*id));
+        if self.selected.is_some_and(|id| !self.levels.shows(id)) {
+            self.selected = self.multi.last().copied();
+        }
+    }
+
+    /// The bridge under the pointer at `at` of the page: the two tasks it joins. Not under a card.
+    fn bridge_at(
+        &self,
+        at: egui::Pos2,
+        area: egui::Rect,
+        meta: &MetadataFrame,
+    ) -> Option<(u64, u64)> {
+        if !self.settings.wires || self.front().hovered_node().is_some() {
+            return None;
+        }
+        let wires = self.lifts.last().map_or(&self.wires, |l| &l.wires);
+        let p = meta.screen_to_canvas_pos(at - area.left_top().to_vec2());
+        let far = |w: &route::Wire| route::distance(&w.points, (p.x, p.y));
+        let near = wires.iter().filter(|w| w.bridge).map(|w| (far(w), w));
+        let (far, w) = near.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        (far * meta.canvas_to_screen_size(1.0) <= BRIDGE_REACH).then_some((w.from, w.to))
+    }
+
+    /// Says what a bridge under the pointer hides, and unfolds it at a double click. Returns whether one is
+    /// there: a click on it is no click on empty space.
+    fn bridge_ui(&mut self, ui: &egui::Ui, graph: &egui::Response, meta: &MetadataFrame) -> bool {
+        let at = graph.hover_pos();
+        let Some((a, b)) = at.and_then(|p| self.bridge_at(p, graph.rect, meta)) else {
+            return false;
+        };
+        let mut ids = model::between(&self.input, a, b);
+        ids.retain(|id| !self.levels.shows(*id));
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        let hint = match ids.len() {
+            1 => "1 task between: double click unfolds it".to_string(),
+            n => format!("{n} tasks between: double click unfolds them"),
+        };
+        graph.clone().on_hover_text_at_pointer(hint);
+        if graph.double_clicked() {
+            self.fold(&ids, true);
+            ui.ctx().request_repaint();
+        }
+        true
     }
 
     /// The block `new task` of the menu of the task `t`. Returns how the task that is asked for is linked with it.
@@ -2926,7 +3062,10 @@ impl App {
         if !marked.is_empty() {
             return Some(model::cones(&self.input, &marked));
         }
-        let filtered = self.filtered();
+        let mut filtered = self.filtered();
+        if self.filters.cut().is_empty() {
+            self.drop_faded(&mut filtered);
+        }
         (filtered.len() < self.input.nodes.len()).then_some(filtered)
     }
 
@@ -2936,7 +3075,16 @@ impl App {
         if !self.cli_highlight.is_empty() {
             return Some(self.cli_highlight.clone());
         }
-        self.levels.data().cloned()
+        let mut data = self.levels.data().cloned()?;
+        self.drop_faded(&mut data);
+        Some(data)
+    }
+
+    /// Takes out what is unfolded in the open level and passes no filter of the open levels.
+    fn drop_faded(&self, ids: &mut HashSet<u64>) {
+        if let Some(l) = self.levels.top() {
+            ids.retain(|id| !l.faded.contains(id));
+        }
     }
 
     /// A click on a tag chip of the details: a level of this tag opens. It is one value, with nothing to pick
@@ -3052,15 +3200,23 @@ impl App {
         if self.view == View::Areas {
             // the cards move every frame: straight wires are cheap, so they are made each time
             // and two between the same cards would be one line: the one that blocks is drawn
-            let edges = if self.areas.links {
-                let (mut edges, causes) = self.links(&self.drawn_ids());
+            let shown = self.drawn_ids();
+            let (edges, bridges) = if self.areas.links {
+                let (mut edges, causes) = self.links(&shown);
                 let joined: HashSet<_> = edges.iter().map(|(a, b)| (*b, *a)).collect();
                 edges.extend(causes.into_iter().filter(|c| !joined.contains(c)));
-                edges
+                // only a fold hides a task here, and without one there is nothing to look for
+                let bridges = match self.levels.hidden().is_empty() {
+                    true => Vec::new(),
+                    false => model::bridges(&self.input, &shown),
+                };
+                edges.extend(&bridges);
+                (edges, bridges)
             } else {
-                Vec::new()
+                (Vec::new(), Vec::new())
             };
             self.wires = route::straight(&cards, &edges);
+            route::mark(&mut self.wires, &bridges);
             self.wires_for = None;
         } else if self.wires_for.as_ref() != Some(&at) {
             self.wires = if self.view == View::Tags {
@@ -3073,21 +3229,27 @@ impl App {
         }
     }
 
-    /// The wires of the links between the tasks `shown`, whose `cards` stand in a tree.
+    /// The wires of the links between the tasks `shown`, whose `cards` stand in a tree, and of the bridges:
+    /// where one blocks another only through folded tasks.
     fn tree_wires(&self, cards: &[route::Card], shown: &HashSet<u64>) -> Vec<route::Wire> {
         let (mut edges, causes) = self.links(shown);
         // a link to where the task came from may go back to the left, beside the one that blocks
         let x = |id: &u64| cards.iter().find(|c| c.id == *id).map_or(0.0, |c| c.x0);
         let (on, back): (Vec<_>, Vec<_>) = causes.into_iter().partition(|(a, b)| x(a) < x(b));
         edges.extend(on);
+        let bridges = model::bridges(&self.input, shown);
+        edges.extend(&bridges);
         let mut wires = route::route(cards, &edges);
+        route::mark(&mut wires, &bridges);
         wires.append(&mut route::both_ways(cards, &back));
         wires
     }
 
     /// The tasks drawn on the ground.
     fn drawn_ids(&self) -> HashSet<u64> {
-        self.built_for.iter().copied().collect()
+        let hidden = self.levels.hidden();
+        let ids = self.built_for.iter().filter(|id| !hidden.contains(id));
+        ids.copied().collect()
     }
 
     /// The links between the tasks `shown`: what blocks what, and what came from what. Of two links
@@ -3267,8 +3429,13 @@ impl App {
         };
         for w in wires {
             let lit = bright(w);
-            let cause = causes.get(&(w.from, w.to));
-            let color = cause.copied().unwrap_or(colors().wire);
+            let cause = causes.get(&(w.from, w.to)).filter(|_| !w.bridge);
+            let plain = if w.bridge {
+                colors().muted
+            } else {
+                colors().wire
+            };
+            let color = cause.copied().unwrap_or(plain);
             let color = if lit {
                 color
             } else {
@@ -3299,7 +3466,11 @@ impl App {
             let stroke = egui::Stroke::new(width, color);
             // a link of a rework is not in `tf.md` yet
             let new = !tags && self.input.new_links.contains(&(w.from, w.to));
-            if cause.is_some() || new {
+            if w.bridge {
+                // short dashes far apart: what is between is folded away
+                let (dash, gap) = ((4.0 * z).max(2.0), (8.0 * z).max(3.0));
+                out.extend(egui::Shape::dashed_line(&shaft, stroke, dash, gap));
+            } else if cause.is_some() || new {
                 // from far away the dashes keep a size the eye can tell apart
                 let (dash, gap) = ((8.0 * z).max(3.0), (5.0 * z).max(2.0));
                 out.extend(egui::Shape::dashed_line(&shaft, stroke, dash, gap));
@@ -7136,7 +7307,8 @@ impl eframe::App for App {
             let ctrl = mac && ui.input(|i| i.modifiers.ctrl);
             let right = out.response.secondary_clicked() || ctrl && out.response.clicked();
             self.menu_ui(ui, &out.response, right.then_some(card.filter(|_| !window)));
-            let mut clicked = menu || right;
+            let bridge = !menu && !right && !window && self.bridge_ui(ui, &out.response, &drawn);
+            let mut clicked = menu || right || bridge;
             let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             let copies = self.spot_ui(ui, &out.response, &drawn);
             for c in out.changes.iter().filter(|_| !(menu || right)) {
@@ -8344,6 +8516,14 @@ mod tests {
     const FOUR: &str = r#"{"nodes":[{"id":1,"title":"a","state":"todo"},
         {"id":2,"title":"b","state":"backlog","type":"bug"},{"id":3,"title":"c","state":"done"},
         {"id":4,"title":"d","state":"todo"}],"edges":[[1,2],[2,3]]}"#;
+
+    /// Focuses the task with its cones unfolded.
+    fn focus_wide(app: &mut App, id: u64, now: f64) {
+        app.focus_on(id, now);
+        for side in [Side::Left, Side::Right] {
+            app.fold(&model::half(&app.input, id, side), true);
+        }
+    }
 
     /// The focused task, when there is one.
     fn one(app: &App) -> Option<u64> {
@@ -10087,6 +10267,7 @@ mod tests {
                 from,
                 to,
                 points: vec![(0.0, 0.0), (200.0, 0.0)],
+                bridge: false,
             };
             let mut out = Vec::new();
             let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 100.0));
@@ -11883,6 +12064,7 @@ mod tests {
         assert_eq!(lit(&app), Some(BTreeSet::from([1, 2, p1, p2, q1])));
         app.focus_on(p1, 1.0);
         assert_eq!(one(&app), Some(p1));
+        app.levels.base();
         // the search finds it by its title, never by the digits of its id
         app.filters.text.query = "second".into();
         assert_eq!(app.filtered(), HashSet::from([p2]));
@@ -12118,7 +12300,7 @@ mod tests {
     fn a_focus_lifts_every_generation_and_the_view_goes_to_all_of_them() {
         let mut app = chain();
         let ground = spots(&app.graph);
-        app.focus_on(8, 0.0);
+        focus_wide(&mut app, 8, 0.0);
         app.raise(0.0);
         assert_eq!(lifted(&app), BTreeSet::from_iter(1..=8));
         let at = ends(&app);
@@ -12128,33 +12310,33 @@ mod tests {
         let (task, all) = app.flight_bounds().unwrap();
         assert_eq!(inside(&app, task), BTreeSet::from([8]));
         assert_eq!(inside(&app, all), lifted(&app));
-        // a focus inside the level has only what is there
-        app.focus_on(1, 0.0);
+        // a focus inside the level unfolds its cones there
+        focus_wide(&mut app, 1, 0.0);
         app.raise(0.0);
         assert_eq!(
             (app.lifts.len(), lifted(&app)),
             (2, BTreeSet::from_iter(1..=8))
         );
         app.levels.base();
-        app.focus_on(1, 0.0);
+        focus_wide(&mut app, 1, 0.0);
         app.raise(0.0);
         assert_eq!(lifted(&app), BTreeSet::from_iter(1..=8));
         // the cones only: 4 and 5 are in none of 6, once the chain is cut there
         app.input.edges = vec![(1, 2), (2, 3), (6, 7), (7, 8)];
         app.updates += 1;
         app.levels.base();
-        app.focus_on(7, 0.0);
+        focus_wide(&mut app, 7, 0.0);
         app.raise(3.0);
         assert_eq!(lifted(&app), BTreeSet::from([6, 7, 8]));
-        // every task of a session is there, with its own cones
+        // every task of a session is there, with folded cones
         app.levels.base();
         assert!(app.open_focus(BTreeSet::from([1, 7]), None, 4.0));
         app.raise(4.0);
-        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3, 6, 7, 8]));
+        assert_eq!(lifted(&app), BTreeSet::from([1, 7]));
         // the areas have the same layer, the tags and a replay have none
         app.view = View::Areas;
         app.raise(5.0);
-        assert_eq!(lifted(&app).len(), 6);
+        assert_eq!(lifted(&app).len(), 2);
         app.view = View::Tags;
         app.raise(6.0);
         assert!(app.lifts.is_empty());
@@ -12167,6 +12349,108 @@ mod tests {
         assert_eq!(spots(&app.graph), ground, "the ground never moves");
     }
 
+    /// What the menu of the task `id` offers under `cones`; a click on the one with `click` in it is made.
+    fn cones_menu(app: &mut App, id: u64, click: &str) -> Vec<String> {
+        let names = std::cell::RefCell::new(None);
+        let texts = click_text(click, |ui| {
+            let asked = app.cones_ui(ui, id);
+            if asked.is_some() {
+                *names.borrow_mut() = asked;
+            }
+        });
+        if let Some((side, unfold)) = names.take() {
+            app.fold(&model::half(&app.input, id, side), unfold);
+        }
+        let texts = texts.into_iter().map(|t| t.0);
+        texts.filter(|t| t.contains("cone (")).collect()
+    }
+
+    #[test]
+    fn the_menu_unfolds_and_folds_each_half_of_the_cones_of_a_task() {
+        let mut app = chain();
+        app.focus_on(5, 0.0);
+        app.raise(0.0);
+        assert_eq!(lifted(&app), BTreeSet::from([5]), "a layer opens folded");
+        let offers = cones_menu(&mut app, 5, "unfold left cone (4)");
+        assert_eq!(offers, ["unfold left cone (4)", "unfold right cone (3)"]);
+        app.raise(0.0);
+        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3, 4, 5]));
+        // from an unfolded task: the focused one stays
+        cones_menu(&mut app, 2, "unfold right cone (3)");
+        assert_eq!(app.levels.data().unwrap().len(), 8);
+        cones_menu(&mut app, 2, "fold right cone (5)");
+        assert_eq!(app.levels.data(), Some(&HashSet::from([1, 2, 5])));
+        app.raise(0.0);
+        let bridges: Vec<_> = app.lifts[0].wires.iter().filter(|w| w.bridge).collect();
+        assert_eq!((bridges.len(), bridges[0].from, bridges[0].to), (1, 2, 5));
+        assert!(
+            ends(&app)[&2].0 < ends(&app)[&5].0,
+            "the blocker is on the left"
+        );
+    }
+
+    #[test]
+    fn a_fold_at_the_base_hides_the_cards_and_keeps_their_places() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        let (at, kept) = (spots(&app.graph), drawn(&app));
+        app.click(4, false);
+        cones_menu(&mut app, 6, "fold left cone (5)");
+        draw(&mut app, &ctx, 1.0, 1.2);
+        assert_eq!(app.cards().len(), 3);
+        assert_eq!((app.ground().len(), app.selected), (3, None));
+        assert_eq!((spots(&app.graph), drawn(&app)), (at.clone(), kept));
+        assert!(app.wires.iter().all(|w| w.from > 5));
+        // a search finds them all the same, and a layer shows them
+        assert_eq!(app.filtered().len(), app.input.nodes.len());
+        app.focus_on(3, 2.0);
+        draw(&mut app, &ctx, 2.0, 4.0);
+        assert_eq!(lifted(&app), BTreeSet::from([3]));
+        press(&mut app, &ctx, 4.1, &[egui::Key::R]);
+        draw(&mut app, &ctx, 4.2, 6.0);
+        assert!(app.levels.hidden().is_empty() && app.cards().len() == 8);
+    }
+
+    #[test]
+    fn a_double_click_on_a_bridge_unfolds_what_is_between_and_one_click_leaves_the_layer_open() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.open_focus(BTreeSet::from([2, 6]), None, 1.0);
+        draw(&mut app, &ctx, 1.0, 3.0);
+        let wire = app.lifts[0].wires.iter().find(|w| w.bridge).unwrap();
+        let (a, b) = (wire.points[0], wire.points[1]);
+        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let at = egui::pos2((a.0 + b.0) / 2.0 * zoom + x, (a.1 + b.1) / 2.0 * zoom + y);
+        // the first click comes alone, the second makes the double one
+        click_at(&mut app, &ctx, at);
+        assert_eq!(app.levels.data().map(|d| d.len()), Some(2));
+        assert!(!app.unmarked, "it is no click on empty space");
+        click_at(&mut app, &ctx, at);
+        assert_eq!(app.levels.data().map(|d| d.len()), Some(5));
+        draw(&mut app, &ctx, 4.0, 6.0);
+        assert_eq!(lifted(&app), BTreeSet::from_iter(2..=6));
+        assert!(!app.lifts[0].wires.iter().any(|w| w.bridge));
+    }
+
+    #[test]
+    fn an_unfolded_task_that_no_filter_lets_through_is_faded() {
+        let mut app = app(FOUR);
+        app.look = None;
+        let cut = Cut {
+            chips: model::Chips {
+                bug: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(app.open_filter(cut, 0.0));
+        assert_eq!(app.levels.data(), Some(&HashSet::from([2])));
+        app.fold(&model::half(&app.input, 2, Side::Left), true);
+        app.raise(0.0);
+        assert_eq!(lifted(&app), BTreeSet::from([1, 2]));
+        assert_eq!(lit(&app), Some(BTreeSet::from([2])));
+    }
+
     #[test]
     fn a_layer_leaves_the_kept_layout_as_it_is_and_goes_with_the_focus() {
         let ctx = egui::Context::default();
@@ -12177,7 +12461,7 @@ mod tests {
         }
         let kept = |app: &App| BTreeMap::from_iter(app.layout.of(View::Tree).at.clone());
         let (before, ground) = (kept(&app), spots(&app.graph));
-        app.focus_on(8, 0.0);
+        focus_wide(&mut app, 8, 0.0);
         frame(&mut app, &ctx, Vec::new());
         frame(&mut app, &ctx, Vec::new());
         assert_eq!(lifted(&app).len(), 8);
@@ -12215,7 +12499,7 @@ mod tests {
             }
         };
         // up: 1 is on the page, so the cards wait for no zoom
-        app.focus_on(1, 1.0);
+        focus_wide(&mut app, 1, 1.0);
         press(&mut app, &ctx, 1.0, &[]);
         assert_eq!(spots(app.front())[&8], ground[&8], "on the ground still");
         press(&mut app, &ctx, 1.25, &[]);
@@ -12239,13 +12523,13 @@ mod tests {
         // from a focus to one outside of it the shade stays, and what is in both moves
         app.input.edges = vec![(1, 2), (1, 3), (5, 3), (5, 6)];
         app.updates += 1;
-        app.focus_on(1, 3.0);
+        focus_wide(&mut app, 1, 3.0);
         run(&mut app, 3.0, 5.0);
         assert!(app.motion.is_none());
         assert_eq!(spots(app.front()), ends(&app));
         assert_eq!(app.wires_seen(5.0), 1.0);
         let first = ends(&app);
-        app.focus_on(5, 5.0);
+        focus_wide(&mut app, 5, 5.0);
         press(&mut app, &ctx, 5.0, &[]);
         assert_eq!((app.shade(5.0), app.lifts.len()), (1.0, 1));
         let start = app.air(5.0);
@@ -12302,7 +12586,7 @@ mod tests {
     #[test]
     fn a_layer_has_only_what_is_drawn() {
         let mut app = app(FOUR);
-        app.focus_on(3, 0.0);
+        focus_wide(&mut app, 3, 0.0);
         app.unpick();
         // a preview on the level only fades: 1 is the only todo task of it
         app.filters.chips.todo = true;
@@ -12415,7 +12699,7 @@ mod tests {
         let mut app = filtered_page(&ctx);
         app.input.edges.retain(|e| *e != (4, 5));
         app.updates += 1;
-        app.focus_on(8, 1.0);
+        focus_wide(&mut app, 8, 1.0);
         draw(&mut app, &ctx, 1.0, 3.0);
         let focus = BTreeSet::from([1, 5, 6, 7, 8]);
         assert_eq!(lifted(&app), focus);
@@ -12450,7 +12734,7 @@ mod tests {
     fn a_click_beside_the_layer_goes_to_the_base_and_one_inside_keeps_it() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
-        app.focus_on(8, 1.0);
+        focus_wide(&mut app, 8, 1.0);
         draw(&mut app, &ctx, 1.0, 3.0);
         app.focus_on(7, 3.0);
         draw(&mut app, &ctx, 3.0, 5.0);
@@ -12599,7 +12883,7 @@ mod tests {
             );
         };
         beside(&mut app, "8");
-        app.focus_on(8, 1.0);
+        focus_wide(&mut app, 8, 1.0);
         beside(&mut app, "8");
         assert!(text_at(&mut app, &ctx, "1 of 8").is_some());
         level(&mut app, "t");
@@ -12631,8 +12915,7 @@ mod tests {
     fn a_level_has_the_chips_of_what_opened_it() {
         let app = app(FOUR);
         let text = |by| {
-            let set = HashSet::new();
-            let values = app.layer_values(Some(&levels::Level { by, set, about: 0 }));
+            let values = app.layer_values(Some(&levels::Level::new(by)));
             values.into_iter().map(|v| v.0).collect::<Vec<_>>()
         };
         let cut = Cut {
@@ -12726,7 +13009,7 @@ mod tests {
     #[test]
     fn a_layer_follows_the_tasks_and_the_focused_card_stays() {
         let mut app = app(FOUR);
-        app.focus_on(2, 0.0);
+        focus_wide(&mut app, 2, 0.0);
         app.raise(0.0);
         let at = ends(&app)[&2];
         app.flight = None;
@@ -12735,7 +13018,11 @@ mod tests {
         app.apply(serde_json::from_str(&more).unwrap());
         app.hold_focus();
         app.raise(1.0);
-        assert_eq!(lifted(&app), BTreeSet::from([1, 2, 3, 4]));
+        assert_eq!(
+            lifted(&app),
+            BTreeSet::from([1, 2, 3]),
+            "a new blocker is folded"
+        );
         assert_eq!(ends(&app)[&2], at);
         assert_eq!(app.flight, None);
     }
@@ -12854,7 +13141,7 @@ mod tests {
             for _ in 0..3 {
                 frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at(800.0))]);
             }
-            app.focus_on(2, 0.0);
+            focus_wide(&mut app, 2, 0.0);
             frame(&mut app, &ctx, Vec::new());
             assert_eq!((one(&app), lifted(&app).len()), (two, 3), "{name}");
             for events in hand {
@@ -13176,8 +13463,8 @@ mod tests {
     fn a_hover_and_a_pick_change_the_open_level_only() {
         let ctx = egui::Context::default();
         let mut app = chain();
-        app.focus_on(8, 0.0);
-        app.focus_on(7, 0.0);
+        focus_wide(&mut app, 8, 0.0);
+        focus_wide(&mut app, 7, 0.0);
         app.raise(0.0);
         assert_eq!(app.lifts.len(), 2);
         app.unpick();

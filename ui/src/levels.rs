@@ -6,7 +6,7 @@
 //! each update (`Levels::refresh`), so a new task joins the levels it belongs to. This module has no
 //! state of the page and draws nothing: the same calls give the same levels.
 
-use crate::model::{self, Chips, Facet, Input, Presets, Span, Values};
+use crate::model::{self, Chips, Facet, Input, Presets, Side, Span, Values};
 use crate::seen::Path;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -75,69 +75,134 @@ pub enum By {
     Filter(Cut),
 }
 
+/// A level as a recipe: what opened it, and the tasks that the owner unfolded in it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Recipe {
+    pub by: By,
+    #[serde(default)]
+    pub unfolded: BTreeSet<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Level {
     pub by: By,
-    /// Its tasks.
+    /// The tasks of the cones that the owner unfolded: every level opens with folded ones.
+    unfolded: BTreeSet<u64>,
+    /// Its tasks: the ones it is about and the unfolded ones. The next level works with them.
     pub set: HashSet<u64>,
-    /// How many tasks it is about (`up`), counted with the set.
-    pub about: usize,
+    /// The unfolded tasks that a filter of the open levels leaves out.
+    pub faded: HashSet<u64>,
+    /// The tasks it is about: the focused ones, or what the filter found. They are never folded.
+    about: BTreeSet<u64>,
 }
 
 impl Level {
-    fn new(by: By, set: HashSet<u64>) -> Level {
-        let mut level = Level { by, set, about: 0 };
-        level.about = level.up().len();
-        level
+    pub fn new(by: By) -> Level {
+        Level::of(Recipe {
+            by,
+            unfolded: BTreeSet::new(),
+        })
     }
 
-    /// Its numbers as its chip has them: the focused tasks of all that are lifted, or what a filter
-    /// found, which is all its level has.
+    fn of(recipe: Recipe) -> Level {
+        Level {
+            by: recipe.by,
+            unfolded: recipe.unfolded,
+            set: HashSet::new(),
+            faded: HashSet::new(),
+            about: BTreeSet::new(),
+        }
+    }
+
+    fn recipe(&self) -> Recipe {
+        Recipe {
+            by: self.by.clone(),
+            unfolded: self.unfolded.clone(),
+        }
+    }
+
+    /// Counts its tasks again. `below` are the levels it stands on, which are counted.
+    fn count_on(&mut self, below: &[Level], input: &Input) {
+        self.about = tasks(&self.by, input, below.last().map(|l| &l.set));
+        let nodes = input.nodes.iter().map(|t| t.id);
+        let open: HashSet<u64> = nodes.filter(|id| self.unfolded.contains(id)).collect();
+        self.set = open.iter().chain(&self.about).copied().collect();
+        let all = below.iter().chain([&*self]);
+        let pass = all.fold(open.clone(), |left, l| match &l.by {
+            By::Filter(cut) if !left.is_empty() => cut.pass(input, Some(&left)),
+            _ => left,
+        });
+        let left_out = |id: &u64| !pass.contains(id) && !self.about.contains(id);
+        self.faded = open.into_iter().filter(left_out).collect();
+    }
+
+    /// Its number as its chip has it: the tasks it is about, of all that it shows when cones are unfolded.
     pub fn count(&self) -> String {
-        match self.by {
-            By::Focus { .. } => format!("{} of {}", self.about, self.set.len()),
-            By::Filter(_) => self.set.len().to_string(),
+        match (self.about.len(), self.set.len()) {
+            (n, all) if n == all => n.to_string(),
+            (n, all) => format!("{n} of {all}"),
         }
     }
 
     /// What the numbers of `count` are, in words.
     pub fn count_says(&self) -> String {
-        let (n, all) = (self.about, self.set.len());
-        match self.by {
-            By::Focus { .. } => {
-                format!(
-                    "{n} focused, {all} in the level with all that they need and that needs them"
-                )
-            }
-            By::Filter(_) => format!("{all} found"),
+        let (n, all) = (self.about.len(), self.set.len());
+        let what = match self.by {
+            By::Focus { .. } => "focused",
+            By::Filter(_) => "found",
+        };
+        match n == all {
+            true => format!("{n} {what}"),
+            false => format!("{n} {what}, {all} shown with the unfolded cones"),
         }
     }
 
-    /// The tasks the level is about: the focused ones without their cones, or all that a
-    /// filter found.
-    pub fn up(&self) -> BTreeSet<u64> {
-        match &self.by {
-            By::Focus { ids, .. } => {
-                let held = ids.iter().filter(|id| self.set.contains(id));
-                held.copied().collect()
-            }
-            By::Filter(_) => self.set.iter().copied().collect(),
-        }
+    /// The tasks the level is about: the focused ones, or all that a filter found; no unfolded one.
+    pub fn up(&self) -> &BTreeSet<u64> {
+        &self.about
     }
+}
+
+/// How much of a cone of a task is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cone {
+    /// So many tasks of it are hidden.
+    Folded(usize),
+    /// All of it is shown, and so many of its tasks can be folded.
+    Open(usize),
+    /// All of it is what the level is about, which is never folded.
+    Held,
+    /// The task has none on this side.
+    Empty,
 }
 
 /// The branch has `DEPTH` levels already: nothing was opened.
 #[derive(Debug, PartialEq)]
 pub struct Full;
 
-/// The tasks of a level made by `by` on the level `below` (the base with None).
-fn tasks(by: &By, input: &Input, below: Option<&HashSet<u64>>) -> HashSet<u64> {
+/// The tasks a level made by `by` on the level `below` (the base with None) is about.
+fn tasks(by: &By, input: &Input, below: Option<&HashSet<u64>>) -> BTreeSet<u64> {
     match by {
-        By::Filter(cut) => cut.pass(input, below),
+        By::Filter(cut) => cut.pass(input, below).into_iter().collect(),
         By::Focus { ids, .. } => {
-            let mut set = model::cones(input, ids);
-            set.retain(|id| below.is_none_or(|b| b.contains(id)));
-            set
+            let there = input.nodes.iter().map(|t| t.id);
+            let there = there.filter(|id| ids.contains(id));
+            there
+                .filter(|id| below.is_none_or(|b| b.contains(id)))
+                .collect()
+        }
+    }
+}
+
+/// Counts the tasks of all `levels`, the lowest first. A focus whose tasks are all gone closes, with the
+/// levels above it.
+fn count(levels: &mut Vec<Level>, input: &Input) {
+    for i in 0..levels.len() {
+        let (below, rest) = levels.split_at_mut(i);
+        rest[0].count_on(below, input);
+        if matches!(rest[0].by, By::Focus { .. }) && rest[0].about.is_empty() {
+            levels.truncate(i);
+            return;
         }
     }
 }
@@ -169,6 +234,8 @@ pub struct Levels {
     branches: Vec<Branch>,
     /// The first branch is the current one; else the page is at the base with no branch.
     current: bool,
+    /// The tasks folded away at the base. A level from the base finds them all the same.
+    hidden: BTreeSet<u64>,
     /// Counts the changes.
     pub changes: u64,
 }
@@ -177,7 +244,7 @@ impl Levels {
     /// The branches as what opened their levels, and whether the first one is open.
     pub fn paths(&self) -> (Vec<Path>, bool) {
         let path = |b: &Branch| Path {
-            levels: b.levels.iter().map(|l| l.by.clone()).collect(),
+            levels: b.levels.iter().map(Level::recipe).collect(),
             at: b.at,
         };
         (self.branches.iter().map(path).collect(), self.current)
@@ -185,9 +252,8 @@ impl Levels {
 
     /// The levels of `paths` (another page). They have no tasks before `refresh` counts them.
     pub fn of(paths: Vec<Path>, current: bool) -> Levels {
-        let level = |by| Level::new(by, HashSet::new());
         let branch = |p: Path| {
-            let levels: Vec<Level> = p.levels.into_iter().take(DEPTH).map(level).collect();
+            let levels: Vec<Level> = p.levels.into_iter().take(DEPTH).map(Level::of).collect();
             let at = p.at.min(levels.len());
             Branch { levels, at }
         };
@@ -198,6 +264,7 @@ impl Levels {
             current: current && !branches.is_empty(),
             branches,
             changes: 1,
+            ..Default::default()
         }
     }
 
@@ -236,8 +303,8 @@ impl Levels {
         if below.len() >= DEPTH {
             return Err(Full);
         }
-        let set = tasks(&by, input, self.data());
-        let level = Level::new(by, set);
+        let mut level = Level::new(by);
+        level.count_on(&below, input);
         match self.branches.first_mut().filter(|_| self.current) {
             Some(b) if b.at == b.levels.len() => {
                 b.levels.push(level);
@@ -292,13 +359,14 @@ impl Levels {
         if !outside {
             return self.open(by, input);
         }
-        let set = tasks(&by, input, None);
+        let mut level = Level::new(by);
+        level.count_on(&[], input);
         let only_a_focus =
             |b: &Branch| matches!(&b.levels[..], [l] if matches!(l.by, By::Focus { .. }));
         if self.branches.first().is_some_and(only_a_focus) {
             self.branches.remove(0);
         }
-        self.start(vec![Level::new(by, set)]);
+        self.start(vec![level]);
         self.changes += 1;
         Ok(())
     }
@@ -435,27 +503,82 @@ impl Levels {
     pub fn refresh(&mut self, input: &Input, now: u64) {
         self.changes += 1;
         let there: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+        self.hidden.retain(|id| there.contains(id));
         for b in &mut self.branches {
-            let mut below: Option<HashSet<u64>> = None;
-            let mut stays = b.levels.len();
-            for (i, l) in b.levels.iter_mut().enumerate() {
+            for l in &mut b.levels {
+                l.unfolded.retain(|id| there.contains(id));
                 match &mut l.by {
                     By::Focus { ids, .. } => ids.retain(|id| there.contains(id)),
                     By::Filter(cut) => *cut = std::mem::take(cut).at(now),
                 }
-                l.set = tasks(&l.by, input, below.as_ref());
-                l.about = l.up().len();
-                if matches!(l.by, By::Focus { .. }) && l.about == 0 {
-                    stays = i;
-                    break;
-                }
-                below = Some(l.set.clone());
             }
-            b.levels.truncate(stays);
-            b.at = b.at.min(stays);
+            count(&mut b.levels, input);
+            b.at = b.at.min(b.levels.len());
         }
         self.current &= self.branches.first().is_some_and(|b| !b.levels.is_empty());
         self.branches.retain(|b| !b.levels.is_empty());
+    }
+
+    /// The tasks folded away at the base; they are hidden only there.
+    pub fn hidden(&self) -> &BTreeSet<u64> {
+        &self.hidden
+    }
+
+    /// The same, of another page.
+    pub fn hide(&mut self, ids: BTreeSet<u64>) {
+        self.hidden = ids;
+        self.changes += 1;
+    }
+
+    /// Whether the open level, or the base, shows the task.
+    pub fn shows(&self, id: u64) -> bool {
+        match self.data() {
+            Some(set) => set.contains(&id),
+            None => !self.hidden.contains(&id),
+        }
+    }
+
+    /// How much of the cone of the task `id` on the `side` the open level, or the base, shows.
+    pub fn cone(&self, id: u64, side: Side, input: &Input) -> Cone {
+        let cone = model::half(input, id, side);
+        let hidden = cone.iter().filter(|t| !self.shows(**t)).count();
+        let held = |t: &&u64| self.top().is_some_and(|l| l.about.contains(t));
+        let free = cone.iter().filter(|t| !held(t)).count();
+        match (cone.is_empty(), hidden, free) {
+            (true, ..) => Cone::Empty,
+            (_, 0, 0) => Cone::Held,
+            (_, 0, n) => Cone::Open(n),
+            (_, n, _) => Cone::Folded(n),
+        }
+    }
+
+    /// Shows the tasks `ids` in the open level, or at the base, also the ones the level below does not have.
+    pub fn unfold(&mut self, ids: &BTreeSet<u64>, input: &Input) {
+        self.change(input, |set, base| match base {
+            true => set.retain(|id| !ids.contains(id)),
+            false => set.extend(ids),
+        });
+    }
+
+    /// Hides the tasks `ids` there; what the level is about stays.
+    pub fn fold(&mut self, ids: &BTreeSet<u64>, input: &Input) {
+        self.change(input, |set, base| match base {
+            true => set.extend(ids),
+            false => set.retain(|id| !ids.contains(id)),
+        });
+    }
+
+    /// Changes the unfolded tasks of the open level, or the hidden ones of the base (then `f` gets true).
+    /// Everything of the branch is counted again: levels above the open one may be kept.
+    fn change(&mut self, input: &Input, f: impl FnOnce(&mut BTreeSet<u64>, bool)) {
+        self.changes += 1;
+        let open = self.branches.first_mut().filter(|_| self.current);
+        let Some(b) = open.filter(|b| b.at > 0) else {
+            return f(&mut self.hidden, true);
+        };
+        f(&mut b.levels[b.at - 1].unfolded, false);
+        count(&mut b.levels, input);
+        b.at = b.at.min(b.levels.len());
     }
 }
 
@@ -503,6 +626,14 @@ mod tests {
         l.focus(ids, None, &input()).unwrap();
     }
 
+    /// Focuses the tasks with their cones unfolded.
+    fn focus_wide(l: &mut Levels, id: u64) {
+        focus(l, &[id]);
+        for side in [Side::Left, Side::Right] {
+            l.unfold(&model::half(&input(), id, side), &input());
+        }
+    }
+
     fn data(l: &Levels) -> Option<BTreeSet<u64>> {
         l.data().map(|d| d.iter().copied().collect())
     }
@@ -516,6 +647,8 @@ mod tests {
         let mut l = levels();
         assert_eq!(data(&l), None, "the base is every task");
         focus(&mut l, &[2]);
+        assert_eq!(data(&l), set(&[2]), "only what is shown");
+        focus_wide(&mut l, 2);
         assert_eq!(data(&l), set(&[1, 2, 3]));
         l.open(text("t8"), &input()).unwrap();
         assert_eq!(data(&l), set(&[]), "8 is not in the focus");
@@ -539,7 +672,7 @@ mod tests {
     #[test]
     fn the_levels_are_the_same_in_another_page() {
         let mut l = levels();
-        focus(&mut l, &[2]);
+        focus_wide(&mut l, 2);
         l.open(By::Filter(bugs()), &input()).unwrap();
         // a branch beside it, and the filter above the open level is kept
         l.go(0, 1, true);
@@ -581,7 +714,7 @@ mod tests {
     #[test]
     fn a_filter_that_is_taken_back_closes_its_level_and_the_ones_above() {
         let mut l = levels();
-        focus(&mut l, &[2]);
+        focus_wide(&mut l, 2);
         l.open(By::Filter(bugs()), &input()).unwrap();
         l.open(text("t2"), &input()).unwrap();
         let used = l.cuts().find(|(_, c)| c.uses(Facet::Kind));
@@ -599,15 +732,9 @@ mod tests {
         focus(&mut l, &[2]);
         focus(&mut l, &[2]);
         assert_eq!(l.shown().len(), 1, "the same focus is no new level");
-        let mut wide = input();
-        wide.edges.push((1, 4));
-        l.focus(BTreeSet::from([1]), None, &wide).unwrap();
-        assert_eq!(l.shown().len(), 2);
-        assert_eq!(
-            data(&l),
-            set(&[1, 2, 3]),
-            "inside: 4 is not in the level below"
-        );
+        focus_wide(&mut l, 2);
+        focus(&mut l, &[1]);
+        assert_eq!((l.shown().len(), data(&l)), (2, set(&[1])));
         focus(&mut l, &[7]);
         assert_eq!((l.branches.len(), data(&l)), (2, set(&[7])));
         focus(&mut l, &[8]);
@@ -730,21 +857,76 @@ mod tests {
     #[test]
     fn an_update_counts_every_level_again() {
         let mut l = levels();
-        focus(&mut l, &[2]);
+        focus_wide(&mut l, 2);
         l.open(By::Filter(bugs()), &input()).unwrap();
         let mut next = input();
         next.edges.push((8, 2));
         l.refresh(&next, 0);
-        assert_eq!(data(&l), set(&[2, 8]), "it joins both levels");
-        next.edges.push((4, 1));
+        assert_eq!(data(&l), set(&[2]), "a new blocker is folded");
+        next.nodes[0].kind = model::Kind::Bug;
         l.refresh(&next, 0);
-        assert_eq!(data(&l), set(&[2, 4, 8]), "a blocker of a blocker too");
+        assert_eq!(data(&l), set(&[1, 2]), "it matches now");
         let counts: Vec<String> = l.shown().iter().map(Level::count).collect();
-        assert_eq!(counts, ["1 of 5", "3"]);
+        assert_eq!(counts, ["1 of 3", "2"]);
+        next.nodes.retain(|t| t.id != 1);
+        l.refresh(&next, 0);
+        assert_eq!(l.shown()[0].count(), "1 of 2");
         next.nodes.retain(|t| t.id != 2);
         l.refresh(&next, 0);
         assert_eq!(data(&l), None);
         assert!(l.is_empty(), "the focus and what is above it close");
+    }
+
+    #[test]
+    fn a_cone_is_unfolded_and_folded_whole_and_what_the_level_is_about_stays() {
+        let input = input();
+        let half = |id, side| model::half(&input, id, side);
+        let mut l = levels();
+        // the bugs are 2, 4, 6 and 8; 1 is under no filter of the level
+        l.open(By::Filter(bugs()), &input).unwrap();
+        assert_eq!(l.cone(2, Side::Left, &input), Cone::Folded(1));
+        assert_eq!(l.cone(7, Side::Left, &input), Cone::Empty);
+        assert_eq!(
+            l.cone(4, Side::Right, &input),
+            Cone::Folded(1),
+            "6 is there"
+        );
+        l.unfold(&half(2, Side::Left), &input);
+        l.unfold(&half(4, Side::Right), &input);
+        assert_eq!(data(&l), set(&[1, 2, 4, 5, 6, 8]));
+        let top = l.top().unwrap();
+        assert_eq!(
+            (top.count().as_str(), &top.faded),
+            ("4 of 6", &HashSet::from([1, 5]))
+        );
+        assert_eq!(l.cone(4, Side::Right, &input), Cone::Open(1));
+        l.fold(&half(4, Side::Right), &input);
+        assert_eq!(data(&l), set(&[1, 2, 4, 6, 8]));
+        // the next level has the unfolded ones too, and one that it finds is not faded
+        l.open(text("t1"), &input).unwrap();
+        assert_eq!(data(&l), set(&[1]));
+        assert!(l.top().unwrap().faded.is_empty());
+        // a focus fades nothing, and one task that blocks another one of it is held
+        l.base();
+        focus(&mut l, &[4, 5]);
+        l.unfold(&half(4, Side::Right), &input);
+        assert!(data(&l) == set(&[4, 5, 6]) && l.top().unwrap().faded.is_empty());
+        assert_eq!(l.cone(5, Side::Left, &input), Cone::Held);
+    }
+
+    #[test]
+    fn a_fold_at_the_base_hides_only_there() {
+        let input = input();
+        let mut l = levels();
+        l.fold(&model::half(&input, 3, Side::Left), &input);
+        assert_eq!(l.hidden(), &BTreeSet::from([1, 2]));
+        assert_eq!((data(&l), l.shows(1)), (None, false));
+        assert_eq!(l.cone(3, Side::Left, &input), Cone::Folded(2));
+        l.open(text("t1"), &input).unwrap();
+        assert_eq!((data(&l), l.shows(1)), (set(&[1]), true));
+        l.base();
+        l.unfold(&BTreeSet::from([2]), &input);
+        assert_eq!(l.cone(3, Side::Left, &input), Cone::Folded(1));
     }
 
     #[test]
@@ -771,7 +953,7 @@ mod tests {
             Some((10, "c".into(), BTreeSet::from([2, 7])))
         });
         l.refresh(&input(), 0);
-        assert_eq!((l.shown().len(), data(&l)), (1, set(&[1, 2, 3, 7])));
+        assert_eq!((l.shown().len(), data(&l)), (1, set(&[2, 7])));
         l.follow(|_, _| None);
         let By::Focus { ids, session } = &l.top().unwrap().by else {
             panic!("a focus")

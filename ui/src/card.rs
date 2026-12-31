@@ -340,6 +340,11 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
     }
 
     fn is_inside(&self, pos: Pos2) -> bool {
+        // a card that is not drawn takes no pointer
+        let seen = SEEN.with(|s| s.borrow().get(&self.id).copied());
+        if seen.is_some_and(|s| s <= 0.0) {
+            return false;
+        }
         let (w, h) = size();
         Rect::from_center_size(self.pos, Vec2::new(w, h)).contains(pos)
     }

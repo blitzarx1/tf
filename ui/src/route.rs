@@ -8,7 +8,7 @@
 //! wire is the straight line: speed is worth more than a perfect route. A route depends on the cards
 //! and the edge only, never on an earlier route: the same cards give the same wires.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The free space between a wire and a card.
 const PAD: f32 = 6.0;
@@ -32,6 +32,29 @@ pub struct Wire {
     pub to: u64,
     /// The corners of the wire, from the blocking card to the blocked one.
     pub points: Vec<(f32, f32)>,
+    /// No link joins the two: the first blocks the second through tasks that are folded away.
+    pub bridge: bool,
+}
+
+/// Names the wires of `bridges` as such.
+pub fn mark(wires: &mut [Wire], bridges: &[(u64, u64)]) {
+    let bridges: HashSet<&(u64, u64)> = bridges.iter().collect();
+    for w in wires {
+        w.bridge = bridges.contains(&(w.from, w.to));
+    }
+}
+
+/// How far the point `p` is from the line through `points`.
+pub fn distance(points: &[(f32, f32)], p: (f32, f32)) -> f32 {
+    let to = |w: &[(f32, f32)]| {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = dx * dx + dy * dy;
+        let t = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len.max(f32::MIN_POSITIVE);
+        let t = t.clamp(0.0, 1.0);
+        (a.0 + dx * t - p.0).hypot(a.1 + dy * t - p.1)
+    };
+    points.windows(2).map(to).fold(f32::INFINITY, f32::min)
 }
 
 /// Does the segment touch the card, padded?
@@ -89,6 +112,7 @@ pub fn both_ways(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
             from: a,
             to: b,
             points: vec![(ca.x0, ya), (x, ya), (x, yb), (cb.x0, yb)],
+            bridge: false,
         });
     }
     wires
@@ -130,6 +154,7 @@ fn lanes(cards: &[Card], edges: &[(u64, u64)], band: (f32, f32), shift: f32) -> 
                 from: *a,
                 to: *b,
                 points,
+                bridge: false,
             }
         })
         .collect()
@@ -166,6 +191,7 @@ pub fn straight(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
                 from: *a,
                 to: *b,
                 points: vec![edge(ca, mid(cb)), edge(cb, mid(ca))],
+                bridge: false,
             })
         })
         .collect()
