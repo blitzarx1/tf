@@ -59,9 +59,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub enum Msg {
     Graph(Input),
     Highlight(HashSet<u64>),
-    /// The log of the session of that goal.
+    /// The log of the session of that id.
     Log(u64, Vec<model::LogEntry>),
-    /// What the server answered to a play: a line `session <goal>` for each session that has the
+    /// What the server answered to a play: a line `session <id>` for each session that has the
     /// tasks now, then what was done in words.
     Played(String),
     /// A click on the notification of that session.
@@ -110,7 +110,7 @@ thread_local! {
     static SEED: RefCell<Vec<seed::Request>> = const { RefCell::new(Vec::new()) };
     /// The image whose link the pointer is on, its url and the pointer: the page shows it there.
     static PREVIEW: RefCell<Option<(String, f32, f32)>> = const { RefCell::new(None) };
-    /// The goal of the session of a click on its `end` button; the page sends it to the server.
+    /// The id of the session of a click on its `end` button; the page sends it to the server.
     static END: Cell<Option<u64>> = const { Cell::new(None) };
     static UPDATE: Cell<Option<&'static str>> = const { Cell::new(None) };
     static ACCOUNT: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -118,7 +118,7 @@ thread_local! {
     /// What the browser says of notifications (`Notify`), and the click that turns them on.
     static NOTIFY: Cell<Notify> = const { Cell::new(Notify::Fine) };
     static ALLOW: Cell<bool> = const { Cell::new(false) };
-    /// What the owner did to a plan: the goal, the action (`answer`, `decline`, `restore`,
+    /// What the owner did to a plan: the session, the action (`answer`, `decline`, `restore`,
     /// `edit`; `start`, `keep` and `terminal` to a hook that waits) and its body; the page sends each to the server.
     static PLAN: RefCell<Vec<(u64, &'static str, String)>> = const { RefCell::new(Vec::new()) };
     /// The session whose log the page shows, and how many entries it has.
@@ -622,7 +622,7 @@ pub struct App {
     session_projects: Pick,
     /// The tags of that search: a session has the tags of its tasks.
     session_tags: Pick,
-    /// The log of the session that is shown: its goal and the entries.
+    /// The log of the session that is shown: its id and the entries.
     log: Option<(u64, Vec<model::LogEntry>)>,
     /// The task whose link (a task of a session, of the details, of a multiselect) the pointer is
     /// on in this frame: its card looks selected, with its cones lit, while it lasts. A look
@@ -686,10 +686,10 @@ pub struct App {
     seed_project: SeedProject,
     /// The task it created last, until the graph has it and the view focuses it.
     new_id: Option<u64>,
-    /// The goal of the session the last play made, until the graph has it and the view focuses it.
-    play_goal: Option<u64>,
+    /// The id of the session the last play made, until the graph has it and the view focuses it.
+    play_session: Option<u64>,
     /// The session of the notification that was clicked; it is focused in the next frame.
-    open_goal: Option<u64>,
+    open_session: Option<u64>,
     /// Why the last play did nothing, and the tasks that were picked then; empty when it did.
     play_refused: (BTreeSet<u64>, String),
     /// Why the last start of a saved plan did nothing, with its session.
@@ -903,8 +903,8 @@ impl App {
             project_settings: ProjectSettings::default(),
             seed_project: SeedProject::default(),
             new_id: None,
-            play_goal: None,
-            open_goal: None,
+            play_session: None,
+            open_session: None,
             play_refused: (BTreeSet::new(), String::new()),
             start_refused: None,
             groom_refused: None,
@@ -936,10 +936,10 @@ impl App {
             match m {
                 Msg::Graph(input) => self.apply(input),
                 Msg::Highlight(h) => self.cli_highlight = h,
-                Msg::Log(goal, entries) => self.log = Some((goal, entries)),
+                Msg::Log(session, entries) => self.log = Some((session, entries)),
                 Msg::Played(said) => self.played(&said),
-                Msg::Open(id) => self.open_goal = Some(id),
-                Msg::Refused(goal, why) => self.start_refused = Some((goal, why)),
+                Msg::Open(id) => self.open_session = Some(id),
+                Msg::Refused(session, why) => self.start_refused = Some((session, why)),
                 Msg::GroomRefused(id, why) => match self.forms.get_mut(&id).filter(|f| f.sent) {
                     // the answer to a form: it is over, or stays with what was typed
                     Some(_) if why.is_empty() => {
@@ -974,9 +974,9 @@ impl App {
     /// A play was answered: its session is focused as soon as the graph has it. With no session the
     /// answer says why, under the button.
     fn played(&mut self, said: &str) {
-        let goal = said.lines().find_map(|l| l.strip_prefix("session "));
-        self.play_goal = goal.and_then(|g| g.parse().ok());
-        let why = match self.play_goal {
+        let session = said.lines().find_map(|l| l.strip_prefix("session "));
+        self.play_session = session.and_then(|g| g.parse().ok());
+        let why = match self.play_session {
             Some(_) => String::new(),
             None => said.trim().to_string(),
         };
@@ -996,8 +996,8 @@ impl App {
                 .find_map(|l| l.strip_prefix(name)?.parse().ok())
         };
         self.new_id = id("task ");
-        self.play_goal = id("session ");
-        let why = said.lines().nth(1).filter(|_| self.play_goal.is_none());
+        self.play_session = id("session ");
+        let why = said.lines().nth(1).filter(|_| self.play_session.is_none());
         self.play_refused = (
             self.new_id.into_iter().collect(),
             why.unwrap_or_default().to_string(),
@@ -1098,13 +1098,13 @@ impl App {
                 self.focus_on(id, now);
             }
         }
-        let there = |s: &&model::Session| Some(s.id) == self.play_goal;
+        let there = |s: &&model::Session| Some(s.id) == self.play_session;
         if let Some(id) = self.input.sessions.iter().find(there).map(|s| s.id) {
-            self.play_goal = None;
+            self.play_session = None;
             self.focus_session(id, now);
         }
         // one that failed has ended; one that is gone since the notification opens nothing
-        if let Some(id) = self.open_goal.take() {
+        if let Some(id) = self.open_session.take() {
             if self.session(id).is_some() {
                 self.focus_session(id, now);
             }
@@ -1938,7 +1938,7 @@ impl App {
 
     /// The sessions in the levels go on, and so does the one of the card that was clicked: what it adds
     /// joins the selection, and its level unless the owner left it, with no flight. One whose id is gone may
-    /// have got its goal, and with it another id (`successor`); else its tasks stay in focus without it.
+    /// go on in an older one of its conversation (`successor`); else its tasks stay in focus without it.
     fn follow_session(&mut self) {
         let mut levels = std::mem::take(&mut self.levels);
         levels.follow(|id, claude| {
@@ -3762,7 +3762,7 @@ impl App {
         }
     }
 
-    /// The left bar: the running sessions (a pulsing mark, the goal, its tasks in the order of the
+    /// The left bar: the running sessions (a pulsing mark, its title, its tasks in the order of the
     /// plan with their status and how long ago the agent spoke; a silent one is never removed by a
     /// timer), then the ended ones by how far they came (`model::Block`), the history last.
     fn sessions_ui(&mut self, ui: &mut egui::Ui) {
@@ -4113,6 +4113,11 @@ impl App {
             let since = ago(now_secs().saturating_sub(s.ended.unwrap_or(s.at)));
             let since = RichText::new(format!("{since} ago")).small();
             ui.label(since.color(muted));
+            if !s.tasks.is_empty() {
+                let number = RichText::new(format!("#{}", s.id)).small().color(muted);
+                let hint = "the number of the session, for `tf -p` and `tf session`";
+                ui.label(number).on_hover_text(hint);
+            }
         });
         if !s.summary.is_empty() {
             self.line(ui, &s.summary, |t| t.small().color(muted));
@@ -4148,20 +4153,20 @@ impl App {
         click
     }
 
-    /// Sends what the owner did to the plan of the session `goal` to the server.
-    fn say(goal: u64, what: &'static str, body: String) {
-        PLAN.with(|p| p.borrow_mut().push((goal, what, body)));
+    /// Sends what the owner did to the plan of the session `session` to the server.
+    fn say(session: u64, what: &'static str, body: String) {
+        PLAN.with(|p| p.borrow_mut().push((session, what, body)));
     }
 
     /// `answer in terminal`: the hooks of the session wait no more, and Claude Code asks there. An
     /// agent in the background has no terminal: it ends, and its session goes on in one.
-    fn terminal_button(&self, ui: &mut egui::Ui, goal: u64) {
-        let session = self.input.sessions.iter().find(|s| s.id == goal);
+    fn terminal_button(&self, ui: &mut egui::Ui, session: u64) {
+        let of = self.input.sessions.iter().find(|s| s.id == session);
         // a grooming has no agent
-        if session.is_some_and(|s| !s.groomings.is_empty()) {
+        if of.is_some_and(|s| !s.groomings.is_empty()) {
             return;
         }
-        let agent = session.and_then(|s| s.agent.as_ref());
+        let agent = of.and_then(|s| s.agent.as_ref());
         let (name, hint) = if agent.is_some_and(|a| a.state.runs()) {
             (
                 "continue in terminal",
@@ -4176,7 +4181,7 @@ impl App {
         };
         let b = ui.small_button(name).on_hover_text(hint);
         if b.clicked() {
-            Self::say(goal, "terminal", String::new());
+            Self::say(session, "terminal", String::new());
         }
     }
 
@@ -4192,7 +4197,7 @@ impl App {
             return;
         }
         ui.add_space(4.0);
-        let plan = self.input.plans.iter().find(|p| p.goal == s.id);
+        let plan = self.input.plans.iter().find(|p| p.session == s.id);
         let proposes = plan.is_some_and(|p| p.proposals.iter().any(|x| !x.declined));
         // another agent gets the plan by its tasks: with none only this one may go on
         let runs = s.agent.as_ref().filter(|a| a.state.runs());
@@ -4396,8 +4401,8 @@ impl App {
 
     /// How the session ends, while the agent asks: its options and a field for words of the owner's
     /// own, which the agent does. `place` is the bar it is drawn in.
-    fn end_ui(&self, ui: &mut egui::Ui, goal: u64, place: &str) {
-        let Some(q) = model::end_question(&self.input, goal) else {
+    fn end_ui(&self, ui: &mut egui::Ui, session: u64, place: &str) {
+        let Some(q) = model::end_question(&self.input, session) else {
             return;
         };
         ui.add_space(4.0);
@@ -4409,15 +4414,15 @@ impl App {
             return;
         }
         ui.add_space(4.0);
-        self.answer_ui(ui, goal, q, place, "or say what to do");
+        self.answer_ui(ui, session, q, place, "or say what to do");
         ui.add_space(4.0);
     }
 
-    /// What the agent of the session `goal` proposes and asks in plan mode, a line for each: a click
+    /// What the agent of the session `session` proposes and asks in plan mode, a line for each: a click
     /// focuses its card, and the right bar has the rest. A declined proposal has no card: it is
     /// restored here. Nothing of it is in `tf.md` before the approval of the plan.
-    fn plan_ui(&self, ui: &mut egui::Ui, goal: u64, select: &mut Option<u64>) {
-        let Some(plan) = self.input.plans.iter().find(|p| p.goal == goal) else {
+    fn plan_ui(&self, ui: &mut egui::Ui, session: u64, select: &mut Option<u64>) {
+        let Some(plan) = self.input.plans.iter().find(|p| p.session == session) else {
             return;
         };
         // how the session ends is no part of the plan (`end_ui`)
@@ -4440,7 +4445,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(text.strikethrough().color(muted));
                     if ui.small_button("restore").clicked() {
-                        Self::say(goal, "restore", p.key.clone());
+                        Self::say(session, "restore", p.key.clone());
                     }
                 });
                 continue;
@@ -4472,8 +4477,13 @@ impl App {
 
     /// The right bar for a card of a plan: a proposal, or a question with its answers.
     fn plan_card_ui(&mut self, ui: &mut egui::Ui, task: &model::Task, card: &model::PlanCard) {
-        let goal = card.session;
-        let plan = self.input.plans.iter().find(|p| p.goal == goal).cloned();
+        let session = card.session;
+        let plan = self
+            .input
+            .plans
+            .iter()
+            .find(|p| p.session == session)
+            .cloned();
         let Some(plan) = plan else { return };
         let muted = colors().muted;
         ui.label(
@@ -4490,7 +4500,7 @@ impl App {
                 .questions
                 .iter()
                 .filter(|x| x.key != q.key && x.awaits == model::Awaits::Page);
-            self.question_ui(ui, goal, q, others.count());
+            self.question_ui(ui, session, q, others.count());
             return;
         }
         let Some(p) = plan.proposals.iter().find(|p| p.key == card.key) else {
@@ -4514,17 +4524,17 @@ impl App {
             }
         });
         ui.label("title");
-        let id = egui::Id::unique(("plan title", goal, &p.key));
+        let id = egui::Id::unique(("plan title", session, &p.key));
         let (text, r) = kept_input(ui, id, "", &p.title);
         if r.lost_focus() && !text.trim().is_empty() && text.trim() != p.title {
-            Self::say(goal, "edit", format!("{} {}", p.key, text.trim()));
+            Self::say(session, "edit", format!("{} {}", p.key, text.trim()));
         }
         if !r.has_focus() {
             ui.data_mut(|d| d.remove_temp::<String>(id));
         }
         let hint = "it is not written when the plan is approved; the session card restores it";
         if ui.button("decline").on_hover_text(hint).clicked() {
-            Self::say(goal, "decline", p.key.clone());
+            Self::say(session, "decline", p.key.clone());
         }
         ui.separator();
         let text = format!("# {}\n\n{}", p.title, p.desc);
@@ -4538,7 +4548,7 @@ impl App {
     fn question_ui(
         &mut self,
         ui: &mut egui::Ui,
-        goal: u64,
+        session: u64,
         q: &model::PlanQuestion,
         others: usize,
     ) {
@@ -4549,15 +4559,15 @@ impl App {
         self.markdown
             .show(ui, (&self.input, self.updates), &self.links, &q.text);
         ui.add_space(6.0);
-        self.ask_ui(ui, goal, q, others, "bar");
+        self.ask_ui(ui, session, q, others, "bar");
     }
 
-    /// The questions `asked` of the session `goal` in its view or in the one of a task (`place`), where they are
+    /// The questions `asked` of the session `session` in its view or in the one of a task (`place`), where they are
     /// answered as on their cards: an open one has its options, an answered one its answer.
     fn asks_ui<'a>(
         &self,
         ui: &mut egui::Ui,
-        goal: u64,
+        session: u64,
         asked: impl Iterator<Item = &'a model::PlanQuestion>,
         place: &str,
     ) {
@@ -4571,7 +4581,7 @@ impl App {
             let look = |t: RichText| if heavy { t.strong() } else { t };
             self.line(ui, &q.text, look);
             ui.push_id(("ask", place, &q.key), |ui| {
-                self.ask_ui(ui, goal, q, others, place)
+                self.ask_ui(ui, session, q, others, place)
             });
         }
         if !asked.is_empty() {
@@ -4584,7 +4594,7 @@ impl App {
     fn ask_ui(
         &self,
         ui: &mut egui::Ui,
-        goal: u64,
+        session: u64,
         q: &model::PlanQuestion,
         others: usize,
         place: &str,
@@ -4597,12 +4607,12 @@ impl App {
         };
         ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
         if !q.answer.is_empty() {
-            let open = q.change && self.change_ui(ui, goal, q, place);
+            let open = q.change && self.change_ui(ui, session, q, place);
             let small = |ui: &mut egui::Ui, text: &str| {
                 ui.add(egui::Label::new(RichText::new(text).small().color(muted)).wrap());
             };
-            let session = self.session(goal);
-            if session.is_some_and(|s| !s.groomings.is_empty()) {
+            let of = self.session(session);
+            if of.is_some_and(|s| !s.groomings.is_empty()) {
                 small(
                     ui,
                     "the model gets it with `groom again`; `accept as is` writes it under the text",
@@ -4633,7 +4643,7 @@ impl App {
             }
             return;
         }
-        self.answer_ui(ui, goal, q, place, "your own answer");
+        self.answer_ui(ui, session, q, place, "your own answer");
     }
 
     /// The button that opens the options of an answered question again, and them while it is open: until
@@ -4641,11 +4651,11 @@ impl App {
     fn change_ui(
         &self,
         ui: &mut egui::Ui,
-        goal: u64,
+        session: u64,
         q: &model::PlanQuestion,
         place: &str,
     ) -> bool {
-        let id = egui::Id::unique(("plan change", place, goal, &q.key));
+        let id = egui::Id::unique(("plan change", place, session, &q.key));
         let opened = ui.data(|d| d.get_temp::<String>(id));
         let mut open = opened.is_some_and(|answer| answer == q.answer);
         let text = if open {
@@ -4670,7 +4680,7 @@ impl App {
         if open {
             ui.add_space(6.0);
             let place = format!("change {place}");
-            self.answer_ui(ui, goal, q, &place, "your own answer");
+            self.answer_ui(ui, session, q, &place, "your own answer");
         }
         open
     }
@@ -4680,14 +4690,14 @@ impl App {
     fn answer_ui(
         &self,
         ui: &mut egui::Ui,
-        goal: u64,
+        session: u64,
         q: &model::PlanQuestion,
         place: &str,
         hint: &str,
     ) {
         let muted = colors().muted;
-        let answer = |text: String| Self::say(goal, "answer", format!("{} {text}", q.key));
-        let marked_id = egui::Id::unique(("plan marked", place, goal, &q.key));
+        let answer = |text: String| Self::say(session, "answer", format!("{} {text}", q.key));
+        let marked_id = egui::Id::unique(("plan marked", place, session, &q.key));
         // an answer that is changed starts from the one there is
         let given = |label: &String| q.answer.split(", ").any(|a| a == label);
         let given =
@@ -4726,7 +4736,7 @@ impl App {
             ui.add_space(4.0);
         }
         ui.data_mut(|d| d.insert_temp(marked_id, marked.clone()));
-        let id = egui::Id::unique(("plan answer", place, goal, &q.key));
+        let id = egui::Id::unique(("plan answer", place, session, &q.key));
         let (text, r) = kept_input(ui, id, hint, "");
         let own = text.trim().to_string();
         let mut all: Vec<String> = marked.iter().map(|i| q.options[*i].label.clone()).collect();
@@ -4743,7 +4753,7 @@ impl App {
             }
             // an answered question waits for nobody
             if q.answer.is_empty() {
-                self.terminal_button(ui, goal);
+                self.terminal_button(ui, session);
             }
         });
     }
@@ -4771,7 +4781,7 @@ impl App {
             self.next_ui(ui, s, "summary", None);
             // the ones of a grooming are beside its result
             if s.ended.is_none() && s.groomings.is_empty() {
-                let plan = self.input.plans.iter().filter(|p| p.goal == s.id);
+                let plan = self.input.plans.iter().filter(|p| p.session == s.id);
                 let asked = plan.flat_map(|p| &p.questions).filter(|q| !q.ends);
                 self.asks_ui(ui, s.id, asked, "summary");
             }
@@ -5074,13 +5084,13 @@ impl App {
         }
     }
 
-    /// The log of the session `goal`, the oldest entry first; it stays at the newest one until the
+    /// The log of the session `session`, the oldest entry first; it stays at the newest one until the
     /// owner scrolls up. A plan is folded. The whole log folds too.
-    fn log_ui(&mut self, ui: &mut egui::Ui, goal: u64) {
+    fn log_ui(&mut self, ui: &mut egui::Ui, session: u64) {
         let Some((_, log)) = self
             .log
             .as_ref()
-            .filter(|(g, l)| *g == goal && !l.is_empty())
+            .filter(|(g, l)| *g == session && !l.is_empty())
         else {
             return;
         };
@@ -5089,14 +5099,14 @@ impl App {
         // asked before the header, which clips what is under it while it opens
         let height = (ui.clip_rect().height() * 0.7).max(200.0);
         let title = theme::heavy(ui, "log");
-        memory::fold_wide(ui, &format!("log {goal}"), title, true, |ui| {
+        memory::fold_wide(ui, &format!("log {session}"), title, true, |ui| {
             let area = egui::ScrollArea::vertical()
                 .max_height(height)
                 // inside another scroll area only what is left of the screen is available, which is
                 // nothing under a long plan: the height is asked for
                 .min_scrolled_height(height)
                 .auto_shrink([false, true]);
-            memory::scroll_end(ui, &format!("log {goal}"), area, |ui| {
+            memory::scroll_end(ui, &format!("log {session}"), area, |ui| {
                 for e in log {
                     let (who, color) = match e.kind {
                         model::Said::Owner => ("you", colors().blue),
@@ -5136,7 +5146,7 @@ impl App {
                                         false => format!("output ({size} chars)"),
                                     };
                                     let title = RichText::new(title).small();
-                                    let key = format!("output {goal} {}", e.pos);
+                                    let key = format!("output {session} {}", e.pos);
                                     memory::fold(ui, &key, title, false, |ui| {
                                         for text in [&calls.lines(), &e.text] {
                                             if !text.trim().is_empty() {
@@ -5155,7 +5165,7 @@ impl App {
                                 }
                                 model::Said::Plan if e.text.is_empty() => {}
                                 model::Said::Plan => {
-                                    let key = format!("said plan {goal} {}", e.pos);
+                                    let key = format!("said plan {session} {}", e.pos);
                                     memory::fold(ui, &key, "the plan", false, |ui| {
                                         cache.show(ui, (&self.input, self.updates), &self.links, &e.text);
                                     });
@@ -5805,7 +5815,7 @@ impl App {
             self.commits_ui(ui, &task_commits);
             click = self.progress_ui(ui, &way);
             // the session that has it: a click focuses it, and its next step is here too
-            let session = attached.and_then(|goal| self.session(goal));
+            let session = attached.and_then(|id| self.session(id));
             if let Some(s) = session {
                 let name = model::session_name(&self.input, s);
                 let hint = "the session of this task: a click focuses it";
@@ -6081,20 +6091,24 @@ impl App {
         });
     }
 
-    /// The questions of the grooming of the task `id` in the plan of the session `goal`.
-    fn groom_asks(&self, goal: u64, id: u64) -> impl Iterator<Item = &model::PlanQuestion> {
+    /// The questions of the grooming of the task `id` in the plan of the session `session`.
+    fn groom_asks(&self, session: u64, id: u64) -> impl Iterator<Item = &model::PlanQuestion> {
         // the server names the task in front of them
         let name = format!("{id}: ");
-        let plan = self.input.plans.iter().filter(move |p| p.goal == goal);
+        let plan = self
+            .input
+            .plans
+            .iter()
+            .filter(move |p| p.session == session);
         let all = plan.flat_map(|p| &p.questions);
         all.filter(move |q| q.text.starts_with(&name))
     }
 
     /// How many of these questions have no answer yet, and how many there are.
-    fn asked_of(&self, goal: u64, id: u64) -> (usize, usize) {
+    fn asked_of(&self, session: u64, id: u64) -> (usize, usize) {
         let open = |q: &&model::PlanQuestion| q.answer.is_empty();
-        let left = self.groom_asks(goal, id).filter(open).count();
-        (left, self.groom_asks(goal, id).count())
+        let left = self.groom_asks(session, id).filter(open).count();
+        (left, self.groom_asks(session, id).count())
     }
 
     /// The grooming of a task in the view of its session or of the task: what the model makes of it while it
@@ -6157,7 +6171,7 @@ impl App {
         self.asks_ui(ui, s.id, self.groom_asks(s.id, g.id), place);
         // the result as it stands with what the owner typed, and whether that differs from what the server has
         let mut result = None;
-        let plan = self.input.plans.iter().find(|p| p.goal == s.id);
+        let plan = self.input.plans.iter().find(|p| p.session == s.id);
         if let Some(d) = plan.and_then(|p| p.drafts.iter().find(|d| d.id == g.id)) {
             // the texts belong to this result: another one starts with its own, also after a restart of the
             // server, which counts from the start again
@@ -9347,7 +9361,7 @@ mod tests {
         };
         let plan = |id: u64| {
             format!(
-                r#"{{"goal":{id},"drafts":[{{"id":{id},"title":"clear","type":"bug","tags":["old","live"],"after":["3"],"desc":"text"}}],
+                r#"{{"session":{id},"drafts":[{{"id":{id},"title":"clear","type":"bug","tags":["old","live"],"after":["3"],"desc":"text"}}],
                 "questions":[{{"key":"q1","card":{0},"text":"{id}: which one?","awaits":"page"}},
                 {{"key":"q2","card":{1},"text":"{id}: how far?","awaits":"page","options":[{{"label":"all of it"}},{{"label":"a part"}}]}}]}}"#,
                 id * 10 + 1,
@@ -9724,7 +9738,7 @@ mod tests {
         let with = "groom again with the answers";
         let ways = ["accept as is", "groom again", with, "discard"];
         let mut app = groomed("ready", "");
-        let id = |goal: u64| egui::Id::unique(("groom again", "summary", goal));
+        let id = |session: u64| egui::Id::unique(("groom again", "summary", session));
         let groom = |app: &App, at: usize, words: &str| {
             let s = &app.input.sessions[at];
             // the least width of the bar, without its margins
@@ -10535,7 +10549,7 @@ mod tests {
             r#"{"id":1,"sent":true,"claude":"aaaaaaaa-1","tasks":[{"id":1,"status":"pending"}]}"#;
         app.input.sessions = vec![serde_json::from_str(sent).unwrap()];
         app.focus_played(2.0);
-        assert_eq!((app.session_focus, app.play_goal), (Some(1), None));
+        assert_eq!((app.session_focus, app.play_session), (Some(1), None));
         assert_eq!(*app.focus(), BTreeSet::from([1]));
     }
 
@@ -10567,7 +10581,7 @@ mod tests {
             format!(
                 r#"{{"nodes":[{{"id":1,"title":"a","state":"todo"}}],"edges":[],
                 "sessions":[{{"id":1,"tasks":[{{"id":1,"status":"working"}}]}}],
-                "plans":[{{"goal":1,"proposals":[],"questions":[{{"key":"q1","card":9007199254740001,
+                "plans":[{{"session":1,"proposals":[],"questions":[{{"key":"q1","card":9007199254740001,
                 "text":"All done.","header":"End session","awaits":"{awaits}","ends":true,
                 "options":[{{"label":"close and commit"}},{{"label":"close only"}}]}}]}}]}}"#
             )
@@ -10636,9 +10650,7 @@ mod tests {
     #[test]
     fn the_bar_has_the_ended_sessions_by_how_far_they_came_and_no_next_step_in_the_history() {
         let one = |id: u64, ended: u64, more: &str| {
-            format!(
-                r#"{{"id":{id},"goal":1,"title":"s{id}","ended":{ended},{more},"tasks":[{{"id":1}}]}}"#
-            )
+            format!(r#"{{"id":{id},"title":"s{id}","ended":{ended},{more},"tasks":[{{"id":1}}]}}"#)
         };
         let history = [
             one(11, 90, r#""block":"history""#),
@@ -10683,8 +10695,8 @@ mod tests {
         let json = r#"{"nodes":[{"id":1,"title":"one","state":"todo","attached":8,
             "progress":[["done",[[7,50,60],[1,10,20]]],["waits",[[8,30,40]]],["todo",[]],["todo",[]]]}],
             "history":[{"id":1,"title":"first look","ended":20,"tasks":[{"id":1}]},
-            {"id":7,"goal":1,"title":"second look","ended":60,"tasks":[{"id":1}]},
-            {"id":8,"goal":1,"title":"the plan","ended":40,"block":"planned","tasks":[{"id":1}]}]}"#;
+            {"id":7,"title":"second look","ended":60,"tasks":[{"id":1}]},
+            {"id":8,"title":"the plan","ended":40,"block":"planned","tasks":[{"id":1}]}]}"#;
         let mut app = app(json);
         app.selected = Some(1);
         let text = drawn_text(|ui| app.panel(ui));
@@ -10962,7 +10974,7 @@ mod tests {
         let mut app = app(&format!(
             r#"{{"nodes":[{{"id":1,"title":"a","state":"todo"}}],"edges":[],
             "sessions":[{{"id":1,"mode":"{mode}","plan":"{plan}","tasks":[{{"id":1,"status":"working"}}]}}],
-            "plans":[{{"goal":1,"proposals":[],"questions":[{{"key":"q1","card":9007199254740001,
+            "plans":[{{"session":1,"proposals":[],"questions":[{{"key":"q1","card":9007199254740001,
             "text":"All done.","header":"End session","awaits":"page","ends":true,
             "options":[{{"label":"close and commit"}},{{"label":"close only"}}]}}]}}]}}"#
         ));
@@ -11108,7 +11120,7 @@ mod tests {
         let c = model::TRANSIENT;
         let plan = format!(
             r#""sessions":[{{"id":1,"root":"dev/p","mode":"planning","tasks":[{{"id":1}},{{"id":2}}]}}],
-            "plans":[{{"goal":1,"proposals":[
+            "plans":[{{"session":1,"proposals":[
                 {{"key":"p1","card":{},"title":"first","after":["2"],"tags":["live"]}},
                 {{"key":"p2","card":{},"title":"second","after":["p1"]}},
                 {{"key":"p3","card":{},"title":"third","declined":true}}],
@@ -11208,7 +11220,7 @@ mod tests {
         let mut next = raw.clone();
         next.sessions = serde_json::from_str(r#"[{"id":4,"tasks":[{"id":4}]}]"#).unwrap();
         next.plans = serde_json::from_str(
-            r#"[{"goal":4,"drafts":[{"id":4,"title":"clear","after":["1"]}]}]"#,
+            r#"[{"session":4,"drafts":[{"id":4,"title":"clear","after":["1"]}]}]"#,
         )
         .unwrap();
         app.apply(next);
@@ -11332,8 +11344,8 @@ mod tests {
               "progress":{{"stages":[["done",1,2,0],["done",2,3,0],["now",3,0,0],["todo",0,0,0]],
               "steps":[{{"text":"one","tasks":[2],"state":"done"}},{{"text":"two","tasks":[],"state":"now"}}]}},
               "agent":{{"name":"agent","state":"planning"}},"approve":true,"mode":"plan ready"}}],
-            "history":[{{"id":9,"goal":3,"ended":5,"tasks":[{{"id":3}}]}}],
-            "plans":[{{"goal":1,"proposals":[{{"key":"p1","card":9007199254740002,"title":"new"}}],
+            "history":[{{"id":9,"ended":5,"tasks":[{{"id":3}}]}}],
+            "plans":[{{"session":1,"proposals":[{{"key":"p1","card":9007199254740002,"title":"new"}}],
               "questions":[{{"key":"q1","card":9007199254740001,"text":"All done.","header":"End session",
               "awaits":"page","ends":true,"options":[{{"label":"[danger] deploy"}},{{"label":"close"}}]}}]}}]}}"#
         );
@@ -11535,14 +11547,14 @@ mod tests {
             }
             (focused, texts)
         }
-        let goal = r#"{"id":3},{"id":4}"#;
+        let tasks = r#"{"id":3},{"id":4}"#;
         for more in ["", r#","approve":true"#] {
             let mut app = App::blank();
-            // an older session of the same goal has the same id
+            // an older session of the same conversation has the same tasks
             let lists = format!(
                 "{},{}",
-                session_in("sessions", 3, goal, more),
-                session_in("history", 3, goal, r#","ended":5"#)
+                session_in("sessions", 3, tasks, more),
+                session_in("history", 3, tasks, r#","ended":5"#)
             );
             with_session(&mut app, &lists, 3, false);
             let (focused, plain) = bar(&mut app);
@@ -12482,10 +12494,10 @@ mod tests {
     }
 
     /// The graph `FOUR` with the sessions `lists` (the json of `sessions`, `planned`, `history`)
-    /// and, with `card`, a plan of the session `goal` that proposes a task.
-    fn with_session(app: &mut App, lists: &str, goal: u64, card: bool) {
+    /// and, with `card`, a plan of the session `session` that proposes a task.
+    fn with_session(app: &mut App, lists: &str, session: u64, card: bool) {
         let plan = format!(
-            r#""plans":[{{"goal":{goal},"proposals":[{{"key":"p1","card":{},"title":"new"}}]}}],"#,
+            r#""plans":[{{"session":{session},"proposals":[{{"key":"p1","card":{},"title":"new"}}]}}],"#,
             model::TRANSIENT + 2
         );
         let json = FOUR.replacen(
@@ -12505,11 +12517,11 @@ mod tests {
     #[test]
     fn a_focused_session_is_followed_when_its_id_changes_with_its_status() {
         let c = model::TRANSIENT;
-        let goal = r#"{"id":3},{"id":4}"#;
+        let tasks = r#"{"id":3},{"id":4}"#;
         let ended = r#","ended":5,"block":"planned","saved":{"changed":[]}"#;
         for (name, next) in [
-            ("implements", session_in("sessions", 3, goal, "")),
-            ("saved", session_in("planned", 3, goal, ended)),
+            ("implements", session_in("sessions", 3, tasks, "")),
+            ("saved", session_in("planned", 3, tasks, ended)),
         ] {
             for pan in [false, true] {
                 let mut app = App::blank();
@@ -12538,11 +12550,11 @@ mod tests {
                 }
             }
         }
-        // the agent of a play starts its session with another goal
+        // the agent goes on in an older session of its conversation
         let mut app = App::blank();
-        with_session(&mut app, &session_in("sessions", 4, goal, ""), 4, false);
+        with_session(&mut app, &session_in("sessions", 4, tasks, ""), 4, false);
         app.focus_session(4, 1.0);
-        with_session(&mut app, &session_in("sessions", 3, goal, ""), 3, false);
+        with_session(&mut app, &session_in("sessions", 3, tasks, ""), 3, false);
         assert_eq!(app.shown_session().map(|s| s.id), Some(3));
         assert_eq!(*app.focus(), BTreeSet::from([3, 4]));
         // an ended session of the same conversation is other work
@@ -12554,14 +12566,14 @@ mod tests {
     #[test]
     fn a_focused_session_stays_focused_through_every_status_with_one_id() {
         let mut app = App::blank();
-        let goal = r#"{"id":3},{"id":4}"#;
-        let running = |more: &str| session_in("sessions", 3, goal, more);
+        let tasks = r#"{"id":3},{"id":4}"#;
+        let running = |more: &str| session_in("sessions", 3, tasks, more);
         with_session(&mut app, &running(r#","mode":"planning""#), 3, true);
         app.focus_session(3, 1.0);
         for next in [
             running(r#","mode":"plan ready","approve":true"#),
             running(r#","mode":"implementing""#),
-            session_in("history", 3, goal, r#","ended":5"#),
+            session_in("history", 3, tasks, r#","ended":5"#),
         ] {
             with_session(&mut app, &next, 3, false);
             assert_eq!(app.shown_session().map(|s| s.id), Some(3), "{next}");
@@ -13600,13 +13612,13 @@ mod tests {
             send(Msg::Open(id));
             app.take_messages();
             app.focus_played(now);
-            assert_eq!((app.session_focus, app.open_goal), (Some(id), None));
+            assert_eq!((app.session_focus, app.open_session), (Some(id), None));
         }
         // one that is gone changes nothing, now or later
         send(Msg::Open(9));
         app.take_messages();
         app.focus_played(3.0);
-        assert_eq!((app.session_focus, app.open_goal), (Some(2), None));
+        assert_eq!((app.session_focus, app.open_session), (Some(2), None));
     }
 
     #[test]

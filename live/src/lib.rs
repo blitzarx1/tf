@@ -97,10 +97,10 @@ mod web {
         send(Msg::Played(answer.to_string()));
     }
 
-    /// Why the server did not start the saved plan of the session `goal`.
+    /// Why the server did not start the saved plan of the session `session`.
     #[wasm_bindgen]
-    pub fn refused(goal: f64, why: &str) {
-        send(Msg::Refused(goal as u64, why.to_string()));
+    pub fn refused(session: f64, why: &str) {
+        send(Msg::Refused(session as u64, why.to_string()));
     }
 
     /// The tasks of a list of `plan` that was opened, as JSON, else `null`: the server lets a small model
@@ -241,7 +241,7 @@ mod web {
         send(Msg::Created(if ok { Ok(said) } else { Err(said) }));
     }
 
-    /// The goal of the session of a click on its `end` button as JSON, else `null`.
+    /// The id of the session of a click on its `end` button as JSON, else `null`.
     #[wasm_bindgen]
     pub fn take_end() -> String {
         serde_json::to_string(&crate::app::take_end()).unwrap_or_else(|_| "null".into())
@@ -266,24 +266,24 @@ mod web {
     }
 
     /// What the owner did to the plans of the sessions since the last call, as a JSON array of
-    /// `[goal, action, body]`, in order; `[]` when nothing.
+    /// `[session, action, body]`, in order; `[]` when nothing.
     #[wasm_bindgen]
     pub fn take_plan() -> String {
         serde_json::to_string(&crate::app::take_plan()).unwrap_or_else(|_| "[]".into())
     }
 
-    /// The session whose log the page shows, as JSON `[goal, entries]`, else `null`: the page fetches
-    /// `session/<goal>/log` when it changes.
+    /// The session whose log the page shows, as JSON `[session, entries]`, else `null`: the page fetches
+    /// `session/<session>/log` when it changes.
     #[wasm_bindgen]
     pub fn wants_log() -> String {
         serde_json::to_string(&crate::app::wants_log()).unwrap_or_else(|_| "null".into())
     }
 
-    /// The log of the session `goal`.
+    /// The log of the session `session`.
     #[wasm_bindgen]
-    pub fn set_log(goal: f64, json: &str) -> Result<(), JsValue> {
+    pub fn set_log(session: f64, json: &str) -> Result<(), JsValue> {
         let log = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
-        send(Msg::Log(goal as u64, log));
+        send(Msg::Log(session as u64, log));
         Ok(())
     }
 

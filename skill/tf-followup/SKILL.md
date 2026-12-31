@@ -15,7 +15,7 @@ session (`tf skills`); if not, do it before the report.
 
 5. How the session ends was chosen in the planning: the section `## End` of the approved plan says it (rule
    8). When the work of all its tasks is finished and verified, run `tf deps -r <id>`, report in chat what is
-   done and which tasks the close unblocks (`## deps` of `tf`), send `tf session finalize <goal>` and do that end,
+   done and which tasks the close unblocks (`## deps` of `tf`), send `tf session finalize -` and do that end,
    with no question: a queue of plans may wait for this session.
 
    Ask instead, with the options of rule 8, and touch neither `tf.md` nor the branch before the answer, when:
@@ -33,8 +33,8 @@ session (`tf skills`); if not, do it before the report.
    says in `## After the push`; never cut the push output so that the link is lost. A job (`!job`) is never closed: it
    stays in its group, its counter `#<runs>` goes up by one (a job worked the first time gets
    `#1`). Each task of the deps is closed on its own, with its own `A:`; when the deps were cut
-   short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update
-   <goal> <id> done` for each task closed. `tf session end <goal>` is the very last action, when
+   short, the goal stays open. With a live session (rule 12 of `tf`) send `tf session update -
+   <id> done` for each task closed. `tf session end -` is the very last action, when
    everything the owner chose is done: the commits, the pushes, the merge and the deploy (rule 8,
    Deploy). Until then the page shows the session as running, for it is. The owner goes on with a task that
    stays open from the card of the session. Later follow-ups (rule 6) keep the last choice unless the owner

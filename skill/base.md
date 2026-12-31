@@ -19,8 +19,8 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 
 ## sessions
 
-* A **session** (or tf session) is a session of `tf live`: the tasks an agent works together, named by the
-  first one, the goal. An agent starts it with `tf session start` and ends its work with `tf session end`.
+* A **session** (or tf session) is a session of `tf live`: the tasks an agent works together. Its id is a
+  number tf gives it when it begins, and it never changes; the agent writes `-` for its own. An agent starts it with `tf session start` and ends its work with `tf session end`.
 * A task may go through several sessions, one after another (groomed in one, planned in the next), and is in one
   running session at most. The tasks the approved plan writes and the open blockers join a session; no other task does.
 * An **agent session** is one conversation of Claude Code, named by a UUID. A session may have several, one
@@ -30,10 +30,10 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * When the owner plans the open tasks of a session or starts its saved plan on the page, a fresh agent gets a new
   session, and one that goes on in the conversation stays in the same one, as the owner chooses.
 * A session whose agent **failed** keeps its tasks and its approved plan until the owner continues it (`tf session
-  continue <goal>`), restarts it with a fresh agent (`restart`) or ends it. An ended session may be talked in: it stays ended.
+  continue <session>`), restarts it with a fresh agent (`restart`) or ends it. An ended session may be talked in: it stays ended.
 * A session and a task go through four **stages**: `groom`, `plan`, `implement`, `finalize` (the agent does what the
-  owner chose in the planning as the end, reported with `tf session finalize <goal>`). The live knows them by rule. A **step** is an item of the list `## Steps` of the
-  approved plan, reported with `tf session step <goal> <n>`.
+  owner chose in the planning as the end, reported with `tf session finalize -`). The live knows them by rule. A **step** is an item of the list `## Steps` of the
+  approved plan, reported with `tf session step - <n>`.
 * A **session hook** is a small agent call the live makes at a point of a session: `grooming`, `groomed`,
   `planning`, `planned` or `implemented`, and `groom` and `typing` (a new task in the window of the page) before there is one. It is one file, `.tf/hook/<name>.md`; the nearest one of a name wins,
   and `tf session hooks` lists them. The title and the summary come from the hook `title`.

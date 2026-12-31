@@ -272,7 +272,7 @@ mod tests {
     fn a_card_of_a_plan_is_not_counted() {
         let json = r#"{"nodes":[{"id":1,"title":"t","state":"todo","root":"p","tags":["a"]}],
             "sessions":[{"id":1,"tasks":[{"id":1,"status":"pending"}],"started":0,"heard":0}],
-            "plans":[{"goal":1,"proposals":[{"key":"p1","card":9000000000000000,"title":"x",
+            "plans":[{"session":1,"proposals":[{"key":"p1","card":9000000000000000,"title":"x",
             "tags":["a","new"],"after":["1"]}]}]}"#;
         let i = with_plans(serde_json::from_str(json).unwrap());
         assert_eq!(i.nodes.len(), 2, "the proposal has a card");

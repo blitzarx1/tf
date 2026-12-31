@@ -205,13 +205,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   card and in the same log. When that start is refused, the plan stays saved and the card says why.
 * A draft you plan without `groom` is groomed all the same, by the hook `groom`, as the first step of its session: the
   stage `groom` goes on beside `plan` as long as it runs, and the new title, text, tags and links are drawn as they are written. The agent
-  starts meanwhile, reads the result (`tf plan groomed <goal>`), corrects it, and asks you what is still open.
+  starts meanwhile, reads the result (`tf plan groomed -`), corrects it, and asks you what is still open.
   You accept it with the plan. When it cannot be groomed, the agent does all of it.
 * A small model (Haiku) recommends one, and says how big it finds the work and why: for the planning when
   you open the list of `plan`, for the implementation when the plan is ready. It only marks a model as
   `recommended`: it selects none, and nothing waits for it. Before the planning
   it also guesses the tags and the links of the tasks, from the titles of the tasks that share the most words with
-  them: the agent that plans reads the guess (`tf plan guess <goal>`) as a hint, and maps the task by itself.
+  them: the agent that plans reads the guess (`tf plan guess -`) as a hint, and maps the task by itself.
   Tasks that did not change are looked at once. What it reads goes to Claude, as every word of an agent does.
 * Implementations run side by side only when they cannot meet. `start implementation`, of a plan that
   waits or of a saved one, is off, and refused by the server, while an implementation runs that
@@ -222,14 +222,14 @@ lands in another file in silence. The agent uses them so that every agent does t
     tasks they are blocked by. Closed tasks hold no work and do not count.
 
   The block says which session it waits for and why. A session whose agent went away without its end
-  holds the repository until `tf session end <goal>`. A plan you approve in the terminal, and
+  holds the repository until `tf session end <session>`. A plan you approve in the terminal, and
   `tf -p` typed there, are your own word: the live does not stop them.
 * How far the work is stands in one form everywhere: the stages `groom`, `plan`, `implement` and `finalize`, each with a sign:
   done, goes on now (a full circle), waits for you (a half one), to come, skipped, failed. The card of a session has them in one row, its details and
   the details of a task under each other, with the time the agent worked. A task may be
   groomed, planned and implemented in sessions of their own, and a stage may come again: under each stage stand all the sessions that were
   in it with the task, the newest first, with their age (`now` for the one that is there), and a click focuses one, also in the history. Under `implement` stand the steps of the plan, the numbered list
-  `## Steps` at its end: the agent says which one it works (`tf session step <goal> <n>`), and a step is done when the next one
+  `## Steps` at its end: the agent says which one it works (`tf session step - <n>`), and a step is done when the next one
   starts or its tasks are closed. A plan with no such list has its tasks as steps. The live works all of this out by rule; no model is asked. A
   session of a version that did not keep the stages shows its tasks only.
 * How the agent of the live goes on.
@@ -248,7 +248,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   files are not committed. `continue` sends the agent on where it stopped: the same session, conversation, mode and
   model. It is off, with the reason, while that conversation is open elsewhere or not on this machine.
   `restart` begins again with a fresh agent in a session of its own: it implements the approved plan and is told
-  what was left, or plans the open tasks when there was no approved plan. `tf session continue|restart <goal>`
+  what was left, or plans the open tasks when there was no approved plan. `tf session continue|restart <session>`
   does the same in a terminal. `continue in terminal` ends the agent
   while it waits. On its own row the block has the id of the Claude Code session: a click copies
   `tf resume <session>`, to paste in a terminal, at any time. A session has one agent: when the live
@@ -256,7 +256,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   its work in the same mode (the step it was in is done again). A session that is open in another
   terminal is not opened twice. The command sets `TF_AGENT_RUN` for
   the session it opens, so the live knows the resumed session as the one it started: the block turns
-  to `resumed`, and whatever goal that session starts with, it stays one session on the page. A
+  to `resumed`, and whatever tasks that session starts with, it stays one session on the page. A
   session resumed another way (the picker of `claude --resume`) is known by its Claude Code session: it
   goes on in the old one when it starts with one of its tasks. The
   server starts `claude` with the `PATH` of your login shell (`$SHELL -l -i`, asked once when the
@@ -282,7 +282,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   where there is an index and a `codegraph` on the `PATH`; everywhere else it works without, and reads nothing about it.
   Each question is in the log of the session on the page, with its output, and the statistics of the session sum them by command:
   how many, how long they took, and how much the agent read. The ones of its subagents are not counted.
-* `tf plan add|prepare|list|answers|changes|commit|discard <goal> ...` is the channel of plan mode: while the
+* `tf plan add|prepare|list|answers|changes|commit|discard <session> ...` is the channel of plan mode: while the
   agent plans it proposes the tasks it derives; they show on the live page, in
   the session, with the questions of the plan, where the owner declines, renames and answers, and nothing is written to `tf.md` (the
   proposals live in the memory of the live server, never in `.tf.db`). At the approval, `tf plan
@@ -298,7 +298,7 @@ lands in another file in silence. The agent uses them so that every agent does t
   page draws the draft at once with its new title, tags and links, in the tree they put it in, with a
   dashed border, and the commit writes it as `tf prepare` does. A plan that is discarded leaves the
   draft as you typed it.
-  Before the session has a goal, `-` stands for it: the plan of the Claude Code session that asks.
+  `<session>` is the number of the session, or `-`: the one of the Claude Code session that asks, also before it has a task.
 * `tf hook` is what Claude Code runs by itself, so that the page follows plan mode by rule and not by
   the memory of an agent:
   * a session in plan mode has its card at once, before it has a task (`plan mode · planning`, then
@@ -309,7 +309,7 @@ lands in another file in silence. The agent uses them so that every agent does t
     and searched like a task, and in no `tf.md`. The details of a proposal rename or decline it; the
     session card restores a declined one;
   * a question is a leaf of the tree of its task: the one its text names (the key of a proposal,
-    `p2`, or the id of a task), else the goal of the session, else the first proposal;
+    `p2`, or the id of a task), else every open task of the session, else the first proposal;
   * a question of the model waits on its card (`awaiting answer`, a breathing mark); its details have
     the options, a field for your own answer, and `answer in terminal`, and so has the view of the session, for every open
     question at once. The answers of the questions
@@ -339,8 +339,8 @@ lands in another file in silence. The agent uses them so that every agent does t
     saved`): that is how Claude Code draws it, and nothing failed.
     A change of any of its tasks (or of their notes) makes the plan outdated, and the card names
     them. `start implementation` starts an agent
-    in the background, in the auto mode of Claude Code, with nothing but the plan (`tf -p <goal>`,
-    which reads it with `tf plan show <goal>`), so the conversation of the planning is not paid for
+    in the background, in the auto mode of Claude Code, with nothing but the plan (`tf -p <session>`,
+    which reads it with `tf plan show <session>`), so the conversation of the planning is not paid for
     again; it is off, and refused by the server, for an outdated plan. When the conversation of the planning
     can go on, you choose the agent: `fresh`, which reads the plan only, or `goes on in its conversation`, with its size.
     A fresh one has a session of its own with a copy of the plan, the other goes on in the same session, with one log. When the agent
@@ -379,8 +379,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   commit as in a terminal, so no plan starts in that repository meanwhile. A task it writes with `tf new` is a
   draft of this session: you start its planning when you want, and by default it goes on in the same session and
   conversation. When you had put the session into the history, only the new tasks are in it again.
-* `tf session start <id>...`, `tf session update <goal> <id> working|blocked|done` (or `--add <id>`), `tf session step <goal> <n>`,
-  `tf session finalize <goal>` (the work is done, and the end you chose begins) and `tf session end <goal>` connect the agent to the running `tf live`: it hands its tasks over
+* `tf session start <id>...`, `tf session update <session> <id> working|blocked|done` (or `--add <id>`), `tf session step <session> <n>`,
+  `tf session finalize <session>` (the work is done, and the end you chose begins) and `tf session end <session>` connect the agent to the running `tf live` (`<session>` is the number `start` prints, which never changes, or `-`: the agent's own running session): it hands its tasks over
   before it plans (so the page shows them at once) and sends updates while it works. Sessions run in
   parallel: each belongs to the project the agent works in (the nearest `.tf`), and the sessions of
   several agents and projects show side by side. An agent has one running session: when it starts again
@@ -432,10 +432,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   to every `POST /play`. The lock ends with the session; one that
   no agent works has an `end` button on its block, which puts it into the history, and the page ends no other. The
   hint of the button names the projects in which a session starts. The page shows a block
-  per session in the left bar, with its project: the running ones, then the ended ones by the last stage
+  per session in the left bar, with its number (`#12`, for `tf -p` and `tf session`) and its project: the running ones, then the ended ones by the last stage
   they completed (`implemented`, `planned`, `groomed`; `stopped` for one that completed none and has an open task), then the `history`: the ones that finalized, the ones you ended, and
   the ones whose tasks went on in a later session or are closed (the last 150 are kept, in `~/.tf/.tf.db`); the search of the bar (`ctrl+/`) hides the sessions
-  that do not match its text: a part of the goal id, of the Claude session id or of the project, its title or its summary, the
+  that do not match its text: a part of its number, of the Claude session id or of the project, its title or its summary, the
   id, title or description of a task of the plan (not the notes), and with `:p` or `:t` it
   keeps only the sessions of the chosen projects or tags; a click on a task of either focuses it, and so
   does a click on a task named in the details of the right bar (under `blocked by`, `blocks`, `caused by` and `caused`,
@@ -773,7 +773,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 | `tf` | opens the live view (`tf live`, one for every project, the browser tab is named `tf live`) and waits for a message in the agent. A play on the live page starts an agent of its own. It picks nothing by itself: this is the entry of the tf session mode. |
 | `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the live view (`[todo]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the live page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
-| `tf -p <goal>` | implements the plan you saved for that goal, with no planning; the live runs it when you start a saved plan. |
+| `tf -p <session>` | implements the plan you saved in the session with that number, with no planning; the live runs it when you start a saved plan. |
 | `tf <n>` | works the first `<n>` open tasks together: one plan covering all of them, one approval, then implements them in order and closes each. |
 | `tf -t <ref>` | works the open task with that id, or the one your words describe, instead of the first. |
 | `tf -j <ref>` | runs the job (`!job`) with that id or description, following its description (give parameter values in words after the job, or it asks for them), then (after your approval) raises its run counter `#<runs>` and records the refined instructions. |

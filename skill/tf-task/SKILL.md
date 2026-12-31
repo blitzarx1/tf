@@ -48,7 +48,7 @@ and before reading the code; the plan names the custom skills it applies, or say
 A draft is a task the owner typed (`tf new` without `--agent`, or the window `new task` of the live page): its
 words are raw, and its links and projects were not looked at. It has no tags but the ones the owner gave, which stay. A draft the owner groomed on the page is a `[todo]` already,
 with an `A:` note that has the original wording: it is worked as any task. A draft is worked as a task above, and
-the first step of its plan, before the code is read, is the preparation. It starts with `tf plan groomed <goal>`
+the first step of its plan, before the code is read, is the preparation. It starts with `tf plan groomed -`
 (rule 13 of `tf`): the grooming of the live already made a title, a description, tags and links of the draft, and
 they are in the plan. Check them by the points below, send only what you change, and do all of it yourself for a
 draft that was not groomed:
@@ -62,7 +62,7 @@ draft that was not groomed:
   from the description;
 * the first mapping, never left out: the tags, chosen as `base.md`, `## tags` says: areas, not trees, the existing tags as the
   vocabulary with their descriptions (`tf tags`), a new tag named as new and described in the plan; a
-  link of the task is a hint only, and so is what `tf plan guess <goal>` prints (rule 13 of `tf`);
+  link of the task is a hint only, and so is what `tf plan guess -` prints (rule 13 of `tf`);
 * the links of the first mapping, both ways: what blocks the task (`--after`) and what it unblocks
   (`--before`), and for a bug what caused it (`--cause`), found by the search of rule 9, each with its reason; and the projects the agent
   spots. When nothing is found the plan says what was searched. The mapping is a start: the
@@ -71,13 +71,13 @@ draft that was not groomed:
   its tree while the planning goes on, and sends it again, in full, when the planning changes it:
 
   ```
-      tf plan prepare <goal> <id> --title "<title>" -t <tag>... --after <id>... -d - <<'EOF'
+      tf plan prepare - <id> --title "<title>" -t <tag>... --after <id>... -d - <<'EOF'
       <description>
       EOF
   ```
 
 * the plan shows the title, the description, the tags and the links as they stand; approving the
-  plan approves them (rule 2). `tf plan commit <goal>`, the first action after the approval, writes
+  plan approves them (rule 2). `tf plan commit -`, the first action after the approval, writes
   them, turns the draft to `[todo]` and keeps the original title and description in an `A:` note by
   itself (never copy them by hand). With no live view the agent runs `tf prepare <id>` with the same
   options instead. A project chip is written by hand after it. A plan that is discarded leaves the

@@ -499,23 +499,31 @@ pub fn prepare_to(
 }
 
 /// Writes a question the owner answered: a closed question (`[done]` `!question`) at the top of the
-/// closed tasks, with the answer as its `C:` note, in the owner's words. `of` is the task it was
-/// asked about: that task gets the link `<question`, and the question its tags. `causes` are the
+/// closed tasks, with the answer as its `C:` note, in the owner's words. `of` are the tasks it was
+/// asked about: each gets the link `<question`, and the question the tags of all of them. `causes` are the
 /// tasks that left its case open (`^`). Returns the id.
 pub fn new_answered(
     doc: &mut Document,
     title: &str,
     desc: &str,
     answer: &str,
-    of: Option<u64>,
+    of: &[u64],
     causes: Vec<u64>,
     now: u64,
     others: &Others,
 ) -> Result<u64, String> {
-    let of = of.and_then(|id| doc.find(id)).map(|i| &doc.tasks[i]);
-    let (asked, tags) = (of.and_then(|t| t.id), of.map(|t| t.tags.clone()));
+    let mut tags: Vec<String> = Vec::new();
+    for t in of
+        .iter()
+        .filter_map(|id| doc.find(*id))
+        .flat_map(|i| &doc.tasks[i].tags)
+    {
+        if !tags.contains(t) {
+            tags.push(t.clone());
+        }
+    }
     let n = NewTask {
-        tags: tags.unwrap_or_default(),
+        tags,
         desc: desc.into(),
         kind: Some(Kind::Question),
         cause: causes,
@@ -528,11 +536,11 @@ pub fn new_answered(
         let answer = markdown_to(WIDTH - 3, answer).join("\n");
         add_note(&mut doc.tasks[i], 'C', &answer);
     }
-    if let Some(i) = asked.and_then(|of| doc.find(of)) {
+    for own in of.iter().copied() {
+        let Some(i) = doc.find(own) else { continue };
         let old = &doc.tasks[i];
         let mut after = old.blocked_by.clone();
         after.push(id);
-        let own = asked.unwrap_or_default();
         let header = header_lines(
             own,
             old.kind,
@@ -985,8 +993,10 @@ pub fn run_new(args: &[String]) -> ExitCode {
         Ok(format!("created {made}"))
     });
     if code == ExitCode::SUCCESS {
-        if let Some(goal) = session::attach(&made) {
-            println!("attached to the session {goal}, which ended: the owner starts its planning");
+        if let Some(session) = session::attach(&made) {
+            println!(
+                "attached to the session {session}, which ended: the owner starts its planning"
+            );
         }
     }
     // the agent compares the task with what its tags mean; the owner knows what they typed
@@ -2161,7 +2171,7 @@ mod tests {
         prepare(&mut d, 2, "b", &n, &none).unwrap();
         let text = d.render();
         assert!(text.contains("`2`\\\n`<3` `^1` `^3`\n"), "{text}");
-        let id = new_answered(&mut d, "q", "", "a", Some(2), vec![1], 50, &none).unwrap();
+        let id = new_answered(&mut d, "q", "", "a", &[2], vec![1], 50, &none).unwrap();
         let text = d.render();
         assert!(text.contains("`2`\\\n`<3` `<50` `^1` `^3`\n"), "{text}");
         assert!(text.contains("`50` `!question`\\\n`^1`\n"), "{text}");

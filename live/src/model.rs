@@ -772,8 +772,7 @@ impl Phase {
     }
 }
 
-/// The first id that names no task (`plan::TRANSIENT` of the cli): a session with no goal yet, and
-/// the cards of a plan.
+/// The first id that names no task (`plan::TRANSIENT` of the cli): the cards of a plan.
 pub const TRANSIENT: u64 = 1 << 52;
 
 /// Whether `id` names what only the live knows, and no task.
@@ -1245,10 +1244,10 @@ pub struct PlanOption {
     pub desc: String,
 }
 
-/// The plan of the session with the id `goal`.
+/// The plan of the session with the id `session`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PlanView {
-    pub goal: u64,
+    pub session: u64,
     #[serde(default)]
     pub proposals: Vec<PlanProposal>,
     #[serde(default)]
@@ -1264,6 +1263,8 @@ pub struct PlanView {
 /// with its new links: it is in its tree before `tf.md` says it.
 pub fn with_plans(mut input: Input) -> Input {
     let known: HashSet<u64> = input.nodes.iter().map(|t| t.id).collect();
+    let closed = |t: &&Task| t.kind == Kind::Job || matches!(t.state, State::Done | State::Rip);
+    let closed: HashSet<u64> = input.nodes.iter().filter(closed).map(|t| t.id).collect();
     let mut nodes = Vec::new();
     let (mut edges, mut came): (Vec<(u64, u64)>, Vec<(u64, u64)>) = Default::default();
     // each with whether it is the one of a grooming, which names the type also when it is a plain task
@@ -1271,10 +1272,12 @@ pub fn with_plans(mut input: Input) -> Input {
     let mut reworks: Vec<(Rework, bool, bool)> = Vec::new();
     let mut links: Vec<(u64, u64)> = Vec::new();
     for plan in &input.plans {
-        let session = input.sessions.iter().find(|s| s.id == plan.goal);
-        // the tasks of the session: a question that names none is about all of them
+        let session = input.sessions.iter().find(|s| s.id == plan.session);
+        // the open tasks of the session: a question that names none is about all of them
         let own = session.iter().flat_map(|s| &s.tasks).map(|t| t.id);
-        let own: Vec<u64> = own.filter(|id| known.contains(id)).collect();
+        let own: Vec<u64> = own
+            .filter(|id| known.contains(id) && !closed.contains(id))
+            .collect();
         let root = session.map_or(String::new(), |s| s.root.clone());
         let card = |id: u64, key: &str, title: &str, state: State| Task {
             id,
@@ -1304,7 +1307,7 @@ pub fn with_plans(mut input: Input) -> Input {
             groom: false,
             regroom: false,
             plan: Some(PlanCard {
-                session: plan.goal,
+                session: plan.session,
                 key: key.to_string(),
                 awaits: Awaits::No,
             }),
@@ -1502,7 +1505,7 @@ pub fn order(input: &Input) -> Vec<(u64, u64)> {
 }
 
 /// The cards a question stands before: the first proposal (by its key) or task (by its id) its text
-/// names, else every task of the session (`own`), else the first proposal.
+/// names, else every open task of the session (`own`), else the first proposal.
 fn asked_of(text: &str, own: &[u64], standing: &[&PlanProposal], known: &HashSet<u64>) -> Vec<u64> {
     let named = |word: &str| {
         let key = standing.iter().find(|p| p.key == word).map(|p| p.card);
@@ -1517,9 +1520,9 @@ fn asked_of(text: &str, own: &[u64], standing: &[&PlanProposal], known: &HashSet
     }
 }
 
-/// The question how the session `goal` ends, while it waits for the owner.
-pub fn end_question(input: &Input, goal: u64) -> Option<&PlanQuestion> {
-    let plan = input.plans.iter().find(|p| p.goal == goal)?;
+/// The question how the session `session` ends, while it waits for the owner.
+pub fn end_question(input: &Input, session: u64) -> Option<&PlanQuestion> {
+    let plan = input.plans.iter().find(|p| p.session == session)?;
     let mut asked = plan.questions.iter().rev();
     asked.find(|q| q.ends && q.awaits != Awaits::No)
 }
@@ -1582,7 +1585,7 @@ impl Calls {
     }
 }
 
-/// An entry of the log of a session, as `GET /session/<goal>/log` gives it.
+/// An entry of the log of a session, as `GET /session/<session>/log` gives it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct LogEntry {
     pub pos: u64,
@@ -1776,9 +1779,9 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
     }
 }
 
-/// The open tasks that the session `goal` has and that a play takes.
-pub fn open_tasks(input: &Input, goal: u64) -> Vec<u64> {
-    let of = |t: &&Task| t.attached == Some(goal) && t.noplay.is_empty();
+/// The open tasks that the session `session` has and that a play takes.
+pub fn open_tasks(input: &Input, session: u64) -> Vec<u64> {
+    let of = |t: &&Task| t.attached == Some(session) && t.noplay.is_empty();
     input.nodes.iter().filter(of).map(|t| t.id).collect()
 }
 
@@ -2693,13 +2696,13 @@ mod tests {
     #[test]
     fn the_plans_of_the_sessions_come_with_the_graph() {
         let input: Input = serde_json::from_str(
-            r#"{"nodes":[],"plans":[{"goal":5,"proposals":[{"key":"p1","title":"t","declined":true,"tags":["a"],"after":["5"],"desc":"d"}],"questions":[{"key":"q1","text":"why","answer":""}]}]}"#,
+            r#"{"nodes":[],"plans":[{"session":5,"proposals":[{"key":"p1","title":"t","declined":true,"tags":["a"],"after":["5"],"desc":"d"}],"questions":[{"key":"q1","text":"why","answer":""}]}]}"#,
         )
         .unwrap();
         let p = &input.plans[0];
         assert_eq!(
             (
-                p.goal,
+                p.session,
                 p.proposals[0].declined,
                 p.questions[0].answer.as_str()
             ),
@@ -2717,7 +2720,7 @@ mod tests {
         let nodes = r#""nodes":[{"id":1,"title":"raw","state":"draft","body":"words","tags":["old"]},
             {"id":2,"title":"b","state":"todo"},{"id":3,"title":"c","state":"todo"}],"edges":[[2,1]]"#;
         let plan = format!(
-            r#""plans":[{{"goal":1,"proposals":[{{"key":"p1","card":{},"title":"new","after":["1"]}}],
+            r#""plans":[{{"session":1,"proposals":[{{"key":"p1","card":{},"title":"new","after":["1"]}}],
             "drafts":[{{"id":1,"title":"clear","tags":["old","live"],"after":["2","p1","99"],"before":["3"],"desc":"text"}}]}}]"#,
             TRANSIENT + 2
         );
@@ -2752,7 +2755,7 @@ mod tests {
             let json = format!(
                 r#"{{"nodes":[{{"id":5,"title":"t","state":"todo"}},{{"id":6,"title":"u","state":"todo"}}],
                 "sessions":[{{"id":1,"tasks":[{}]}}],
-                "plans":[{{"goal":1,"proposals":[{list}],
+                "plans":[{{"session":1,"proposals":[{list}],
                 "questions":[{{"key":"q1","card":99,"text":"{text}"}}]}}]}}"#,
                 tasks.join(",")
             );

@@ -13,22 +13,22 @@ use crate::tfmd::parser::{Kind, Pic};
 use std::process::ExitCode;
 
 pub const USAGE: &str =
-    "usage: tf plan add <goal> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]
-       tf plan prepare <goal> <task_id> --title <title> [-d <text>|-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--cause <id|pN>...] [--bug|-q]
-       tf plan list <goal>
-       tf plan answers <goal>
-       tf plan guess <goal>
-       tf plan groomed <goal>
+    "usage: tf plan add <session> <title> [-t <tag>...] [--after <id|pN>...] [-d <text>|-d -]
+       tf plan prepare <session> <task_id> --title <title> [-d <text>|-d -] [-t <tag>...] [--after <id|pN>...] [--before <id|pN>...] [--cause <id|pN>...] [--bug|-q]
+       tf plan list <session>
+       tf plan answers <session>
+       tf plan guess <session>
+       tf plan groomed <session>
        tf plan changes <since>
-       tf plan commit <goal>
-       tf plan discard <goal>
-       tf plan show <goal>
+       tf plan commit <session>
+       tf plan discard <session>
+       tf plan show <session>
   While the agent is in plan mode nothing is written to tf.md. add proposes a task: it shows on the
-  live page in the session of the goal, where the owner declines or edits it. It returns a key
+  live page in the session, where the owner declines or edits it. It returns a key
   (`p1`); --after may name a proposal of the same plan by its key. The questions of the plan are
   the ones the model asks with its own tool, with options (`tf hook`); they have the keys `q1`,
-  `q2`. <goal> is the first task of the session, or `-` before there is one: the plan of the Claude
-  Code session the command runs in.
+  `q2`. <session> is `-`: the session of the Claude Code conversation the command runs in, also before
+  `tf session start`; or its number.
   prepare   propose how a draft ([draft]) is reworked, with the options of `tf prepare`: the page draws
             it so at once, in the tree of its links; sent again for the same draft it replaces the
             proposal. tf.md has it after the commit only
@@ -47,8 +47,8 @@ pub const USAGE: &str =
   commit    the plan is approved: the proposals that stand are written to tf.md in one batch under
             the lock of the file, in order, the drafts are prepared (`tf prepare`), and every question
             the owner answered becomes a closed question task (`[done]` `!question`, the answer as its
-            `C:` note), with the tags of the task it is about, which it blocks: the task its text names
-            by key or id, else the goal, else the first new task. A `^<id>` in its text (`(from ^123)`)
+            `C:` note), with the tags of the tasks it is about, which it blocks: the one its text names
+            by key or id, else every open task of the session, else the first new task. A `^<id>` in its text (`(from ^123)`)
             is the task that left its case open: the question is caused by it (`^123`), and with none
             by the task being planned; the plan is then gone
   discard   forget the plan without writing anything
@@ -57,20 +57,15 @@ pub const USAGE: &str =
   With no live view running the commands print nothing and succeed; only commit and show say so and
   fail: commit writes nothing, and the agent writes the tasks with `tf new`.";
 
-/// The first id of what is not a task: a session with no goal yet, a proposal, a question. A task
+/// The first id of what is not a task: a proposal, a question. A task
 /// id is a unix time, far below it, and every number up to twice this one is exact in the
 /// JavaScript of the page.
 pub const TRANSIENT: u64 = 1 << 52;
-/// The ids one plan has: its session, its proposals and its questions.
+/// The ids one plan has: its proposals and its questions.
 const SPAN: u64 = 1 << 12;
 
-/// Whether `id` names what lives in the memory of the live only, and no task.
-pub fn transient(id: u64) -> bool {
-    id >= TRANSIENT
-}
-
-/// The id of the `n`th session with no goal yet.
-pub fn session_id(n: u64) -> u64 {
+/// The first id of the cards of the plan `n`.
+fn first_card(n: u64) -> u64 {
     TRANSIENT + n * SPAN
 }
 
@@ -241,11 +236,11 @@ impl Plan {
     }
 
     /// The id of the card of the proposal or the question `key` (`p1`, `q1`): the same as long as
-    /// the plan lives, whatever goal its session gets, and never the id of a task.
+    /// the plan lives, and never the id of a task.
     pub fn card(&self, key: &str) -> u64 {
         let of = u64::from(key.starts_with('q'));
         let i = key[1..].parse::<u64>().unwrap_or(0);
-        session_id(self.n) + (2 * i + of) % SPAN
+        first_card(self.n) + (2 * i + of) % SPAN
     }
 
     /// Forgets the questions of the model's own tool among `keys` that have no answer: the tool
@@ -523,10 +518,11 @@ fn unesc(s: &str) -> String {
     out
 }
 
-/// The session a plan is of, from the text the server sends: its goal, or an id that is no task.
-fn goal_of(text: &str) -> u64 {
-    let line = text.lines().find_map(|l| l.strip_prefix("g\t"));
-    line.and_then(|g| g.parse().ok()).unwrap_or(TRANSIENT)
+/// The tasks of the session a plan is of, from the text the server sends.
+fn tasks_of(text: &str) -> Vec<u64> {
+    let line = text.lines().find_map(|l| l.strip_prefix("s\t"));
+    let ids = line.unwrap_or("").split(' ');
+    ids.filter_map(|t| t.parse().ok()).collect()
 }
 
 /// A request body of `add`: header lines `title:`, `tag:`, `after:`, a blank line, the description.
@@ -634,22 +630,11 @@ enum Cmd {
     Show(u64),
 }
 
-/// The goal as it goes into the path: a task id, or `-` for the session the command runs in.
-fn goal(s: &str) -> Result<String, String> {
-    match s.parse::<u64>() {
-        Ok(id) => Ok(id.to_string()),
-        Err(_) if s == "-" => Ok(s.to_string()),
-        Err(_) => Err(format!(
-            "`{s}` is not a goal id (the first task of the session, or `-`)"
-        )),
-    }
-}
-
 fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<Cmd, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
         ["add", g, rest @ ..] if !rest.is_empty() => {
-            let g = goal(g)?;
+            let g = session::named(g)?;
             let (mut title, mut tags, mut after, mut desc) = (None, vec![], vec![], String::new());
             let mut it = rest.iter();
             while let Some(w) = it.next() {
@@ -677,7 +662,7 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
             ))
         }
         ["prepare", g, id, rest @ ..] => {
-            let g = goal(g)?;
+            let g = session::named(g)?;
             let mut d = Rework {
                 id: id.parse().map_err(|_| format!("`{id}` is not a task id"))?,
                 title: String::new(),
@@ -725,20 +710,23 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
         }
         ["list", g] | ["answers", g] => Ok(Cmd::Send(
             "GET",
-            format!("/plan/{}", goal(g)?),
+            format!("/plan/{}", session::named(g)?),
             a[0].to_string(),
             vec![],
         )),
-        ["guess", g] => Ok(Cmd::Guess(goal(g)?)),
-        ["groomed", g] => Ok(Cmd::Groomed(goal(g)?)),
+        ["guess", g] => Ok(Cmd::Guess(session::named(g)?)),
+        ["groomed", g] => Ok(Cmd::Groomed(session::named(g)?)),
         ["changes", since] => Ok(Cmd::Changes(
             since.parse().map_err(|_| "`since` is a number")?,
         )),
-        ["commit", g] => Ok(Cmd::Commit(goal(g)?)),
-        ["show", g] => Ok(Cmd::Show(g.parse().map_err(|_| "`goal` is a task id")?)),
+        ["commit", g] => Ok(Cmd::Commit(session::named(g)?)),
+        ["show", g] => Ok(Cmd::Show(
+            g.parse()
+                .map_err(|_| "`session` is the number of a session")?,
+        )),
         ["discard", g] => Ok(Cmd::Send(
             "DELETE",
-            format!("/plan/{}", goal(g)?),
+            format!("/plan/{}", session::named(g)?),
             String::new(),
             vec![],
         )),
@@ -782,25 +770,27 @@ pub fn without_causes(text: &str) -> String {
     cause_marks().replace_all(&text, "").trim_end().to_string()
 }
 
-/// The task a question is about, as the page draws it (`model::asked_of`): the first proposal (by its
-/// key) or task (by its id) its text names, else the goal, else the first new task. A cause (`^`) is
-/// not what it is about.
+/// The tasks a question is about, as the page draws it (`model::asked_of`): the first proposal (by its
+/// key) or task (by its id) its text names, else every open task of the session (`own`), else the first new
+/// task. A cause (`^`) is not what it is about.
 fn asked_of(
     text: &str,
-    goal: u64,
+    own: &[u64],
     made: &[(String, u64)],
     doc: &crate::tfmd::parser::Document,
-) -> Option<u64> {
+) -> Vec<u64> {
     let known = |id: &u64| doc.find(*id).is_some();
     let named = |word: &str| {
         let key = made.iter().find(|(k, _)| k == word).map(|(_, id)| *id);
         key.or_else(|| word.parse().ok().filter(known))
     };
-    without_causes(text)
-        .split(|c: char| !c.is_alphanumeric())
-        .find_map(named)
-        .or(Some(goal).filter(known))
-        .or_else(|| made.first().map(|(_, id)| *id))
+    let text = without_causes(text);
+    let named = text.split(|c: char| !c.is_alphanumeric()).find_map(named);
+    match named {
+        Some(id) => vec![id],
+        None if !own.is_empty() => own.to_vec(),
+        None => made.first().map(|(_, id)| *id).into_iter().collect(),
+    }
 }
 
 /// The batch of `commit`: the standing proposals become tasks (`[todo]`), every question
@@ -811,7 +801,7 @@ pub fn write(
     doc: &mut crate::tfmd::parser::Document,
     others: &crate::tfmd::Others,
     plan: &Plan,
-    goal: u64,
+    session: &[u64],
     now: u64,
 ) -> Result<(String, Vec<u64>), String> {
     let mut made: Vec<(String, u64)> = vec![];
@@ -871,13 +861,15 @@ pub fn write(
         prepared.push(d.id);
         msg.push_str(&format!(", prepared {}", d.id));
     }
+    let open = |id: &&u64| doc.find(**id).is_some_and(|i| doc.tasks[i].is_open());
+    let own: Vec<u64> = session.iter().filter(open).copied().collect();
     let mut asked = vec![];
     // the last one first: each goes to the top of the closed tasks, and the first ends up there
     // how the session ends is in the text of the plan, and no decision about a task
     let decides = |q: &&Question| q.planned && !q.asks_end();
     for q in plan.questions.iter().rev().filter(decides) {
         let Some(answer) = &q.answer else { continue };
-        let of = asked_of(&q.text, goal, &made, doc);
+        let of = asked_of(&q.text, &own, &made, doc);
         let is_new = |id: &u64| made.iter().any(|(_, m)| m == id);
         let known = |id: &u64| doc.find(*id).is_some() || others.file.contains_key(id);
         let mut from = vec![];
@@ -891,12 +883,18 @@ pub fn write(
         }
         // no earlier task left the case open: it came from the planning of this one
         if from.is_empty() {
-            let planned = of.filter(|id| !is_new(id));
-            let goal = Some(goal).filter(|g| doc.find(*g).is_some());
-            from.extend(planned.or(goal).or(of));
+            let planned = of.iter().copied().filter(|id| !is_new(id));
+            from = planned.collect();
+            if from.is_empty() {
+                from = if own.is_empty() {
+                    of.clone()
+                } else {
+                    own.clone()
+                };
+            }
         }
         let (title, desc) = (q.title(), q.desc());
-        let id = task::new_answered(doc, &title, &desc, answer, of, from, now, others)?;
+        let id = task::new_answered(doc, &title, &desc, answer, &of, from, now, others)?;
         asked.insert(0, id);
     }
     if !asked.is_empty() {
@@ -1050,7 +1048,7 @@ pub fn run(args: &[String]) -> ExitCode {
                     changed.join(" ")
                 ))
             }
-            Ok(Some((404, _))) => fail(format!("no saved plan of the goal {g}")),
+            Ok(Some((404, _))) => fail(format!("no saved plan of the session {g}")),
             Ok(Some((code, text))) => fail(format!("the live view answered {code}: {text}")),
             Ok(None) => fail("the live view does not answer".into()),
             Err(e) => fail(e),
@@ -1125,15 +1123,15 @@ type Ask<'a> = dyn Fn(&'static str, String, String) -> Result<Option<(u16, Strin
 fn commit(path: &std::path::Path, g: &str, cmd: &str, ask: &Ask) -> Result<Written, String> {
     let mut out = Written::default();
     let msg = task::edit_path(cmd, path, |doc, others| {
-        let (goal, plan) = match ask("GET", format!("/plan/{g}"), String::new())? {
-            Some((200, text)) => (goal_of(&text), Plan::decode(&text)),
+        let (tasks, plan) = match ask("GET", format!("/plan/{g}"), String::new())? {
+            Some((200, text)) => (tasks_of(&text), Plan::decode(&text)),
             Some((code, text)) => return Err(format!("the live view answered {code}: {text}")),
             None => return Err(NO_LIVE.into()),
         };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let (msg, ids) = write(doc, others, &plan, goal, now)?;
+        let (msg, ids) = write(doc, others, &plan, &tasks, now)?;
         // the proposals that stand are written first, in their order
         let keys = plan.standing().into_iter().map(|p| p.key.clone());
         out.keys = keys.zip(ids.iter().copied()).collect();
@@ -1240,14 +1238,14 @@ mod tests {
         let mut ids: Vec<u64> = [&a, &b]
             .iter()
             .flat_map(|p| ["p1", "p2", "q1", "q2"].map(|k| p.card(k)))
-            .chain([session_id(1), session_id(2)])
+            .chain([first_card(1), first_card(2)])
             .collect();
-        assert!(ids.iter().all(|i| transient(*i) && *i < 1 << 53));
+        assert!(ids.iter().all(|i| *i >= TRANSIENT && *i < 1 << 53));
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), 10);
         // a unix time stays far below, for longer than anyone needs
-        assert!(!transient(99_999_999_999));
+        assert!(99_999_999_999 < TRANSIENT);
     }
 
     #[test]
@@ -1281,9 +1279,9 @@ mod tests {
         p.step(Event::Answer("q1".into(), "yes\\no".into()))
             .unwrap();
         p.step(Event::Decline("p1".into())).unwrap();
-        let sent = format!("g\t10\n{}", p.encode());
-        assert_eq!(goal_of(&sent), 10);
-        assert!(transient(goal_of("")));
+        let sent = format!("s\t10 11\n{}", p.encode());
+        assert_eq!(tasks_of(&sent), [10, 11]);
+        assert!(tasks_of("").is_empty() && tasks_of("s\t\n").is_empty());
         let q = Plan::decode(&sent);
         assert_eq!(q.proposals, p.proposals);
         assert_eq!(q.questions, p.questions);
@@ -1324,7 +1322,7 @@ mod tests {
         p.step(asked("which db?")).unwrap();
         p.step(asked("never answered")).unwrap();
         p.step(Event::Answer("q1".into(), "sqlite".into())).unwrap();
-        let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
+        let (msg, ids) = write(&mut doc, &Others::default(), &p, &[10], 100).unwrap();
         assert_eq!(ids, [100, 101, 102]);
         assert!(msg.starts_with("created 2"), "{msg}");
         let text = doc.render();
@@ -1389,7 +1387,7 @@ mod tests {
         // a task that is no draft any more is left alone
         p.step(Event::Prepare(rework(12, "not mine"))).unwrap();
         p.step(Event::Decline("p2".into())).unwrap();
-        let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
+        let (msg, ids) = write(&mut doc, &Others::default(), &p, &[10], 100).unwrap();
         assert_eq!(ids, [100, 10], "{msg}");
         assert!(
             msg.contains("prepared 10") && msg.contains("12 is no draft"),
@@ -1449,7 +1447,7 @@ mod tests {
         }
         // the cli reads the plan of the server
         let p = Plan::decode(&p.encode());
-        let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
+        let (msg, ids) = write(&mut doc, &Others::default(), &p, &[10], 100).unwrap();
         assert!(
             msg.ends_with(", no task 77 to name as a cause, questions 103 102 101"),
             "{msg}"
@@ -1493,7 +1491,7 @@ mod tests {
         let p = Plan::decode(&p.encode());
         assert!(p.questions[0].asks_end() && p.questions[0].planned);
         let mut doc = Document::parse("## [todo] goal\n`10`\n");
-        let (msg, ids) = write(&mut doc, &Others::default(), &p, 10, 100).unwrap();
+        let (msg, ids) = write(&mut doc, &Others::default(), &p, &[10], 100).unwrap();
         assert_eq!((msg.as_str(), ids), ("created 0", vec![]));
         assert_eq!(doc.tasks.len(), 1);
     }
@@ -1512,22 +1510,37 @@ mod tests {
             assert_eq!(without_causes(text), left);
         }
         let doc = Document::parse("## [todo] a\n`1`\n\n## [todo] b\n`2`\n");
-        assert_eq!(asked_of("Which? (from ^2)", 1, &[], &doc), Some(1));
-        assert_eq!(asked_of("Task 2: which? (from ^1)", 1, &[], &doc), Some(2));
+        assert_eq!(asked_of("Which? (from ^2)", &[1], &[], &doc), [1]);
+        assert_eq!(asked_of("Task 2: which? (from ^1)", &[1], &[], &doc), [2]);
     }
 
     #[test]
-    fn a_question_of_a_goal_that_is_not_written_is_about_the_first_new_task() {
+    fn a_question_that_names_no_task_is_about_every_open_one_of_the_session() {
+        let mut p = Plan::default();
+        p.step(asked("What now")).unwrap();
+        p.step(Event::Answer("q1".into(), "a".into())).unwrap();
+        let mut doc = Document::parse(
+            "## [todo] a\n`1` `live`\n\n## [todo] b\n`2` `cli`\n\n## [done] c\n`3` `old`\n\n## [todo] other\n`4`\n",
+        );
+        let (_, ids) = write(&mut doc, &Others::default(), &p, &[1, 2, 3], 200).unwrap();
+        let of = |id: u64| &doc.tasks[doc.find(id).unwrap()];
+        assert_eq!((&of(1).blocked_by, &of(2).blocked_by), (&ids, &ids));
+        assert!(of(3).blocked_by.is_empty() && of(4).blocked_by.is_empty());
+        assert_eq!(of(ids[0]).tags, ["live", "cli"]);
+    }
+
+    #[test]
+    fn a_question_of_a_session_with_no_task_is_about_the_first_new_one() {
         let mut p = Plan::default();
         p.step(asked("What now")).unwrap();
         p.step(Event::Answer("q1".into(), "a".into())).unwrap();
         // with no task at all it is written alone
         let mut doc = Document::parse("## [todo] other\n`1`\n");
-        let (_, ids) = write(&mut doc, &Others::default(), &p, 99, 200).unwrap();
+        let (_, ids) = write(&mut doc, &Others::default(), &p, &[], 200).unwrap();
         assert_eq!(doc.tasks[doc.find(ids[0]).unwrap()].title, "what now");
         add(&mut p, "new", &[]);
         let mut doc = Document::parse("## [todo] other\n`1`\n");
-        let (_, ids) = write(&mut doc, &Others::default(), &p, 99, 200).unwrap();
+        let (_, ids) = write(&mut doc, &Others::default(), &p, &[], 200).unwrap();
         assert_eq!(doc.tasks[doc.find(ids[0]).unwrap()].blocked_by, [ids[1]]);
         // nothing else is there: it came from the planning of the new task
         assert_eq!(doc.tasks[doc.find(ids[1]).unwrap()].causes, [ids[0]]);
@@ -1558,7 +1571,7 @@ mod tests {
         assert_eq!(body, "title: a title\ntag: live\nafter: p1\n\n");
         assert_eq!(tags, ["live"]);
         assert_eq!(c(&["commit", "5"]).unwrap(), Cmd::Commit("5".into()));
-        // before there is a goal: the plan of the Claude Code session
+        // the plan of the Claude Code session that asks
         assert_eq!(c(&["commit", "-"]).unwrap(), Cmd::Commit("-".into()));
         let Cmd::Send(_, path, body, _) = c(&[
             "prepare", "5", "7", "--title", "a b", "-t", "x", "y", "--before", "3", "--bug",

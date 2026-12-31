@@ -64,7 +64,7 @@ fn of_session(input: &Input, s: &Session) -> Vec<(Vec<String>, String)> {
     let mut out = Vec::new();
     let one = |key: &str, text: &str| (vec![key.to_string()], text.to_string());
     // the questions of a grooming are a part of its result
-    let plans = input.plans.iter().filter(|p| p.goal == s.id);
+    let plans = input.plans.iter().filter(|p| p.session == s.id);
     let asked: Vec<_> = plans
         .flat_map(|p| &p.questions)
         .filter(|q| q.awaits != Awaits::No && s.groomings.is_empty())
@@ -186,7 +186,10 @@ mod tests {
         let all: Vec<String> = all.iter().map(q).collect();
         input(
             "",
-            &format!(r#","plans":[{{"goal":5,"questions":[{}]}}]"#, all.join(",")),
+            &format!(
+                r#","plans":[{{"session":5,"questions":[{}]}}]"#,
+                all.join(",")
+            ),
         )
     }
 

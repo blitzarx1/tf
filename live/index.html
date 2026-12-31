@@ -123,10 +123,10 @@
         if (want === shown) return;
         shown = want;
         if (want === "null") return;
-        const goal = JSON.parse(want)[0];
+        const session = JSON.parse(want)[0];
         try {
-          const log = await fetch(`session/${goal}/log`);
-          if (log.ok) set_log(goal, await log.text());
+          const log = await fetch(`session/${session}/log`);
+          if (log.ok) set_log(session, await log.text());
         } catch {
           shown = "null";
         }
@@ -249,7 +249,7 @@
         grooming = grooming.then(async () => {
           const refused = new Set();
           for (const [path, body] of all) {
-            // the task: `grooming/<goal>/<id>/<what>`, `grooming/<id>/regroom`, `task/<id>/edit`
+            // the task: `grooming/<session>/<id>/<what>`, `grooming/<id>/regroom`, `task/<id>/edit`
             const parts = path.split("/");
             const id = parts[parts.length > 3 ? 2 : 1];
             if (id && refused.has(id)) continue;
@@ -269,11 +269,11 @@
       }, 100);
       // what the owner does to the plan of a session (answers, declines, edits) goes to the server
       setInterval(() => {
-        for (const [goal, what, body] of JSON.parse(take_plan())) {
+        for (const [session, what, body] of JSON.parse(take_plan())) {
           const starts = ["continue", "restart", "talk"].includes(what);
-          const sent = fetch(`${starts ? "session" : "plan"}/${goal}/${what}`, { method: "POST", body });
+          const sent = fetch(`${starts ? "session" : "plan"}/${session}/${what}`, { method: "POST", body });
           // the conversation of the session may be open in a terminal, as only the server learns
-          if (starts || ["implement", "enqueue"].includes(what)) sent.then(async (r) => r.ok || refused(goal, await r.text()));
+          if (starts || ["implement", "enqueue"].includes(what)) sent.then(async (r) => r.ok || refused(session, await r.text()));
         }
       }, 200);
       // the changes of the layout go to the server once the layout rests, one request at a time;
@@ -311,8 +311,8 @@
       }, 200);
       // the `end` button of a session whose plan waits ends it: its tasks are free again
       setInterval(() => {
-        const goal = JSON.parse(take_end());
-        if (goal) fetch(`session/${goal}`, { method: "DELETE" });
+        const session = JSON.parse(take_end());
+        if (session) fetch(`session/${session}`, { method: "DELETE" });
       }, 200);
     </script>
   </body>

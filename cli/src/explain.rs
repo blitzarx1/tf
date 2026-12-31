@@ -152,7 +152,7 @@ fn session(a: &Args) -> String {
 }
 
 fn plan(a: &Args) -> String {
-    let goal = a.0.get(1).map(String::as_str).unwrap_or("-");
+    let session = a.0.get(1).map(String::as_str).unwrap_or("-");
     let third = a.0.get(2).map(String::as_str).unwrap_or("");
     match a.0.first().map(String::as_str) {
         Some("add") => format!("propose the task \"{third}\""),
@@ -162,7 +162,7 @@ fn plan(a: &Args) -> String {
         Some("changes") => "see what other agents wrote meanwhile".into(),
         Some("commit") => "write the approved plan to `tf.md`".into(),
         Some("discard") => "forget the plan".into(),
-        Some("show") => format!("read the saved plan of {}", tasks(&[goal])),
+        Some("show") => format!("read the saved plan of the session {session}"),
         _ => "work on the plan".into(),
     }
 }

@@ -2,14 +2,14 @@
 //! started in the background in plan mode. Its questions and its plan wait on the page (`tf host`,
 //! its permission host), and after `start implementation` it goes on with the work, in the auto mode
 //! of Claude Code. For a plan the owner saved it is started in that mode at once, with nothing but
-//! the plan (`tf -p <goal>`). The owner may take its session over in a terminal at any time (`tf
+//! the plan (`tf -p <session>`). The owner may take its session over in a terminal at any time (`tf
 //! resume`): the agent ends then, and the terminal goes on with its work.
 //!
 //! The start line gets a session id the orchestrator makes (a UUID), so the resume line is known at
 //! once. The session `tf resume` opens has `TF_AGENT_RUN` with the number of the run: its `tf
 //! session` commands then say which agent of the orchestrator they are (the header `Tf-Run`), and
 //! the session they start takes the place of the one the orchestrator registered, whatever its
-//! goal. A session resumed without that variable is not known as that agent.
+//! tasks are. A session resumed without that variable is not known as that agent.
 //!
 //! The start line is run by `sh`, with the `PATH` of the login shell of the owner (`shell_path`),
 //! not the one of the process that started the server: `claude` is found the same from a terminal,
@@ -30,7 +30,7 @@ use std::time::Duration;
 pub enum Work<'a> {
     /// To plan these tasks: a play.
     Plan(&'a [u64]),
-    /// To implement the saved plan of this goal: it is approved already, so there is no plan mode.
+    /// To implement the saved plan of this session: it is approved already, so there is no plan mode.
     Implement(u64),
     /// To go on where it failed, in plan mode when it planned: its conversation has all it needs.
     GoOn { plans: bool },
@@ -58,7 +58,7 @@ pub fn start_line(
             let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
             (format!("/tf -t {}", ids.join(" ")), "plan")
         }
-        Work::Implement(goal) => (format!("/tf -p {goal}"), "auto"),
+        Work::Implement(session) => (format!("/tf -p {session}"), "auto"),
         Work::GoOn { plans } => ("continue".into(), if plans { "plan" } else { "auto" }),
     };
     let how = if again { "--resume" } else { "--session-id" };

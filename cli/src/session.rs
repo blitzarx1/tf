@@ -17,21 +17,23 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 pub const USAGE: &str = "usage: tf session start <task_id>...
-       tf session update <goal_id> <task_id> working|blocked|done
-       tf session update <goal_id> --add <task_id>
-       tf session step <goal_id> <n>
-       tf session finalize <goal_id>
-       tf session end <goal_id>
-       tf session continue|restart <goal_id>
+       tf session update <session> <task_id> working|blocked|done
+       tf session update <session> --add <task_id>
+       tf session step <session> <n>
+       tf session finalize <session>
+       tf session end <session>
+       tf session continue|restart <session>
        tf session picked
        tf session hooks [<name>]
   The one tf live of the machine serves every project; a session is of the project the command is
   run in (the nearest .tf), and several sessions run side by side.
-  start     hand the tasks to the running tf live; the first is the goal that names the session; the
-            agent starts it first, before plan mode (a task that is not written yet joins later)
+  <session> is the number `start` prints, or `-`: the running session of the Claude Code conversation the
+  command runs in. An agent writes `-`.
+  start     hand the tasks to the running tf live; the agent starts it first, before plan mode (a task that
+            is not written yet joins later)
   picked    print the tasks of this project the owner picked on the live page (multiselect), one
             id per line; nothing with no live view
-            Your session goes on when it has one of the tasks, and `started <goal>` names it. The live
+            Your session goes on when it has one of the tasks, and `started <session>` names it. The live
             refuses a task of another running session, and one that is no blocker of the tasks of this one
             and was not written by its plan: the reason is printed, and nothing changes. When another agent
             took the tasks over, what an older one sends is refused too
@@ -75,6 +77,23 @@ fn id(s: &str) -> Result<u64, String> {
     s.parse().map_err(|_| format!("`{s}` is not a task id"))
 }
 
+/// A session as it goes into the path: its id, or `-` for the one of the conversation the command runs in.
+pub(crate) fn named(s: &str) -> Result<String, String> {
+    match s.parse::<u64>() {
+        Ok(id) => Ok(id.to_string()),
+        Err(_) if s == "-" => Ok(s.into()),
+        Err(_) => Err(format!(
+            "`{s}` is not a session: its number, or `-` for your own"
+        )),
+    }
+}
+
+/// The number of a session, for a command about one that does not run: `-` names none.
+fn number(s: &str) -> Result<u64, String> {
+    s.parse()
+        .map_err(|_| format!("`{s}` is not the number of a session"))
+}
+
 fn parse(args: &[String]) -> Result<Cmd, String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
@@ -88,38 +107,38 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
                 wait: 0,
             }))
         }
-        ["update", goal, "--add", task] => Ok(Cmd::Send(Request {
+        ["update", session, "--add", task] => Ok(Cmd::Send(Request {
             method: "POST",
-            path: format!("/session/{}/update", id(goal)?),
+            path: format!("/session/{}/update", named(session)?),
             body: format!("add {}", id(task)?),
             wait: 0,
         })),
-        ["update", goal, task, status @ ("working" | "blocked" | "done")] => {
+        ["update", session, task, status @ ("working" | "blocked" | "done")] => {
             Ok(Cmd::Send(Request {
                 method: "POST",
-                path: format!("/session/{}/update", id(goal)?),
+                path: format!("/session/{}/update", named(session)?),
                 body: format!("{} {status}", id(task)?),
                 wait: 0,
             }))
         }
-        ["step", goal, n] => Ok(Cmd::Send(Request {
+        ["step", session, n] => Ok(Cmd::Send(Request {
             method: "POST",
-            path: format!("/session/{}/step", id(goal)?),
+            path: format!("/session/{}/step", named(session)?),
             body: n
                 .parse::<usize>()
                 .map_err(|_| format!("`{n}` is not the number of a step"))?
                 .to_string(),
             wait: 0,
         })),
-        ["finalize", goal] => Ok(Cmd::Send(Request {
+        ["finalize", session] => Ok(Cmd::Send(Request {
             method: "POST",
-            path: format!("/session/{}/finalize", id(goal)?),
+            path: format!("/session/{}/finalize", named(session)?),
             body: String::new(),
             wait: 0,
         })),
-        [what @ ("continue" | "restart"), goal] => Ok(Cmd::Send(Request {
+        [what @ ("continue" | "restart"), session] => Ok(Cmd::Send(Request {
             method: "POST",
-            path: format!("/session/{}/{what}", id(goal)?),
+            path: format!("/session/{}/{what}", number(session)?),
             body: String::new(),
             // Claude Code is asked whether a terminal has the conversation open
             wait: 30,
@@ -132,9 +151,9 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             body: String::new(),
             wait: 0,
         })),
-        ["end", goal] => Ok(Cmd::Send(Request {
+        ["end", session] => Ok(Cmd::Send(Request {
             method: "DELETE",
-            path: format!("/session/{}", id(goal)?),
+            path: format!("/session/{}", named(session)?),
             body: String::new(),
             wait: 0,
         })),
@@ -209,7 +228,7 @@ pub(crate) fn send_as(
 }
 
 /// Tells the live of the tasks `ids` that were written just now, when Claude Code wrote them: one it talks about
-/// with the owner after the end of its session is attached to that session. Returns the goal of the session.
+/// with the owner after the end of its session is attached to that session. Returns the id of the session.
 pub(crate) fn attach(ids: &str) -> Option<String> {
     std::env::var_os("CLAUDE_CODE_SESSION_ID")?;
     let request = Request {
@@ -219,7 +238,7 @@ pub(crate) fn attach(ids: &str) -> Option<String> {
         wait: 0,
     };
     match send(port()?, &request, &root().ok()?).ok()?? {
-        (200, goal) if !goal.is_empty() => Some(goal),
+        (200, session) if !session.is_empty() => Some(session),
         _ => None,
     }
 }
@@ -317,6 +336,15 @@ mod tests {
         assert_eq!(p(&["update", "5", "6", "done"]).unwrap().body, "6 done");
         assert_eq!(p(&["update", "5", "--add", "9"]).unwrap().body, "add 9");
         assert_eq!(p(&["end", "5"]).unwrap().method, "DELETE");
+        for (args, path) in [
+            (&["update", "-", "6", "done"][..], "/session/-/update"),
+            (&["update", "-", "--add", "6"], "/session/-/update"),
+            (&["step", "-", "2"], "/session/-/step"),
+            (&["finalize", "-"], "/session/-/finalize"),
+            (&["end", "-"], "/session/-"),
+        ] {
+            assert_eq!(p(args).unwrap().path, path);
+        }
         assert_eq!(p(&["finalize", "5"]).unwrap().path, "/session/5/finalize");
         assert_eq!(p(&["restart", "5"]).unwrap().path, "/session/5/restart");
         assert_eq!(p(&["picked"]).unwrap().path, "/pick");
@@ -329,6 +357,8 @@ mod tests {
             &["start", "x"],
             &["update", "5", "6", "odd"],
             &["end"],
+            &["end", "x"],
+            &["restart", "-"],
             &["finalize"],
             &["picked", "5"],
             &["continue"],

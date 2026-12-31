@@ -49,7 +49,7 @@ because `tf update` builds what is there:
 
 1. `tf update`: the skills, `base.md` and the cli in `$HOME/.tf`;
 2. `tf live restart`: the server and the page of the new version;
-3. `tf session end <goal>`: the session of the agent that deploys is there after the restart, and ends now;
+3. `tf session end -`: the session of the agent that deploys is there after the restart, and ends now;
 4. the open page loads the new version by itself, and an agent session that already runs keeps the old text of the skills.
 
 The restart loses the plans that background agents are making at that moment: say so in the option. The
