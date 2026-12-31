@@ -66,19 +66,6 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [todo] counter beside the session section name
-`1798714516` `live` `session`\
-`<1798625384` `<1798714884`
-
-A counter near the name of each section of the sessions bar (`running`, `implemented`, `planned`,
-`groomed`, `stopped`, `history`).
-
-<details><summary>A</summary>
-
-A: Original wording: counter near the session section name
-
-</details>
-
 ## [todo] regroom a queued task before implementing it
 `1798714816` `!bug` `dynamic-plan-mode` `grooming` `skill`\
 `<1798642701` `<1798204223` `<1798715567` `<1798715568` `<1798715569` `<1798715570` `^1798642701`
@@ -305,6 +292,27 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] counter beside the session section name
+`1798714516` `live` `session`\
+`<1798625384` `<1798714884`\
+`07c0a723-4299-4440-96e6-bf10ccdfc1aa` `@e149e4d`
+
+A counter near the name of each section of the sessions bar (`running`, `implemented`, `planned`,
+`groomed`, `stopped`, `history`).
+
+<details><summary>A · A</summary>
+
+A: Original wording: counter near the session section name
+
+A: each section name of the sessions bar has the number of the sessions shown under it, also the
+   section `queued`, which came after the plan. It follows the search and the chips of the bar.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Committed in e149e4d,
+   merge request:
+   https://github.com/blitzarx1/tf/compare/counter-beside-the-session-section-name?expand=1
+
+</details>
 
 ## [done] graph views: tasks, tags, areas with nodes
 `1798712643` `graph` `live`\
