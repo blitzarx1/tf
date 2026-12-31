@@ -42,7 +42,7 @@ fn parse(args: &[String]) -> Result<(u64, What), String> {
 }
 
 /// What git says in `dir`; None when it fails.
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new("git");
     let out = cmd.arg("-C").arg(dir).args(args).output().ok()?;
     let said = String::from_utf8_lossy(&out.stdout).trim_end().to_string();

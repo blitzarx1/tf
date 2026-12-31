@@ -4715,10 +4715,11 @@ impl App {
                     starts it by itself, with this model and agent, when the implementations before it in this \
                     project are over";
         let full = "the queue of the project is full: implement it now, or save it";
-        let button = ui.add_enabled(!s.full, egui::Button::new(text));
+        let no = if s.unfit.is_empty() { full } else { &s.unfit };
+        let button = ui.add_enabled(!s.full && s.unfit.is_empty(), egui::Button::new(text));
         button
             .on_hover_text(hint)
-            .on_disabled_hover_text(full)
+            .on_disabled_hover_text(no)
             .clicked()
     }
 
@@ -11316,6 +11317,9 @@ mod tests {
         // a full queue takes none
         let full = session(r#","full":true"#);
         assert_eq!(said(&full, &["queue"]), []);
+        // nor one whose end does not merge
+        let unfit = session(r#","unfit":"only a plan whose end merges may be queued: x""#);
+        assert_eq!(said(&unfit, &["queue"]), []);
         // the button says the place the plan will get
         let third = session(r#","turn":3"#);
         assert_eq!(

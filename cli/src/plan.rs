@@ -23,6 +23,7 @@ pub const USAGE: &str =
        tf plan commit <session>
        tf plan discard <session>
        tf plan show <session>
+       tf plan check <file>|-
   While the agent is in plan mode nothing is written to tf.md. add proposes a task: it shows on the
   page in the session, where the owner declines or edits it. It returns a key
   (`p1`); --after may name a proposal of the same plan by its key. The questions of the plan are
@@ -54,6 +55,10 @@ pub const USAGE: &str =
   discard   forget the plan without writing anything
   show      print a plan the owner saved (`save as plan` on the page): its tasks, then its text. When
             a task was changed since, it says which and fails: the plan is outdated
+  check     whether the plan in the file (`-`: stdin) may be queued: its `## End` says so in the line
+            `Queue: yes` or `Queue: no, <reason>`. Only a plan whose end merges may be: at its end the work is in
+            the default branch, that branch is checked out and nothing is uncommitted. Else it prints why
+            and fails. The queue makes the same check. It needs no ui
   With no ui running the commands print nothing and succeed; only commit and show say so and
   fail: commit writes nothing, and the agent writes the tasks with `tf new`.";
 
@@ -628,6 +633,8 @@ enum Cmd {
     Groomed(String),
     Changes(u64),
     Show(u64),
+    /// The text of a plan.
+    Check(String),
 }
 
 fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<Cmd, String> {
@@ -724,6 +731,10 @@ fn parse(args: &[String], stdin: impl Fn() -> Result<String, String>) -> Result<
             g.parse()
                 .map_err(|_| "`session` is the number of a session")?,
         )),
+        ["check", "-"] => Ok(Cmd::Check(stdin()?)),
+        ["check", file] => std::fs::read_to_string(file)
+            .map(Cmd::Check)
+            .map_err(|e| format!("{file}: {e}")),
         ["discard", g] => Ok(Cmd::Send(
             "DELETE",
             format!("/plan/{}", session::named(g)?),
@@ -906,6 +917,9 @@ pub fn write(
     Ok((msg, ids))
 }
 
+/// What stands before the reason why a plan may not be queued (`progress::queueable`).
+pub const ONLY_MERGED: &str = "only a plan whose end merges may be queued";
+
 /// The one thing to say with no ui: the agent has to write the tasks itself.
 const NO_UI: &str = "no ui is running: nothing to commit, write the tasks with `tf new` and the drafts with `tf prepare`";
 
@@ -923,6 +937,18 @@ pub fn run(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Cmd::Check(text) = &cmd {
+        return match crate::progress::queueable(text) {
+            Ok(()) => {
+                println!("may be queued");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("tf plan: {ONLY_MERGED}: {why}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let root = match session::root() {
         Ok(r) => r,
         Err(e) => {
@@ -1025,6 +1051,7 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Cmd::Check(_) => unreachable!("it needs no ui: answered above"),
         Cmd::Changes(since) => match ask("GET", format!("/changes?since={since}"), String::new()) {
             Ok(Some((200, text))) => {
                 print!("{text}");
@@ -1584,6 +1611,8 @@ mod tests {
         );
         assert_eq!(c(&["changes", "0"]).unwrap(), Cmd::Changes(0));
         assert_eq!(c(&["show", "5"]).unwrap(), Cmd::Show(5));
+        assert!(matches!(c(&["check", "-"]), Ok(Cmd::Check(_))));
+        assert!(c(&["check", "/no/such/plan"]).is_err() && c(&["check"]).is_err());
         assert_eq!(c(&["guess", "-"]).unwrap(), Cmd::Guess("-".into()));
         assert_eq!(c(&["groomed", "7"]).unwrap(), Cmd::Groomed("7".into()));
         let fits = "a".repeat(crate::task::TITLE);

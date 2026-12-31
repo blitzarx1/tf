@@ -50,7 +50,8 @@ const CHOICES: [Choice; 4] = [
     (
         "merge",
         [("offer", "offer"), ("never", "never")],
-        "the merge into the default branch at the end of a session: you choose it there each time, or it is in no option",
+        "the merge into the default branch at the end of a session: you choose it there each time, or it is in no option. \
+         Only a plan whose end merges may be queued: with `never` the project has no queue, unless its branch is the one checked out",
     ),
     (
         "deploy",

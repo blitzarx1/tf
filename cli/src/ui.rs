@@ -43,6 +43,7 @@ use crate::transcript::{self, Entry, Reading, Usage};
 use crate::ui_assets;
 use crate::ui_update::{self, Update};
 use crate::version;
+use crate::work;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -303,8 +304,56 @@ fn failed(s: &Session, sessions: &[Session]) -> bool {
 /// What is in the folder `dir` of a repository after the work of an agent that failed: the branch, and how
 /// many files are not committed. None when git knows no repository there.
 fn left_in(dir: &Path) -> Option<String> {
+    let (branch, files) = state_of(dir, &[])?;
+    Some(format!("the branch {branch}, {}", uncommitted(files)))
+}
+
+fn uncommitted(files: usize) -> String {
+    match files {
+        0 => "nothing uncommitted".to_string(),
+        1 => "1 file not committed".into(),
+        n => format!("{n} files not committed"),
+    }
+}
+
+/// Why the repository in `dir` is not ready for the next plan of the queue: another branch than the default one is
+/// checked out, or files outside `.tf` are not committed. With `current` the sessions of the project commit on
+/// whatever branch is checked out. None when it is ready, and when git knows no repository there.
+fn unready(dir: &Path, current: bool) -> Option<String> {
+    let (branch, files) = state_of(dir, &["--", ":/", ":(exclude).tf"])?;
+    let head = work::git(
+        dir,
+        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+    );
+    let head = head.and_then(|h| h.strip_prefix("origin/").map(String::from));
+    let there = |b: &&str| {
+        let name = format!("refs/heads/{b}");
+        work::git(dir, &["rev-parse", "--verify", "--quiet", &name]).is_some()
+    };
+    let default = head.or_else(|| {
+        ["main", "master"]
+            .iter()
+            .copied()
+            .find(there)
+            .map(String::from)
+    });
+    let default = default.filter(|b| !current && *b != branch);
+    if default.is_none() && files == 0 {
+        return None;
+    }
+    let default = default.map_or(String::new(), |b| format!(" instead of {b}"));
+    Some(format!(
+        "the branch {branch}{default}, {}",
+        uncommitted(files)
+    ))
+}
+
+/// The branch that is checked out in `dir`, and how many files are not committed, of the ones `only` names. None
+/// when git knows no repository there.
+fn state_of(dir: &Path, only: &[&str]) -> Option<(String, usize)> {
     let mut git = Command::new("git");
     git.args(["--no-optional-locks", "status", "--porcelain", "--branch"]);
+    git.args(only);
     let said = git.current_dir(dir).stderr(Stdio::null()).output().ok()?;
     let said = said.status.success().then_some(said.stdout)?;
     let said = String::from_utf8_lossy(&said);
@@ -312,12 +361,7 @@ fn left_in(dir: &Path) -> Option<String> {
     let head = lines.next()?.strip_prefix("## ")?;
     let head = head.split("...").next().unwrap_or(head);
     let branch = head.strip_prefix("No commits yet on ").unwrap_or(head);
-    let files = match lines.count() {
-        0 => "nothing uncommitted".to_string(),
-        1 => "1 file not committed".into(),
-        n => format!("{n} files not committed"),
-    };
-    Some(format!("the branch {branch}, {files}"))
+    Some((branch.to_string(), lines.count()))
 }
 
 /// The text of an approved plan with the ids of the tasks it wrote, which it calls by their keys: who
@@ -337,6 +381,12 @@ fn with_keys(plan: &str, keys: &[(String, u64)]) -> String {
 
 /// Why the queue of a project takes no more.
 const FULL: &str = "the queue of the project has 10 plans: implement it now, or save it";
+
+/// Why the plan with this text may not wait in a queue; None when it may.
+fn unfit(plan: &str) -> Option<String> {
+    let why = progress::queueable(plan).err()?;
+    Some(format!("{}: {why}", plan::ONLY_MERGED))
+}
 
 /// Why a saved plan does not start: the tasks that are not as it knows them.
 fn too_old(changed: &[u64]) -> String {
@@ -879,6 +929,11 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         };
         // its place in the queue of its project; or that it has none left there; or the place its plan would get
         let queues = s.saved.is_some() && waits(s) || planner.is_some_and(|p| p.awaits_approval());
+        let text = match &s.saved {
+            Some(saved) => Some(&saved.text),
+            None => planner.map(|p| &p.text),
+        };
+        let unfit = text.filter(|_| queues).and_then(|t| unfit(t));
         let line = queue(&s.root, sessions);
         let mode = match (line.iter().position(|x| x.id == s.id), &s.queued) {
             (Some(at), Some(q)) => {
@@ -895,6 +950,12 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
                     "model": models::find(&q.model).map_or("", |m| m.name),
                 });
                 format!("{mode},\"queued\":{line}")
+            }
+            _ if unfit.is_some() => {
+                format!(
+                    "{mode},\"unfit\":\"{}\"",
+                    escape(&unfit.unwrap_or_default())
+                )
             }
             _ if line.len() >= QUEUE => format!("{mode},\"full\":true"),
             _ if queues => format!("{mode},\"turn\":{}", line.len() + 1),
@@ -5341,6 +5402,9 @@ impl State {
         if !changed.is_empty() {
             return Err(too_old(&changed));
         }
+        if let Some(why) = s.saved.as_ref().and_then(|p| unfit(&p.text)) {
+            return Err(why);
+        }
         let place = match &s.queued {
             Some(q) => q.place,
             None if queue(&s.root, &self.sessions).len() >= QUEUE => return Err(FULL.into()),
@@ -5562,6 +5626,23 @@ impl State {
             }
         }
         all
+    }
+
+    /// The repositories the running session promised to leave ready for the next plan (`Queue: yes` of the plan
+    /// it implements), each with its name, and whether its project commits on the branch that is checked out.
+    /// None are named for any other session. A worktree is of the task alone, and may stay as it is.
+    fn promised(&self, session: u64) -> (Vec<(String, PathBuf)>, bool) {
+        let s = self.running(session).ok();
+        let kept = |s: &&Session| s.saved.as_ref().is_some_and(|p| unfit(&p.text).is_none());
+        let Some(s) = s.filter(kept) else {
+            return (Vec::new(), false);
+        };
+        let g = Graph::new(&Document::default());
+        let places = Reach::of(&s.tasks, &self.sources, &g).places.into_iter();
+        let home = self.home.as_deref();
+        let all = places.map(|p| (index::label(&p, home), p)).collect();
+        let current = config::read(&s.root).is_ok_and(|(c, _)| c.choices[0] == "current");
+        (all, current)
     }
 
     /// The session whose agent failed that a request names.
@@ -6970,6 +7051,29 @@ fn session(
             Ok(said) => respond(s, "200 OK", "text/plain", said.as_bytes()),
             Err(e) => respond(s, "409 Conflict", "text/plain", e.as_bytes()),
         };
+    }
+    // an agent that ends its session keeps what its plan promised, or says why not (`left <why>`); git may take a
+    // while, so the state is not locked then
+    if let ("DELETE", ["session", session], false, "") =
+        (method, parts.as_slice(), page, body.trim())
+    {
+        let (places, current) = {
+            let st = shared.state.lock().unwrap();
+            let own = claude.and_then(|c| st.session_of(c));
+            let id = session.parse().ok().or(own.filter(|_| *session == "-"));
+            let id = id.filter(|id| st.meant(*id, claude).is_ok());
+            id.map_or((Vec::new(), false), |id| st.promised(id))
+        };
+        let not = places.iter();
+        let not = not.filter_map(|(name, p)| Some(format!("{name}: {}", unready(p, current)?)));
+        let not: Vec<String> = not.collect();
+        if !not.is_empty() {
+            let why = format!(
+                "the plan promised `Queue: yes`, and the next plan starts here: {}. Commit and merge the work and check out the default branch; when this is not of your work, `tf session end - --left \"<why>\"`",
+                not.join("; ")
+            );
+            return respond(s, "409 Conflict", "text/plain", why.as_bytes());
+        }
     }
     let result = {
         let mut st = shared.state.lock().unwrap();
@@ -9785,7 +9889,7 @@ mod tests {
         for (name, queued, on) in [("add-saved", false, false), ("add-queued", true, true)] {
             let script = "[ \"$1\" = agents ] && { echo '[]'; exit; }; echo \"$2 $6 $7 $8\" >> ../said; while [ ! -f ../go ]; do sleep 0.02; done";
             let (home, port) = disk(name, script);
-            save_a_plan(&home, port);
+            save_the_plan(&home, port, &exit_to_queue());
             let json = until(port, "\"adds\":\"now\"");
             let add = |body: &str| call(port, "POST", "/plan/1/include", body);
             // nothing can join, or its conversation is not there: the plan stays as it is
@@ -10807,6 +10911,15 @@ mod tests {
     /// Plans the task 10 (and what `tf plan add` proposes) in `dev/a` and saves the plan as `tf hook`
     /// does.
     fn save_a_plan(home: &Path, port: u16) {
+        save_the_plan(home, port, EXIT);
+    }
+
+    /// `EXIT` with a plan that may be queued.
+    fn exit_to_queue() -> String {
+        EXIT.replace("do it", r"do it\n\n## End\n\nQueue: yes")
+    }
+
+    fn save_the_plan(home: &Path, port: u16, exit: &str) {
         let root = home.join("dev/a");
         let who = format!("Tf-Root: {}\r\nTf-Claude: {CLAUDE}\r\n", root.display());
         call_as(port, "POST", "/session", "10 7", &who);
@@ -10814,8 +10927,8 @@ mod tests {
         assert!(call_as(port, "POST", "/plan/1/add", &add, &who).starts_with("HTTP/1.1 200"));
         let page = page(port);
         let hook = {
-            let who = who.clone();
-            thread::spawn(move || plan_hook(port, "/hook", EXIT, &who))
+            let (who, exit) = (who.clone(), exit.to_string());
+            thread::spawn(move || plan_hook(port, "/hook", &exit, &who))
         };
         until(port, "\"approve\":true");
         assert!(call(port, "POST", "/plan/1/save", "").starts_with("HTTP/1.1 200"));
@@ -12745,7 +12858,7 @@ mod tests {
             at: id,
             ended: Some(id),
             saved: Some(Saved {
-                text: format!("do {id}"),
+                text: format!("do {id}\n\n## End\n\nQueue: yes\n"),
                 marks: vec![(id, mark)],
             }),
             ..Session::default()
@@ -12854,6 +12967,29 @@ mod tests {
         let mut st = State::new(vec![src(P, &doc)], None, no_start());
         st.sessions = tasks.map(|id| a_plan(root, &doc, id)).collect();
         let model = models::DEFAULT;
+        // a plan whose end does not merge gets no place, and the page says why
+        let of = |st: &mut State, text: &str| {
+            let s = st.sessions.iter_mut().find(|s| s.id == 12).unwrap();
+            s.saved.as_mut().unwrap().text = text.into();
+        };
+        for (text, why) in [
+            (
+                "## End\n\nQueue: no, it only commits\n",
+                "queued: it only commits",
+            ),
+            ("do it", "queued: the plan has no section"),
+        ] {
+            of(&mut st, text);
+            let no = st.queue_up(12, model, false).unwrap_err();
+            assert!(no.contains(why), "{no}");
+            st.render();
+            let s = whole_session(&st.all, 12);
+            assert!(
+                s.contains("\"unfit\":\"only a plan") && !s.contains("\"turn\""),
+                "{s}"
+            );
+        }
+        assert!(queue(root, &st.sessions).is_empty());
         // the page knows the place a plan would get: the one after the last
         st.render();
         assert!(whole_session(&st.all, 11).contains("\"turn\":1"));
@@ -12901,6 +13037,63 @@ mod tests {
     }
 
     #[test]
+    fn a_session_leaves_the_repository_as_its_plan_promised() {
+        let (home, starter) = files("promise", "exit 0");
+        let root = home.join("dev/a");
+        let doc = "## [todo] one\n`1`\n\n## [todo] two\n`2`\n";
+        std::fs::write(root.join(".tf/tf.md"), doc).unwrap();
+        let git = |args: &[&str]| {
+            let mut git = Command::new("git");
+            git.args(["-c", "user.name=a", "-c", "user.email=a@b"])
+                .args(args);
+            assert!(git.current_dir(&root).output().unwrap().status.success());
+        };
+        git(&["init", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-m", "a"]);
+        assert_eq!(unready(&root, false), None);
+        let mut other = a_plan(&root, doc, 2);
+        other.saved.as_mut().unwrap().text = "## End\n\nQueue: no, it only commits\n".into();
+        let mut store = Store::open(&store::file(&home)).unwrap();
+        store
+            .save_sessions(&[a_plan(&root, doc, 1), other], &[])
+            .unwrap();
+        drop(store);
+        let port = disk_server(&home, starter);
+        let who = format!("Tf-Root: {}\r\nTf-Claude: {CLAUDE}\r\n", root.display());
+        let begin = |id: &str| {
+            let said = call_as(port, "POST", "/session", id, &who);
+            assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        };
+        let end = |body: &str| call_as(port, "DELETE", "/session/-", body, &who);
+        begin("1");
+        git(&["switch", "-c", "the-work"]);
+        let no = end("");
+        assert!(no.starts_with("HTTP/1.1 409"), "{no}");
+        assert!(
+            no.contains("the branch the-work instead of main, nothing uncommitted"),
+            "{no}"
+        );
+        // a project that works on the branch that is checked out has only its files to look at
+        assert_eq!(unready(&root, true), None);
+        git(&["switch", "main"]);
+        std::fs::write(root.join("b"), "b").unwrap();
+        assert!(end("").contains("the branch main, 1 file not committed"));
+        assert!(unready(&root, true).is_some());
+        // the tasks are bookkeeping
+        std::fs::remove_file(root.join("b")).unwrap();
+        std::fs::write(root.join(".tf/tf.md"), format!("{doc}\nmore\n")).unwrap();
+        std::fs::write(root.join(".tf/tags.md"), "x").unwrap();
+        assert_eq!(unready(&root, false), None);
+        std::fs::write(root.join("b"), "b").unwrap();
+        assert!(end("left it was there").starts_with("HTTP/1.1 200"));
+        // a plan that promised nothing is not looked at
+        begin("2");
+        assert!(end("").starts_with("HTTP/1.1 200"));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
     fn a_plan_that_waits_for_its_approval_is_queued_as_it_is_saved() {
         let (home, port) = disk("queue-plan", "echo \"$2\" >> ../said; sleep 5");
         let root = home.join("dev/a");
@@ -12916,7 +13109,8 @@ mod tests {
         let page = page(port);
         let hook = {
             let who = who.clone();
-            thread::spawn(move || plan_hook(port, "/hook", EXIT, &who))
+            let exit = exit_to_queue();
+            thread::spawn(move || plan_hook(port, "/hook", &exit, &who))
         };
         let json = until(port, "\"approve\":true");
         assert!(whole_session(&json, 2).contains("\"turn\":1"), "{json}");

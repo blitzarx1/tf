@@ -20,7 +20,11 @@ project yet. Read the project, and propose in the plan what makes tf fit it:
 
 * what `AGENTS.md` should say: the purpose, the layout, the commands to build and to test, the
   conventions that the code does not show by itself;
-* the settings (`tf config`): the branch, the ends of a session, and the commands of a deploy;
+* the settings (`tf config`): the branch, the ends of a session, and the commands of a deploy.
+  Only a plan whose end merges may be queued: at its end the work is in the default branch, that
+  branch is checked out and nothing is uncommitted, for the next plan starts there. So with
+  `merge: never` this project has no queue, unless its sessions work on the current branch
+  (`branch: current`);
 * custom skills (`tf skills new`) for the steps that this project does in its own way;
 * session hooks (`.tf/hook/<name>.md`), only when one is worth its calls.
 

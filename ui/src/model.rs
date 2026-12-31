@@ -366,6 +366,9 @@ pub struct Session {
     /// That queue takes no more plans.
     #[serde(default)]
     pub full: bool,
+    /// Why its plan may not be queued, whatever room there is: its end does not merge. Empty when it may.
+    #[serde(default)]
+    pub unfit: String,
     /// The place its plan would get in that queue, from 1; 0 when the server sent none.
     #[serde(default)]
     pub turn: usize,

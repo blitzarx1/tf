@@ -19,7 +19,8 @@ pub const USAGE: &str = "usage: tf config
   it. A file with a setting that is not known is refused, with its line. The keys:
   branch           session: a new branch for each session (default) | current: the one checked out
   push             offer: an option for the end of a session (default) | never: no option has it
-  merge            offer | never: the merge into the default branch
+  merge            offer | never: the merge into the default branch. Only a plan whose end merges may be queued:
+                   with never the project has no queue, unless its branch is current
   deploy           offer | never
   deploy-commands  what a deploy runs; an empty value lets the agent look for it
   instructions     the words of the owner on how a session of the project works";
@@ -53,6 +54,10 @@ With `branch: session` a session makes a branch of its own; with `current` it co
 checked out and makes none. What is `never` is in no option of the end of a session, alone or with others
 (a merge into the default branch pushes it too): do it only when the owner asks for it in their own words.
 What is `offer` is an option, and the owner chooses it in every planning (rules 8 and 10 of `tf`).
+
+Only a plan whose end merges may be queued: at its end the work is in the default branch, that branch is checked
+out and nothing is uncommitted. With `merge: never` no plan is, unless the branch is `current`: then the work
+is committed on the branch that is checked out.
 
 ## Deploy commands
 

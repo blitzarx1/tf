@@ -183,10 +183,9 @@ pub struct Step {
     pub state: StepState,
 }
 
-/// The steps of a plan: the numbered list under its heading `## Steps`, `1. <text> (<task>)`. `keys` says
-/// which task a proposal (`p1`) became. Nothing when the plan has no such list.
-pub fn steps(plan: &str, keys: &[(String, u64)]) -> Vec<Step> {
-    let mut all: Vec<String> = Vec::new();
+/// The lines under the heading `## <name>` of a plan, without its code blocks; None when it has no such heading.
+fn section<'a>(plan: &'a str, name: &str) -> Option<Vec<&'a str>> {
+    let mut all = None;
     let (mut here, mut fence) = (false, false);
     for line in plan.lines() {
         if line.trim_start().starts_with("```") {
@@ -196,17 +195,46 @@ pub fn steps(plan: &str, keys: &[(String, u64)]) -> Vec<Step> {
         if fence {
             continue;
         }
-        if let Some(head) = line.strip_prefix('#') {
-            here = line.starts_with("## ")
-                && head
-                    .trim_start_matches('#')
-                    .trim()
-                    .eq_ignore_ascii_case("steps");
-            continue;
+        if line.starts_with('#') {
+            let head = line.strip_prefix("## ");
+            here = head.is_some_and(|h| h.trim().eq_ignore_ascii_case(name));
+            if here {
+                all.get_or_insert_with(Vec::new);
+            }
+        } else if here {
+            all.get_or_insert_with(Vec::new).push(line);
         }
-        if !here {
-            continue;
-        }
+    }
+    all
+}
+
+/// Whether the plan may wait in the queue of its project, or why not. Its section `## End` says it in one line,
+/// `Queue: yes` or `Queue: no, <reason>`: yes promises that the end leaves the work in the default branch, that
+/// branch checked out and nothing uncommitted, for the plan after it starts there.
+pub fn queueable(plan: &str) -> Result<(), String> {
+    let end = section(plan, "end").ok_or("the plan has no section `## End`")?;
+    let says = end.iter().filter_map(|l| l.trim().strip_prefix("Queue:"));
+    let says: Vec<&str> = says.map(str::trim).collect();
+    match says[..] {
+        [] => Err("`## End` has no line `Queue: yes` or `Queue: no, <reason>`".into()),
+        ["yes"] => Ok(()),
+        [no] => match no
+            .strip_prefix("no")
+            .map(|why| why.trim_matches([',', ' ']))
+        {
+            Some("") => Err("its end does not merge".into()),
+            Some(why) if no.starts_with("no,") => Err(why.into()),
+            _ => Err(format!("`Queue: {no}` is neither `yes` nor `no, <reason>`")),
+        },
+        _ => Err("`## End` has more than one line `Queue:`".into()),
+    }
+}
+
+/// The steps of a plan: the numbered list under its heading `## Steps`, `1. <text> (<task>)`. `keys` says
+/// which task a proposal (`p1`) became. Nothing when the plan has no such list.
+pub fn steps(plan: &str, keys: &[(String, u64)]) -> Vec<Step> {
+    let mut all: Vec<String> = Vec::new();
+    for line in section(plan, "steps").unwrap_or_default() {
         let digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
         let item = digits
             .strip_prefix(". ")
@@ -377,6 +405,28 @@ mod tests {
         );
         assert_eq!(of(&[])[0], ("the store".to_string(), vec![]));
         assert_eq!(steps("no list\n\n1. here", &[]), []);
+    }
+
+    #[test]
+    fn a_plan_says_in_its_end_whether_it_may_be_queued() {
+        let end =
+            |lines: &str| queueable(&format!("# P\n\n## End\n\n{lines}\n\n## Steps\n\n1. a\n"));
+        assert_eq!(end("merge into main\n\nQueue: yes"), Ok(()));
+        for (lines, why) in [
+            ("Queue: no, it only commits", "it only commits"),
+            ("Queue: no", "its end does not merge"),
+            ("Queue: maybe", "neither `yes`"),
+            ("Queue: nothing", "neither `yes`"),
+            ("merge into main", "has no line"),
+            ("```\nQueue: yes\n```", "has no line"),
+            ("Queue: yes\nQueue: no, x", "more than one"),
+        ] {
+            let said = end(lines).unwrap_err();
+            assert!(said.contains(why), "{lines}: {said}");
+        }
+        assert!(queueable("Queue: yes\n").unwrap_err().contains("## End"));
+        // the line counts in that section only
+        assert!(queueable("## End\n\n## Steps\nQueue: yes\n").is_err());
     }
 
     #[test]

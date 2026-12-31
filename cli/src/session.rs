@@ -21,7 +21,7 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
        tf session update <session> --add <task_id>
        tf session step <session> <n>
        tf session finalize <session>
-       tf session end <session>
+       tf session end <session> [--left <why>]
        tf session continue|restart <session>
        tf session picked
        tf session hooks [<name>]
@@ -42,7 +42,10 @@ pub const USAGE: &str = "usage: tf session start <task_id>...
             first is 1): the ones before it are done
   finalize  the work is done and verified, and the agent does the end the owner chose in the planning:
             the page shows the stage `finalize`. A task that is worked again takes it back
-  end       the session is over; the owner goes on with its open tasks on the page
+  end       the session is over; the owner goes on with its open tasks on the page. A session with a saved plan
+            that promised `Queue: yes` is refused while a repository of its tasks is not on its default
+            branch or has uncommitted changes outside .tf: the next plan of the queue starts there.
+            --left ends it all the same, and says why: for changes that were there before the work
   continue  the agent of a session that failed goes on in its conversation, in the background
   restart   a fresh agent begins the work of a session that failed again: with its approved plan
             (`tf -p`), else by planning its open tasks (`tf -t`). Both print why when they are refused
@@ -155,6 +158,12 @@ fn parse(args: &[String]) -> Result<Cmd, String> {
             method: "DELETE",
             path: format!("/session/{}", named(session)?),
             body: String::new(),
+            wait: 0,
+        })),
+        ["end", session, "--left", why] if !why.trim().is_empty() => Ok(Cmd::Send(Request {
+            method: "DELETE",
+            path: format!("/session/{}", named(session)?),
+            body: format!("left {}", why.trim()),
             wait: 0,
         })),
         _ => Err("bad arguments".into()),
@@ -336,6 +345,9 @@ mod tests {
         assert_eq!(p(&["update", "5", "6", "done"]).unwrap().body, "6 done");
         assert_eq!(p(&["update", "5", "--add", "9"]).unwrap().body, "add 9");
         assert_eq!(p(&["end", "5"]).unwrap().method, "DELETE");
+        let left = p(&["end", "-", "--left", "not mine"]).unwrap();
+        assert_eq!((left.method, &*left.body), ("DELETE", "left not mine"));
+        assert!(p(&["end", "-", "--left"]).is_err() && p(&["end", "-", "--left", " "]).is_err());
         for (args, path) in [
             (&["update", "-", "6", "done"][..], "/session/-/update"),
             (&["update", "-", "--add", "6"], "/session/-/update"),
