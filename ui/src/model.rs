@@ -2263,19 +2263,19 @@ pub fn look(
 /// their projects; or the graph of the tags (`tags`), which has no card of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
-    Tree,
-    Areas,
+    Tasks,
     Tags,
+    Areas,
 }
 
 impl View {
     /// In the order of the tabs.
-    pub const ALL: [View; 3] = [View::Tree, View::Areas, View::Tags];
+    pub const ALL: [View; 3] = [View::Tasks, View::Tags, View::Areas];
 
     /// The name of the tab, which is also its name in the stored layout.
     pub fn name(self) -> &'static str {
         match self {
-            View::Tree => "tree",
+            View::Tasks => "tasks",
             View::Areas => "areas",
             View::Tags => "tags",
         }
@@ -3797,5 +3797,13 @@ mod tests {
         ] {
             assert_eq!(images(other), (other.to_string(), vec![]));
         }
+    }
+
+    #[test]
+    fn the_tabs_have_an_order_and_a_name_each() {
+        let names = View::ALL.map(View::name);
+        assert_eq!(names, ["tasks", "tags", "areas"]);
+        assert!(View::ALL.iter().all(|v| View::named(v.name()) == Some(*v)));
+        assert_eq!(View::named("tree"), None);
     }
 }

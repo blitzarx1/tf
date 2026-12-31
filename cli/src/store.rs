@@ -142,7 +142,7 @@ CREATE TABLE IF NOT EXISTS session_step (
     PRIMARY KEY (session, pos)
 );
 CREATE TABLE IF NOT EXISTS view (
-    name  TEXT PRIMARY KEY,     -- the tab of the page: tree, areas
+    name  TEXT PRIMARY KEY,     -- the tab of the page: tasks, tags, areas
     zoom  REAL NOT NULL,
     pan_x REAL NOT NULL,
     pan_y REAL NOT NULL
@@ -1277,19 +1277,21 @@ mod tests {
         let mut store = Store::open(&file.0).unwrap();
         assert_eq!(store.layout().unwrap(), "");
         store
-            .apply_layout("view tree 0.5 10 -20.5\ncard tree 7 100 200.5\ncard areas 7 -1 2\n\n")
+            .apply_layout("view tasks 0.5 10 -20.5\ncard tasks 7 100 200.5\ncard areas 7 -1 2\n\n")
             .unwrap();
         // a later line of the same card or view replaces the earlier one
         store
-            .apply_layout("card tree 7 1 2\ncard tree 3 0 0\nview tree 2 0 0\nview areas 1 5 6\n")
+            .apply_layout(
+                "card tasks 7 1 2\ncard tasks 3 0 0\nview tasks 2 0 0\nview areas 1 5 6\n",
+            )
             .unwrap();
-        let all = "view areas 1 5 6\nview tree 2 0 0\ncard areas 7 -1 2\ncard tree 3 0 0\ncard tree 7 1 2\n";
+        let all = "view areas 1 5 6\nview tasks 2 0 0\ncard areas 7 -1 2\ncard tasks 3 0 0\ncard tasks 7 1 2\n";
         assert_eq!(store.layout().unwrap(), all);
         // a line that is no layout: an error that names it, and nothing of the text is applied
         for bad in [
-            "card tree 9 1 2\ncard tree x 1 2\n",
-            "view tree 1 2\n",
-            "card tree 9 NaN 2\n",
+            "card tasks 9 1 2\ncard tasks x 1 2\n",
+            "view tasks 1 2\n",
+            "card tasks 9 NaN 2\n",
             "card Tree 9 1 2\n",
             "reset\n",
             "theme pink\n",
@@ -1300,20 +1302,22 @@ mod tests {
             assert_eq!(store.layout().unwrap(), all, "{bad}");
         }
         // a reset forgets one view, and the lines after it are its new layout
-        store.apply_layout("reset tree\ncard tree 8 4 4\n").unwrap();
+        store
+            .apply_layout("reset tasks\ncard tasks 8 4 4\n")
+            .unwrap();
         assert_eq!(
             store.layout().unwrap(),
-            "view areas 1 5 6\ncard areas 7 -1 2\ncard tree 8 4 4\n"
+            "view areas 1 5 6\ncard areas 7 -1 2\ncard tasks 8 4 4\n"
         );
         // the theme is one, and a reset of a view does not touch it
         store.apply_layout("theme light\ntheme dark\n").unwrap();
         store.apply_layout("theme light\nreset areas\n").unwrap();
-        let all = "theme light\ncard tree 8 4 4\n";
+        let all = "theme light\ncard tasks 8 4 4\n";
         assert_eq!(store.layout().unwrap(), all);
         // another process that opens the file finds it
         drop(store);
         let store = Store::open(&file.0).unwrap();
-        assert!(store.layout().unwrap().ends_with("card tree 8 4 4\n"));
+        assert!(store.layout().unwrap().ends_with("card tasks 8 4 4\n"));
     }
 
     #[test]

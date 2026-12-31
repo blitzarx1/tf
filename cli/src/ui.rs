@@ -9111,9 +9111,9 @@ mod tests {
         let body = |answer: String| answer.split_once("\r\n\r\n").unwrap().1.to_string();
         let first = server(Some(Store::open(&file.0).unwrap()));
         assert_eq!(body(get(first, "/layout")), "");
-        let sent = "view tree 0.5 10 20\ncard tree 2 100 200\n";
+        let sent = "view tasks 0.5 10 20\ncard tasks 2 100 200\n";
         assert!(call(first, "POST", "/layout", sent).starts_with("HTTP/1.1 200"));
-        assert!(call(first, "POST", "/layout", "card tree two 1 2\n").starts_with("HTTP/1.1 400"));
+        assert!(call(first, "POST", "/layout", "card tasks two 1 2\n").starts_with("HTTP/1.1 400"));
         assert!(call(first, "DELETE", "/layout", "").starts_with("HTTP/1.1 405"));
         assert_eq!(body(get(first, "/layout")), sent);
         // only the page of this server changes it
@@ -9121,7 +9121,7 @@ mod tests {
             first,
             "POST",
             "/layout",
-            "reset tree\n",
+            "reset tasks\n",
             "Origin: http://evil.example\r\n",
         );
         assert!(alien.starts_with("HTTP/1.1 403"), "{alien}");

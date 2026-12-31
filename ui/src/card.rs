@@ -4,6 +4,8 @@
 //! A faded card comes with a colour of low alpha, a selected one with the mark of the library,
 //! see `model::paint`; the focused ones are named by `set_focused`. A card of a plan has a dashed
 //! border: it is no task yet; a question that waits for its answer has a mark that breathes.
+//! On the ground of the tab `areas` the node is a circle in the colour of the status with the title under
+//! it (`set_nodes`), in the same looks.
 
 use crate::model::{self, transient, Kind, Payload, Priority, State, Task};
 use crate::theme::{self, colors};
@@ -27,7 +29,14 @@ const DOT: &str = "  · ";
 pub const W: f32 = 240.0;
 pub const H: f32 = 96.0;
 
+/// The diameter of a node, and the room it has with its title under it, both with the node in the middle.
+pub const NODE: f32 = 28.0;
+pub const ROOM: (f32, f32) = (120.0, 72.0);
+/// From this zoom on every node has its title.
+const TITLES: f32 = 0.6;
+
 thread_local! {
+    static NODES: Cell<bool> = const { Cell::new(false) };
     static SIZE: Cell<(f32, f32)> = const { Cell::new((W, H)) };
     static FOCUSED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
     static REWORKED: RefCell<BTreeSet<u64>> = const { RefCell::new(BTreeSet::new()) };
@@ -92,6 +101,11 @@ pub(crate) fn outline(rect: Rect, round: f32) -> Vec<Pos2> {
     }
     line.push(line[0]);
     line
+}
+
+/// Whether the cards are drawn as nodes, from now on.
+pub fn set_nodes(on: bool) {
+    NODES.with(|n| n.set(on));
 }
 
 /// Sets the size of the cards; the settings of the page change it live.
@@ -246,6 +260,135 @@ impl Card {
         DisplayNode::<Payload, (), Directed, DefaultIx>::shapes(&mut self, ctx)
     }
 
+    /// It is a circle, and not a card. The card of a tooltip never is.
+    fn is_node(&self) -> bool {
+        !self.whole && NODES.with(Cell::get)
+    }
+
+    /// The border of its state: how wide it is and its colour, None for the plain look.
+    fn border(&self) -> Option<(f32, Color32)> {
+        if FOCUSED.with(|f| f.borrow().contains(&self.id)) {
+            Some((3.0, colors().gold))
+        } else if self.selected {
+            Some((3.0, colors().selected))
+        } else {
+            None
+        }
+    }
+
+    /// The circle of the task, with a ring for its state, and the title under it when there is room, or when
+    /// the task is the one that is looked at.
+    fn node_shapes(&self, ctx: &DrawContext) -> Vec<Shape> {
+        let z = ctx.meta.canvas_to_screen_size(1.0);
+        let at = ctx.meta.canvas_to_screen_pos(self.pos);
+        let seen = SEEN.with(|s| s.borrow().get(&self.id).copied());
+        let seen = seen.unwrap_or(1.0);
+        let room = Rect::from_center_size(at, Vec2::from(ROOM) * z).expand(12.0);
+        if !ctx.painter.clip_rect().intersects(room) || seen <= 0.0 {
+            return Vec::new();
+        }
+        let color = self.color.unwrap_or(colors().muted);
+        let fade = |c: Color32| match dimmed(color) {
+            true => c.gamma_multiply(0.3),
+            false => c,
+        };
+        let r = NODE / 2.0 * z;
+        let border = self.border();
+        let ring = border.or(self.hot.then_some((2.0, colors().text)));
+        // not in `tf.md` yet: the ring is dashed, and the circle lets the ground through
+        let dashed = transient(self.id) || REWORKED.with(|r| r.borrow().contains(&self.id));
+        let mut shapes = Vec::new();
+        let fill = if dashed {
+            color.gamma_multiply(0.35)
+        } else {
+            color
+        };
+        shapes.push(Shape::circle_filled(at, r, fill));
+        // a ring of a pixel is seen from far away too
+        let stroke = |(w, c): (f32, Color32)| Stroke::new((w * z).max(1.5), c);
+        if dashed {
+            let stroke = stroke(ring.unwrap_or((1.5, color)));
+            let line = outline(Rect::from_center_size(at, Vec2::splat(2.0 * r)), r);
+            let (dash, gap) = ((6.0 * z).max(2.0), (4.0 * z).max(1.5));
+            shapes.extend(Shape::dashed_line(&line, stroke, dash, gap));
+        } else if let Some(ring) = ring {
+            let stroke = stroke(ring);
+            shapes.push(Shape::circle_stroke(
+                at,
+                r + 1.5 * z + stroke.width / 2.0,
+                stroke,
+            ));
+        }
+        if AWAITING.with(|a| a.borrow().contains(&self.id)) {
+            let light = pulse(ctx.ctx.input(|i| i.time));
+            let color = colors().orange.gamma_multiply(light);
+            let corner = at + Vec2::new(0.8, -0.8) * r;
+            shapes.push(Shape::circle_filled(
+                corner,
+                (5.0 * z).max(2.0),
+                fade(color),
+            ));
+        }
+        let looked_at = border.is_some() || self.hot;
+        if z >= TITLES || looked_at {
+            shapes.extend(self.title_under(
+                ctx,
+                at + Vec2::new(0.0, r + 4.0 * z),
+                looked_at,
+                &fade,
+            ));
+        }
+        if seen < 1.0 {
+            for s in &mut shapes {
+                adjust_colors(s, move |c| *c = c.gamma_multiply(seen));
+            }
+        }
+        shapes
+    }
+
+    /// The title of a node, its top in the middle at `top`: two rows at most. One that is looked at is read
+    /// at every zoom, and lies wholly over its neighbours.
+    fn title_under(
+        &self,
+        ctx: &DrawContext,
+        top: Pos2,
+        looked_at: bool,
+        fade: &dyn Fn(Color32) -> Color32,
+    ) -> Vec<Shape> {
+        let z = ctx.meta.canvas_to_screen_size(1.0);
+        let z = if looked_at { z.max(1.0) } else { z };
+        let mut lines = self.label.splitn(3, '\n');
+        let (id, title) = match (lines.next(), lines.next()) {
+            (Some(id), Some(title)) => (id, title),
+            (only, _) => ("", only.unwrap_or("")),
+        };
+        let (_, _, struck) = id_line(id);
+        let color = fade(colors().text);
+        let font = FontId::new(12.0 * z, FontFamily::Proportional);
+        let mut job = LayoutJob::simple(title.to_string(), font, color, ROOM.0 * z);
+        if struck {
+            job.sections[0].format.strikethrough = Stroke::new(1.2 * z, color);
+        }
+        job.halign = eframe::egui::Align::Center;
+        job.wrap.max_rows = 2;
+        job.wrap.overflow_character = Some('…');
+        let galley = ctx.ctx.fonts_mut(|f| f.layout_job(job));
+        // the areas under it add up to a pale ground, where no text can be read
+        let ground = match looked_at {
+            true => colors().panel,
+            false => fade(colors().panel).gamma_multiply(0.7),
+        };
+        let under = galley.rect.translate(top.to_vec2());
+        let under = under.expand2(Vec2::new(4.0, 1.0) * z);
+        let mut shapes =
+            vec![
+                RectShape::filled(under, CornerRadius::same((4.0 * z).min(20.0) as u8), ground)
+                    .into(),
+            ];
+        shapes.push(TextShape::new(top, galley, color).into());
+        shapes
+    }
+
     /// The priority and the tags as a row of chips at the bottom of the card, each in its colour; the ones
     /// that do not fit the width are one `+N` chip.
     fn tag_chips(
@@ -328,6 +471,9 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         if dir.length() == 0.0 {
             return self.pos;
         }
+        if self.is_node() {
+            return self.pos + dir.normalized() * NODE / 2.0;
+        }
         let t = |half: f32, d: f32| {
             if d == 0.0 {
                 f32::INFINITY
@@ -345,11 +491,17 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
         if seen.is_some_and(|s| s <= 0.0) {
             return false;
         }
+        if self.is_node() {
+            return self.pos.distance(pos) <= NODE / 2.0;
+        }
         let (w, h) = size();
         Rect::from_center_size(self.pos, Vec2::new(w, h)).contains(pos)
     }
 
     fn shapes(&mut self, ctx: &DrawContext) -> Vec<Shape> {
+        if self.is_node() {
+            return self.node_shapes(ctx);
+        }
         let z = ctx.meta.canvas_to_screen_size(1.0);
         let (w, h) = size();
         let rect =
@@ -368,14 +520,10 @@ impl<E: Clone, Ty: EdgeType, Ix: IndexType> DisplayNode<Payload, E, Ty, Ix> for 
                 c
             }
         };
-        let (width, edge) = if FOCUSED.with(|f| f.borrow().contains(&self.id)) {
-            (3.0, colors().gold)
-        } else if self.selected {
-            (3.0, colors().selected)
-        } else if self.hot {
-            (2.0, accent)
-        } else {
-            (1.0, accent.gamma_multiply(0.6))
+        let (width, edge) = match self.border() {
+            Some(border) => border,
+            None if self.hot => (2.0, accent),
+            None => (1.0, accent.gamma_multiply(0.6)),
         };
         let round = CornerRadius::same((6.0 * z).clamp(1.0, 30.0) as u8);
         let fill = fade(if self.hot || self.selected {
@@ -529,6 +677,32 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn a_node_is_hit_in_its_circle_and_a_card_in_its_box() {
+        let card = Card {
+            id: 1,
+            pos: Pos2::new(10.0, 10.0),
+            color: None,
+            label: String::new(),
+            hot: false,
+            selected: false,
+            whole: false,
+        };
+        let inside = |x: f32, y: f32| {
+            let at = Pos2::new(10.0 + x, 10.0 + y);
+            DisplayNode::<Payload, (), Directed, DefaultIx>::is_inside(&card, at)
+        };
+        assert!(inside(100.0, 0.0) && inside(12.0, 12.0));
+        set_nodes(true);
+        assert!(inside(0.0, 13.0) && !inside(12.0, 12.0) && !inside(100.0, 0.0));
+        let edge = DisplayNode::<Payload, (), Directed, DefaultIx>::closest_boundary_point(
+            &card,
+            Vec2::new(3.0, 4.0),
+        );
+        assert!((edge.distance(card.pos) - NODE / 2.0).abs() < 0.01);
+        set_nodes(false);
     }
 
     #[test]

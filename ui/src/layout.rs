@@ -1,4 +1,4 @@
-//! The layout the owner made: for each view (`tree`, `areas`) the place of every card, the zoom and
+//! The layout the owner made: for each view (`tasks`, `areas`) the place of every card, the zoom and
 //! the pan; for `tags` the zoom and the pan only, its places follow from the tasks. The page keeps it as the owner leaves it, sends its changes to the server, which
 //! stores them, and gets it back when it loads; so it is the same after a reload and after the
 //! server stopped and started.
@@ -61,7 +61,7 @@ pub struct Layout {
     pub theme: Option<Theme>,
     /// The custom base layers, by their number.
     pub bases: BTreeMap<u64, Record>,
-    tree: Kept,
+    tasks: Kept,
     areas: Kept,
     tags: Kept,
 }
@@ -69,7 +69,7 @@ pub struct Layout {
 impl Layout {
     pub fn of(&self, view: View) -> &Kept {
         match view {
-            View::Tree => &self.tree,
+            View::Tasks => &self.tasks,
             View::Areas => &self.areas,
             View::Tags => &self.tags,
         }
@@ -77,7 +77,7 @@ impl Layout {
 
     fn of_mut(&mut self, view: View) -> &mut Kept {
         match view {
-            View::Tree => &mut self.tree,
+            View::Tasks => &mut self.tasks,
             View::Areas => &mut self.areas,
             View::Tags => &mut self.tags,
         }
@@ -213,7 +213,7 @@ impl Pending {
 /// The changes of the layout that wait to be sent to the server, and when the last one came.
 #[derive(Debug, Default)]
 pub struct Outbox {
-    tree: Pending,
+    tasks: Pending,
     areas: Pending,
     tags: Pending,
     theme: Option<Theme>,
@@ -224,7 +224,7 @@ pub struct Outbox {
 impl Outbox {
     fn of_mut(&mut self, view: View) -> &mut Pending {
         match view {
-            View::Tree => &mut self.tree,
+            View::Tasks => &mut self.tasks,
             View::Areas => &mut self.areas,
             View::Tags => &mut self.tags,
         }
@@ -234,7 +234,7 @@ impl Outbox {
     /// change are milliseconds of one clock) or at once with `force`; None when there is nothing
     /// to send or the layout is still changing. What it gives is sent: it is not given again.
     pub fn take(&mut self, now: f64, force: bool) -> Option<String> {
-        let views = [&self.tree, &self.areas, &self.tags];
+        let views = [&self.tasks, &self.areas, &self.tags];
         let rest = self.theme.is_none() && self.bases.is_empty();
         if views.iter().all(|p| p.is_empty()) && rest {
             return None;
@@ -277,21 +277,22 @@ mod tests {
     #[test]
     fn the_lines_make_a_layout_and_a_bad_line_is_skipped() {
         let l = Layout::parse(
-            "view tree 0.5 10 -20.5\ncard tree 7 100 200\ncard areas 7 -1.5 2\n\
-             card tree x 1 2\ncard nowhere 8 1 2\nview areas NaN 0 0\nwhat is this\n\
-             card tree 8 3 4\n",
+            "view tasks 0.5 10 -20.5\ncard tasks 7 100 200\ncard areas 7 -1.5 2\n\
+             card tasks x 1 2\ncard nowhere 8 1 2\nview areas NaN 0 0\nwhat is this\n\
+             card tasks 8 3 4\n",
         );
-        assert_eq!(l.of(View::Tree).frame, Some((0.5, 10.0, -20.5)));
+        assert_eq!(l.of(View::Tasks).frame, Some((0.5, 10.0, -20.5)));
         assert_eq!(
-            l.of(View::Tree).at,
+            l.of(View::Tasks).at,
             HashMap::from([(7, (100.0, 200.0)), (8, (3.0, 4.0))])
         );
         assert_eq!(l.of(View::Areas).frame, None);
         assert_eq!(l.of(View::Areas).at, HashMap::from([(7, (-1.5, 2.0))]));
         // the lines apply in order: a reset forgets what stands before it
-        let l = Layout::parse("card tree 7 1 2\nview tree 2 0 0\nreset tree\ncard tree 8 3 4\n");
+        let l =
+            Layout::parse("card tasks 7 1 2\nview tasks 2 0 0\nreset tasks\ncard tasks 8 3 4\n");
         assert_eq!(
-            l.of(View::Tree),
+            l.of(View::Tasks),
             &Kept {
                 frame: None,
                 at: HashMap::from([(8, (3.0, 4.0))])
@@ -304,19 +305,19 @@ mod tests {
         let (mut l, mut out) = (Layout::default(), Outbox::default());
         assert_eq!(out.take(10_000.0, true), None, "nothing to send");
         let cards = |x: f32| [(2, (x, 5.0)), (1, (0.0, 0.0))].into_iter();
-        l.keep(View::Tree, (1.0, 0.0, 0.0), cards(10.0), &mut out, 1000.0);
+        l.keep(View::Tasks, (1.0, 0.0, 0.0), cards(10.0), &mut out, 1000.0);
         // a drag: the card 2 moves in every frame, the last place is the one that is sent
-        l.keep(View::Tree, (1.0, 0.0, 0.0), cards(20.0), &mut out, 1100.0);
-        l.keep(View::Tree, (1.0, 0.0, 0.0), cards(30.5), &mut out, 1200.0);
+        l.keep(View::Tasks, (1.0, 0.0, 0.0), cards(20.0), &mut out, 1100.0);
+        l.keep(View::Tasks, (1.0, 0.0, 0.0), cards(30.5), &mut out, 1200.0);
         assert_eq!(out.take(1300.0, false), None, "it still moves");
         assert_eq!(out.take(1699.0, false), None);
         assert_eq!(
             out.take(1700.0, false).as_deref(),
-            Some("view tree 1 0 0\ncard tree 1 0 0\ncard tree 2 30.5 5\n")
+            Some("view tasks 1 0 0\ncard tasks 1 0 0\ncard tasks 2 30.5 5\n")
         );
         assert_eq!(out.take(9000.0, false), None, "it is sent once");
         // the same picture again is no change
-        l.keep(View::Tree, (1.0, 0.0, 0.0), cards(30.5), &mut out, 9000.0);
+        l.keep(View::Tasks, (1.0, 0.0, 0.0), cards(30.5), &mut out, 9000.0);
         assert_eq!(out.take(99_000.0, true), None);
         // a zoom in the other view; the page closes before the layout rests
         l.keep(View::Areas, (0.25, 3.0, 4.0), cards(30.5), &mut out, 9100.0);
@@ -325,7 +326,7 @@ mod tests {
             Some("view areas 0.25 3 4\ncard areas 1 0 0\ncard areas 2 30.5 5\n")
         );
         // what was sent is what a page that loads gets back
-        let sent = "view tree 1 0 0\ncard tree 1 0 0\ncard tree 2 30.5 5\n\
+        let sent = "view tasks 1 0 0\ncard tasks 1 0 0\ncard tasks 2 30.5 5\n\
                     view areas 0.25 3 4\ncard areas 1 0 0\ncard areas 2 30.5 5\n";
         assert_eq!(Layout::parse(sent), l);
     }
@@ -334,26 +335,26 @@ mod tests {
     fn a_reset_forgets_the_places_and_the_frame_only_when_asked() {
         let (mut l, mut out) = (Layout::default(), Outbox::default());
         let cards = || [(1, (1.0, 2.0))].into_iter();
-        l.keep(View::Tree, (2.0, 0.0, 0.0), cards(), &mut out, 0.0);
+        l.keep(View::Tasks, (2.0, 0.0, 0.0), cards(), &mut out, 0.0);
         l.keep(View::Areas, (3.0, 0.0, 0.0), cards(), &mut out, 0.0);
         out.take(0.0, true);
         // the geometry of the tree changed: the places go, the zoom and the pan stay
-        l.reset(View::Tree, false, &mut out, 0.0);
-        assert_eq!(l.of(View::Tree).frame, Some((2.0, 0.0, 0.0)));
-        assert!(l.of(View::Tree).at.is_empty());
+        l.reset(View::Tasks, false, &mut out, 0.0);
+        assert_eq!(l.of(View::Tasks).frame, Some((2.0, 0.0, 0.0)));
+        assert!(l.of(View::Tasks).at.is_empty());
         assert_eq!(
             l.of(View::Areas).at.len(),
             1,
             "the other view is not touched"
         );
         // the new places come after the reset in what is sent
-        l.keep(View::Tree, (2.0, 0.0, 0.0), cards(), &mut out, 0.0);
+        l.keep(View::Tasks, (2.0, 0.0, 0.0), cards(), &mut out, 0.0);
         let sent = out.take(0.0, true).unwrap();
-        assert_eq!(sent, "reset tree\nview tree 2 0 0\ncard tree 1 1 2\n");
+        assert_eq!(sent, "reset tasks\nview tasks 2 0 0\ncard tasks 1 1 2\n");
         // `r`: the view is as if it was never shown
-        l.reset(View::Tree, true, &mut out, 0.0);
-        assert_eq!(l.of(View::Tree), &Kept::default());
-        assert_eq!(out.take(0.0, true).as_deref(), Some("reset tree\n"));
+        l.reset(View::Tasks, true, &mut out, 0.0);
+        assert_eq!(l.of(View::Tasks), &Kept::default());
+        assert_eq!(out.take(0.0, true).as_deref(), Some("reset tasks\n"));
     }
 
     #[test]

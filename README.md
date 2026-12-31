@@ -498,8 +498,11 @@ lands in another file in silence. The agent uses them so that every agent does t
   skill costs; `no skill` is the rest, and your custom skills have a badge. A custom skill that was only read as a file has dashes.
   The session card has it in one line, `12m · 1.9M tokens · +$4.12`; both grow while the session runs. The session card,
   the summary and the details of a done task name the commits of the work; a click copies the hash.
-  The panel has two tabs, `tree` and `areas`: they draw the
-  tasks as the dependency tree or pulled together by tags and projects, and share one search and
+  The panel has three tabs, `tasks`, `tags` and `areas`. `tasks` draws the tasks as cards in the dependency tree. `areas` draws them as nodes,
+  pulled together by tags and projects: a circle in the colour of the status, with the title under it once the zoom gives it room, and at every zoom for
+  a task that is selected, focused or under the pointer. A node has no icon and no badge: the details say the id and the type. Its links are
+  curved arrows, and two tasks that are linked both ways have two that bow apart. A drag of a node moves its neighbours too, a click moves nothing. A layer
+  that is opened there shows cards, as in `tasks`. `tags` draws the tags themselves (see below). The tabs share one search and
   one set of chips. The search, the tags, the projects, the chips and the interval of time
   make one filtered set: the tasks the chips and the interval let through, that the search finds. The chips stand in three rows, the status,
   the type (task, bug, question, job; `task` is a plain task, with no type of its own) and the priority

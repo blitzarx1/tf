@@ -17,7 +17,7 @@
 //! task. A selection is transient: a change of
 //! any filter drops it (`drop_picks`) and closes no level; a task picked after it is drawn and has its own look
 //! whatever the filters say. In the details the tags and the paths of the
-//! task are chips, as on its card: a click on one opens a level of it, and drops the selection. The tabs `tree` and `areas` draw the tasks in their
+//! task are chips, as on its card: a click on one opens a level of it, and drops the selection. The tabs `tasks` and `areas` draw the tasks in their
 //! layout; the tab `tags` draws the graph of the tags of the filtered set (`tags`), with a graph,
 //! a selection and a hover of its own, and leaves the ones of the tasks as they are. The page only draws: the tasks to show and their order come from the cli.
 //!
@@ -440,7 +440,7 @@ impl Pick {
 }
 
 /// The filters the owner picked and that opened no level yet: the search, the chips and the interval of
-/// time. They are a preview on the tasks of the open level. The tabs `tree` and `areas` share them.
+/// time. They are a preview on the tasks of the open level. The tabs `tasks` and `areas` share them.
 #[derive(Default)]
 struct Filters {
     /// The texts of the search.
@@ -891,7 +891,7 @@ impl App {
             fitted_for: (Vec::new(), None),
             grab: None,
             grab_top: None,
-            view: View::Tree,
+            view: View::Tasks,
             areas: areas::Params::default(),
             gradient: true,
             filters: Filters::default(),
@@ -1055,7 +1055,7 @@ impl App {
     fn main_project(&self, ui: &egui::Ui, area: egui::Rect) -> String {
         let roots = &self.input.roots;
         let areas = match self.view {
-            View::Tree => self.project_areas(),
+            View::Tasks => self.project_areas(),
             View::Areas => self.project_halos(),
             View::Tags => Vec::new(),
         };
@@ -1443,7 +1443,7 @@ impl App {
     /// first tree does.
     fn group_projects(&mut self, top: Option<f32>) {
         let drawn = self.built_for.len() == self.input.nodes.len();
-        if self.view != View::Tree
+        if self.view != View::Tasks
             || !self.input.all
             || !drawn
             || self.replay.is_some()
@@ -1482,7 +1482,7 @@ impl App {
     /// selection, the focus, the zoom, the pan and the places of every other card stay: this
     /// moves cards and nothing else. `fresh` are the cards with no place of their own yet.
     fn redraw(&mut self, shown: &Input, touched: &[u64], fresh: &[u64]) {
-        if self.view != View::Tree || touched.is_empty() {
+        if self.view != View::Tasks || touched.is_empty() {
             return;
         }
         let s = &self.settings;
@@ -2064,7 +2064,7 @@ impl App {
     /// A task has no card in the tab `tags`: the tree opens for a focus.
     fn show_tasks(&mut self) {
         if self.view == View::Tags {
-            self.set_view(View::Tree);
+            self.set_view(View::Tasks);
         }
     }
 
@@ -2320,7 +2320,7 @@ impl App {
             .any(|(id, p)| was.get(id).is_some_and(|w| w.distance(*p) > 0.5));
         let others = !was.is_empty() && !was.keys().any(|id| self.focus_at.contains_key(id));
         // the cards of a layer stand still in both tabs, the ones of the areas do not
-        let still = (!self.lifts.is_empty() || self.view == View::Tree)
+        let still = (!self.lifts.is_empty() || self.view == View::Tasks)
             && self.replay.is_none()
             && self.grab.is_none();
         if (moved || others) && still && !self.fit && !self.held {
@@ -2568,7 +2568,7 @@ impl App {
         match (self.view, self.lifts.last()) {
             (View::Tags, _) => placed(&self.tag_view.graph),
             (_, None) => {
-                let mut cards = placed(&self.graph);
+                let mut cards = self.on_ground();
                 cards.retain(|id, _| !self.levels.hidden().contains(id));
                 cards
             }
@@ -2578,6 +2578,25 @@ impl App {
                 l.at.iter().map(|(id, at)| (*id, card(at))).collect()
             }
         }
+    }
+
+    /// The page is at the ground of the tab `areas`: its tasks are nodes, and the pointer is on them.
+    fn on_nodes(&self) -> bool {
+        self.view == View::Areas && self.lifts.is_empty()
+    }
+
+    /// The size of what is drawn on the ground for a task: a node in the tab `areas`, else a card. In a layer it
+    /// is always a card.
+    fn ground_size(&self) -> egui::Vec2 {
+        match self.view {
+            View::Areas => egui::Vec2::splat(card::NODE),
+            View::Tasks | View::Tags => card::size().into(),
+        }
+    }
+
+    /// The cards or the nodes of the ground where they are on the canvas.
+    fn on_ground(&self) -> HashMap<u64, egui::Rect> {
+        placed_as(&self.graph, self.ground_size())
     }
 
     /// The bounds a flight goes by: of the focused tasks, which must be on the screen first, and of
@@ -2593,7 +2612,8 @@ impl App {
         let near = self.levels.data()?;
         let waits = self.motion.as_ref().is_some_and(|m| m.waits());
         let task = if waits {
-            of(&mut up.iter(), &placed(self.front()))
+            let front = self.lifts.last().map(|l| placed(&l.graph));
+            of(&mut up.iter(), &front.unwrap_or_else(|| self.on_ground()))
         } else {
             of(&mut up.iter(), &cards)
         };
@@ -2668,14 +2688,13 @@ impl App {
             let over_page = pointer.is_some_and(|p| {
                 rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
             });
-            let (w, h) = card::size();
+            let size = self.ground_size();
             let hit = at.filter(|_| over_page).and_then(|at| {
                 let nodes = self.graph.nodes_iter();
                 let hidden = self.levels.hidden();
                 let nodes = nodes.filter(|(_, n)| !hidden.contains(&n.payload().0));
                 let top = nodes.filter(|(_, n)| {
-                    egui::Rect::from_center_size(n.location(), egui::vec2(w, h))
-                        .contains(at.to_pos2())
+                    egui::Rect::from_center_size(n.location(), size).contains(at.to_pos2())
                 });
                 top.last()
                     .map(|(i, n)| (i, n.payload().0, n.location().to_vec2() - at))
@@ -2824,7 +2843,7 @@ impl App {
             self.built_for = placed.nodes.iter().map(|t| t.id).collect();
             if areas {
                 // the force layout starts where the owner left the cards, and at rest
-                self.sim = Some(areas::Sim::resting(&placed, card::size().0, &at));
+                self.sim = Some(areas::Sim::resting(&placed, card::ROOM.0, &at));
             }
             self.add(&shown);
         }
@@ -3035,6 +3054,9 @@ impl App {
     /// Says what the icon and the badge of the card under the pointer are. Returns the task whose icon
     /// is there: a click copies its id, and is no click on the card.
     fn spot_ui(&self, ui: &egui::Ui, graph: &egui::Response, meta: &MetadataFrame) -> Option<u64> {
+        if self.on_nodes() {
+            return None;
+        }
         let at = graph.hover_pos()?;
         let front = self.front();
         let node = front.hovered_node().and_then(|i| front.node(i))?;
@@ -3288,6 +3310,7 @@ impl App {
             model::paint(g, input, &focus, &BTreeSet::new(), rest.as_ref());
         }
         card::set_focused(focus);
+        card::set_nodes(self.on_nodes());
         let waits = |t: &&model::Task| {
             let of = t.plan.as_ref();
             of.is_some_and(|p| p.awaits != model::Awaits::No)
@@ -3305,20 +3328,18 @@ impl App {
     fn route(&mut self) {
         let cards = route_cards(&match self.view {
             View::Tags => self.cards(),
-            View::Tree | View::Areas => placed(&self.graph),
+            View::Tasks | View::Areas => self.on_ground(),
         });
         let at: Vec<(u64, i32, i32)> = cards
             .iter()
             .map(|c| (c.id, c.x0 as i32, c.y0 as i32))
             .collect();
         if self.view == View::Areas {
-            // the cards move every frame: straight wires are cheap, so they are made each time
-            // and two between the same cards would be one line: the one that blocks is drawn
+            // the nodes move every frame: curves are cheap, so they are made each time
             let shown = self.drawn_ids();
             let (edges, bridges) = if self.areas.links {
                 let (mut edges, causes) = self.links(&shown);
-                let joined: HashSet<_> = edges.iter().map(|(a, b)| (*b, *a)).collect();
-                edges.extend(causes.into_iter().filter(|c| !joined.contains(c)));
+                edges.extend(causes);
                 // only a fold hides a task here, and without one there is nothing to look for
                 let bridges = match self.levels.hidden().is_empty() {
                     true => Vec::new(),
@@ -3329,7 +3350,7 @@ impl App {
             } else {
                 (Vec::new(), Vec::new())
             };
-            self.wires = route::straight(&cards, &edges);
+            self.wires = route::curved(&cards, &edges);
             route::mark(&mut self.wires, &bridges);
             self.wires_for = None;
         } else if self.wires_for.as_ref() != Some(&at) {
@@ -3416,13 +3437,21 @@ impl App {
             // a card is drawn once, in the highest place it has
             let above =
                 |id: &u64| air.contains_key(id) || lower[i..].iter().any(|l| l.at.contains_key(id));
+            // the ground of the tab `areas` has nodes, and what lies over it cards
+            card::set_nodes(own.is_none() && self.view == View::Areas);
             on_canvas(ui, area, meta, |ctx| {
-                let size = egui::Vec2::from(card::size());
+                let size = match own {
+                    Some(_) => card::size().into(),
+                    None => self.ground_size(),
+                };
                 if let Some(l) = own {
                     out.push(shade_of(area, 1.0));
-                    let below = i.checked_sub(2).map_or(&ground, |i| &lower[i].at);
+                    let (below, size) = match i.checked_sub(2) {
+                        Some(i) => (&lower[i].at, card::size().into()),
+                        None => (&ground, self.ground_size()),
+                    };
                     let left = l.at.keys().filter_map(|id| below.get(id));
-                    out.extend(left.filter_map(|p| cast(ctx, *p, 0.0, 0.5, 14.0)));
+                    out.extend(left.filter_map(|p| cast(ctx, *p, size, 0.0, 0.5, 14.0)));
                     out.extend(frame_of(ctx, &l.at, 1.0));
                 }
                 for (_, n) in graph.nodes_iter() {
@@ -3439,7 +3468,7 @@ impl App {
                         continue;
                     }
                     if own.is_some() {
-                        out.extend(cast(ctx, *p, 10.0, 1.0, 26.0));
+                        out.extend(cast(ctx, *p, size, 10.0, 1.0, 26.0));
                         out.push(under(ctx, place, 1.0));
                     }
                     let card = card::Card::from(n.props().clone());
@@ -3449,6 +3478,7 @@ impl App {
             let wires = own.map_or(&self.wires, |l| &l.wires);
             self.wire_shapes(wires, self.rest_lit(), meta, area, &mut out);
         }
+        card::set_nodes(self.on_nodes());
         out.append(&mut self.air_shapes(ui, area, meta));
         out
     }
@@ -3465,10 +3495,16 @@ impl App {
         let now = ui.input(|i| i.time);
         let (air, below, shade) = (self.air(now), self.rests(), self.shade(now));
         let mut out = vec![shade_of(area, shade)];
+        // what is in the air is a card, also on its way down to a node
+        card::set_nodes(false);
+        let from = match self.lifts.len() {
+            0 | 1 => self.ground_size(),
+            _ => card::size().into(),
+        };
         on_canvas(ui, area, meta, |ctx| {
             for (id, spot) in &air {
                 let left = below.get(id);
-                out.extend(left.and_then(|at| cast(ctx, *at, 0.0, 0.5 * spot.height, 14.0)));
+                out.extend(left.and_then(|at| cast(ctx, *at, from, 0.0, 0.5 * spot.height, 14.0)));
             }
             if let Some(l) = self.lifts.last() {
                 out.extend(frame_of(ctx, &l.at, shade));
@@ -3485,7 +3521,8 @@ impl App {
                     continue;
                 }
                 let there = spot.height * spot.seen;
-                out.extend(cast(ctx, spot.at, 10.0 * spot.height, there, 26.0));
+                let size = card::size().into();
+                out.extend(cast(ctx, spot.at, size, 10.0 * spot.height, there, 26.0));
                 out.push(under(ctx, place, there));
                 if up(id) {
                     continue;
@@ -3498,6 +3535,7 @@ impl App {
                 }
             }
         });
+        card::set_nodes(self.on_nodes());
         out
     }
 
@@ -3906,27 +3944,29 @@ impl App {
         let fresh = self.sim.is_none();
         if fresh {
             let shown = self.shown();
-            self.sim = Some(areas::Sim::new(&shown, card::size().0));
+            self.sim = Some(areas::Sim::new(&shown, card::ROOM.0));
         }
         let Some(sim) = self.sim.as_mut() else {
             return;
         };
-        let mut pinned = HashSet::new();
+        let (mut pinned, mut moved) = (HashSet::new(), false);
         for (_, id, at, dragged) in &cards {
             if *dragged {
                 pinned.insert(*id);
             }
             if !fresh {
                 if let Some(b) = sim.bodies.iter_mut().find(|b| b.id == *id) {
+                    moved |= *dragged && b.pos != (at.x, at.y);
                     b.pos = (at.x, at.y);
                 }
             }
         }
-        if !pinned.is_empty() {
+        // a click only takes the node in the hand: the others stay until it is dragged
+        if moved {
             sim.reheat();
         }
         if !sim.at_rest() {
-            sim.step(&self.areas, card::size(), &edges, &pinned);
+            sim.step(&self.areas, card::ROOM, &edges, &pinned);
         }
         let rest = sim.at_rest();
         let places: Vec<(u64, (f32, f32))> = sim.bodies.iter().map(|b| (b.id, b.pos)).collect();
@@ -3960,7 +4000,8 @@ impl App {
     /// soft box round the cards that carry a tag. The name of a tag is at the top of its box, the
     /// name of a project at the bottom.
     fn draw_areas(&self, ui: &egui::Ui, area: egui::Rect) {
-        let (w, h) = card::size();
+        // with the titles of its nodes
+        let (w, h) = card::ROOM;
         let at: std::collections::HashMap<u64, egui::Pos2> = self
             .graph
             .nodes_iter()
@@ -4018,7 +4059,7 @@ impl App {
 
     /// The project of every halo of the areas view and the bounds of its cards, on the canvas.
     fn project_halos(&self) -> Vec<(String, egui::Rect)> {
-        let cards = placed(&self.graph);
+        let cards = placed_as(&self.graph, card::ROOM.into());
         let mut out: BTreeMap<&String, egui::Rect> = BTreeMap::new();
         for t in &self.input.nodes {
             let Some(card) = cards.get(&t.id) else {
@@ -6096,7 +6137,7 @@ impl App {
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
     }
 
-    /// The tabs: `tree` draws the tasks as the dependency tree, `areas` pulled together by their
+    /// The tabs: `tasks` draws the tasks as the dependency tree, `areas` pulled together by their
     /// tags and projects, and `tags` the tags themselves.
     fn tabs_ui(&mut self, ui: &mut egui::Ui) {
         let mut next = self.view;
@@ -6199,7 +6240,7 @@ impl App {
         self.level_values_ui(ui, now);
         ui.add(egui::Label::new(RichText::new(count).weak()).wrap());
         match self.view {
-            View::Tree | View::Tags => self.settings_ui(ui),
+            View::Tasks | View::Tags => self.settings_ui(ui),
             View::Areas => self.areas_ui(ui),
         }
     }
@@ -7434,7 +7475,7 @@ impl eframe::App for App {
         if self.relayout {
             // the work reads left to right: a blocking task stands left of the one it blocks
             let s = &self.settings;
-            let laid = !self.auto || self.view != View::Tree || self.replay.is_some();
+            let laid = !self.auto || self.view != View::Tasks || self.replay.is_some();
             self.unlaid = !laid;
             let state = LayoutStateLayered {
                 // it runs once, for cards with no kept place; the areas view moves the cards
@@ -7475,7 +7516,7 @@ impl eframe::App for App {
             self.wheel_zoom(ui);
             match self.view {
                 View::Areas => self.draw_areas(ui, ui.max_rect()),
-                View::Tree => self.draw_project_areas(ui, ui.max_rect()),
+                View::Tasks => self.draw_project_areas(ui, ui.max_rect()),
                 // it has a canvas of its own (`tags_canvas`)
                 View::Tags => {}
             }
@@ -7638,11 +7679,18 @@ fn card_round(ctx: &DrawContext) -> egui::CornerRadius {
     egui::CornerRadius::same((6.0 * z).clamp(1.0, 30.0) as u8)
 }
 
-/// The soft shadow of a card at `at`, `fall` under it; none out of the page.
-fn cast(ctx: &DrawContext, at: egui::Pos2, fall: f32, dark: f32, blur: f32) -> Option<egui::Shape> {
+/// The soft shadow of a card or a node of `size` at `at`, `fall` under it; none out of the page.
+fn cast(
+    ctx: &DrawContext,
+    at: egui::Pos2,
+    size: egui::Vec2,
+    fall: f32,
+    dark: f32,
+    blur: f32,
+) -> Option<egui::Shape> {
     let z = ctx.meta.canvas_to_screen_size(1.0);
     let at = ctx.meta.canvas_to_screen_pos(at) + egui::vec2(0.0, fall * z);
-    let rect = egui::Rect::from_center_size(at, egui::Vec2::from(card::size()) * z);
+    let rect = egui::Rect::from_center_size(at, size * z);
     if !ctx.painter.clip_rect().intersects(rect.expand(blur * z)) {
         return None;
     }
@@ -7674,7 +7722,11 @@ fn frame_of(ctx: &DrawContext, at: &HashMap<u64, egui::Pos2>, part: f32) -> Vec<
 
 /// The cards of `graph` where they are on the canvas.
 fn placed(graph: &TaskGraph) -> HashMap<u64, egui::Rect> {
-    let size = egui::Vec2::from(card::size());
+    placed_as(graph, card::size().into())
+}
+
+/// The same, when they are drawn as large as `size`.
+fn placed_as(graph: &TaskGraph, size: egui::Vec2) -> HashMap<u64, egui::Rect> {
     let card = |at| egui::Rect::from_center_size(at, size);
     let nodes = graph.nodes_iter();
     nodes
@@ -11653,7 +11705,7 @@ mod tests {
             let layer = ctx.layer_id_at(at);
             layer.is_some_and(|l| l.order == egui::Order::Foreground)
         };
-        for view in [View::Tree, View::Tags] {
+        for view in [View::Tasks, View::Tags] {
             app.set_view(view);
             (app.left_open, app.right_open) = (false, false);
             (0..60).for_each(|_| frame(&mut app, &ctx, vec![]));
@@ -12132,11 +12184,11 @@ mod tests {
         assert_eq!(colors.get(&(1, 3)).copied(), model::Kind::Bug.color());
         assert_eq!(colors.get(&(2, 4)).copied(), model::Kind::Question.color());
         assert_eq!(colors.len(), 2);
-        // straight wires would be one line
+        // two curves of a pair bow apart
         app.view = View::Areas;
         app.route();
         let wires: BTreeSet<_> = app.wires.iter().map(|w| (w.from, w.to)).collect();
-        assert_eq!(wires, BTreeSet::from([(1, 2), (4, 2), (1, 3)]));
+        assert_eq!(wires, BTreeSet::from([(1, 2), (4, 2), (1, 3), (2, 4)]));
         // a link says no type, and the details of a task neither: the row of the filter is the one that does
         let said =
             |id| drawn_text(|ui| drop(app.task_link(ui, None, RichText::new("it"), id, false)));
@@ -12613,7 +12665,7 @@ mod tests {
         app.view = View::Tags;
         app.raise(6.0);
         assert!(app.lifts.is_empty());
-        app.view = View::Tree;
+        app.view = View::Tasks;
         app.levels.base();
         app.focus_on(99, 7.0);
         app.raise(7.0);
@@ -12692,7 +12744,7 @@ mod tests {
         draw(&mut app, &ctx, 1.0, 3.0);
         let wire = app.lifts[0].wires.iter().find(|w| w.bridge).unwrap();
         let (a, b) = (wire.points[0], wire.points[1]);
-        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let (zoom, x, y) = app.layout.of(View::Tasks).frame.unwrap();
         let at = egui::pos2((a.0 + b.0) / 2.0 * zoom + x, (a.1 + b.1) / 2.0 * zoom + y);
         // the first click comes alone, the second makes the double one
         click_at(&mut app, &ctx, at);
@@ -12732,7 +12784,7 @@ mod tests {
         for _ in 0..3 {
             frame(&mut app, &ctx, Vec::new());
         }
-        let kept = |app: &App| BTreeMap::from_iter(app.layout.of(View::Tree).at.clone());
+        let kept = |app: &App| BTreeMap::from_iter(app.layout.of(View::Tasks).at.clone());
         let (before, ground) = (kept(&app), spots(&app.graph));
         focus_wide(&mut app, 8, 0.0);
         frame(&mut app, &ctx, Vec::new());
@@ -12835,7 +12887,7 @@ mod tests {
             }
         };
         run(&mut app, 1, 30);
-        for (view, from) in [(View::Areas, 30), (View::Tags, 70), (View::Tree, 110)] {
+        for (view, from) in [(View::Areas, 30), (View::Tags, 70), (View::Tasks, 110)] {
             app.set_view(view);
             run(&mut app, from, from + 1);
             assert_eq!(!app.lifts.is_empty(), view != View::Tags);
@@ -12888,7 +12940,7 @@ mod tests {
 
     /// The page is drawn whole: every card of the top layer is on the screen.
     fn in_sight(app: &App) -> bool {
-        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let (zoom, x, y) = app.layout.of(View::Tasks).frame.unwrap();
         let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
         app.cards().values().all(|card| {
             let at = card.center().to_vec2() * zoom + egui::vec2(x, y);
@@ -12913,12 +12965,12 @@ mod tests {
         draw(&mut app, &ctx, 2.1, 4.0);
         assert!(app.flight.is_none() && app.motion.is_none() && in_sight(&app));
         // one that finds nothing opens nothing
-        let frame = app.layout.of(View::Tree).frame;
+        let frame = app.layout.of(View::Tasks).frame;
         app.filters.text.query = "zzz".into();
         press(&mut app, &ctx, 5.0, &[egui::Key::Enter]);
         draw(&mut app, &ctx, 5.05, 7.0);
         assert!(app.levels.shown().len() == 1 && app.flight.is_none());
-        assert_eq!(app.layout.of(View::Tree).frame, frame);
+        assert_eq!(app.layout.of(View::Tasks).frame, frame);
     }
 
     #[test]
@@ -12926,7 +12978,7 @@ mod tests {
         for moved in [false, true] {
             let ctx = egui::Context::default();
             let mut app = filtered_page(&ctx);
-            let frame = |app: &App| app.layout.of(View::Tree).frame.unwrap();
+            let frame = |app: &App| app.layout.of(View::Tasks).frame.unwrap();
             let was = frame(&app);
             app.filters.chips.bug = true;
             press(&mut app, &ctx, 0.95, &[egui::Key::Enter]);
@@ -13014,7 +13066,7 @@ mod tests {
         assert_eq!(app.lifts.len(), 2);
         // the page has the graph at its corner: just inside a corner of the frame of the layer, and just out of it
         let frame = around(&app.lifts[1].at);
-        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let (zoom, x, y) = app.layout.of(View::Tasks).frame.unwrap();
         let on_page = |at: egui::Pos2| (at.to_vec2() * zoom + egui::vec2(x, y)).to_pos2();
         let corner = frame.left_top();
         assert_eq!(app.golden(), BTreeSet::from([7]));
@@ -13025,12 +13077,12 @@ mod tests {
         assert_eq!((app.levels.shown().len(), app.lifts.len()), (2, 2));
         assert!(app.picks().is_empty() && app.golden().is_empty());
         assert!(app.filters.chips.todo && app.flight.is_none());
-        assert_eq!(app.layout.of(View::Tree).frame, Some((zoom, x, y)));
+        assert_eq!(app.layout.of(View::Tasks).frame, Some((zoom, x, y)));
         // a focus marks its tasks again
         app.focus_on(7, 6.0);
         draw(&mut app, &ctx, 6.0, 8.0);
         assert_eq!(app.golden(), BTreeSet::from([7]));
-        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let (zoom, x, y) = app.layout.of(View::Tasks).frame.unwrap();
         let out = (corner - egui::vec2(8.0, 8.0)).to_vec2() * zoom + egui::vec2(x, y);
         click_at(&mut app, &ctx, out.to_pos2());
         assert!(app.levels.shown().is_empty() && app.lifts.is_empty() && app.picks().is_empty());
@@ -14315,12 +14367,12 @@ mod tests {
         assert!(app.wires.is_empty(), "the link had a done end");
         app.filters.chips.todo = false;
         // the tasks are where they were
-        app.set_view(View::Tree);
+        app.set_view(View::Tasks);
         assert_eq!(places(&app), before);
         // a focus of a task from a bar needs the cards of the tasks
         app.set_view(View::Tags);
         app.focus_on(3, 0.0);
-        assert_eq!(app.view, View::Tree);
+        assert_eq!(app.view, View::Tasks);
         assert_eq!(one(&app), Some(3));
     }
 
@@ -14344,7 +14396,7 @@ mod tests {
         // back in the tree the cards are where they were, and the view is not fitted
         keep(&mut app);
         app.fit_once = 0;
-        app.set_view(View::Tree);
+        app.set_view(View::Tasks);
         assert!(!app.auto && app.fit_once == 0 && app.restore_frame);
         assert_eq!(places(&app), BTreeMap::from([(1, (400, 0)), (2, (800, 0))]));
     }
@@ -14425,7 +14477,7 @@ mod tests {
         let ids: Vec<u64> = app.graph.nodes_iter().map(|(_, n)| n.payload().0).collect();
         assert_eq!(ids, [2, 3, 1]);
         app.layout = Layout::parse(
-            "view tree 1 0 0\ncard tree 2 0 0\ncard tree 1 0 272\ncard tree 3 0 544\n",
+            "view tasks 1 0 0\ncard tasks 2 0 0\ncard tasks 1 0 272\ncard tasks 3 0 544\n",
         );
         app.rebuild();
         nodes.push(task(4, "a"));
@@ -14529,7 +14581,7 @@ mod tests {
         );
         let mut app = App::blank();
         app.layout = Layout::parse(
-            "view tree 1 0 0\ncard tree 1 0 0\ncard tree 2 0 272\ncard tree 4 350 340\ncard tree 3 0 680\n",
+            "view tasks 1 0 0\ncard tasks 1 0 0\ncard tasks 2 0 272\ncard tasks 4 350 340\ncard tasks 3 0 680\n",
         );
         app.apply(serde_json::from_str(&graph).unwrap());
         app
@@ -14723,6 +14775,29 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_node_moves_nothing_and_a_drag_heats_the_areas_up() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        app.set_view(View::Areas);
+        frame(&mut app, &ctx, vec![]);
+        while !app.sim.as_ref().is_some_and(areas::Sim::at_rest) {
+            frame(&mut app, &ctx, vec![]);
+        }
+        let i = app.graph.nodes_iter().next().unwrap().0;
+        let at = app.graph.node(i).unwrap().location();
+        let hold = |app: &mut App, to: egui::Pos2| {
+            let n = app.graph.node_mut(i).unwrap();
+            n.set_dragged(true);
+            n.set_location(to);
+            app.step_areas(&ctx);
+            app.sim.as_ref().unwrap().at_rest()
+        };
+        let was = places(&app);
+        assert!(hold(&mut app, at) && places(&app) == was);
+        assert!(!hold(&mut app, at + egui::vec2(30.0, 0.0)));
+    }
+
+    #[test]
     fn a_page_shows_what_another_one_showed() {
         let mut one = app(TWO);
         one.open_filters(now_secs());
@@ -14875,7 +14950,7 @@ mod tests {
         let mut app = App::blank();
         INBOX.with(|i| i.borrow_mut().clear());
         send(Msg::Layout(
-            "view tree 0.5 30 40\ncard tree 1 -100 50\ncard tree 2 900 50\n".into(),
+            "view tasks 0.5 30 40\ncard tasks 1 -100 50\ncard tasks 2 900 50\n".into(),
         ));
         send(Msg::Graph(serde_json::from_str(TWO).unwrap()));
         app.take_messages();
@@ -14888,15 +14963,16 @@ mod tests {
         // `r`: the owner asks for the layout again, with its fit
         app.reset_layout(true);
         assert!(app.auto && app.fit_once > 0);
-        assert!(app.layout.of(View::Tree).at.is_empty());
+        assert!(app.layout.of(View::Tasks).at.is_empty());
         let sent = take_layout(true).unwrap();
-        assert!(sent.starts_with("reset tree\n"), "{sent}");
+        assert!(sent.starts_with("reset tasks\n"), "{sent}");
     }
 
     #[test]
     fn the_picture_stays_on_the_screen_when_a_bar_moves_the_canvas() {
         let mut app = app(TWO);
-        app.layout = Layout::parse("view tree 0.5 300 40\ncard tree 1 400 0\ncard tree 2 800 0\n");
+        app.layout =
+            Layout::parse("view tasks 0.5 300 40\ncard tasks 1 400 0\ncard tasks 2 800 0\n");
         take_layout(true);
         egui::__run_test_ui(|ui| {
             // the left bar is open: the canvas starts 200 points from the corner of the page

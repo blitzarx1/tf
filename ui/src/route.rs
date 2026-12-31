@@ -160,41 +160,67 @@ fn lanes(cards: &[Card], edges: &[(u64, u64)], band: (f32, f32), shift: f32) -> 
         .collect()
 }
 
-/// The wires of a free layout: a straight line from the edge of the blocking card to the edge of
-/// the blocked one, along the line of their centres.
-pub fn straight(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
+/// The wires of a free layout of circles, each as wide as its `Card`: a curve from the edge of the blocking
+/// one to the edge of the blocked one. It is bowed to its left, so the two wires of a pair that is linked
+/// both ways bow apart. Its last piece is as long as an arrowhead needs.
+pub fn curved(cards: &[Card], edges: &[(u64, u64)]) -> Vec<Wire> {
+    const BOW: f32 = 0.16;
+    const MOST: f32 = 90.0;
+    const STEPS: usize = 14;
+    const HEAD: f32 = 14.0;
     let by_id: HashMap<u64, &Card> = cards.iter().map(|c| (c.id, c)).collect();
-    let edge = |c: &Card, to: (f32, f32)| {
-        let (cx, cy) = ((c.x0 + c.x1) / 2.0, (c.y0 + c.y1) / 2.0);
-        let (dx, dy) = (to.0 - cx, to.1 - cy);
-        let t = |half: f32, d: f32| {
-            if d == 0.0 {
-                f32::INFINITY
-            } else {
-                half / d.abs()
-            }
-        };
-        let k = t((c.x1 - c.x0) / 2.0, dx)
-            .min(t((c.y1 - c.y0) / 2.0, dy))
-            .min(1.0);
-        (cx + dx * k, cy + dy * k)
+    let circle = |c: &Card| {
+        let middle = ((c.x0 + c.x1) / 2.0, (c.y0 + c.y1) / 2.0);
+        (middle, (c.x1 - c.x0) / 2.0)
+    };
+    // `far` from `a` on the way to `b`
+    let toward = |a: (f32, f32), b: (f32, f32), far: f32| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = dx.hypot(dy).max(f32::MIN_POSITIVE);
+        (a.0 + dx / len * far, a.1 + dy / len * far)
     };
     let mut edges: Vec<(u64, u64)> = edges.to_vec();
     edges.sort_unstable();
     edges.dedup();
-    edges
-        .iter()
-        .filter_map(|(a, b)| {
-            let (ca, cb) = (by_id.get(a)?, by_id.get(b)?);
-            let mid = |c: &Card| ((c.x0 + c.x1) / 2.0, (c.y0 + c.y1) / 2.0);
-            Some(Wire {
-                from: *a,
-                to: *b,
-                points: vec![edge(ca, mid(cb)), edge(cb, mid(ca))],
-                bridge: false,
-            })
+    let wire = |(from, to): &(u64, u64)| {
+        let ((a, ra), (b, rb)) = (circle(by_id.get(from)?), circle(by_id.get(to)?));
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len = dx.hypot(dy);
+        let points = if len <= ra + rb {
+            // they touch: there is no room for a curve
+            vec![a, b]
+        } else {
+            let bow = (len * BOW).min(MOST) / len;
+            let (nx, ny) = (dy * bow, -dx * bow);
+            let c1 = (a.0 + dx * 0.3 + nx, a.1 + dy * 0.3 + ny);
+            let c2 = (a.0 + dx * 0.7 + nx, a.1 + dy * 0.7 + ny);
+            let (p, q) = (toward(a, c1, ra), toward(b, c2, rb));
+            let at = |i: usize| {
+                let t = i as f32 / STEPS as f32;
+                let u = 1.0 - t;
+                let k = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+                (
+                    k[0] * p.0 + k[1] * c1.0 + k[2] * c2.0 + k[3] * q.0,
+                    k[0] * p.1 + k[1] * c1.1 + k[2] * c2.1 + k[3] * q.1,
+                )
+            };
+            let mut points = vec![p];
+            points.extend(
+                (1..STEPS)
+                    .map(at)
+                    .filter(|m| (m.0 - q.0).hypot(m.1 - q.1) >= HEAD),
+            );
+            points.push(q);
+            points
+        };
+        Some(Wire {
+            from: *from,
+            to: *to,
+            points,
+            bridge: false,
         })
-        .collect()
+    };
+    edges.iter().filter_map(wire).collect()
 }
 
 /// The corners of one wire, or None when no row is free.
@@ -270,7 +296,9 @@ pub fn rounded(points: &[(f32, f32)], r: f32) -> Vec<(f32, f32)> {
             (dout.0 * dout.0 + dout.1 * dout.1).sqrt(),
         );
         let r = r.min(lin / 2.0).min(lout / 2.0);
-        if r <= 0.0 {
+        // a point of a curve is no corner
+        let turn = (din.0 * dout.0 + din.1 * dout.1) / (lin * lout);
+        if r <= 0.0 || turn > 0.9 {
             out.push(c);
             continue;
         }
@@ -468,26 +496,40 @@ mod tests {
     }
 
     #[test]
-    fn a_straight_wire_runs_from_edge_to_edge() {
-        let cards = [
-            Card {
-                id: 1,
-                x0: 0.0,
-                y0: 0.0,
-                x1: 240.0,
-                y1: 80.0,
-            },
-            Card {
-                id: 2,
-                x0: 400.0,
-                y0: 0.0,
-                x1: 640.0,
-                y1: 80.0,
-            },
-        ];
-        let w = straight(&cards, &[(1, 2), (1, 9)]);
-        assert_eq!(w.len(), 1);
-        assert_eq!(w[0].points, [(240.0, 40.0), (400.0, 40.0)]);
+    fn two_curves_of_a_pair_do_not_meet_and_run_from_circle_to_circle() {
+        let circle = |id, x: f32, y: f32| Card {
+            id,
+            x0: x - 14.0,
+            y0: y - 14.0,
+            x1: x + 14.0,
+            y1: y + 14.0,
+        };
+        for (x, y) in [(200.0, 0.0), (-80.0, 300.0), (0.0, -900.0), (50.0, 20.0)] {
+            let cards = [circle(1, 0.0, 0.0), circle(2, x, y)];
+            let w = curved(&cards, &[(1, 2), (2, 1), (1, 9)]);
+            assert_eq!(w.len(), 2, "one end is not there");
+            let far = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).hypot(p.1 - q.1);
+            for (w, a, b) in [(&w[0], (0.0, 0.0), (x, y)), (&w[1], (x, y), (0.0, 0.0))] {
+                let last = w.points.len() - 1;
+                assert!((far(w.points[0], a) - 14.0).abs() < 0.1);
+                assert!((far(w.points[last], b) - 14.0).abs() < 0.1);
+                assert!(far(w.points[last - 1], w.points[last]) >= 14.0, "the head");
+            }
+            let apart = w[0].points.iter().map(|p| distance(&w[1].points, *p));
+            assert!(apart.fold(f32::MAX, f32::min) > 3.0, "{x} {y}");
+        }
+        // two that lie on each other have a wire all the same
+        let cards = [circle(1, 0.0, 0.0), circle(2, 0.0, 0.0)];
+        assert_eq!(curved(&cards, &[(1, 2)])[0].points.len(), 2);
+    }
+
+    #[test]
+    fn a_curve_is_not_rounded_again() {
+        let curve: Vec<(f32, f32)> = (0..12)
+            .map(|i| i as f32 / 12.0)
+            .map(|t| (100.0 * t.cos(), 100.0 * t.sin()))
+            .collect();
+        assert_eq!(rounded(&curve, 10.0), curve);
     }
 
     #[test]

@@ -97,6 +97,9 @@ impl Params {
 /// The pad of the box of an area round its cards, in canvas units; `draw_areas` draws the same.
 pub const AREA_PAD: f32 = 30.0;
 
+/// The push between two bodies at the distance of one width, at the repulsion 1.
+const PUSH: f32 = 40.0;
+
 /// Below this heat the picture is at rest and nothing is redrawn for it.
 pub const REST: f32 = 0.02;
 
@@ -191,7 +194,7 @@ impl Sim {
         self.alpha < REST
     }
 
-    /// One step. `size` is the size of a card, `edges` the links between the bodies, `pinned` the
+    /// One step. `size` is the room of a body, by which the pushes go, `edges` the links between the bodies, `pinned` the
     /// bodies that stay where they are (a card in the hand).
     pub fn step(
         &mut self,
@@ -241,11 +244,11 @@ impl Sim {
                 };
                 let dist = (dx * dx + dy * dy).sqrt();
                 let (ux, uy) = (dx / dist, dy / dist);
-                // the push falls with the distance; the boxes of two cards never overlap
-                let mut push = p.repulsion * 600_000.0 / (dist * dist + 1.0);
+                // the push falls with the distance, and two whose rooms overlap get more of it
+                let mut push = p.repulsion * PUSH * w * w / (dist * dist + 1.0);
                 let (ox, oy) = (w + 20.0 - dx.abs(), h + 20.0 - dy.abs());
                 if ox > 0.0 && oy > 0.0 {
-                    push += ox.min(oy) * 0.5 + 5.0;
+                    push += ox.min(oy) + 5.0;
                 }
                 force[i].0 -= ux * push;
                 force[i].1 -= uy * push;
@@ -368,21 +371,17 @@ impl Sim {
     }
 }
 
-/// The cards a project may have and still pull with the whole pull for every pair.
-const FULL_PULL: usize = 8;
-
-/// The part of the pull of a group that one pair of its cards gets. A tag: the whole of it, always.
-/// A project: the whole of it up to `FULL_PULL` cards, less in a bigger one. The pulls on a card
-/// add up over the cards of its group and the push that keeps the cards apart does not, so with
-/// the whole pull for every pair a project with all its tasks piles its cards up. This way a big
-/// project pulls each of its cards as hard as one of `FULL_PULL` cards does: enough to keep its
-/// area small, which the push of the aliens needs. The tags are small areas inside it and keep
-/// the plain rule.
+/// The part of the pull of a group that one pair of its cards gets: the whole of it up to so many cards, less in
+/// a bigger one. The pulls on a card add up over the cards of its group and the push that keeps the cards
+/// apart does not, so with the whole pull for every pair a big group piles its cards up. This way it pulls
+/// each of its cards as hard as one of that size does: enough to keep its area small, which the push of the
+/// aliens needs. A tag is an area inside of a project, so it may have more cards before it pulls less.
 fn share(kind: Kind, members: usize) -> f32 {
-    match kind {
-        Kind::Tag => 1.0,
-        Kind::Project => (FULL_PULL as f32 / members as f32).min(1.0),
-    }
+    let full = match kind {
+        Kind::Tag => 20.0,
+        Kind::Project => 8.0,
+    };
+    (full / members as f32).min(1.0)
 }
 
 /// The hue, 0..1, of a tag or a project: from its name, so the same on every run.
@@ -685,10 +684,12 @@ mod tests {
         run(&mut loose, &no_projects, &[], &HashSet::new());
         let extent = |s: &Sim| s.bodies.iter().fold(0f32, |m, b| m.max(b.pos.0.abs()));
         assert!(extent(&sim) < extent(&loose));
-        assert_eq!(share(Kind::Project, 2), 1.0);
-        assert_eq!(share(Kind::Project, FULL_PULL), 1.0);
-        assert!(share(Kind::Project, 60) < share(Kind::Project, FULL_PULL + 1));
-        assert_eq!(share(Kind::Tag, 60), 1.0);
+        assert_eq!(
+            (share(Kind::Project, 2), share(Kind::Project, 8)),
+            (1.0, 1.0)
+        );
+        assert!(share(Kind::Project, 60) < share(Kind::Project, 9));
+        assert!(share(Kind::Tag, 60) < 1.0 && share(Kind::Tag, 60) > share(Kind::Project, 60));
     }
 
     #[test]
