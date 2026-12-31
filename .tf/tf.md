@@ -42,7 +42,7 @@ tasks tab show what it is showing now.
 
 ## [todo] rename `tf live` to `tf ui`, open a native app
 `1798621476` `cli` `live` `docs`\
-`<1797436173` `<1798633627`
+`<1797436173` `<1798633627` `<1798714022` `<1798714024` `<1798714025`
 
 The command `tf live` becomes `tf ui`, and by default it opens a native app instead of the browser.
 The browser stays available as an option.
@@ -118,42 +118,231 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [draft] context menu block to fold and unfold cones
+## [todo] fold and unfold the cones of a task in a layer
 `1798710149` `graph` `ilayer` `live`\
-`<1798633627`
+`<1798633627` `<1798464256` `<1798708420` `<1798714444` `<1798714445` `<1798714452` `<1798714453`
 
-new context menu block: *cones*
-1. fold/unfold left cone (blocked by cone)
-2. fold/unfold right cone (blocks cone)
+The context menu of a task gets a new block, *cones*:
 
-in all filter or focuses ilayers, tasks should be displayed with folded cones. user should unfold
-them explicitly if it wants to see them.
+1. fold/unfold left cone (the blocked by cone);
+2. fold/unfold right cone (the blocks cone).
 
-if filtered or selected or focused tasks on the layer are in each other cones, the tasks are shown
-with some dashed transient link with corresponding direction. double click on the the link unfolds
-it
+In all filter and focus layers the tasks are displayed with folded cones. The user unfolds them
+explicitly to see them.
 
-in this task we should thinkout/implement folding/unfolding mechanic first.
+If filtered, selected or focused tasks on the layer are in each other's cones, they are shown with a
+dashed transient link in the corresponding direction. A double click on the link unfolds it.
 
-## [draft] plan row above project shows one link, not six
-`1798710669` `!bug` `live` `session`\
-`<1798036576`
+The mechanic of folding and unfolding is thought out and implemented first, then the menu and the
+links that use it.
 
-i dont understand why this link placed here and what it means? the is plan of 6 tasks, but on this
-row above project row, i see only 1 link. i just dont understand why it is here. below i see all 6
-tasks in their corresponding stage, which is correct, but i dont get why on this place i see link to
-1 tasks and what it means?
+<details><summary>A</summary>
 
-![Screenshot 2026-12-31 at 11.48.50 AM.png](images/1798710669-1.png)
+A: Original wording: context menu block to fold and unfold cones
 
-## [draft] hide task type chips in the sidebars
-`1798710902` `live` `session`\
-`<1798642395` `<1798462066` `<1798641091`
+   new context menu block: *cones*
+   1. fold/unfold left cone (blocked by cone)
+   2. fold/unfold right cone (blocks cone)
 
-i dont like task type chips in any of the sidebars. lets not show them. the task card on hover is
-enough to distinguish them.
+   in all filter or focuses ilayers, tasks should be displayed with folded cones. user should unfold
+   them explicitly if it wants to see them.
 
-![Screenshot 2026-12-31 at 11.53.46 AM.png](images/1798710902-1.png)
+   if filtered or selected or focused tasks on the layer are in each other cones, the tasks are
+   shown with some dashed transient link with corresponding direction. double click on the the link
+   unfolds it
+
+   in this task we should thinkout/implement folding/unfolding mechanic first.
+
+</details>
+
+## [todo] custom base layers instead of branches
+`1798711688` `ilayer` `filters` `live`\
+`<1798641107` `<1798637190` `<1798641104` `<1798712104` `<1798714446` `<1798714447` `<1798714448`
+`<1798714449`
+
+Instead of branched layers, the layers area is used for custom base layers.
+
+**From the filters**
+
+- Selected filters show a preview of the layer, as now. Enter or a click on `apply` opens the layer,
+  as now.
+- Ctrl+enter, or a new button `apply custom`, saves a custom base layer.
+
+**From existing layers**
+
+- A click with shift selects a layer, one or several neighboring ones.
+- Ctrl+enter then places an input over the selected layers, with the cursor in it, for the name of
+  the new layer. Enter merges the selected layers into the new named custom layer.
+- Enter with an empty input creates the custom base layer with the default name.
+
+**How they behave**
+
+- There are at most 5 custom base layers.
+- By default a custom base layer has the chips of its filters, as a layer has now. It comes first
+  and is gray, in the place of `all`.
+- Esc or a click on empty space (beside the layer) still gets to the true base layer (`all`), and
+  the custom base layer stays saved in the layers area.
+
+<details><summary>A</summary>
+
+A: Original wording: custom base layers
+
+   instead of branched layers, let use the layers area custom base layers;
+
+   when selecting filters u see layer preview, like it is done now, enter or clicking apply button
+   saves the layer. I want clicking ctrl+enter to save custom base layer.
+
+   lets do max 5 custom base layers. by default it has filters chips, like it is done now, it comes
+   first and gray color (instead of all).
+
+   if u do press esc or click on empty space you still can get to true base layer (all) but the
+   custom base layer would be saved in the layers ui.
+
+   for existing layers you can click on them with shift pressed and select several layers, clicking
+   ctrl+enter will place cursor over them and you can type new custom layer name, after pressing
+   enter the selected layers are merged into new named custom layer. if u press enter with empty
+   input fild over the selected layers, custom base layer will be created with default name.
+
+   so u have 2 ways of creating from existing layer by shift+click on 1 or many neighboring layers
+   and pressing ctrl+enter and enter, or with filter ui clicking on button `apply custom` or with
+   ctrl+enter in the filters ui
+
+</details>
+
+## [todo] select priority in the wizard next to the type
+`1798712286` `wizard` `live`\
+`<1798625804` `<1798534201` `<1798713572`
+
+Select the priority of the task in the window `new task`, near the row of the task type: `high`,
+`medium` or `low`. With none selected the task gets no priority chip and counts as a medium one, as
+everywhere in tf. A job has no priority.
+
+An unfinished task that the window keeps remembers its priority too.
+
+<details><summary>A</summary>
+
+A: Original wording: select task priority in the new task wizard, should be near task type row
+
+</details>
+
+## [todo] add selected tasks to the plan from the session
+`1798712439` `live` `dynamic-plan-mode` `grooming` `session`\
+`<1798625135` `<1798469384` `<1798551116` `<1798713573` `<1798713574`
+
+The card of a session has the button `add to plan` when tasks are selected in the graph (one or a
+multiselection) and the session is in the planning stage, whether its plan is still made, is ready
+or is saved. It adds the selected tasks to that planning.
+
+* While the agent plans, the button asks for a confirmation first: the agent has to reset its
+  progress and think again with the new tasks included.
+* When the plan is ready or saved there is no warning.
+* A session that grooms has the same button for its grooming.
+* A session that implements or finalizes does not have it.
+
+<details><summary>A</summary>
+
+A: Original wording: button add to plan in session card, when some tasks is selected and session is
+   in planning mode either the plan is ready or not the button present.
+
+   pressing it adds the selected or multiselection of tasks to the planning. if the task is added
+   during active planning there should be warning with confirmation the button is pressed that agent
+   will need to reset its progress and think with new task included, when added when plan is ready
+   or saved - no warning
+
+   same logic for grooming.
+
+   implementation and finalize stages of session do not have this option/button
+
+</details>
+
+## [todo] graph views: tasks, tags, areas with nodes
+`1798712643` `graph` `live`\
+`<1797427479` `<1798714450` `<1798714451`
+
+The views of the graph are renamed and reordered, and the layout of `areas` changes.
+
+- The tabs are, in this order: `tasks` (it was `tree`), `tags`, `areas`.
+- `areas` does not display a task as a card, it displays it as a node.
+- The arrows become curved ones. The reference is the demo example of `egui_graphs`.
+
+<details><summary>A</summary>
+
+A: Original wording: graph views: tree→tasks, areas show nodes
+
+   rename and reorder and modify graphs layouts: tree->tasks tags->tags areas->areas
+
+   areas should not display task as card, it should display them as nodes. arrows should be changed
+   to curved once. (check reeference in egui_graphs in demo example)
+
+</details>
+
+## [todo] rename `live` to `ui` everywhere
+`1798714020` `live` `cli` `docs` `skill`\
+`<1797436173` `<1797603642`
+
+The command `tf live` becomes `tf ui`, and the word `live` becomes `ui` in every command, tag, file,
+skill and document. The old command is removed at once, with no alias. What the command opens stays
+as it is here: the native app is the work of the goal.
+
+## [todo] `tf stop` stops the server and warns of work
+`1798714021` `cli` `live`\
+`<1798714020` `<1797510750` `<1798714023`
+
+The server is stopped only explicitly: by the command `tf stop` or by `stop the server` on the page.
+When a queue of plans or agent sessions are still working, the stop names them and asks to confirm.
+
+## [todo] separate section for queued sessions
+`1798714111` `live` `session`\
+`<1798204223` `<1798625384` `<1798642701` `<1798714430`
+
+The sessions bar gets a section of its own, `queued`, for the sessions whose plan is in a queue.
+Today they stand in `planned`; they go to `queued` instead. `planned` keeps the saved plans that are
+in no queue.
+
+The section `queued` is split by project, because each project has a queue of its own and these
+queues run in parallel.
+
+<details><summary>A</summary>
+
+A: Original wording: lets have separate section for queued sessions. now they are going to planned.
+   they need to go to queued
+
+   the queued section should be splitted by projects as queuese are parallel per project
+
+</details>
+
+## [todo] counter beside the session section name
+`1798714516` `live` `session`\
+`<1798625384` `<1798714884`
+
+A counter near the name of each section of the sessions bar (`running`, `implemented`, `planned`,
+`groomed`, `stopped`, `history`).
+
+<details><summary>A</summary>
+
+A: Original wording: counter near the session section name
+
+</details>
+
+## [draft] regroom a queued task before planning it
+`1798714816` `!bug` `dynamic-plan-mode` `grooming` `skill`\
+`<1798642701`
+
+now that we have queue functionality planning agent should be aware about it and do not ask the
+questions i've shown. it should take the curretn state of the repo as source of truth and whne
+queued and it turn start first thing it needs to do is to groom the task again to compensate for the
+possible diff from the last time the tasks was planned. it should be added to core tf skills, and
+the diff compensation grooming should be the first step of each plan. diff compensation grooming
+should ask questions only ultra important, not to break the background implementation feature
+invain.
+
+![Screenshot 2026-12-31 at 12.57.02 PM.png](images/1798714816-1.png)
+
+## [draft] queue button shows the position it will get
+`1798714923` `dynamic-plan-mode` `live`\
+`<1798642701`
+
+queue button should show the position the task will have after it is queued
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -295,6 +484,612 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] empty space inside a layer keeps the layer open
+`1798712104` `ilayer` `live` `graph`\
+`<1798641110` `<1798633627` `<1798713505` `<1798713507`\
+`68e1ed8b-da3d-4d3c-96a2-41de7edeaa0a` `@72e38b3`
+
+A click on empty space inside the current layer should not reset to the base layer: it only drops
+the selection and the focus, and the layer stays open.
+
+A click on empty space outside the layer resets to the base layer, as every click on empty space
+does now.
+
+<details><summary>A</summary>
+
+A: Original wording: empty space inside a layer does not reset to base
+
+   clicking inside current layer empty space is not resetting to base layer, just deletes the
+   selection and focus. but clicking outside layer, resets to base layer
+
+A: Done in 72e38b3. A click on empty space inside a layer drops the selection and the focus with its
+   golden border, and the layer stays open. A click outside of it goes to the base, as before.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/session-without-goal?expand=1
+
+</details>
+
+## [done] hide task type chips in the sidebars
+`1798710902` `live` `session`\
+`<1798642395` `<1798462066` `<1798641091` `<1798713508`\
+`68e1ed8b-da3d-4d3c-96a2-41de7edeaa0a` `@5b17bf4`
+
+Do not show the task type chips (`b`, `q`, `j`) in any of the sidebars. The task card on hover is
+enough to tell the types apart.
+
+![Screenshot 2026-12-31 at 11.53.46 AM.png](images/1798710902-1.png)
+
+<details><summary>A</summary>
+
+A: Original wording: i dont like task type chips in any of the sidebars. lets not show them. the
+   task card on hover is enough to distinguish them.
+
+   ![Screenshot 2026-12-31 at 11.53.46 AM.png](images/1798710902-1.png)
+
+A: Done in 5b17bf4. The links to tasks in both sidebars and the details of a task have no chip of the
+   type. The cards of the graph and the filter keep it.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/session-without-goal?expand=1
+
+</details>
+
+## [done] a session has an id of its own, not a goal task
+`1798713504` `cli` `session` `live`\
+`<1798710669` `<1798713506` `<1798714883`\
+`68e1ed8b-da3d-4d3c-96a2-41de7edeaa0a` `@dbe7786`
+
+A session is named by its first task, the goal, in the cli, the live server, the store and the
+skills: `tf session end <goal>`, `tf plan commit <goal>`, `tf -p <goal>`. This is outdated: a
+session has several tasks, and it corresponds to none of them.
+
+Give a session an id of its own, and use it in the commands, the server, the store, the skills and
+the docs in place of the goal. The live page shows no goal already.
+
+<details><summary>A</summary>
+
+A: Done in dbe7786.
+
+   * A session has a small number from its first moment, in the planning too, and it never changes.
+   * An agent writes `-` for its own session in every `tf session` and `tf plan` command. A task id
+     names no session any more: such a command is refused.
+   * `tf -p <session>` takes the number. The page shows it beside the age of a session (`#12`), which
+     was not in the plan: without it nobody could type it, or know which session a refusal names.
+   * A question that names no task blocks every open task of the session.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/session-without-goal?expand=1
+
+   Deploy: the sessions in `~/.tf/.tf.db` are renumbered once by hand; an agent that ran before the
+   deploy has to read the skills again.
+
+</details>
+
+## [done] a session on the page has no goal task
+`1798710669` `!bug` `live` `session`\
+`<1798036576` `<1798713509` `^1798549208`\
+`68e1ed8b-da3d-4d3c-96a2-41de7edeaa0a` `@1b9a61b`
+
+In the view of a session, the row above the project row shows one link to a task, although the plan
+has six tasks. It is not clear why the link is there and what it means. The list below shows all six
+tasks, each in its stage, which is correct.
+
+The link is the goal of the session: the first task, which names the session. This logic is
+outdated: a session has several tasks now, it plans and implements them, and its goal is to deliver
+them all. No session corresponds to one task. Remove this logic from the page.
+
+![Screenshot 2026-12-31 at 11.48.50 AM.png](images/1798710669-1.png)
+
+<details><summary>A</summary>
+
+A: Original wording: plan row above project shows one link, not six
+
+   i dont understand why this link placed here and what it means? the is plan of 6 tasks, but on
+   this row above project row, i see only 1 link. i just dont understand why it is here. below i see
+   all 6 tasks in their corresponding stage, which is correct, but i dont get why on this place i
+   see link to 1 tasks and what it means?
+
+   ![Screenshot 2026-12-31 at 11.48.50 AM.png](images/1798710669-1.png)
+
+A: Done in 1b9a61b.
+
+   * The row of the goal is gone from the card and from the view of a session.
+   * A session is named by its title; with none, by the title of its only task, else `<n> tasks`.
+   * A question that names no task hangs before every open task of its session.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/session-without-goal?expand=1
+
+</details>
+
+## [done] what should the counter beside a section name of…
+`1798714884` `!question` `live` `session`\
+`^1798625384`
+
+What should the counter beside a section name of the sessions bar (task 1798714516) count while a
+search or filter of the bar is active? (from ^1798625384)
+
+* The sessions shown (Recommended): `planned 3` is always the number of cards under the name, so it
+  follows the search and the chips. Simplest, and never disagrees with what you see.
+* Shown of all: `planned 3` with no filter, `planned 1 of 3` with one: it also says how many the
+  filter hides.
+* All sessions of the section: `planned 3` whatever the filter is; it may differ from the number of
+  cards under it.
+
+<details><summary>C</summary>
+
+C: The sessions shown (Recommended)
+
+</details>
+
+## [done] where should it be worked?
+`1798714883` `!question` `cli` `session` `live`\
+`^1798713504`
+
+The checkout is on the branch `session-without-goal`, with 3 commits that are not in `main` and
+uncommitted changes in 7 files of `cli/src` and in `tf.md`, which look like the work on 1798713504.
+This task (1798714516) changes only `live/src/app.rs` and `README.md`, which are clean. Where should
+it be worked? (from ^1798713504)
+
+* On this branch, own files only (Recommended): Commit just the files of this task on
+  `session-without-goal`; the uncommitted `cli/src` changes stay untouched for whoever works on
+  them. It lands together with that branch.
+* In a clone, on a branch of its own: A clone in `~/.tf/.worktrees/1798714516` from `main`, branch
+  `counter-beside-the-session-section-name`. Independent of the other work, but may need a merge in
+  `live/src/app.rs`.
+* Wait for that work: Start only after the changes in `cli/src` are committed and merged, then on a
+  new branch from `main`.
+
+<details><summary>C</summary>
+
+C: Wait for that work
+
+</details>
+
+## [done] what do a search or a filter on top of that layer…
+`1798714453` `!question` `graph` `ilayer` `live`\
+`^1798633627`
+
+Fold cones (1798710149): a focus layer will show only the focused tasks, with their cones folded.
+What do a search or a filter on top of that layer look through? (from ^1798633627)
+
+* The whole cones, folded or not (Recommended): As today: focus some tasks, then a search looks in
+  all their trees, also in the tasks you did not unfold. The chip says how many are in the layer.
+* Only the tasks that are shown: What you see is what is searched. After a focus you first unfold a
+  cone, else the search has only the focused tasks to look in.
+
+<details><summary>C</summary>
+
+C: Only the tasks that are shown
+
+</details>
+
+## [done] fold cones (1798710149): what does the block…
+`1798714452` `!question` `graph` `ilayer` `live`\
+`^1798708420`
+
+Fold cones (1798710149): what does the block *cones* of the context menu do at the base (`all`),
+where every task is drawn? (from ^1798708420)
+
+* Disabled there, with a hint (Recommended): Cones fold only in layers. The base always shows every
+  task and keeps the places you gave the cards.
+* It folds there too: Folded tasks disappear from the base until you unfold them. The base then no
+  longer shows every task, and its layout gets holes.
+
+<details><summary>C</summary>
+
+C: It folds there too
+
+</details>
+
+## [done] areas view (1798712643): what does the node of a…
+`1798714451` `!question` `graph` `live`\
+`^1797427479`
+
+Areas view (1798712643): what does the node of a task show? (from ^1797427479)
+
+* Circle, title under it when there is room (Recommended): A circle in the colour of the status. The
+  short title stands under it from a middle zoom on, and always for a hovered or selected task.
+* Circle, title only on hover: As in the demo of egui_graphs: circles only, the title comes for a
+  hovered or selected task. The calmest picture, but you cannot read it without the pointer.
+* Circle, title always: Every node has its title at every zoom. Many tasks close together will
+  overlap their titles.
+
+<details><summary>C</summary>
+
+C: Circle, title under it when there is room (Recommended)
+
+</details>
+
+## [done] curved arrows (1798712643): in which views do the…
+`1798714450` `!question` `graph` `live`\
+`^1797417986`
+
+Curved arrows (1798712643): in which views do the arrows become curved? (from ^1797417986)
+
+* Only in areas (Recommended): There the arrows are straight lines now. In tasks and tags they keep
+  going round the cards with rounded corners, so none crosses a card.
+* In all three views: One look everywhere, but a curve does not go round the cards: in tasks and
+  tags the arrows will run under cards.
+
+<details><summary>C</summary>
+
+C: Only in areas (Recommended)
+
+</details>
+
+## [done] custom base layers (1798711688): did I read the…
+`1798714449` `!question` `ilayer` `filters` `live`\
+`^1798637190`
+
+Custom base layers (1798711688): did I read the layers area right? One row for each saved layer, and
+the open one takes the gray first place of `all`. (from ^1798637190)
+
+* A row for each saved layer (Recommended): The rows of the branches become the rows of the saved
+  layers. The open one is the start of its row, with its levels after it. Esc from it goes to `all`,
+  and the row stays.
+* All saved layers in one row: The saved layers stand side by side after `all`, and the levels of
+  the open one are in a second row. It takes less height, and long names have to scroll.
+
+<details><summary>C</summary>
+
+C: A row for each saved layer (Recommended)
+
+</details>
+
+## [done] what happens, and how does a saved one go away?
+`1798714448` `!question` `ilayer` `filters` `live`\
+`^1798637190`
+
+Custom base layers (1798711688): 5 are saved and you save a sixth. What happens, and how does a
+saved one go away? (from ^1798637190)
+
+* Refused with a message; x deletes one (Recommended): Nothing you saved is lost by itself. The
+  pointer on a saved layer shows an x that deletes it.
+* The one opened longest ago goes; x too: As the branches do now: saving always works, but a layer
+  you named may disappear.
+
+<details><summary>C</summary>
+
+C: The one opened longest ago goes; x too
+
+</details>
+
+## [done] what does the new custom base layer hold?
+`1798714447` `!question` `ilayer` `filters` `live`\
+`^1798641104`
+
+Custom base layers (1798711688): you are in an open layer, pick filters and press ctrl+enter. What
+does the new custom base layer hold? (from ^1798641104)
+
+* The open layers and the picks (Recommended): Exactly the tasks of the preview: the filters of the
+  open layers and your picks, together. The number on the button is the number of the saved layer.
+* Only the picks, on all tasks: The open layers are left out, so the saved layer may have more tasks
+  than the preview showed.
+
+<details><summary>C</summary>
+
+C: The open layers and the picks (Recommended)
+
+</details>
+
+## [done] custom base layers (1798711688): how long is a…
+`1798714446` `!question` `ilayer` `filters` `live`\
+`^1798633627`
+
+Custom base layers (1798711688): how long is a saved layer kept? Now a reload forgets all levels.
+(from ^1798633627)
+
+* Across reloads and restarts (Recommended): Saved in ~/.tf/.tf.db beside the layout of the page. It
+  is a rule, not a list: new tasks that match join it.
+* Until a reload: Only in the memory of the page, as the levels now. Less to build, and you make
+  them again after each reload.
+
+<details><summary>C</summary>
+
+C: Across reloads and restarts (Recommended)
+
+</details>
+
+## [done] are they shown?
+`1798714445` `!question` `graph` `ilayer` `live`\
+`^1798633627`
+
+Fold cones (1798710149): a filter `todo` is open and you unfold the left cone of a task. Its
+blockers that are done did not pass the filter. Are they shown? (from ^1798633627)
+
+* Yes, the whole cone (Recommended): You asked for the cone, so you get all of it, and every dashed
+  link can be unfolded. It makes an exception to the rule that a layer has only tasks of the layer
+  below.
+* No, only what the layer below has: The rule of the layers stays strict. On a filter over a filter
+  there is then often nothing to unfold, and some dashed links cannot open.
+
+<details><summary>C</summary>
+
+C: the whole cone should be presented, but the tasks which are not matched with filters of the
+   current layer should be faded
+
+</details>
+
+## [done] does a search or a filter from the base still…
+`1798714444` `!question` `graph` `ilayer` `live`\
+`^1798633627`
+
+Fold cones (1798710149): you folded some cones at the base. Does a search or a filter from the base
+still find the folded tasks? (from ^1798633627)
+
+* Yes, the base searches every task (Recommended): Folding at the base only tidies the picture. A
+  search never misses a task because of a fold you made earlier and forgot.
+* No, only the shown tasks: The same rule as in the layers: what you see is what is searched.
+
+<details><summary>C</summary>
+
+C: Yes, the base searches every task (Recommended)
+
+</details>
+
+## [done] where should the new section `queued`…
+`1798714430` `!question` `live` `session`\
+`^1798642701`
+
+Where should the new section `queued` (1798714111) stand in the sessions bar? It has a heading for
+each project with a queue, sorted by name, and under it that project's sessions in the order they
+start. `planned` keeps the saved plans that are in no queue. (from ^1798642701)
+
+* Right after running (Recommended): What runs now, then what starts next by itself, then what waits
+  for you.
+* Right before planned: The sections stay in the order of the stages: a queued plan is one step
+  further than a saved one, and one behind an implemented one.
+
+<details><summary>C</summary>
+
+C: Right after running (Recommended)
+
+</details>
+
+## [done] on which systems does `tf ui` open a native…
+`1798714025` `!question` `cli` `live` `docs`\
+`^1798621476`
+
+1798621476: on which systems does `tf ui` open a native window? The plan is a small window of the
+system's own web view (crates `wry` and `tao`) with the page of the server in it, so there is one
+page to maintain. On macOS it needs nothing more to build; on Linux it needs the GTK and WebKitGTK
+development packages. (from ^1798621476)
+
+* macOS now, Linux opens the browser (Recommended): No new packages for anybody. On Linux `tf ui`
+  does what `tf ui --web` does and says so in one line. A window for Linux can be a later task.
+* macOS and Linux: The same window on both. Everyone who installs tf on Linux needs the WebKitGTK
+  packages, and the installer checks for them. I cannot test it on this machine.
+
+<details><summary>C</summary>
+
+C: think only about macos, no need to think about linux or windows
+
+</details>
+
+## [done] what should that do to your screen?
+`1798714024` `!question` `cli` `live` `docs`\
+`^1797603642`
+
+1798621476: every `tf` command of an agent runs `tf ui` first. What should that do to your screen?
+When you type `tf ui` yourself, it always opens the window or brings it to the front. (from
+^1797603642)
+
+* Open only when nothing is open (Recommended): As today: an agent opens the window when neither a
+  window nor a browser page is connected, and never brings an open one to the front. The skills use
+  a flag for it, `tf ui --quiet`.
+* Never open: The skills use `tf ui --no-open`: an agent only makes sure the server runs. You open
+  the window yourself; until then the questions of a terminal session stay in the terminal.
+* Always bring it to the front: One command for you and the agents, with no flag. The window takes
+  the focus each time an agent runs a tf command.
+
+<details><summary>C</summary>
+
+C: Open only when nothing is open (Recommended)
+
+</details>
+
+## [done] what happens to these agents?
+`1798714023` `!question` `cli` `live`\
+`^1797603623`
+
+p2: you confirm a stop while agents of the server still work. What happens to these agents? (from
+^1797603623)
+
+* They go on without the server (Recommended): As with a restart today: an agent that implements
+  finishes its work, but the page does not see its end. A plan that is being made is lost, and the
+  queue starts again with the next `tf ui`. The warning says all of this.
+* They are ended too: The stop ends the agents the server started, so nothing works on after it.
+  Their sessions show as failed at the next start and can be continued there; half-done changes stay
+  in the repository.
+
+<details><summary>C</summary>
+
+C: They go on without the server (Recommended)
+
+</details>
+
+## [done] how?
+`1798714022` `!question` `cli` `live` `docs`\
+`^1798667242`
+
+1798621476: the web view of macOS has no browser notifications, so the native window has to send
+them itself. How? (from ^1798667242)
+
+* Real macOS notifications, from an app bundle (Recommended): tf makes a small `~/.tf/tf.app` by
+  itself, signed for this machine only. The window has its own name and icon in the Dock, and a
+  click on a notification opens the session, as in the browser. macOS may ask for permission again
+  after an update of tf.
+* Simple ones, with no click: Sent through `osascript`, with no app bundle. They show under the name
+  of Script Editor, and a click does not open the session. The window has no Dock icon of its own.
+* None in the native window for now: The least code. Only an open browser page notifies you, and a
+  later task adds the rest.
+
+<details><summary>C</summary>
+
+C: Real macOS notifications, from an app bundle (Recommended)
+
+</details>
+
+## [done] how does the agent get them?
+`1798713574` `!question` `live` `dynamic-plan-mode` `grooming` `session`\
+`^1798469384`
+
+Task 1798712439: you add tasks while the agent is still planning. How does the agent get them? (from
+^1798469384)
+
+* At its next question or plan (Recommended): The way a changed answer reaches it today. An open
+  question is withdrawn at once; else its next question or plan comes back with the new tasks, and
+  it plans again with all of them. It keeps what it has read, and this works for an agent in a
+  terminal too. It may read on for some minutes before it hears of them.
+* Stop it and start again at once: The live ends the background agent and resumes its conversation
+  with all the tasks. Immediate, but the step it is in is lost and the conversation is read again.
+  An agent in a terminal cannot be stopped so: it would still hear at its next question or plan.
+
+<details><summary>C</summary>
+
+C: At its next question or plan (Recommended)
+
+</details>
+
+## [done] should the button still warn while a session…
+`1798713573` `!question` `live` `dynamic-plan-mode` `grooming` `session`\
+`^1798551116`
+
+Task 1798712439: a grooming runs one separate model call for each task, so adding a task resets
+nothing for the others. Should the button still warn while a session grooms? (from ^1798551116)
+
+* No warning (Recommended): The added task is groomed beside the others in the same session. Results
+  that are ready or still being made stay as they are.
+* Warn while it grooms: The same confirmation as in planning, while a call of the session still
+  runs. The results of the others stay all the same.
+
+<details><summary>C</summary>
+
+C: No warning (Recommended)
+
+</details>
+
+## [done] where does the priority stand in the window new…
+`1798713572` `!question` `wizard` `live`\
+`^1798625804`
+
+Task 1798712286: where does the priority stand in the window `new task`? (from ^1798625804)
+
+* A row right below the type (Recommended): One row for each part, as in the rest of the window:
+  `priority` with high, medium and low. The form gets one row longer and scrolls as before.
+* In the same row as the type: Type chips, then priority chips in one line. Saves a row, but there
+  are seven chips and two labels in 560 px, and a narrow page scrolls them sideways.
+
+<details><summary>C</summary>
+
+C: In the same row as the type
+
+</details>
+
+## [done] what should happen to that row, in the right…
+`1798713509` `!question` `live` `session`\
+`^1798549208`
+
+1798710669: the link above the project row is the goal of the session, the first of its tasks, which
+only gives the session its id. The task list below has it too. What should happen to that row, in
+the right sidebar and on the session card? (from ^1798549208)
+
+* Remove the row (Recommended): The title already says what the session is about, and all its tasks
+  are listed below. The line `no task yet` of a session that has no task stays.
+* Label it: The row stays and starts with the word `goal`, with a hint: the first task, which names
+  the session.
+
+<details><summary>C</summary>
+
+C: i think the goal of the session is outdated logic. lets remove this logic. now session can have
+   mutiple tasks. the goal is to deliver them. session just plans and impleemnts tasks, no one to
+   one correspondence with task.
+
+</details>
+
+## [done] should that one go too?
+`1798713508` `!question` `live` `session`\
+`^1798642395`
+
+1798710902: the letters b, q and j go from every task link in both sidebars. The details of a
+selected task also show its type as a word chip, such as `bug`, beside the status. Should that one
+go too? (from ^1798642395)
+
+* Hide it too (Recommended): No type chip of a task is left in any sidebar, as you wrote. The type
+  filter and the type choice while grooming stay, for they are controls.
+* Keep it in the details: Only the letters before the links go. The details of one task still say
+  its type.
+
+<details><summary>C</summary>
+
+C: Hide it too (Recommended)
+
+</details>
+
+## [done] what do you see after such a click?
+`1798713507` `!question` `ilayer` `live` `graph`\
+`^1798633627`
+
+1798712104: in the code a click on empty space inside a layer should already go to the base, so I
+have not found the cause yet. What do you see after such a click? (from ^1798633627)
+
+* The layer stays open: The frame of the layer and its chip in the layers row are still there, only
+  the selected cards are not selected any more.
+* Layer closes, view stays: The chip is gone and the base is open, but the view does not fly back to
+  where it was.
+* Only sometimes: It depends on how the layer was opened (session, card, filter) or on what was done
+  before. Please say what you did, in your own words.
+
+<details><summary>C</summary>
+
+C: misunderstanding: now it works as designed. i want to change it. i described how i want it to
+   work. please reword the task as well.
+
+</details>
+
+## [done] how much of it should this session remove?
+`1798713506` `!question` `cli` `session` `live`\
+`^1798036576`
+
+The goal is not only that row: all commands and skills name a session by its first task (`tf session
+end <goal>`, `tf plan commit <goal>`), and so do the server and its store. How much of it should
+this session remove? The cli part is proposed as p1. (from ^1798036576)
+
+* The page now, p1 later (Recommended): 1798710669 removes the goal from everything you see on the
+  page. p1, an id of its own for a session in the cli, the server, the store and the skills, is
+  written as an open task and planned by itself.
+* All of it now: This session does p1 too. It touches about 500 places in the server, the format of
+  the store and all the skills, and I first have to investigate it and extend this plan.
+* Only the page, no p1: The commands keep the first task as the name of a session, as an internal
+  detail, and p1 is dropped.
+
+<details><summary>C</summary>
+
+C: All of it now
+
+</details>
+
+## [done] what does dropping the focus mean for that border?
+`1798713505` `!question` `ilayer` `live` `graph`\
+`^1798641110`
+
+1798712104: a click on empty space inside the layer drops the selection and keeps the layer open. A
+layer that a focus opened marks its focused cards with a golden border. What does dropping the focus
+mean for that border? (from ^1798641110)
+
+* The golden border goes too (Recommended): All cards of the layer look the same after the click,
+  and nothing is selected. The border is there again when the tasks are focused again.
+* The golden border stays: Only the selection and the clicked session in the right sidebar go. The
+  border still says what opened the layer.
+
+<details><summary>C</summary>
+
+C: The golden border goes too (Recommended)
+
+</details>
 
 ## [done] right click on a task opens a context menu
 `1798708420` `live` `wizard` `graph`\
