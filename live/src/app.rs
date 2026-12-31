@@ -647,6 +647,9 @@ pub struct App {
     session_claude: String,
     /// The owner left the level of that session: its tasks are only selected.
     session_landed: bool,
+    /// A click on empty space inside the open layer took the focus off: the layer stays, and nothing marks what
+    /// opened it. Until another level opens or one is left.
+    unmarked: bool,
     /// The owner has moved the view by hand since the last flight: it does not follow the focus.
     held: bool,
     /// The filters the picks were last checked against (`drop_picks`).
@@ -876,6 +879,7 @@ impl App {
             session_focus: None,
             session_claude: String::new(),
             session_landed: false,
+            unmarked: false,
             held: false,
             epoch: 0,
             sim: None,
@@ -1777,6 +1781,7 @@ impl App {
             return false;
         }
         self.way.homing = false;
+        self.unmarked = false;
         if self.view != View::Tags {
             if base && self.way.before.is_none() {
                 self.way.before = self.eye;
@@ -1801,6 +1806,7 @@ impl App {
     /// was before the first level.
     fn left(&mut self, now: f64) {
         self.way.homing = false;
+        self.unmarked = false;
         if self.view == View::Tags {
             return;
         }
@@ -1869,6 +1875,12 @@ impl App {
             Some(levels::By::Focus { ids, .. }) => ids,
             _ => &NONE,
         }
+    }
+
+    /// The tasks whose cards have the golden border: the focused ones, until a click inside the layer.
+    fn golden(&self) -> BTreeSet<u64> {
+        let marked = (!self.unmarked).then(|| self.focus().clone());
+        marked.unwrap_or_default()
     }
 
     /// The session whose tasks the open level focuses.
@@ -1975,7 +1987,8 @@ impl App {
     fn focused_session(&self) -> Option<&model::Session> {
         let bare = |id: &u64| !self.session_landed && self.session_cards(*id).is_empty();
         let clicked = || self.session_focus.filter(bare);
-        self.session(self.level_session().or_else(clicked)?)
+        let level = self.level_session().filter(|_| !self.unmarked);
+        self.session(level.or_else(clicked)?)
     }
 
     /// The cards of the session `id`; none for one the page does not know.
@@ -2939,7 +2952,8 @@ impl App {
     fn paint(&mut self) {
         let (lit, picks) = (self.lit(), self.marked());
         let rest = self.rest_lit();
-        let (input, focus) = (&self.input, self.focus().clone());
+        let focus = self.golden();
+        let input = &self.input;
         let lower = self.lifts.iter_mut().map(|l| &mut l.graph);
         let mut graphs: Vec<_> = std::iter::once(&mut self.graph).chain(lower).collect();
         // only the open level, the last one, reacts to the pointer and to the picks
@@ -6949,7 +6963,15 @@ impl eframe::App for App {
             }
             if !clicked && out.response.clicked() && card.is_none() {
                 self.unpick();
-                self.go_base(ui.input(|i| i.time));
+                let corner = out.response.rect.left_top().to_vec2();
+                let at = out.response.interact_pointer_pos();
+                let at = at.map(|p| drawn.screen_to_canvas_pos(p - corner));
+                // inside the open layer it takes only the picks and the focus, beside it the layers too
+                match self.lifts.last().zip(at) {
+                    Some((l, at)) if around(&l.at).contains(at) => self.unmarked = true,
+                    _ => self.go_base(ui.input(|i| i.time)),
+                }
+                ui.ctx().request_repaint();
             }
             // a click of the middle button on a card focuses its task, also the focused one: the
             // view flies to it again
@@ -12005,7 +12027,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_empty_space_goes_to_the_base_from_any_level() {
+    fn a_click_beside_the_layer_goes_to_the_base_and_one_inside_keeps_it() {
         let ctx = egui::Context::default();
         let mut app = filtered_page(&ctx);
         app.focus_on(8, 1.0);
@@ -12013,7 +12035,27 @@ mod tests {
         app.focus_on(7, 3.0);
         draw(&mut app, &ctx, 3.0, 5.0);
         assert_eq!(app.lifts.len(), 2);
-        click_at(&mut app, &ctx, egui::pos2(800.0, 870.0));
+        // the page has the graph at its corner: just inside a corner of the frame of the layer, and just out of it
+        let frame = around(&app.lifts[1].at);
+        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let on_page = |at: egui::Pos2| (at.to_vec2() * zoom + egui::vec2(x, y)).to_pos2();
+        let corner = frame.left_top();
+        assert_eq!(app.golden(), BTreeSet::from([7]));
+        app.filters.chips.todo = true;
+        app.filtered_by = app.filters.cut();
+        // inside: the picks and the mark of the focus go, the layer, the view and the filters stay
+        click_at(&mut app, &ctx, on_page(corner + egui::vec2(8.0, 8.0)));
+        assert_eq!((app.levels.shown().len(), app.lifts.len()), (2, 2));
+        assert!(app.picks().is_empty() && app.golden().is_empty());
+        assert!(app.filters.chips.todo && app.flight.is_none());
+        assert_eq!(app.layout.of(View::Tree).frame, Some((zoom, x, y)));
+        // a focus marks its tasks again
+        app.focus_on(7, 6.0);
+        draw(&mut app, &ctx, 6.0, 8.0);
+        assert_eq!(app.golden(), BTreeSet::from([7]));
+        let (zoom, x, y) = app.layout.of(View::Tree).frame.unwrap();
+        let out = (corner - egui::vec2(8.0, 8.0)).to_vec2() * zoom + egui::vec2(x, y);
+        click_at(&mut app, &ctx, out.to_pos2());
         assert!(app.levels.is_empty() && app.lifts.is_empty() && app.picks().is_empty());
     }
 

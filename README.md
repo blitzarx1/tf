@@ -568,8 +568,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   the values of the open levels with your picks. A click on a value of a level, or on another chip of its row (a task has one status,
   one type, one priority and one time), takes that level back with the ones above it, and its values are picks again. What finds
   nothing opens nothing.
-  Esc closes the search, then drops the picks, then goes one level down; `r` and a click on empty space go to the base,
-  and the picks go too. At the base the view flies back to where it was, unless you moved it by hand meanwhile. A branch has at
+  Esc closes the search, then drops the picks, then goes one level down; `r` and a click on empty space beside the layer go to the base,
+  and the picks go too. A click on empty space inside the layer keeps it open: it takes only the selection and the golden
+  border of the focus. At the base the view flies back to where it was, unless you moved it by hand meanwhile. A branch has at
   most 10 levels, and the page says so when you want one more. A focus of tasks that are not in the open level starts from
   the base, in a branch of its own.
   The branches are listed over the top of the graph, a row each, the one opened last first, at most 3: the next one pushes out
