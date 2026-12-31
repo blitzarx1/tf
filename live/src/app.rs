@@ -5265,16 +5265,19 @@ impl App {
                 ui.multiply_opacity(0.5);
             }
             frame.show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (text, color) in self.layer_values(level) {
-                    ui.add(chip(&text, color).sense(egui::Sense::hover()));
-                }
-                let count = match level {
-                    Some(l) => l.count(),
-                    None => self.input.nodes.len().to_string(),
-                };
-                let count = egui::RichText::new(count).small().color(colors().muted);
-                ui.add(egui::Label::new(count).selectable(false));
+                // a row of its own: the base alone is in no row
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for (text, color) in self.layer_values(level) {
+                        ui.add(chip(&text, color).sense(egui::Sense::hover()));
+                    }
+                    let count = match level {
+                        Some(l) => l.count(),
+                        None => self.input.nodes.len().to_string(),
+                    };
+                    let count = egui::RichText::new(count).small().color(colors().muted);
+                    ui.add(egui::Label::new(count).selectable(false));
+                })
             })
         });
         // the whole outline is the button
@@ -11812,8 +11815,18 @@ mod tests {
         let was = app.levels.changes;
         click_layer(&mut app, &ctx, "all", false);
         assert_eq!((app.levels.changes, rows(&app)), (was, vec![]));
-        assert!(text_at(&mut app, &ctx, "8").is_some(), "all it has");
+        // the count is right of the chip, also when the base is alone
+        let beside = |app: &mut App, count: &str| {
+            let all = text_at(app, &ctx, "all").unwrap();
+            let count = text_at(app, &ctx, count).unwrap_or_else(|| panic!("no `{count}`"));
+            assert!(
+                count.x > all.x && (count.y - all.y).abs() < 4.0,
+                "{all} {count}"
+            );
+        };
+        beside(&mut app, "8");
         app.focus_on(8, 1.0);
+        beside(&mut app, "8");
         assert!(text_at(&mut app, &ctx, "1 of 8").is_some());
         level(&mut app, "t");
         level(&mut app, "t6");
