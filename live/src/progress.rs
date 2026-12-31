@@ -120,13 +120,7 @@ pub fn of_task(input: &model::Input, t: &model::Task, now: u64) -> Vec<Line> {
     if t.progress.is_empty() {
         return Vec::new();
     }
-    let title = |s: &model::Session| {
-        let goal = || input.nodes.iter().find(|t| t.id == s.goal());
-        match s.title.is_empty() {
-            true => goal().map_or(s.goal().to_string(), |t| t.title.clone()),
-            false => s.title.clone(),
-        }
-    };
+    let title = |s: &model::Session| model::session_name(input, s);
     let past = |v: &model::Visit| {
         let model::Visit(id, at, end) = *v;
         let s = input.all_sessions().find(|s| s.id == id)?;
@@ -346,7 +340,7 @@ mod tests {
 
     const INPUT: &str = r#"{"nodes":[{"id":5,"title":"five","state":"todo",
         "progress":[["skipped",[]],["done",[[2,100,200],[9,40,60]]],["now",[[2,200,0]]],["todo",[]]]}],"edges":[],
-        "history":[{"id":9,"goal":5,"tasks":[{"id":5}]}],
+        "history":[{"id":9,"tasks":[{"id":5}]}],
         "sessions":[{"id":2,"title":"the work","tasks":[{"id":5}],
         "stats":[[["m",60,1,1,1,1,0]],[["m",120,1,1,1,1,0]]],
         "progress":{"stages":[["skipped",0,0,0],["done",100,200,0],["now",200,0,0],["todo",0,0,0]],
@@ -371,7 +365,7 @@ mod tests {
             all.map(|p| (p.id, p.title, p.age)).collect()
         };
         assert_eq!(links(&t[2]), [(2, "the work".into(), "now".into())]);
-        // one with no title has the one of its goal
+        // one with no title has the one of its task
         let old = (9, "five".into(), "4m ago".into());
         let new = (2, "the work".into(), "1m ago".into());
         assert_eq!(links(&t[1]), [new, old]);

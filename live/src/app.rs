@@ -3930,7 +3930,7 @@ impl App {
             if running && s.groomings.is_empty() {
                 self.plan_ui(ui, s.id, select);
             }
-            self.goal_ui(ui, s);
+            self.bare_ui(ui, s);
             for st in &s.tasks {
                 let task = self.input.nodes.iter().find(|t| t.id == st.id);
                 let (mark, color, dropped) = task_mark(task.map(|t| t.state), st.status);
@@ -4080,17 +4080,11 @@ impl App {
     }
 
     /// The first row of a session: the indicator of its state, which the hover names, its title and its
-    /// age; then what it is about. Before the hook `title` spoke, the title of its goal stands there.
+    /// age; then what it is about. (`model::session_name`)
     fn title_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
         let muted = colors().muted;
         let running = s.ended.is_none();
-        let goal = self.input.nodes.iter().find(|t| t.id == s.goal());
-        let title = match goal {
-            _ if !s.title.is_empty() => s.title.clone(),
-            _ if model::transient(s.id) => "no task yet".into(),
-            Some(t) => t.title.clone(),
-            None => s.goal().to_string(),
-        };
+        let title = model::session_name(&self.input, s);
         ui.horizontal_wrapped(|ui| {
             let size = egui::vec2(10.0, 10.0);
             let (r, dot) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -4117,21 +4111,12 @@ impl App {
         }
     }
 
-    /// The goal of a session with its id, when its first row does not say it already.
-    fn goal_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
-        if !s.title.is_empty() || model::transient(s.id) {
-            let text = self.session_title(s);
-            self.line(ui, &text, |t| t.small().color(colors().muted));
+    /// What to expect of a session with no task yet.
+    fn bare_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+        if s.tasks.is_empty() && s.ended.is_none() {
+            let text = "what it proposes and asks shows here";
+            ui.label(RichText::new(text).small().color(colors().muted));
         }
-    }
-
-    /// The goal of a session, with its id; a session that plans may have none yet.
-    fn session_title(&self, s: &model::Session) -> String {
-        if model::transient(s.id) {
-            return "no task yet: what it proposes and asks shows here".into();
-        }
-        let goal = self.input.nodes.iter().find(|t| t.id == s.goal());
-        format!("{}  {}", s.goal(), goal.map_or("", |t| t.title.as_str()))
     }
 
     /// The model that works a session in a terminal; an agent of the live names its own.
@@ -4787,7 +4772,7 @@ impl App {
             }
             Self::model_ui(ui, s);
             click = self.progress_ui(ui, &progress::of_session(s, now_secs()));
-            self.goal_ui(ui, s);
+            self.bare_ui(ui, s);
             ui.label(RichText::new(&s.root).small().monospace().color(muted));
             self.session_id_ui(ui, &s.claude, &s.resume);
             self.commits_ui(ui, &s.commits);
@@ -5453,8 +5438,7 @@ impl App {
                 let session = session.as_ref().and_then(|(id, _)| self.session(*id));
                 let first = self.input.nodes.iter().find(|t| ids.contains(&t.id));
                 let (title, color) = match (session, first) {
-                    (Some(s), _) if !s.title.is_empty() => (s.title.clone(), colors().blue),
-                    (Some(s), _) => (self.session_title(s), colors().blue),
+                    (Some(s), _) => (model::session_name(&self.input, s), colors().blue),
                     (None, Some(t)) => (t.title.clone(), t.color()),
                     (None, None) => ("focus".into(), colors().grey),
                 };
@@ -5818,10 +5802,7 @@ impl App {
             // the session that has it: a click focuses it, and its next step is here too
             let session = attached.and_then(|goal| self.session(goal));
             if let Some(s) = session {
-                let name = match s.title.is_empty() {
-                    true => self.session_title(s),
-                    false => s.title.clone(),
-                };
+                let name = model::session_name(&self.input, s);
                 let hint = "the session of this task: a click focuses it";
                 let text = RichText::new(format!("session · {name}")).small();
                 // the stages above name it already
@@ -9312,7 +9293,7 @@ mod tests {
         assert!(app.levels.is_empty() && app.filters.cut().is_empty());
     }
 
-    /// A session of the goal 1 with the task 2 that plans: it proposes p1 (after 2), p2 (after p1)
+    /// A session with the tasks 1 and 2 that plans: it proposes p1 (after 2), p2 (after p1)
     /// and p3, which is declined, and asks q1.
     /// The words a frame of the page draws with `draw`.
     fn drawn_text(draw: impl FnOnce(&mut egui::Ui)) -> String {
@@ -9995,7 +9976,7 @@ mod tests {
         one.selected = Some(1);
         let task = drawn_text(|ui| one.panel(ui));
         assert!(task.contains("accept as is\n"));
-        assert!(task.contains("session · 1  clear"), "{task}");
+        assert!(task.contains("session · clear"), "{task}");
         let s = one.input.sessions[0].clone();
         let view = drawn_text(|ui| one.session_summary_ui(ui, &s));
         assert!(view.contains("groom\n") && view.contains("accept as is\n"));
@@ -10481,7 +10462,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_has_its_title_over_its_goal_and_is_found_by_it() {
+    fn a_session_has_its_title_over_its_tasks_and_is_found_by_it() {
         let mut app = app(TWO);
         let json = r#"{"id":1,"title":"the login goes back","summary":"It keeps the return url.",
             "tasks":[{"id":1,"status":"working"}]}"#;
@@ -10494,16 +10475,17 @@ mod tests {
         // the title is the first row, with the age; the state is the indicator alone
         assert!(card.starts_with("the login goes back\n") && at("ago") < at("It keeps"));
         assert!(!card.contains("session running"));
-        // before it has a title its goal names it, once above its tasks
+        // before it has a title its only task names it, or how many it has
         let first = |json: &str| {
             let s: model::Session = serde_json::from_str(json).unwrap();
             drawn_text(|ui| app.session_card(ui, &s, &mut None))
         };
-        let untitled = first(r#"{"id":1,"ended":5,"tasks":[]}"#);
+        let untitled = first(r#"{"id":7,"ended":5,"tasks":[{"id":1}]}"#);
         assert!(untitled.starts_with("a\n") && !untitled.contains("session ended"));
-        assert!(!untitled.contains("1  a"));
-        let none = format!(r#"{{"id":{},"tasks":[]}}"#, model::TRANSIENT);
-        assert!(first(&none).starts_with("no task yet\n"));
+        let two = first(r#"{"id":7,"tasks":[{"id":1},{"id":2}]}"#);
+        assert!(two.starts_with("2 tasks\n") && two.contains("1  a"));
+        let none = first(r#"{"id":7,"tasks":[]}"#);
+        assert!(none.starts_with("no task yet\n") && none.contains("what it proposes"));
         // how far it is stands in one row, and an agent of the live has no word of its own for it
         let way = r#"{"id":1,"tasks":[],"agent":{"name":"claude","state":"implementing"},"progress":{
             "stages":[["done",1,2,3],["done",3,4,0],["now",5,0,0],["todo",0,0,0]],
@@ -11466,11 +11448,12 @@ mod tests {
         );
         // the declined proposal has none
         assert_eq!(drawn(&app), BTreeSet::from([1, 2, 3, 4, p1, p2, q1]));
-        for e in [(2, p1), (p1, p2), (q1, 1)] {
+        // the question names no task: it is about every task of the session
+        for e in [(2, p1), (p1, p2), (q1, 1), (q1, 2)] {
             assert!(app.input.edges.contains(&e), "{e:?}");
         }
-        // no earlier task left its case open: it came from the task being planned
-        assert_eq!(app.input.causes, [(1, q1)]);
+        // no earlier task left its case open: it came from the tasks being planned
+        assert_eq!(app.input.causes, [(1, q1), (2, q1)]);
         let label = |id| {
             let t = app.input.nodes.iter().find(|t| t.id == id).unwrap();
             model::label(t, 64)

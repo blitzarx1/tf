@@ -292,9 +292,6 @@ impl Block {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
     pub id: u64,
-    /// The task that names it, when that is not its id: a task may have several sessions, one after another.
-    #[serde(default)]
-    pub goal: Option<u64>,
     /// Where it stands once it ended.
     #[serde(default)]
     pub block: Block,
@@ -428,10 +425,19 @@ pub struct Session {
     pub tasks: Vec<SessionTask>,
 }
 
-impl Session {
-    /// The task that names it.
-    pub fn goal(&self) -> u64 {
-        self.goal.unwrap_or(self.id)
+/// The name of a session: its title; before the hook `title` spoke the title of its only task, or how many
+/// tasks it has.
+pub fn session_name(input: &Input, s: &Session) -> String {
+    if !s.title.is_empty() {
+        return s.title.clone();
+    }
+    match s.tasks.as_slice() {
+        [] => "no task yet".into(),
+        [one] => {
+            let task = input.nodes.iter().find(|t| t.id == one.id);
+            task.map_or("1 task".into(), |t| t.title.clone())
+        }
+        all => format!("{} tasks", all.len()),
     }
 }
 
@@ -1266,7 +1272,9 @@ pub fn with_plans(mut input: Input) -> Input {
     let mut links: Vec<(u64, u64)> = Vec::new();
     for plan in &input.plans {
         let session = input.sessions.iter().find(|s| s.id == plan.goal);
-        let goal = session.map_or(plan.goal, |s| s.goal());
+        // the tasks of the session: a question that names none is about all of them
+        let own = session.iter().flat_map(|s| &s.tasks).map(|t| t.id);
+        let own: Vec<u64> = own.filter(|id| known.contains(id)).collect();
         let root = session.map_or(String::new(), |s| s.root.clone());
         let card = |id: u64, key: &str, title: &str, state: State| Task {
             id,
@@ -1339,13 +1347,15 @@ pub fn with_plans(mut input: Input) -> Input {
                 p.awaits = q.awaits;
             }
             nodes.push(t);
-            let of = asked_of(&q.text, goal, &standing, &known);
-            edges.extend(of.map(|of| (q.card, of)));
+            let of = asked_of(&q.text, &own, &standing, &known);
+            edges.extend(of.iter().map(|of| (q.card, *of)));
             let mut from: Vec<u64> = causes(&q.text).iter().filter_map(end).collect();
             if from.is_empty() {
-                let goal = Some(goal).filter(|g| known.contains(g));
-                let planned = of.filter(|id| known.contains(id));
-                from.extend(planned.or(goal).or(of));
+                let planned = of.iter().copied().filter(|id| known.contains(id));
+                from = planned.collect();
+                if from.is_empty() {
+                    from = if own.is_empty() { of } else { own.clone() };
+                }
             }
             came.extend(from.into_iter().map(|c| (c, q.card)));
         }
@@ -1491,23 +1501,20 @@ pub fn order(input: &Input) -> Vec<(u64, u64)> {
     out
 }
 
-/// The card a question stands before: the first proposal (by its key) or task (by its id) its text
-/// names, else the goal of the session when it is a task, else the first proposal.
-fn asked_of(
-    text: &str,
-    goal: u64,
-    standing: &[&PlanProposal],
-    known: &HashSet<u64>,
-) -> Option<u64> {
+/// The cards a question stands before: the first proposal (by its key) or task (by its id) its text
+/// names, else every task of the session (`own`), else the first proposal.
+fn asked_of(text: &str, own: &[u64], standing: &[&PlanProposal], known: &HashSet<u64>) -> Vec<u64> {
     let named = |word: &str| {
         let key = standing.iter().find(|p| p.key == word).map(|p| p.card);
         key.or_else(|| word.parse().ok().filter(|id| known.contains(id)))
     };
-    without_causes(text)
-        .split(|c: char| !c.is_alphanumeric())
-        .find_map(named)
-        .or_else(|| known.contains(&goal).then_some(goal))
-        .or_else(|| standing.first().map(|p| p.card))
+    let text = without_causes(text);
+    let named = text.split(|c: char| !c.is_alphanumeric()).find_map(named);
+    match named {
+        Some(id) => vec![id],
+        None if !own.is_empty() => own.to_vec(),
+        None => standing.first().map(|p| p.card).into_iter().collect(),
+    }
 }
 
 /// The question how the session `goal` ends, while it waits for the owner.
@@ -1877,7 +1884,7 @@ pub fn find(input: &Input, texts: &Values, tags: &Values, projects: &Values) -> 
 }
 
 /// Whether a session matches the texts of the search of the left bar. A text (ignoring case)
-/// matches when it is a piece of the id of its goal or of its Claude session id, when it
+/// matches when it is a piece of its id or of its Claude session id, when it
 /// fuzzy-matches its project, when it finds its title and its summary as it finds a task, or when it finds a task of the session as `find` does: one of the
 /// graph, or one its plan proposes. No text matches every
 /// session. The notes (`C:`, `A:`) are not searched, as in `find`.
@@ -1886,7 +1893,7 @@ pub fn session_matches(input: &Input, s: &Session, texts: &Values) -> bool {
 }
 
 fn session_has(input: &Input, s: &Session, q: &str) -> bool {
-    s.goal().to_string().contains(q)
+    s.id.to_string().contains(q)
         || s.claude.to_lowercase().contains(q)
         || tf_search::fuzzy(q, &s.root).is_some()
         || tf_search::task(q, "", &s.title, &s.summary).is_some()
@@ -2735,43 +2742,47 @@ mod tests {
 
     #[test]
     fn a_question_stands_before_the_task_it_is_about_and_after_its_cause() {
-        // the plan of a session with the goal `goal`: two proposals, one declined, one question
+        // the plan of a session with the tasks `tasks`: two proposals, one declined, one question
         type Links = Vec<(u64, u64)>;
-        let of = |goal: u64, text: &str, proposals: bool| -> (Links, Links) {
+        let of = |tasks: &[u64], text: &str, proposals: bool| -> (Links, Links) {
+            let tasks: Vec<String> = tasks.iter().map(|t| format!(r#"{{"id":{t}}}"#)).collect();
             let list = r#"{"key":"p1","card":91,"title":"no","declined":true},
                 {"key":"p2","card":92,"title":"a"},{"key":"p3","card":93,"title":"b"}"#;
             let list = if proposals { list } else { "" };
             let json = format!(
                 r#"{{"nodes":[{{"id":5,"title":"t","state":"todo"}},{{"id":6,"title":"u","state":"todo"}}],
-                "plans":[{{"goal":{goal},"proposals":[{list}],
-                "questions":[{{"key":"q1","card":99,"text":"{text}"}}]}}]}}"#
+                "sessions":[{{"id":1,"tasks":[{}]}}],
+                "plans":[{{"goal":1,"proposals":[{list}],
+                "questions":[{{"key":"q1","card":99,"text":"{text}"}}]}}]}}"#,
+                tasks.join(",")
             );
             let i = with_plans(serde_json::from_str(&json).unwrap());
             (i.edges, i.causes)
         };
         // what the text names wins: a key, or the id of a task; it came from the task that is planned
         assert_eq!(
-            of(5, "p3: which colour?", true),
+            of(&[5], "p3: which colour?", true),
             (vec![(99, 93)], vec![(5, 99)])
         );
         assert_eq!(
-            of(5, "is `6` needed?", true),
+            of(&[5], "is `6` needed?", true),
             (vec![(99, 6)], vec![(6, 99)])
         );
         // the cause it names is not what it is about
         assert_eq!(
-            of(5, "which? (from ^6, ^p2, ^77)", true),
+            of(&[5], "which? (from ^6, ^p2, ^77)", true),
             (vec![(99, 5)], vec![(6, 99), (92, 99)])
         );
-        // a declined key, a part of a word and an unknown number name nothing: the goal
-        assert_eq!(of(5, "p1, xp3 or 77?", true).0, [(99, 5)]);
-        // no goal yet: the first proposal that stands
+        // a declined key, a part of a word and an unknown number name nothing: every task of the session
+        assert_eq!(of(&[5], "p1, xp3 or 77?", true).0, [(99, 5)]);
         assert_eq!(
-            of(TRANSIENT, "which?", true),
-            (vec![(99, 92)], vec![(92, 99)])
+            of(&[5, 6], "which?", true),
+            (vec![(99, 5), (99, 6)], vec![(5, 99), (6, 99)])
         );
+        // no task yet: the first proposal that stands
+        assert_eq!(of(&[], "which?", true), (vec![(99, 92)], vec![(92, 99)]));
         // no task at all: it stands alone
-        assert_eq!(of(TRANSIENT, "which?", false), (vec![], vec![]));
+        assert_eq!(of(&[], "which?", false), (vec![], vec![]));
     }
 
     #[test]
@@ -3125,16 +3136,17 @@ mod tests {
         let i: Input = serde_json::from_str(
             r#"{"nodes":[{"id":1,"title":"a","state":"todo","root":"p","attached":9},
             {"id":2,"title":"b","state":"todo","root":"p","attached":9},{"id":3,"title":"c","state":"todo","root":"p"}],
-            "history":[{"id":9,"goal":1,"tasks":[{"id":1},{"id":2}]}]}"#,
+            "history":[{"id":9,"tasks":[{"id":1},{"id":2}]}]}"#,
         )
         .unwrap();
         let of = |ids: &[u64]| play_does(&i, ids);
         assert_eq!((of(&[1]).new, of(&[1]).on), (1, Some((9, 2))));
         assert_eq!(of(&[1, 3]).on, None);
-        // it is found by its goal, which is not its id
-        let goal = Values::texts(["1"].into_iter(), false);
-        assert!(session_matches(&i, &i.history[0], &goal));
-        assert_eq!(i.history[0].goal(), 1);
+        // it is found by its id and by a task of it
+        for q in ["9", "1"] {
+            let q = Values::texts([q].into_iter(), false);
+            assert!(session_matches(&i, &i.history[0], &q));
+        }
     }
 
     #[test]

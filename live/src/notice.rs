@@ -3,7 +3,7 @@
 //! The page asks after every graph, in a hidden tab too, where nothing is drawn: so nothing here is a part
 //! of `App`.
 
-use crate::model::{Awaits, GroomState, Input, Mode, Next, Session};
+use crate::model::{self, Awaits, GroomState, Input, Mode, Next, Session};
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,15 +39,9 @@ pub fn waits(input: &Input) -> Vec<Wait> {
             continue;
         }
         let texts: Vec<&str> = all.iter().map(|(_, text)| text.as_str()).collect();
-        let goal = input.nodes.iter().find(|t| t.id == s.goal());
-        let title = match (s.title.as_str(), goal) {
-            ("", Some(t)) => t.title.clone(),
-            ("", None) => format!("session {}", s.goal()),
-            (title, _) => title.to_string(),
-        };
         out.push(Wait {
             session: s.id,
-            title,
+            title: model::session_name(input, s),
             body: format!("{}\n{}", texts.join("\n"), s.root)
                 .trim_end()
                 .to_string(),
@@ -238,7 +232,7 @@ dev/a"
         };
         assert!(groom("ready").contains("to accept"));
         assert!(groom("failed").contains("a grooming failed"));
-        // with no title of its own it has the one of its goal
+        // with no title of its own it has the one of its task
         let title = |s: &str| waits(&input(s, ""))[0].title.clone();
         assert_eq!(title(r#","next":"plan""#), "five");
         assert_eq!(title(r#","next":"plan","title":"the work""#), "the work");
