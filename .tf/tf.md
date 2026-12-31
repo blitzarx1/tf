@@ -40,14 +40,57 @@ located in the sessions tab halfscreen - second half is detailed choses/focused 
 
 tasks tab show what it is showing now.
 
-## [draft] native app as default for command `tf live`
-`1798621476` `cli` `live`
+## [todo] rename `tf live` to `tf ui`, open a native app
+`1798621476` `cli` `live` `docs`\
+`<1797436173` `<1798633627`
 
-0. lets rename live to ui. all cli commands and tags and readme and docs
-1. by default calling the `tf ui` should open the native app
-2. `tf ui --web` opens current view in the browser.
-4. native and browser options are able to coexist, they share the same cache, but are holding 2
-   different connections to their sessions
+The command `tf live` becomes `tf ui`, and by default it opens a native app instead of the browser.
+The browser stays available as an option.
+
+**The rename**
+
+- `live` is renamed to `ui` everywhere: all cli commands, the tags, the readme and the docs.
+- The old command `tf live` is removed at once.
+
+**One process, two views**
+
+- The native view and the web view are just different UIs for the same process, which runs on the
+  server.
+- The server is currently local.
+
+**The life of the server process**
+
+- When the native window is closed, the server process keeps running: it goes on processing the
+  implementation queue and channeling with the agent sessions.
+- It is stopped only explicitly: by the command `tf stop` or by a shutdown request from the UI.
+- When the queue or agent sessions are still working, a stop warns about it and asks to confirm.
+
+**What the command opens**
+
+- `tf ui` opens the native app by default. The native app is a native window that shows the same
+  page as the browser.
+- `tf ui --web` opens the current view in the browser: the same filters, focus and layers that are
+  open in the native app.
+- When no native app is running, `tf ui --web` opens the page with its default view.
+
+**Both at the same time**
+
+- The native app and the browser can coexist.
+- They share the same cache, the one of the server process.
+- Each of them holds its own connection to its sessions, so there are 2 different connections to the
+  same process.
+
+<details><summary>A</summary>
+
+A: Original wording: native app as default for command `tf live`
+
+   0. lets rename live to ui. all cli commands and tags and readme and docs
+   1. by default calling the `tf ui` should open the native app
+   2. `tf ui --web` opens current view in the browser.
+   4. native and browser options are able to coexist, they share the same cache, but are holding 2
+      different connections to their sessions
+
+</details>
 
 ## [draft] focus works across tabs
 `1798621693` `workspaces`
@@ -74,6 +117,43 @@ successfull grooming is decomposition to draft tasks.
 
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
+
+## [draft] context menu block to fold and unfold cones
+`1798710149` `graph` `ilayer` `live`\
+`<1798633627`
+
+new context menu block: *cones*
+1. fold/unfold left cone (blocked by cone)
+2. fold/unfold right cone (blocks cone)
+
+in all filter or focuses ilayers, tasks should be displayed with folded cones. user should unfold
+them explicitly if it wants to see them.
+
+if filtered or selected or focused tasks on the layer are in each other cones, the tasks are shown
+with some dashed transient link with corresponding direction. double click on the the link unfolds
+it
+
+in this task we should thinkout/implement folding/unfolding mechanic first.
+
+## [draft] plan row above project shows one link, not six
+`1798710669` `!bug` `live` `session`\
+`<1798036576`
+
+i dont understand why this link placed here and what it means? the is plan of 6 tasks, but on this
+row above project row, i see only 1 link. i just dont understand why it is here. below i see all 6
+tasks in their corresponding stage, which is correct, but i dont get why on this place i see link to
+1 tasks and what it means?
+
+![Screenshot 2026-12-31 at 11.48.50 AM.png](images/1798710669-1.png)
+
+## [draft] hide task type chips in the sidebars
+`1798710902` `live` `session`\
+`<1798642395` `<1798462066` `<1798641091`
+
+i dont like task type chips in any of the sidebars. lets not show them. the task card on hover is
+enough to distinguish them.
+
+![Screenshot 2026-12-31 at 11.53.46 AM.png](images/1798710902-1.png)
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -215,6 +295,254 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] right click on a task opens a context menu
+`1798708420` `live` `wizard` `graph`\
+`<1798626750` `<1798710813`\
+`a67e4561-657a-4bc2-a69e-bddd9c1dcbc0` `@1fbaed3`
+
+Right click on a task opens a context menu.
+
+The menu starts with one block, *new task*, which holds these actions:
+
+1. *new prev*: a new task that blocks the current one;
+2. *new next*: a new task that is blocked by the current one.
+
+<details><summary>A · A</summary>
+
+A: Original wording: right click on task should open context menu.
+
+   lets add first block *new task* which holds actions:
+   1. new blocker
+   2. new <lets come to a simple name meaning new task which will have unblock link from the current
+      task>
+
+A: A right click on a card (ctrl+click on macOS too) opens a menu with `new prev` and `new next`.
+
+   Each opens the window `new task` in the project of the task, with the link there. A closed task
+   has `new prev` disabled, and a card of a plan has no menu. Committed in 1fbaed3.
+
+   Closed as chosen in the planning: committed on `right-click-on-a-task-opens-a-context-menu`,
+   pushed, merged into `main` and deployed. Pull request link:
+   https://github.com/blitzarx1/tf/compare/right-click-on-a-task-opens-a-context-menu?expand=1
+
+</details>
+
+## [done] answer questions in the right sidebar too
+`1798708799` `grooming` `dynamic-plan-mode` `live`\
+`<1798637889` `<1798656621` `<1798191992` `<1798710812`\
+`a67e4561-657a-4bc2-a69e-bddd9c1dcbc0` `@1e34215`
+
+When there are questions to answer in planning or grooming, they should be in the groom/plan view of
+the right sidebar, with their options.
+
+Now the owner first has to click a question in the graph, and only then has the options to choose
+from. Both ways must work:
+
+- answering in the groom/plan view of the right sidebar;
+- clicking a question in the graph, as now.
+
+<details><summary>A · A</summary>
+
+A: Original wording: when there are questions to answer in planning or grooming, they should be
+   located in the groom/plan view on the right sidebar. now i need to ffirst click question in the
+   graph and only after i have options to choose. we need to have both approaches working.
+
+A: The view of a session has its open questions with their options, in planning and in grooming.
+
+   An answered one is its answer and `change the answer`. A click on the card in the graph works as
+   before. Committed in 1e34215.
+
+   Closed as chosen in the planning: committed on `right-click-on-a-task-opens-a-context-menu`,
+   pushed, merged into `main` and deployed. Pull request link:
+   https://github.com/blitzarx1/tf/compare/right-click-on-a-task-opens-a-context-menu?expand=1
+
+</details>
+
+## [done] groom and plan: input above, buttons in one row
+`1798708674` `grooming` `live` `dynamic-plan-mode`\
+`<1798625557` `<1798656620`\
+`a67e4561-657a-4bc2-a69e-bddd9c1dcbc0` `@06e1699`
+
+In the groom view:
+
+1. The input `what to change` is above the action buttons.
+2. `groom again` is in one row with `accept as is` and `discard`. Now it takes a whole row of its
+   own.
+3. The order of the buttons:
+   1. highlighted: `accept as is` when there are no questions, `groom again` with the answered
+      questions when there are questions;
+   2. `accept as is` when there are answered questions, `groom again` when there are no questions;
+   3. `discard`.
+
+The plan view has the same layout logic: the input above, the buttons in one row, the highlighted
+one first.
+
+![Screenshot 2026-12-31 at 11.13.52 AM.png](images/1798708674-1.png)
+
+<details><summary>A · A</summary>
+
+A: Original wording: groom view: input above, buttons in one row
+
+   1. what to change input should be located above action buttons in the groom view
+   2. groom again button should be in 1 row with accept as is and discard. now it somehow occupies a
+      whole separate row.
+   3. order of the buttons: 3.1. highlighted: accept as is (when no questions) / groom again with
+      answered questions (when there are questions) 3.2. accept as is (when there are answered
+      questions) / groom again (when there are no questions) 3.3. discard
+
+   ![Screenshot 2026-12-31 at 11.13.52 AM.png](images/1798708674-1.png)
+
+A: The groom view and the approval of a plan have the input on top, then one row of buttons with the
+   way on first, then the models.
+
+   With an answer or typed words the first one is `groom again` (`keep planning` for a plan), else
+   `accept as is` (`start implementation`). In a narrow bar the row of a plan wraps. Committed in
+   06e1699.
+
+   Closed as chosen in the planning: committed on `right-click-on-a-task-opens-a-context-menu`,
+   pushed, merged into `main` and deployed. Pull request link:
+   https://github.com/blitzarx1/tf/compare/right-click-on-a-task-opens-a-context-menu?expand=1
+
+</details>
+
+## [done] refactor sessions and details buttons
+`1798709531` `live`\
+`<1797437626`\
+`a67e4561-657a-4bc2-a69e-bddd9c1dcbc0` `@28e18a2`
+
+The buttons `sessions` and `details` that hide and show the two bars change.
+
+- **Open bar:** its button is no longer visible. Instead the bar hides when it is resized below its
+  sane minimal width.
+- **Closed bar:** a left chevron at the bottom left of the screen opens the sessions, a right one at
+  the bottom right opens the details.
+- The chevrons lie over the page, medium to big, semi-transparent.
+- On hover a chevron becomes opaque and its tooltip says which bar a click opens.
+- A click opens that bar.
+
+<details><summary>A · A</summary>
+
+A: Original wording: refactor sessions and details buttons:
+   1. in open state the session/details button is be visible. it is replaced by hiding the sidebar
+      when it is resized below its sane minimal limit.
+   2. in closed state the buttons are displayed on the corresponding left or right bottom of the
+      screen and are displayed as overlayed medium big size semi transparen left and right chevrons.
+      they became opaque on hover and get the tooltip off what bar will be opened on click. on click
+      it should open the corresponding bar.
+
+A: A bar hides when its edge is dragged under its least width (200 for the sessions, 360 for the
+   details), and a chevron in the bottom corner opens it again.
+
+   It comes back with the width it had. The keys `[` and `]` work as before, and a double click on
+   the edge hides the bar too. Committed in 28e18a2.
+
+   Closed as chosen in the planning: committed on `right-click-on-a-task-opens-a-context-menu`,
+   pushed, merged into `main` and deployed. Pull request link:
+   https://github.com/blitzarx1/tf/compare/right-click-on-a-task-opens-a-context-menu?expand=1
+
+</details>
+
+## [done] lower levels ignore hover, stay static
+`1798709244` `!bug` `graph` `ilayer` `live`\
+`<1798190024` `<1798633627` `^1798633627`\
+`a67e4561-657a-4bc2-a69e-bddd9c1dcbc0` `@9b777df`
+
+There should be no highlighting on hover, and no other reaction, on the lower levels. Only the
+current level lights its cones or reacts to interactions. All lower levels should be dead and stay a
+static background.
+
+<details><summary>A · A</summary>
+
+A: Original wording: lower levels stop reacting to hover
+
+   there should be now highlighting on hover or any other actions on lower levels. only current
+   level lits its cones or reacts to any interactions. all lower levels should be dead and be just a
+   static background
+
+A: Only the open level reacts to the hover, the selection and the picked filters.
+
+   The levels under it keep the look they have at rest. The chips of the level list still open their
+   level, and the breathing mark of a waiting question still shows below. Committed in 9b777df.
+
+   Closed as chosen in the planning: committed on `right-click-on-a-task-opens-a-context-menu`,
+   pushed, merged into `main` and deployed. Pull request link:
+   https://github.com/blitzarx1/tf/compare/right-click-on-a-task-opens-a-context-menu?expand=1
+
+</details>
+
+## [done] counters of `all` always on the right side
+`1798709138` `!bug` `ilayer` `live`\
+`<1798645323` `^1798645323`\
+`a67e4561-657a-4bc2-a69e-bddd9c1dcbc0` `@72c2b16`
+
+The counter of the `all` chip stands in a different place depending on whether `all` is the single
+layer or not.
+
+It should always be on the right side of the chip, never under it.
+
+The two screenshots show the two positions.
+
+![Screenshot 2026-12-31 at 11.24.21 AM.png](images/1798709138-1.png)
+
+![Screenshot 2026-12-31 at 11.24.10 AM.png](images/1798709138-2.png)
+
+<details><summary>A · A</summary>
+
+A: Original wording: different location of counters for `all` layer depending on the fact of if the
+   all is the single layer or not.
+
+   it should be fixed and always be located on the right side, never under.
+
+   ![Screenshot 2026-12-31 at 11.24.21 AM.png](images/1798709138-1.png)
+
+   ![Screenshot 2026-12-31 at 11.24.10 AM.png](images/1798709138-2.png)
+
+A: The count stands right of `all`, also when it is the only level.
+
+   The chip laid its content out as its parent does, and `all` alone stood in no row. Committed in
+   72c2b16.
+
+   Closed as chosen in the planning: committed on `right-click-on-a-task-opens-a-context-menu`,
+   pushed, merged into `main` and deployed. Pull request link:
+   https://github.com/blitzarx1/tf/compare/right-click-on-a-task-opens-a-context-menu?expand=1
+
+</details>
+
+## [done] context menu (1798708420): what is the second…
+`1798710813` `!question` `live` `wizard` `graph`\
+`^1798708420`
+
+Context menu (1798708420): what is the second action called, the one that creates a task blocked by
+the task you right-clicked? (from ^1798708420)
+
+* new next (Recommended): Short, and `next` is what the format already calls this link (`>`).
+* new follow-up: Reads naturally, but tf already uses follow-up for later notes on a finished task.
+* new blocked: Mirrors `new blocker`, but the two are easy to mix up.
+
+<details><summary>C</summary>
+
+C: new next (Recommended)
+
+</details>
+
+## [done] right sidebar (1798708799): how should the…
+`1798710812` `!question` `grooming` `dynamic-plan-mode` `live`\
+`^1798656621`
+
+Right sidebar (1798708799): how should the questions of a planning or grooming stand in the session
+view? (from ^1798656621)
+
+* all open, with their options (Recommended): Every open question shows its text, options and
+  own-answer field. An answered one shrinks to its answer and `change the answer`.
+* one at a time: The first open question shows its options and the others are single lines;
+  answering moves to the next. Shorter, but you do not see all options at once.
+
+<details><summary>C</summary>
+
+C: all open, with their options (Recommended)
+
+</details>
 
 ## [done] send notification when action is needed
 `1798667242` `live` `session` `dynamic-plan-mode`\
