@@ -311,7 +311,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   * a question is a leaf of the tree of its task: the one its text names (the key of a proposal,
     `p2`, or the id of a task), else the goal of the session, else the first proposal;
   * a question of the model waits on its card (`awaiting answer`, a breathing mark); its details have
-    the options, a field for your own answer, and `answer in terminal`. The answers of the questions
+    the options, a field for your own answer, and `answer in terminal`, and so has the view of the session, for every open
+    question at once. The answers of the questions
     asked together go to the model when the last one is given. An answered question has `change the
     answer` until the plan is approved: a plan that waits for its approval goes back to the agent at once
     with the new answer, else the next question or plan of the agent does, so no plan made on the old
@@ -326,7 +327,8 @@ lands in another file in silence. The agent uses them so that every agent does t
   * the session view shows the plan open while it waits for your approval and folded after it, with
     the log of the session under it;
   * a plan that waits has `start implementation`, `save as plan`, `keep planning` (with what to
-    change) and `answer in terminal` in the session card. After `start implementation` Claude Code
+    change) and `answer in terminal` in the session card, in one row under `what to change`: `keep planning` is the first and
+    filled one when you typed something, else `start implementation` is. After `start implementation` Claude Code
     works in its auto mode, whatever mode it was in before the planning. A plan you approve in the
     terminal goes on in the mode you choose there.
 
@@ -365,7 +367,7 @@ lands in another file in silence. The agent uses them so that every agent does t
 * Under the version the page says which Claude account the agents of this machine work with, and logs `claude` in or out. `log in`
   is the login with a Claude subscription: it opens the browser, and the page has the address too and
   `cancel`. `log out` asks once more when sessions run, for they may fail; tf leaves them alone. With the
-  details hidden a dot beside `details` says the state: green for logged in, red for not. All of it is `claude auth`: tf asks it
+  details hidden a dot beside the chevron of the details says the state: green for logged in, red for not. All of it is `claude auth`: tf asks it
   when the live starts, when a page connects and when an agent failed, and keeps nothing of the account.
 * When anything waits for you and the page is not in focus, the browser notifies you: a question, a plan to approve or to start,
   a grooming to accept, tasks to plan next, an agent that failed, a login. A click on the notification brings the page to the front and opens
@@ -412,10 +414,10 @@ lands in another file in silence. The agent uses them so that every agent does t
   live only, and a restart loses it. The card of the session has one line for it (`groom · 2 of 3 questions await your answer`), and a click on the card opens
   the full view of the session with the result. There you correct the texts, set the type (when the model finds that another one fits, it is
   suggested, and only your click changes it) and drop a tag or a link with a click, and see
-  which model is recommended for the planning. What is unclear is asked as in a planning: each question is a dashed card, listed as `awaiting answer`, and the right bar
+  which model is recommended for the planning. What is unclear is asked as in a planning: each question is a dashed card, and the right bar, in the view of the session or on a click on the card,
   has the options it offers and a field for your own words; `change the answer` works until the result is accepted or groomed again. Then `accept as is`: the draft is a `[todo]`, with your answers under its text. Each task is accepted, corrected, groomed again or discarded by itself; a discarded one leaves the session. When none waits the session stays, and its next step is `plan`. For the backlog you choose
   `keep in backlog`, `move to todo` or `rip`, and one of them is recommended with its reason. `groom again` sends it back
-  with your words and your answers, to the same model or to another one you pick under it; it is the green button as soon as there is something to send, and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
+  with your words and your answers, to the same model or to another one you pick under it. The buttons are one row under `what to change`: the first one is green, `groom again` as soon as there is something to send and `accept as is` else, and `discard` leaves the task as it was. A task that was changed meanwhile is not written: groom it again.
   Beside `groom` stands `edit`, for one draft or one task of the backlog: it opens the title and the description as text boxes in the
   details, and `save` has `tf edit` write them. An open task (`[todo]`) has `regroom` instead: say what to change or to improve and
   pick a model, and `groom again` starts a grooming with your words; its view is the one of a draft, and the accepted task stays a `[todo]`. A task
@@ -449,11 +451,13 @@ lands in another file in silence. The agent uses them so that every agent does t
   level to the next the cards that stay move to their new places. A change of tab makes the layers anew. You can pan and
   zoom in a layer, and space fits it again. A click on another card only selects it, and the level stays.
   A dashed link says which task another one came from, `^`, in the colour of its type, and
-  orders nothing; the solid ones say what blocks what. Both bars hide, with the buttons in the
-  corners of the graph or the keys `[` and `]`.
+  orders nothing; the solid ones say what blocks what. Both bars hide: drag the edge of a bar under its least
+  width, or press `[` or `]`. A chevron in the bottom corner of the graph opens a hidden bar again.
+  A right click on a card opens the menu of its task: `new prev` opens the window of a new task that blocks this one, and
+  `new next` of one that this one blocks. A closed task gets no `new prev`, and a card of a plan has no menu.
   The right bar opens at a third of the page and keeps the width you drag it to, until a reload.
   The pointer on a card makes it look selected, lights its whole cones, whatever the filters say, and
-  fades the rest, and the right bar shows its details while it stays there (so does a task link of a
+  fades the rest (of the open level only: the ones under it are a still background), and the right bar shows its details while it stays there (so does a task link of a
   session card). Then the details of the
   selection or the focus come back, which the hover never changes. A hover of a session card does
   it with all its tasks and what its plan proposes and asks, and a click on it focuses them all: the

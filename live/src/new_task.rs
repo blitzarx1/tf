@@ -526,6 +526,15 @@ impl NewTask {
         self.asks.push(Ask::List);
     }
 
+    /// Opens the window for the project `root` with the link to the task `id` there. An open one stays as it is.
+    pub fn open_linked(&mut self, root: String, link: Link, id: u64) {
+        if self.is_open() {
+            return;
+        }
+        self.open(root);
+        self.links = vec![(link, id)];
+    }
+
     /// What the model is asked at the time `now`, in seconds, once the description is long enough and rests: the
     /// number of the task and the body of `POST /propose`. One question at a time, and none twice.
     pub fn propose(&mut self, ctx: &egui::Context, now: f64) -> Option<(u64, String)> {

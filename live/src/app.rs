@@ -36,7 +36,7 @@ use crate::levels::{self, Cut, Levels};
 use crate::lift::{self, Motion, Spot};
 use crate::memory;
 use crate::model::{self, Facet, Input, TaskGraph, View, TITLE_CHARS};
-use crate::new_task::{self, Ask, NewTask, Stage};
+use crate::new_task::{self, Ask, Link, NewTask, Stage};
 use crate::progress;
 use crate::refs::{self, Links, Texts};
 use crate::route;
@@ -635,6 +635,8 @@ pub struct App {
     /// The task whose card is under the pointer in the explorer, as of the last frame: it looks
     /// like a hovered link (`marked`) and the right bar previews it.
     card_hover: Option<u64>,
+    /// The task whose context menu is open.
+    menu: Option<u64>,
     /// The session whose card the pointer is on in this frame: its tasks look selected, with their
     /// cones lit, and the right bar previews its summary. A look only, as `Links`.
     session_hover: Cell<Option<u64>>,
@@ -869,6 +871,7 @@ impl App {
             links: Links::default(),
             link_preview: Cell::new(None),
             card_hover: None,
+            menu: None,
             session_hover: Cell::new(None),
             session_focus: None,
             session_claude: String::new(),
@@ -2651,6 +2654,59 @@ impl App {
         }
     }
 
+    /// The context menu of a task, at the pointer. `asked` is a right click in this frame: on the card of a
+    /// task, or on none, which closes the menu. A card of a plan has no menu: it is in no `tf.md` yet.
+    fn menu_ui(&mut self, ui: &egui::Ui, graph: &egui::Response, asked: Option<Option<u64>>) {
+        if let Some(card) = asked {
+            let real = |id: &u64| {
+                let mut nodes = self.input.nodes.iter();
+                nodes.any(|t| t.id == *id && t.plan.is_none())
+            };
+            self.menu = card.filter(real);
+        }
+        let task = self.input.nodes.iter().find(|t| Some(t.id) == self.menu);
+        let set = match (asked, task) {
+            (Some(_), Some(_)) => Some(egui::SetOpenCommand::Bool(true)),
+            (_, None) => Some(egui::SetOpenCommand::Bool(false)),
+            _ => None,
+        };
+        let popup = egui::Popup::context_menu(graph).open_memory(set);
+        let link = popup.show(|ui| task.and_then(|t| Self::new_linked_ui(ui, t)));
+        let Some(link) = link.map(|l| l.inner) else {
+            self.menu = None;
+            return;
+        };
+        if let (Some(link), Some(t)) = (link, task) {
+            let (id, root) = (t.id, t.root.clone());
+            let root = match self.input.roots.contains(&root) {
+                true => root,
+                false => self.main_project(ui, graph.rect),
+            };
+            self.new_task.open_linked(root, link, id);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The block `new task` of the menu of the task `t`. Returns how the task that is asked for is linked with it.
+    fn new_linked_ui(ui: &mut egui::Ui, t: &model::Task) -> Option<Link> {
+        ui.label(RichText::new("new task").small().color(colors().muted));
+        let closed = matches!(t.state, model::State::Done | model::State::Rip);
+        let mut link = None;
+        let prev = ui.add_enabled(!closed, egui::Button::new("new prev"));
+        let prev = prev
+            .on_hover_text("a task that is done first: it blocks this one")
+            .on_disabled_hover_text("this task is closed: nothing blocks it any more");
+        if prev.clicked() {
+            link = Some(Link::Before);
+        }
+        let next = ui.button("new next");
+        let says = "a task that is done after: this one blocks it";
+        if next.on_hover_text(says).clicked() {
+            link = Some(Link::After);
+        }
+        link
+    }
+
     /// Says what the icon and the badge of the card under the pointer are. Returns the task whose icon
     /// is there: a click copies its id, and is no click on the card.
     fn spot_ui(&self, ui: &egui::Ui, graph: &egui::Response, meta: &MetadataFrame) -> Option<u64> {
@@ -2706,10 +2762,11 @@ impl App {
         &self.picks() | &self.hovered()
     }
 
-    /// The tasks under the pointer: of a card, of a link, of a session card.
+    /// The tasks under the pointer: of a card, of a link, of a session card; and the one of the open menu.
     fn hovered(&self) -> BTreeSet<u64> {
         let mut out = BTreeSet::from_iter(self.links.hover.get());
         out.extend(self.card_hover);
+        out.extend(self.menu);
         if let Some(id) = self.session_hover.get() {
             out.extend(self.session_cards(id));
         }
@@ -6742,7 +6799,8 @@ impl eframe::App for App {
             zoom: meta.zoom,
             pan: meta.pan,
         });
-        if !writes && !searches {
+        // esc closes an open menu, and no level with it
+        if !writes && !searches && self.menu.is_none() {
             self.level_keys(ui.ctx());
         }
         self.drop_picks();
@@ -6898,10 +6956,18 @@ impl eframe::App for App {
                 // the next frame shows it, also when the pointer stands still
                 ui.ctx().request_repaint();
             }
-            let mut clicked = false;
+            // a click beside an open menu only closes it
+            let menu = self.menu.is_some();
+            // on macOS a click with ctrl is a right click, which some browsers send as the main button; elsewhere
+            // it adds to the picks
+            let mac = ui.ctx().os() == egui::os::OperatingSystem::Mac;
+            let ctrl = mac && ui.input(|i| i.modifiers.ctrl);
+            let right = out.response.secondary_clicked() || ctrl && out.response.clicked();
+            self.menu_ui(ui, &out.response, right.then_some(card.filter(|_| !window)));
+            let mut clicked = menu || right;
             let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             let copies = self.spot_ui(ui, &out.response, &drawn);
-            for c in &out.changes {
+            for c in out.changes.iter().filter(|_| !(menu || right)) {
                 if let GraphChange::NodeClicked { node } = c {
                     clicked = true;
                     if let Some(id) = copies {
@@ -12736,6 +12802,132 @@ mod tests {
             assert_eq!(ground(&app), under);
         }
         assert_ne!(looks(&mut app)[2], was[2], "the open level reacts");
+    }
+
+    #[test]
+    fn a_right_click_on_a_card_opens_its_menu_and_a_choice_the_linked_window() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        // no other `t8` on the page than the one of the card
+        (app.left_open, app.right_open) = (false, false);
+        (0..60).for_each(|_| frame(&mut app, &ctx, vec![]));
+        let press = |app: &mut App, pos, button| {
+            let event = |pressed| egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            for e in [egui::Event::PointerMoved(pos), event(true), event(false)] {
+                frame(app, &ctx, vec![e]);
+            }
+            (0..3).for_each(|_| frame(app, &ctx, vec![]));
+        };
+        let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+        app.focus_on(8, 1.0);
+        (0..200).for_each(|_| frame(&mut app, &ctx, vec![]));
+        let level = app.levels.changes;
+        app.unpick();
+        let card = card_at(&mut app, &ctx, 8);
+        press(&mut app, card, right);
+        assert_eq!(app.menu, Some(8));
+        assert!(app.marked().contains(&8) && app.picks().is_empty());
+        // on macOS a click with ctrl is one too, and picks nothing
+        hit(&mut app, &ctx, egui::Key::Escape);
+        for (os, menu, picks) in [
+            (egui::os::OperatingSystem::Mac, Some(8), 0),
+            (egui::os::OperatingSystem::Nix, None, 1),
+        ] {
+            ctx.set_os(os);
+            let ctrl = egui::Modifiers {
+                ctrl: true,
+                command: true,
+                ..Default::default()
+            };
+            let event = |pressed| egui::Event::PointerButton {
+                pos: card,
+                button: left,
+                pressed,
+                modifiers: ctrl,
+            };
+            let keys = |m| egui::Event::ModifiersChanged(m);
+            frame(
+                &mut app,
+                &ctx,
+                vec![keys(ctrl), egui::Event::PointerMoved(card)],
+            );
+            frame(&mut app, &ctx, vec![event(true)]);
+            frame(&mut app, &ctx, vec![event(false)]);
+            frame(&mut app, &ctx, vec![keys(egui::Modifiers::NONE)]);
+            assert_eq!((app.menu, app.picks().len()), (menu, picks), "{os:?}");
+            // with no menu esc would close the level
+            if app.menu.is_some() {
+                hit(&mut app, &ctx, egui::Key::Escape);
+            }
+            app.unpick();
+        }
+        press(&mut app, card, right);
+        assert_eq!(app.levels.changes, level);
+        // a click beside it and esc close the menu, and no level
+        let empty = egui::pos2(800.0, 880.0);
+        press(&mut app, empty, left);
+        assert_eq!((app.menu, app.levels.changes), (None, level));
+        press(&mut app, card, right);
+        hit(&mut app, &ctx, egui::Key::Escape);
+        frame(&mut app, &ctx, vec![]);
+        assert_eq!((app.menu, app.levels.changes), (None, level));
+        // there is none beside the cards
+        press(&mut app, empty, right);
+        assert_eq!((app.menu, app.levels.changes), (None, level));
+        for (name, link) in [("new prev", Link::Before), ("new next", Link::After)] {
+            press(&mut app, card, right);
+            let at = text_at(&mut app, &ctx, name).unwrap();
+            press(&mut app, at, left);
+            assert_eq!(app.menu, None);
+            assert!(app.new_task.is_open(), "{name}");
+            assert_eq!(app.new_task.links, [(link, 8)]);
+            // no menu under an open window
+            app.new_task.links.clear();
+            hit(&mut app, &ctx, egui::Key::Escape);
+            assert!(!app.new_task.is_open());
+        }
+        // a closed task is blocked by nothing new, and a card of a plan has no menu
+        app.input
+            .nodes
+            .iter_mut()
+            .for_each(|t| t.state = model::State::Done);
+        press(&mut app, card, right);
+        let at = text_at(&mut app, &ctx, "new prev").unwrap();
+        press(&mut app, at, left);
+        assert!(!app.new_task.is_open());
+        hit(&mut app, &ctx, egui::Key::Escape);
+        frame(&mut app, &ctx, vec![]);
+        let plan = planning().input.nodes.iter().find_map(|t| t.plan.clone());
+        assert!(plan.is_some());
+        app.input
+            .nodes
+            .iter_mut()
+            .for_each(|t| t.plan = plan.clone());
+        press(&mut app, card, right);
+        assert_eq!(app.menu, None);
+    }
+
+    /// Where the card of the task `id` of the open level is on the page.
+    fn card_at(app: &mut App, ctx: &egui::Context, id: u64) -> egui::Pos2 {
+        for y in (100..850).step_by(10) {
+            for x in (20..1580).step_by(20) {
+                let pos = egui::pos2(x as f32, y as f32);
+                let eye = app.eye.unwrap();
+                let on = (pos.to_vec2() - app.origin.unwrap().to_vec2() - eye.pan) / eye.zoom;
+                if app.cards()[&id].shrink(20.0).contains(on.to_pos2()) {
+                    frame(app, ctx, vec![egui::Event::PointerMoved(pos)]);
+                    frame(app, ctx, vec![]);
+                    assert_eq!(app.card_hover, Some(id));
+                    return pos;
+                }
+            }
+        }
+        panic!("the card of {id} is not on the page");
     }
 
     #[test]
