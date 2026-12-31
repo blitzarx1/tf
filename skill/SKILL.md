@@ -238,11 +238,11 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     the format of `base.md`.
 
 12. Ui session: required, not optional. When `tf` is on the `PATH`, the first action of every
-    command of `tf` (but `update`) is `tf ui` (`tf ui --no-open` for an agent with
-    no browser at hand). It returns at once, so it is a plain command, not a background one. There
+    command of `tf` (but `update`) is `tf ui --quiet` (a bare `tf` runs `tf ui`; `tf ui --no-open` for an agent with
+    no screen at hand). It returns at once, so it is a plain command, not a background one. There
     is one ui for the whole machine, with the tasks of every registered `.tf` and the
-    sessions of every agent; `tf ui` starts its server when none runs, opens the tab `tf ui`
-    when no page is open yet, and prints the url. The server is also the orchestrator of the plays:
+    sessions of every agent; `tf ui --quiet` starts its server when none runs, opens the ui
+    only when it is open nowhere yet, and prints the url; without `--quiet` it also brings the open window to the front. The server is also the orchestrator of the plays:
     a play starts a Claude Code in the background, in plan mode, in a new session or in the one its tasks have; so many plans go on at once. Never stop or restart it (`tf stop`,
     `tf ui restart`) unless the owner asks: the agents of other sessions talk to it, and their questions wait on it
     (the sessions themselves are kept in `$HOME/.tf/.tf.db` and are there again when it starts). An option
@@ -418,8 +418,7 @@ For the task `tf` picks, the plan follows the output of `tf deps <id>`:
 Open the ui and wait for the owner. It is the entry of the tf session mode (rule 7): no
 task is picked, nothing is planned.
 
-1. Rule 12: run `tf ui` (one view for every project, the tab is
-   named `tf ui`). Tell the owner which `tf.md` and the url of the view, and that you wait for a
+1. Rule 12: run `tf ui` (one view for every project). Tell the owner which `tf.md` and the url of the view, and that you wait for a
    message here; a play on the page starts an agent of its own. Without `tf` on the `PATH` say
    so and wait for the message.
 2. A message of the owner is judged as rule 7 says.
@@ -428,7 +427,7 @@ task is picked, nothing is planned.
 
 Work the open task `-t` names (rule 5), or run the job `-j` names.
 
-1. Rule 11: the custom skills first (`tf skills`), before anything else but `tf ui`. Then take
+1. Rule 11: the custom skills first (`tf skills`), before anything else but `tf ui --quiet`. Then take
    the open task (`[todo]` or `[draft]`) that `<ref>` names. With `-j`, go to `tf-job` instead. Never
    pick a `[backlog]` task or a job otherwise. Work it with the tasks behind it, as `## deps` says.
 
@@ -464,7 +463,7 @@ the tasks that are `[todo]` or `[draft]` (not `[done]`, `[rip]` or `[backlog]`, 
 there is no filter by the current folder. The tasks behind them (`## deps`) are part of their plans
 and are not counted. If fewer are open, take those and say so; if none, say so and stop.
 
-0. Rule 11: the custom skills first (`tf skills`), before anything else but `tf ui`.
+0. Rule 11: the custom skills first (`tf skills`), before anything else but `tf ui --quiet`.
 1. Questions (`!question`) among them: answer in the same reply and close them as `tf-task` and `tf-followup`
    say.
 2. Tasks: one plan (plan mode, rule 3) for all of them, with a section per task in file order,

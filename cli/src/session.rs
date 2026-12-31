@@ -373,10 +373,8 @@ mod tests {
 
     #[test]
     fn nothing_listening_is_not_an_answer() {
-        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = l.local_addr().unwrap().port();
-        drop(l);
-        let sent = send(port, &p(&["end", "1"]).unwrap(), Path::new("/x"));
+        // a low port: a free one that was let go may be taken by a test that runs beside this one
+        let sent = send(1, &p(&["end", "1"]).unwrap(), Path::new("/x"));
         assert_eq!(sent, Ok(None));
     }
 }

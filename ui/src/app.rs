@@ -41,6 +41,7 @@ use crate::progress;
 use crate::refs::{self, Links, Texts};
 use crate::route;
 use crate::seed::{self, SeedProject};
+use crate::seen::Seen;
 use crate::settings::{self, ProjectSettings};
 use crate::tags::{self, Tags};
 use crate::theme::{self, colors};
@@ -84,6 +85,8 @@ pub enum Msg {
     Configured(u64, Result<String, String>),
     /// What the server said to a request of the window that seeds a project, by its number.
     Seeded(u64, Result<String, String>),
+    /// What another page showed: this one shows it with the next graph.
+    Seen(Seen),
     /// The stored layout, as lines (`layout`): the page gets it once, before the first graph.
     Layout(String),
 }
@@ -102,6 +105,8 @@ thread_local! {
     static NEW: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     /// What the server is to be asked about the unfinished tasks, in order.
     static DRAFTS: RefCell<Vec<Ask>> = const { RefCell::new(Vec::new()) };
+    /// What the owner sees, as of the last frame (`App::seen`).
+    static SEEN: RefCell<Option<Seen>> = const { RefCell::new(None) };
     static STOP: Cell<Option<&'static str>> = const { Cell::new(None) };
     /// What still works while the owner is asked whether the server stops all the same.
     static WORK: RefCell<String> = const { RefCell::new(String::new()) };
@@ -159,6 +164,11 @@ pub fn take_end() -> Option<u64> {
 /// `restart`.
 pub fn take_update() -> Option<&'static str> {
     UPDATE.with(Cell::take)
+}
+
+/// What the owner sees, as JSON; empty before the first frame.
+pub fn seen() -> String {
+    SEEN.with(|s| serde_json::to_string(&*s.borrow()).unwrap_or_default())
 }
 
 /// The click on `stop the server`: `stop`, or `stop yes` when the owner said so after the question.
@@ -697,6 +707,8 @@ pub struct App {
     new_task: NewTask,
     project_settings: ProjectSettings,
     seed_project: SeedProject,
+    /// What another page showed, until the graph is there.
+    to_show: Option<Seen>,
     /// The task it created last, until the graph has it and the view focuses it.
     new_id: Option<u64>,
     /// The id of the session the last play made, until the graph has it and the view focuses it.
@@ -915,6 +927,7 @@ impl App {
             new_task: NewTask::default(),
             project_settings: ProjectSettings::default(),
             seed_project: SeedProject::default(),
+            to_show: None,
             new_id: None,
             play_session: None,
             open_session: None,
@@ -947,7 +960,12 @@ impl App {
         let msgs: Vec<Msg> = INBOX.with(|i| std::mem::take(&mut *i.borrow_mut()));
         for m in msgs {
             match m {
-                Msg::Graph(input) => self.apply(input),
+                Msg::Graph(input) => {
+                    self.apply(input);
+                    if let Some(seen) = self.to_show.take() {
+                        self.show_seen(seen);
+                    }
+                }
                 Msg::Highlight(h) => self.cli_highlight = h,
                 Msg::Log(session, entries) => self.log = Some((session, entries)),
                 Msg::Played(said) => self.played(&said),
@@ -973,6 +991,7 @@ impl App {
                 Msg::Seeded(n, said) => {
                     self.new_id = self.seed_project.answered(n, said).or(self.new_id)
                 }
+                Msg::Seen(seen) => self.to_show = Some(seen),
                 Msg::Layout(text) => {
                     self.layout = Layout::parse(&text);
                     self.restore_frame = true;
@@ -1221,6 +1240,35 @@ impl App {
             keep.retain(|id| revealed.contains(id));
         }
         keep
+    }
+
+    /// What the owner sees, for another page.
+    fn seen(&self) -> Seen {
+        let (branches, current) = self.levels.paths();
+        Seen {
+            tab: self.view.name().into(),
+            filters: self.filters.cut(),
+            look: self.look.is_some(),
+            branches,
+            current,
+        }
+    }
+
+    /// Shows what another page showed: its tab, its filters and its levels, with the tasks this page has.
+    fn show_seen(&mut self, seen: Seen) {
+        if let Some(view) = View::named(&seen.tab) {
+            self.set_view(view);
+        }
+        self.filters.clear();
+        self.filters.put(seen.filters);
+        self.look = None;
+        if seen.look {
+            self.open_filters(now_secs());
+        }
+        self.levels = Levels::of(seen.branches, seen.current);
+        // they are counted, and the view flies to the open one
+        self.levels.refresh(&self.input, now_secs());
+        self.way.changed = self.levels.top().is_some();
     }
 
     /// Opens the tab of the layout `next`: the cards, the zoom and the pan are as the owner left
@@ -6914,6 +6962,8 @@ impl eframe::App for App {
         }
         // a level may have taken the filters
         self.drop_picks();
+        let seen = Some(self.seen());
+        SEEN.with(|s| *s.borrow_mut() = seen);
         let shown = self.shown_session().filter(|s| s.log > 0);
         LOG.with(|l| l.set(shown.map(|s| (s.id, s.log))));
         // the closed tasks come from the server only when it is asked for them
@@ -13927,6 +13977,31 @@ mod tests {
         click_all(&["notifications: turn on"], notify_ui);
         assert!(take_notify() && !take_notify());
         set_notify("");
+    }
+
+    #[test]
+    fn a_page_shows_what_another_one_showed() {
+        let mut one = app(TWO);
+        one.open_filters(now_secs());
+        one.set_view(View::Areas);
+        one.levels
+            .focus(BTreeSet::from([2]), None, &one.input)
+            .unwrap();
+        one.filters.chips.bug = true;
+        let json = serde_json::to_string(&one.seen()).unwrap();
+        // it comes before the graph, as the page opens
+        let mut other = App::blank();
+        INBOX.with(|i| i.borrow_mut().clear());
+        send(Msg::Seen(serde_json::from_str(&json).unwrap()));
+        send(Msg::Graph(serde_json::from_str(TWO).unwrap()));
+        other.take_messages();
+        assert_eq!(other.seen(), one.seen());
+        assert_eq!(other.levels.data(), one.levels.data());
+        assert!(other.view == View::Areas && other.look.is_some() && other.filters.chips.bug);
+        // the next graph leaves the page to its owner
+        other.levels.base();
+        other.apply(serde_json::from_str(TWO).unwrap());
+        assert!(other.to_show.is_none() && other.levels.top().is_none());
     }
 
     #[test]

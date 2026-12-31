@@ -18,18 +18,55 @@
     <div id="lost" role="status" hidden>connection lost, reconnecting</div>
     <img id="preview" alt="" hidden />
     <script type="module">
-      import init, { start, set_graph, take_notices, open_session, set_notify, take_notify, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, take_config, configured, take_seed, seeded, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, take_stop, set_work, typing } from "./tf_ui.js";
+      import init, { start, set_graph, take_notices, open_session, set_notify, take_notify, set_layout, take_layout, take_pick, take_groom, take_grooming, groom_refused, take_play, take_new, take_draft, draft_body, set_drafts, set_draft_images, take_propose, proposed, take_config, configured, take_seed, seeded, wants_preview, created, take_end, take_plan, wants_log, set_log, played, refused, take_update, take_account, take_stop, set_work, seen, set_seen, typing } from "./tf_ui.js";
       await init();
       await start("tf_ui");
       // the layout the owner made (the places of the cards, the zoom, the pan) comes before the
       // first graph, so that its cards are drawn where they were
       set_layout(await (await fetch("layout")).text());
+      // the native window has `ipc`. A page that `tf ui --web` opened beside it shows what the window shows, once: a
+      // reload does not bring it back
+      const ipc = window.ipc && ((said) => window.ipc.postMessage(JSON.stringify(said)));
+      if (new URLSearchParams(location.search).get("view") === "native") {
+        history.replaceState(null, "", "/");
+        try {
+          const said = await fetch("view");
+          if (said.ok) set_seen(await said.text());
+        } catch (e) {
+          console.warn("tf ui: the view of the window is not known:", e);
+        }
+      }
+      let unsent = "";
       const pause = (ms) => new Promise((done) => setTimeout(done, ms));
       // what begins to wait for the owner while this page is not in focus is a notification of the browser, one for each
       // session; `tag` keeps two open pages from showing it twice
       const notes = new Map();
+      // the native window shows them itself, and says what macOS allows
+      let allowed = "";
+      if (ipc) {
+        window.tf_native = {
+          permission: (state) => (allowed = state),
+          open: (session) => open_session(session),
+          // the window closes: what the server did not get goes to it now
+          flush: async () => {
+            const lines = unsent + take_layout(true);
+            unsent = "";
+            try {
+              if (lines) await fetch("layout", { method: "POST", body: lines });
+            } finally {
+              ipc({ do: "flushed" });
+            }
+          },
+        };
+        ipc({ do: "state" });
+        addEventListener("focus", () => ipc({ do: "state" }));
+      }
       const notify = () => {
         const { show, over } = JSON.parse(take_notices(document.hasFocus()));
+        if (ipc) {
+          if (show.length || over.length) ipc({ do: "notify", show, over });
+          return;
+        }
         for (const id of [...over, ...show.map((w) => w.session)]) {
           notes.get(id)?.close();
           notes.delete(id);
@@ -47,8 +84,10 @@
       };
       // the browser asks the owner only right after a click
       setInterval(() => {
-        set_notify(window.Notification?.permission ?? "");
-        if (take_notify()) Notification.requestPermission();
+        set_notify(ipc ? allowed : (window.Notification?.permission ?? ""));
+        if (!take_notify()) return;
+        if (ipc) ipc({ do: "ask" });
+        else Notification.requestPermission();
       }, 100);
       // one load at a time, so that an old graph never comes after a new one: a change during a load
       // makes one more, and a load that fails or hangs is tried again
@@ -92,11 +131,24 @@
       const lost = document.getElementById("lost");
       const LOST = lost.textContent;
       let stream = null;
+      // what the window shows goes to the server, for `tf ui --web`; again after a lost connection
+      let given = "";
+      if (ipc) setInterval(async () => {
+        const now = seen();
+        if (now === given || now === "null") return;
+        given = now;
+        try {
+          if (!(await fetch("view", { method: "POST", body: now })).ok) given = "";
+        } catch {
+          given = "";
+        }
+      }, 200);
       let heard = 0;
       const connect = () => {
         stream?.close();
         heard = Date.now();
-        stream = new EventSource("events");
+        given = "";
+        stream = new EventSource(ipc ? "events?native=1" : "events");
         const alive = () => {
           heard = Date.now();
           lost.textContent = LOST;
@@ -286,7 +338,6 @@
       // the changes of the layout go to the server once the layout rests, one request at a time;
       // what a server that is away did not get waits for it, and a page that closes sends what
       // is left at once. The lines are applied in order: the ones that wait go before the new.
-      let unsent = "";
       let sending = false;
       setInterval(async () => {
         if (sending) return;

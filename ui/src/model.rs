@@ -11,7 +11,7 @@ use petgraph::{
     stable_graph::{DefaultIx, NodeIndex},
     Directed,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -1868,7 +1868,7 @@ pub fn groomable(input: &Input, ids: &[u64]) -> Vec<u64> {
 
 /// The values of one mode of a search and how they go together: any of them is enough (OR), or, with
 /// `all`, every one must match (AND). No value lets everything through.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Values {
     of: BTreeSet<String>,
     all: bool,
@@ -1987,7 +1987,7 @@ pub fn replay_delay(gap: u64) -> f64 {
 /// The chips of the panel: a row of the statuses and a row of the types. A
 /// task passes when both rows let it through; a row with every chip off (the default) filters
 /// nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Chips {
     /// The statuses: `draft`, `todo`, `in progress`, `planning`, `planned`, `backlog`, `done`, `rip`.
     pub draft: bool,
@@ -2236,7 +2236,7 @@ pub fn by_state(input: &Input, chips: Chips) -> HashSet<u64> {
 
 /// The time filter: the ends of an interval of ids, which are unix times, both inclusive. None is
 /// no limit at that end.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     pub from: Option<u64>,
     pub to: Option<u64>,
@@ -2325,7 +2325,7 @@ impl Preset {
 }
 
 /// Which of `PRESETS` are on. A task passes when it is in any of them.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Presets(pub [bool; PRESETS.len()]);
 
 impl Presets {

@@ -7,6 +7,8 @@
 //! state of the page and draws nothing: the same calls give the same levels.
 
 use crate::model::{self, Chips, Facet, Input, Presets, Span, Values};
+use crate::seen::Path;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 
 /// The most levels of a branch; the base is not counted.
@@ -15,7 +17,7 @@ pub const DEPTH: usize = 10;
 pub const BRANCHES: usize = 3;
 
 /// A filter as a value: what the owner confirmed together.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cut {
     pub texts: Values,
     pub tags: Values,
@@ -63,7 +65,7 @@ impl Cut {
 }
 
 /// What opened a level.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum By {
     Focus {
         ids: BTreeSet<u64>,
@@ -172,6 +174,33 @@ pub struct Levels {
 }
 
 impl Levels {
+    /// The branches as what opened their levels, and whether the first one is open.
+    pub fn paths(&self) -> (Vec<Path>, bool) {
+        let path = |b: &Branch| Path {
+            levels: b.levels.iter().map(|l| l.by.clone()).collect(),
+            at: b.at,
+        };
+        (self.branches.iter().map(path).collect(), self.current)
+    }
+
+    /// The levels of `paths` (another page). They have no tasks before `refresh` counts them.
+    pub fn of(paths: Vec<Path>, current: bool) -> Levels {
+        let level = |by| Level::new(by, HashSet::new());
+        let branch = |p: Path| {
+            let levels: Vec<Level> = p.levels.into_iter().take(DEPTH).map(level).collect();
+            let at = p.at.min(levels.len());
+            Branch { levels, at }
+        };
+        let mut branches: Vec<Branch> = paths.into_iter().map(branch).collect();
+        branches.retain(|b| !b.levels.is_empty());
+        branches.truncate(BRANCHES);
+        Levels {
+            current: current && !branches.is_empty(),
+            branches,
+            changes: 1,
+        }
+    }
+
     /// The open levels of the current branch, the lowest first; none at the base.
     pub fn shown(&self) -> &[Level] {
         let first = self.branches.first().filter(|_| self.current);
@@ -505,6 +534,27 @@ mod tests {
         assert_eq!(data(&l), set(&[2]));
         l.base();
         assert!(l.is_empty() && l.top().is_none());
+    }
+
+    #[test]
+    fn the_levels_are_the_same_in_another_page() {
+        let mut l = levels();
+        focus(&mut l, &[2]);
+        l.open(By::Filter(bugs()), &input()).unwrap();
+        // a branch beside it, and the filter above the open level is kept
+        l.go(0, 1, true);
+        l.open(text("t1"), &input()).unwrap();
+        l.go(1, 0, true);
+        l.go(0, 1, true);
+        let (paths, current) = l.paths();
+        assert_eq!(paths.len(), 2);
+        let json = serde_json::to_string(&paths).unwrap();
+        let mut other = Levels::of(serde_json::from_str(&json).unwrap(), current);
+        other.refresh(&input(), 0);
+        assert_eq!(other.branches, l.branches);
+        assert_eq!(data(&other), data(&l));
+        // nothing is there to show
+        assert!(Levels::of(Vec::new(), true).top().is_none());
     }
 
     #[test]

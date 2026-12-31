@@ -157,12 +157,16 @@ lands in another file in silence. The agent uses them so that every agent does t
   below. `--ref <ref>` reads `tf.md` from that git ref (`git show <ref>:<path>`, local refs only)
   instead of the checkout, so the same commit gives the same picture whatever is checked out; a
   `.tf` outside a git repository ignores it, with a note on stderr.
-* `tf ui [--port <n>] [--no-open]` opens the picture of the task graph: one
+* `tf ui [--port <n>] [--quiet|--web|--no-open]` opens the picture of the task graph: one
   view for the whole machine, with the tasks of every registered `.tf` (`tf roots`) and the sessions
   of every agent side by side. The first call starts the server, detached from its caller, on
   `127.0.0.1` (default port 7878, any free one when it is taken), prints the url and returns; a
-  later call, from any project or agent, finds that server and returns its url. The browser is
-  opened only when no page is connected yet; the tab is named `tf ui`. The server reads the index
+  later call, from any project or agent, finds that server and returns its url. On macOS it opens a window of its own, or brings the open one to
+  the front; elsewhere the browser, when no page is connected yet. `--quiet` is what agents pass: it opens only when no window
+  and no page is there, and never brings one to the front. `--web` opens the page in the browser, with what the window
+  shows at that moment (the tab, the filters, the focus); from then on the two are independent. `--no-open` only starts the
+  server. The window shows the same page as the browser; closing it stops nothing. It is the app
+  `~/.tf/tf.app`, which `tf ui` makes from its own binary, and makes anew when that binary is another one, so you can keep it in the Dock. The server reads the index
   again as it goes, so a `tf init` or a `tf sync` shows up by itself, and it follows every `tf.md`
   as it changes. A task shows its project: the home folder of its `.tf`, joined with its project
   chip when it has one, relative to `~` (`dev/app`). The picture is the `tf.md` on the disk,
@@ -379,8 +383,9 @@ lands in another file in silence. The agent uses them so that every agent does t
   when the ui starts, when a page connects and when an agent failed, and keeps nothing of the account.
 * When anything waits for you and the page is not in focus, the browser notifies you: a question, a plan to approve or to start,
   a grooming to accept, tasks to plan next, an agent that failed, a login. A click on the notification brings the page to the front and opens
-  that session. Turn them on once with `notifications: turn on` under the account; turn them off in the site settings of the browser. The page
-  must be open in a tab, and what waited already when it was loaded or last in focus is not told again.
+  that session. Turn them on once with `notifications: turn on` under the account; turn them off in the site settings of the browser. The window
+  of macOS sends notifications of the system instead: macOS asks you once, may ask again after an update of tf, and they are turned off in its
+  System Settings. The page must be open, in the window or in a tab, and what waited already when it was loaded or last in focus is not told again.
 * The conversation of an ended session goes on: under its log on the page is a field for your words, and
   `tf resume <session>` opens it in a terminal. The session stays ended, and what is said is in its log until another
   session begins in that conversation. From the page the agent answers in the background, in auto mode: it may edit and
@@ -779,7 +784,7 @@ A cycle is reported on stderr and the exit status is 1; an unknown id or flag fa
 
 | You type | The agent |
 |---|---|
-| `tf` | opens the ui (`tf ui`, one for every project, the browser tab is named `tf ui`) and waits for a message in the agent. A play on the page starts an agent of its own. It picks nothing by itself: this is the entry of the tf session mode. |
+| `tf` | opens the ui (`tf ui`, one for every project) and waits for a message in the agent. A play on the page starts an agent of its own. It picks nothing by itself: this is the entry of the tf session mode. |
 | `tf 1` | queries the `tf.md` of the nearest `.tf` (the registered one that holds the current folder) and works the first open task and opens the ui (`[todo]` or `[draft]`) together with the open tasks it is blocked by (`<` links): answers a question, or plans and then implements a task (a bug too). Then it asks how the session ends, on the page and in the terminal, with options built from what was done (close, commit, push to the session branch, and their combinations, or your own words; a push to `main` only when you choose it), and turns the task to `[done]` with a summary. A job is never closed: its run counter goes up. |
 | `tf <description>` | creates a task from your words and works it in one go: plans in plan mode with "create the task" as the first item, writes the task once you approve the plan, implements it and closes it like any other. |
 | `tf -p <session>` | implements the plan you saved in the session with that number, with no planning; the ui runs it when you start a saved plan. |

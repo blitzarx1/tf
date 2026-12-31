@@ -19,6 +19,7 @@ pub mod progress;
 pub mod refs;
 pub mod route;
 pub mod seed;
+pub mod seen;
 pub mod settings;
 pub mod tags;
 pub mod theme;
@@ -311,6 +312,20 @@ mod web {
     #[wasm_bindgen]
     pub fn take_layout(force: bool) -> String {
         crate::app::take_layout(force).unwrap_or_default()
+    }
+
+    /// What the owner sees, as JSON (`seen::Seen`): the native window gives it to the server when it changed.
+    #[wasm_bindgen]
+    pub fn seen() -> String {
+        crate::app::seen()
+    }
+
+    /// Shows with the first graph what another page showed, the JSON of its `seen`.
+    #[wasm_bindgen]
+    pub fn set_seen(json: &str) -> Result<(), JsValue> {
+        let seen = serde_json::from_str(json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        send(Msg::Seen(seen));
+        Ok(())
     }
 
     #[wasm_bindgen]

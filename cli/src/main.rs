@@ -1,4 +1,6 @@
 mod account;
+#[cfg(target_os = "macos")]
+mod bundle;
 mod claude;
 mod codegraph;
 mod config;
@@ -13,6 +15,8 @@ mod index;
 mod init;
 mod list;
 mod models;
+#[cfg(target_os = "macos")]
+mod notify;
 mod plan;
 mod price;
 mod progress;
@@ -34,6 +38,8 @@ mod ui_assets;
 mod ui_update;
 mod update;
 mod version;
+#[cfg(target_os = "macos")]
+mod window;
 mod work;
 
 use std::process::ExitCode;
@@ -57,7 +63,7 @@ commands:
   context the headers of the tasks around the ones you work, level by level: tf context <task_id>... [--level cones|tags|project|all] [--limit N]
   work    what was done for a finished task: the files of its commits, their diff, its approved plan: tf work <task_id> [--diff [<path>...] | --plan]
   tags    list the tags with the number of their tasks and what each means, or describe one: tf tags [--tag <tag>]... [--search <text>] | set <tag> <description>
-  ui      open the one graph of every registered .tf: tf ui [restart] [--port <n>] [--no-open]
+  ui      open the native window, or the browser, with the one graph of every registered .tf: tf ui [restart] [--quiet|--web|--no-open] [--port <n>]
   stop    stop the server of tf ui, after a question when sessions or queued plans still work: tf stop [--yes]
   session hand the tasks of a plan to the running tf ui: tf session start|update|end ...
   plan    propose tasks while in plan mode, nothing written until the approval: tf plan add|prepare|commit ...
@@ -120,6 +126,15 @@ fn help(cmd: &str) -> Option<String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // the binary in the app of macOS is the window
+    #[cfg(target_os = "macos")]
+    if args.is_empty()
+        && std::env::args()
+            .next()
+            .is_some_and(|a| a.ends_with(bundle::NAME))
+    {
+        return window::run();
+    }
     // help comes before everything else: a flag it recognises never reaches a command
     match args.first().map(String::as_str) {
         None => {}

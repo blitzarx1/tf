@@ -11,3 +11,14 @@ tf-search = { path = "../search" }
 regex = "1.13.2"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+
+# the native window of `tf ui`
+[target.'cfg(target_os = "macos")'.dependencies]
+wry = "0.58"
+tao = "0.38"
+muda = "0.22"
+# its notifications
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-user-notifications = "0.3"
+block2 = "0.6"

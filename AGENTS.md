@@ -48,7 +48,7 @@ The deploy of tf puts the finished work on this machine. It needs the work merge
 because `tf update` builds what is there:
 
 1. `tf update`: the skills, `base.md` and the cli in `$HOME/.tf`;
-2. `tf ui restart`: the server and the page of the new version;
+2. `tf ui restart`: the server and the page of the new version (an open window keeps its old binary until it is closed and `tf ui` opens it again);
 3. `tf session end -`: the session of the agent that deploys is there after the restart, and ends now;
 4. the open page loads the new version by itself, and an agent session that already runs keeps the old text of the skills.
 

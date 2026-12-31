@@ -53,12 +53,13 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const USAGE: &str = "usage: tf ui [--port <n>] [--no-open]
+pub const USAGE: &str = "usage: tf ui [--quiet|--web|--no-open] [--port <n>]
        tf ui restart [--port <n>] [--no-open]
   One ui serves every registered .tf (`tf roots`) and every agent. `tf ui` asks the server
   recorded in ~/.tf/.ui; when none answers it starts one, detached (its output is in
-  ~/.tf/.ui.log), prints the url and returns. The browser is opened only when no page is
-  connected to the server. The sessions, their history and the layout of the page are kept in
+  ~/.tf/.ui.log), prints the url and returns. Then it opens the native window, an app of
+  macOS that tf makes in ~/.tf/tf.app, or brings the open one to the front. The window and the browser
+  show the same page of the same server, also side by side; closing them does not stop it. The sessions, their history and the layout of the page are kept in
   ~/.tf/.tf.db: a server that starts finds them as the last one left them.
   The page shows the version of tf and updates it: the repository is asked for its version only on
   a click on `check for updates`.
@@ -68,9 +69,12 @@ pub const USAGE: &str = "usage: tf ui [--port <n>] [--no-open]
   repository and none works or waits for a task it works or waits for.
   `tf stop` stops the server.
   restart   stop the server and start a new one, on the same port when --port gives no other; an
-            open page finds it by itself, so the browser is opened only when there is none
+            open page finds it by itself, so the window is opened only when there is none
+  --quiet   open the window only when neither a window nor a page is open, and leave an open one
+            where it is: for an agent
+  --web     open the browser, with the tab, the filters and the levels of the window when one is open
   --port    the port on 127.0.0.1 of a server that is started (default 7878, else a free one)
-  --no-open do not open the browser";
+  --no-open open nothing: only make sure that the server runs";
 const DEFAULT_PORT: u16 = 7878;
 const POLL: Duration = Duration::from_secs(1);
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
@@ -79,6 +83,10 @@ const KEEP_ALIVE: Duration = Duration::from_secs(5);
 struct Opts {
     port: Option<u16>,
     no_open: bool,
+    /// Open the window only when nothing shows the page.
+    quiet: bool,
+    /// Open the browser.
+    web: bool,
     restart: bool,
     /// Be the server, in the foreground: what `tf ui` starts detached.
     serve: bool,
@@ -91,6 +99,10 @@ fn parse_args(args: &[String]) -> Result<Opts, ()> {
     while let Some(a) = it.next() {
         if a == "--no-open" {
             o.no_open = true;
+        } else if a == "--quiet" && !o.restart {
+            o.quiet = true;
+        } else if a == "--web" && !o.restart {
+            o.web = true;
         } else if a == "--serve" && !o.restart {
             o.serve = true;
         } else if a == "--port" {
@@ -100,6 +112,9 @@ fn parse_args(args: &[String]) -> Result<Opts, ()> {
         } else {
             return Err(());
         }
+    }
+    if [o.no_open, o.quiet, o.web].iter().filter(|on| **on).count() > 1 {
+        return Err(());
     }
     Ok(o)
 }
@@ -6782,6 +6797,10 @@ pub(crate) struct Shared {
     changed: Condvar,
     /// The pages that are connected: the open `/events` streams.
     pages: AtomicUsize,
+    /// The native windows among them.
+    windows: AtomicUsize,
+    /// What the window shows (`ui/src/seen.rs`), for `tf ui --web`; empty while none is connected.
+    view: Mutex<String>,
     /// The unix time the browser was last opened for this server; 0 when never.
     opened: AtomicU64,
     /// The server ends at once: each page is told.
@@ -6797,7 +6816,8 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> std::io
     s.write_all(body)
 }
 
-fn events(s: &mut TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
+/// `GET /events`; with `native=1` the page is in the native window.
+fn events(s: &mut TcpStream, shared: &Arc<Shared>, native: bool) -> std::io::Result<()> {
     /// A page is connected while its stream is served.
     struct Page<'a>(&'a AtomicUsize);
     impl Drop for Page<'_> {
@@ -6807,6 +6827,20 @@ fn events(s: &mut TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     shared.pages.fetch_add(1, Ordering::SeqCst);
     let _page = Page(&shared.pages);
+    /// So is a window; the last one takes its view with it.
+    struct Window<'a>(&'a Shared);
+    impl Drop for Window<'_> {
+        fn drop(&mut self) {
+            let mut view = self.0.view.lock().unwrap();
+            if self.0.windows.fetch_sub(1, Ordering::SeqCst) == 1 {
+                view.clear();
+            }
+        }
+    }
+    let _window = native.then(|| {
+        shared.windows.fetch_add(1, Ordering::SeqCst);
+        Window(shared)
+    });
     account::ask(shared);
     s.write_all(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -7537,6 +7571,23 @@ fn play(
     }
 }
 
+/// `POST /view` (what the native window shows, kept while it is connected) and `GET /view`, which a page of the
+/// browser asks for when `tf ui --web` opened it beside the window.
+fn view(s: &mut TcpStream, shared: &Shared, method: &str, body: &str) -> std::io::Result<()> {
+    let mut view = shared.view.lock().unwrap();
+    let (status, text) = match method {
+        "POST" if shared.windows.load(Ordering::SeqCst) == 0 => ("409 Conflict", "no window"),
+        "POST" => {
+            *view = body.to_string();
+            ("200 OK", "ok")
+        }
+        "GET" if view.is_empty() => ("404 Not Found", "no window"),
+        "GET" => ("200 OK", view.as_str()),
+        _ => ("405 Method Not Allowed", "GET or POST"),
+    };
+    respond(s, status, "text/plain", text.as_bytes())
+}
+
 /// `POST /stop`: ends this process. While something still works (`State::work`) the answer is what, with 409,
 /// unless the body is `yes`. The pages hear of it first, so that they do not take it for a lost connection.
 fn stop_request(
@@ -7578,10 +7629,11 @@ fn ping_text(shared: &Shared) -> String {
         at => now().saturating_sub(at).to_string(),
     };
     format!(
-        "tf ui\nversion={}\npid={}\npages={}\nopened={opened}\n",
+        "tf ui\nversion={}\npid={}\npages={}\nnative={}\nopened={opened}\n",
         version::text(),
         std::process::id(),
-        shared.pages.load(Ordering::SeqCst)
+        shared.pages.load(Ordering::SeqCst),
+        shared.windows.load(Ordering::SeqCst)
     )
 }
 
@@ -7669,7 +7721,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
     }
     let posts = [
         "/play", "/groom", "/pick", "/session", "/opened", "/layout", "/hook", "/host", "/resume",
-        "/update", "/new", "/propose", "/drafts", "/config", "/seed", "/stop",
+        "/update", "/new", "/propose", "/drafts", "/config", "/seed", "/stop", "/view",
     ];
     if posts.contains(&path)
         || path.starts_with("/session/")
@@ -7811,6 +7863,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
                 let who = (root, claude.as_deref());
                 hook_request(&mut s, shared, &body, who, path == "/host")
             }
+            "/view" => view(&mut s, shared, method, &body),
             "/stop" => stop_request(&mut s, shared, method, &body),
             "/opened" => {
                 shared.opened.store(now(), Ordering::SeqCst);
@@ -7859,7 +7912,7 @@ fn handle(mut s: TcpStream, shared: &Arc<Shared>) -> std::io::Result<()> {
             drop(st);
             respond(&mut s, "200 OK", "application/json", json.as_bytes())
         }
-        "/events" => events(&mut s, shared),
+        "/events" => events(&mut s, shared, query.split('&').any(|p| p == "native=1")),
         _ => respond(&mut s, "404 Not Found", "text/plain", b"not found"),
     }
 }
@@ -7938,6 +7991,8 @@ where
         state: Mutex::new(state),
         changed: Condvar::new(),
         pages: AtomicUsize::new(0),
+        windows: AtomicUsize::new(0),
+        view: Mutex::default(),
         opened: AtomicU64::new(0),
         stopping: AtomicBool::new(false),
     });
@@ -8104,7 +8159,9 @@ pub fn recorded_port(home: &Path) -> Option<u16> {
 struct Ping {
     version: String,
     pid: u32,
+    /// The connected pages, and the native windows among them.
     pages: usize,
+    windows: usize,
     /// The seconds since the browser was opened for it.
     opened: Option<u64>,
 }
@@ -8137,6 +8194,7 @@ fn ping(port: u16) -> Option<Ping> {
         version: field(&body, "version").unwrap_or("").to_string(),
         pid: field(&body, "pid")?.parse().ok()?,
         pages: field(&body, "pages")?.parse().ok()?,
+        windows: field(&body, "native")?.parse().ok()?,
         opened: field(&body, "opened").and_then(|s| s.parse().ok()),
     })
 }
@@ -8160,11 +8218,46 @@ pub fn answers(port: u16) -> bool {
     ping(port).is_some()
 }
 
-/// The browser is opened again only after this many seconds: a page takes a moment to connect.
+/// `--quiet` opens again only after this many seconds: a page takes a moment to connect.
 const OPEN_GRACE: u64 = 10;
 
-/// Says where the server is and opens the browser when no page shows it.
-fn announce(port: u16, p: &Ping, opts: &Opts) {
+/// What a call of `tf ui` opens.
+#[derive(Debug, PartialEq)]
+enum Opens {
+    Nothing,
+    /// The native window: a new one, or the open one comes to the front.
+    Window,
+    /// The browser, at this path of the server.
+    Browser(&'static str),
+}
+
+/// One rule for every call, from its options and from what the server says of its pages.
+fn opens(opts: &Opts, p: &Ping) -> Opens {
+    let fresh = p.opened.is_some_and(|secs| secs < OPEN_GRACE);
+    match opts {
+        o if o.no_open => Opens::Nothing,
+        o if o.web && p.windows > 0 => Opens::Browser("?view=native"),
+        o if o.web => Opens::Browser(""),
+        o if o.quiet && (p.pages > 0 || fresh) => Opens::Nothing,
+        _ => Opens::Window,
+    }
+}
+
+/// The native window is an app of macOS.
+#[cfg(target_os = "macos")]
+fn open_window(home: &Path, _url: &str) -> Result<(), String> {
+    crate::bundle::open(home)
+        .map_err(|e| format!("tf ui: no window: {e}\n`tf ui --web` opens the browser"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_window(_home: &Path, url: &str) -> Result<(), String> {
+    open_browser(url);
+    Ok(())
+}
+
+/// Says where the server is and opens what the call asks for.
+fn announce(home: &Path, port: u16, p: &Ping, opts: &Opts) -> Result<(), String> {
     let url = format!("http://127.0.0.1:{port}/");
     println!("tf ui: {url}");
     if p.version != version::text() {
@@ -8174,19 +8267,23 @@ fn announce(port: u16, p: &Ping, opts: &Opts) {
             version::text()
         );
     }
-    let fresh = p.opened.is_some_and(|secs| secs < OPEN_GRACE);
-    if !opts.no_open && p.pages == 0 && !fresh {
+    let opens = opens(opts, p);
+    if opens != Opens::Nothing {
         let _ = request(port, "POST", "/opened", "");
-        open_browser(&url);
     }
+    match opens {
+        Opens::Nothing => {}
+        Opens::Window => open_window(home, &url)?,
+        Opens::Browser(at) => open_browser(&format!("{url}{at}")),
+    }
+    Ok(())
 }
 
 /// `tf ui`: finds the running server or starts one, detached, and returns.
 fn connect(opts: &Opts) -> Result<(), String> {
     let home = index::home().ok_or("tf ui: $HOME is not set")?;
     if let Some((port, p)) = running(&home) {
-        announce(port, &p, opts);
-        return Ok(());
+        return announce(&home, port, &p, opts);
     }
     let tf = home.join(".tf");
     let io = |what: &Path, e: std::io::Error| format!("tf ui: {}: {e}", what.display());
@@ -8196,8 +8293,7 @@ fn connect(opts: &Opts) -> Result<(), String> {
     let lock = std::fs::File::create(&lock_path).map_err(|e| io(&lock_path, e))?;
     lock.lock().map_err(|e| io(&lock_path, e))?;
     if let Some((port, p)) = running(&home) {
-        announce(port, &p, opts);
-        return Ok(());
+        return announce(&home, port, &p, opts);
     }
     let log_path = tf.join(".ui.log");
     let log = std::fs::File::create(&log_path).map_err(|e| io(&log_path, e))?;
@@ -8215,8 +8311,7 @@ fn connect(opts: &Opts) -> Result<(), String> {
     let mut child = cmd.spawn().map_err(|e| format!("tf ui: {e}"))?;
     for _ in 0..100 {
         if let Some((port, p)) = running(&home) {
-            announce(port, &p, opts);
-            return Ok(());
+            return announce(&home, port, &p, opts);
         }
         if let Ok(Some(status)) = child.try_wait() {
             let said = std::fs::read_to_string(&log_path).unwrap_or_default();
@@ -8333,7 +8428,7 @@ fn stop() -> Result<(), String> {
 }
 
 /// How the new server of a restart is started, from the `port` of the old one and what it said: on
-/// the same port when no other is asked for, and with no browser when a page is open there, as the
+/// the same port when no other is asked for, and with no window when a page is open there, as the
 /// page connects again by itself.
 fn replacing(opts: Opts, port: u16, old: &Ping) -> Opts {
     let same = opts.port.is_none_or(|p| p == port);
@@ -10474,6 +10569,8 @@ mod tests {
             state: Mutex::new(state),
             changed: Condvar::new(),
             pages: AtomicUsize::new(0),
+            windows: AtomicUsize::new(0),
+            view: Mutex::default(),
             opened: AtomicU64::new(0),
             stopping: AtomicBool::new(false),
         })
@@ -13645,6 +13742,8 @@ esac"#;
             a(&["--port", "x"]).is_err() && a(&["--ref", "main"]).is_err() && a(&["go"]).is_err()
         );
         assert!(a(&["stop"]).is_err());
+        assert!(a(&["--web"]).unwrap().web && a(&["--quiet"]).unwrap().quiet);
+        assert!(a(&["--web", "--quiet"]).is_err() && a(&["restart", "--web"]).is_err());
         let o = a(&["restart", "--port", "9", "--no-open"]).unwrap();
         assert_eq!((o.restart, o.port, o.no_open), (true, Some(9), true));
         assert!(a(&["restart"]).unwrap().restart && !a(&[]).unwrap().restart);
@@ -13653,11 +13752,74 @@ esac"#;
     }
 
     #[test]
+    fn what_a_call_opens_follows_from_its_option_and_the_open_pages() {
+        let on = |pages, windows, opened| Ping {
+            version: "1".into(),
+            pid: 1,
+            pages,
+            windows,
+            opened,
+        };
+        let with = |args: &str| {
+            let args: Vec<String> = args.split_whitespace().map(String::from).collect();
+            parse_args(&args).unwrap()
+        };
+        let [none, page, window] = [on(0, 0, None), on(1, 0, None), on(2, 1, None)];
+        for p in [&none, &page, &window] {
+            assert_eq!(opens(&with(""), p), Opens::Window);
+            assert_eq!(opens(&with("--no-open"), p), Opens::Nothing);
+        }
+        let quiet = with("--quiet");
+        assert_eq!(opens(&quiet, &none), Opens::Window);
+        assert_eq!(opens(&quiet, &page), Opens::Nothing);
+        assert_eq!(opens(&quiet, &window), Opens::Nothing);
+        // one that was opened a moment ago did not connect yet
+        assert_eq!(opens(&quiet, &on(0, 0, Some(2))), Opens::Nothing);
+        assert_eq!(opens(&quiet, &on(0, 0, Some(60))), Opens::Window);
+        let web = with("--web");
+        assert_eq!(opens(&web, &none), Opens::Browser(""));
+        assert_eq!(opens(&web, &page), Opens::Browser(""));
+        assert_eq!(opens(&web, &window), Opens::Browser("?view=native"));
+    }
+
+    #[test]
+    fn the_view_of_the_window_is_kept_while_it_is_connected() {
+        let port = server(vec![src(P, DOC)]);
+        let status = |said: String| said[9..12].to_string();
+        assert_eq!(status(get(port, "/view")), "404");
+        assert_eq!(status(call(port, "POST", "/view", "{}")), "409");
+        let mut ev = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            ev,
+            "GET /events?native=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+        )
+        .unwrap();
+        let mut some = [0; 16];
+        ev.read_exact(&mut some).unwrap();
+        let p = ping(port).unwrap();
+        assert_eq!((p.pages, p.windows), (1, 1));
+        assert_eq!(
+            status(call(port, "POST", "/view", "{\"tab\":\"tree\"}")),
+            "200"
+        );
+        assert!(get(port, "/view").ends_with("{\"tab\":\"tree\"}"));
+        // the window closes: the server sees it at the next beat of the stream
+        drop(ev);
+        let gone = (0..150).any(|_| {
+            thread::sleep(Duration::from_millis(100));
+            ping(port).unwrap().windows == 0
+        });
+        assert!(gone);
+        assert_eq!(status(get(port, "/view")), "404");
+    }
+
+    #[test]
     fn a_restart_keeps_the_port_and_opens_no_second_page() {
         let old = |pages| Ping {
             version: "1".into(),
             pid: 1,
             pages,
+            windows: 0,
             opened: None,
         };
         let new = |port, no_open, pages| {
