@@ -99,18 +99,6 @@ A: Original wording: regroom a queued task before planning it
 
 </details>
 
-## [todo] queue button shows the position it will get
-`1798714923` `dynamic-plan-mode` `live`\
-`<1798642701` `<1798715417`
-
-The queue button shows the position the task will have after it is queued.
-
-<details><summary>A</summary>
-
-A: Original wording: queue button should show the position the task will have after it is queued
-
-</details>
-
 ## [todo] only a plan whose end merges may be queued
 `1798715567` `dynamic-plan-mode` `cli` `live`\
 `<1798642701` `<1798647610`
@@ -292,6 +280,28 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] queue button shows the position it will get
+`1798714923` `dynamic-plan-mode` `live`\
+`<1798642701` `<1798715417`\
+`8396f42a-5dad-4cdd-b6a5-3657864258ea` `@bbec35c`
+
+The queue button shows the position the task will have after it is queued.
+
+<details><summary>A · A</summary>
+
+A: Original wording: queue button should show the position the task will have after it is queued
+
+A: the button says the place the plan will get, `queue as #3`, before it is clicked.
+
+   The server sends the place, the one after the last plan of the queue. A full queue keeps the
+   disabled button `queue`.
+
+   Commit bbec35c on the branch `queue-button-shows-the-position-it-will-get`. The owner chose:
+   close, commit, push, merge into `main` and push, deploy.
+   https://github.com/blitzarx1/tf/compare/queue-button-shows-the-position-it-will-get?expand=1
+
+</details>
 
 ## [done] counter beside the session section name
 `1798714516` `live` `session`\
