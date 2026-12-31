@@ -289,6 +289,18 @@ impl Block {
     }
 }
 
+/// What a click on `add to plan` does to a session, in the word of the live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Adds {
+    /// Its agent plans, and has to think again: the owner confirms it first.
+    Warn,
+    /// Its plan is ready or saved, and is made again.
+    Now,
+    /// It grooms the tasks too.
+    Groom,
+}
+
 /// A session of an agent: the tasks of its plan in order, and the unix time of its last update.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Session {
@@ -336,6 +348,9 @@ pub struct Session {
     /// What the owner does next with it, in the word of the live; None while it waits for nothing.
     #[serde(default)]
     pub next: Option<Next>,
+    /// Whether the owner may add tasks to what it plans or grooms; None when not.
+    #[serde(default)]
+    pub adds: Option<Adds>,
     /// The drafts among its tasks that are groomed now, as the first step of its planning.
     #[serde(default)]
     pub grooms: Vec<u64>,
@@ -1778,6 +1793,38 @@ pub fn play_does(input: &Input, ids: &[u64]) -> Play {
             .map(|t| format!("no play: {}  {}", t.id, t.noplay))
             .collect(),
     }
+}
+
+/// The tasks of `ids` that may join the session `s`, and a line for each other one that says why not. A card of a
+/// plan is no task yet, and is in neither. Nothing at all when the session has all of them.
+pub fn joins(
+    input: &Input,
+    s: &Session,
+    ids: impl IntoIterator<Item = u64>,
+) -> (Vec<u64>, Vec<String>) {
+    let task = |id: u64| input.nodes.iter().find(|t| t.id == id && t.plan.is_none());
+    let has = |id: u64| s.tasks.iter().any(|t| t.id == id);
+    let picked: Vec<&Task> = ids.into_iter().filter_map(task).collect();
+    if picked.iter().all(|t| has(t.id)) {
+        return Default::default();
+    }
+    let why = |t: &Task| -> String {
+        let why = match s.adds {
+            _ if has(t.id) => "in this session already",
+            _ if t.root != s.root => "a task of another project",
+            Some(Adds::Groom) if t.groom && t.regroom => "it is groomed again with your words only",
+            Some(Adds::Groom) if t.groom => "",
+            Some(Adds::Groom) if t.noplay.is_empty() => "it cannot be groomed",
+            _ => &t.noplay,
+        };
+        why.into()
+    };
+    let (new, not): (Vec<&Task>, Vec<&Task>) = picked.iter().partition(|t| why(t).is_empty());
+    let line = |t: &&Task| format!("not added: {}  {}", t.id, why(t));
+    (
+        new.iter().map(|t| t.id).collect(),
+        not.iter().map(line).collect(),
+    )
 }
 
 /// The open tasks that the session `session` has and that a play takes.

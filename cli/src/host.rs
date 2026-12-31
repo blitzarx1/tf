@@ -57,6 +57,9 @@ fn decision(input: &Value, reply: &Reply) -> Value {
         Reply::Changed(list) => {
             return json!({"behavior": "deny", "message": hook::changed(list)});
         }
+        Reply::Added(tasks, given) => {
+            return json!({"behavior": "deny", "message": hook::added(tasks, given)});
+        }
         Reply::Keep(text) => return json!({"behavior": "deny", "message": hook::keep(text)}),
         Reply::Terminal => {
             return json!({"behavior": "deny", "message": OVER, "interrupt": true});

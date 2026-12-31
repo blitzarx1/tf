@@ -159,6 +159,9 @@ pub enum Reply {
     /// The owner changed the answers of these questions since the model got them: what it asks now
     /// goes back to it.
     Changed(Vec<(String, String)>),
+    /// The owner added these tasks to the planning, each with its title: what it asks now goes back to it, with the
+    /// answers the owner had given to a part of these questions.
+    Added(Vec<(u64, String)>, Vec<(String, String)>),
 }
 
 /// The text of each question and its answer, as a JSON object.
@@ -186,6 +189,7 @@ impl Reply {
             Reply::NoEnd => json!({"end": "missing"}),
             Reply::Answers(list) => json!({ "answers": answers(list) }),
             Reply::Changed(list) => json!({ "changed": answers(list) }),
+            Reply::Added(tasks, given) => json!({ "added": tasks, "given": answers(given) }),
         }
     }
 
@@ -210,6 +214,13 @@ impl Reply {
             Reply::Answers(pairs(map))
         } else if let Some(map) = v["changed"].as_object() {
             Reply::Changed(pairs(map))
+        } else if let Some(tasks) = v["added"].as_array() {
+            let task = |t: &Value| Some((t[0].as_u64()?, t[1].as_str()?.to_string()));
+            let given = v["given"].as_object().map(pairs);
+            Reply::Added(
+                tasks.iter().filter_map(task).collect(),
+                given.unwrap_or_default(),
+            )
         } else {
             Reply::Terminal
         }
@@ -242,6 +253,27 @@ pub fn changed(list: &[(String, String)]) -> String {
     let lines = list.iter().map(|(q, a)| format!("{q}\n-> {a}"));
     let lines: Vec<String> = lines.collect();
     format!("The owner changed an answer you already have, so this call is not decided: plan again with the new answer, which replaces the old one. Correct the proposals and the text of the plan, then ask what is still open or call ExitPlanMode again. {CHANGED_WORDS}{}", lines.join("\n\n"))
+}
+
+/// What stands before the tasks an owner added to a planning; the log finds them by it.
+pub const ADDED_WORDS: &str = "The new tasks, from the tf live page:\n";
+
+/// What the model is told when the owner added tasks to its planning, and had answered a part of what it asked.
+pub fn added(tasks: &[(u64, String)], given: &[(String, String)]) -> String {
+    let lines = tasks.iter().map(|(id, title)| format!("{id}  {title}"));
+    let lines: Vec<String> = lines.collect();
+    let given = match given.is_empty() {
+        true => String::new(),
+        false => {
+            let all = given.iter().map(|(q, a)| format!("{q}\n-> {a}"));
+            let all: Vec<String> = all.collect();
+            format!(
+                "They answered a part of this call already, do not ask it again:\n{}\n\n",
+                all.join("\n\n")
+            )
+        }
+    };
+    format!("The owner added tasks to this planning, so this call is not decided: plan again, with one plan for the old and the new tasks. They are in your session already. Read each with `tf list --full --id <id>`, what blocks it with `tf deps <id>`, and what the grooming made of a new draft with `tf plan groomed -`. Keep what still holds, then ask what is open or call ExitPlanMode again. {given}{ADDED_WORDS}{}", lines.join("\n"))
 }
 
 /// What the model is told when the plan was not saved.
@@ -302,6 +334,7 @@ fn decision(input: &Value, reply: &Reply) -> Option<Value> {
         Reply::NoEnd => deny(NO_END),
         Reply::Unsaved(why) => deny(&unsaved(why)),
         Reply::Changed(list) => deny(&changed(list)),
+        Reply::Added(tasks, given) => deny(&added(tasks, given)),
         Reply::Answers(_) => {
             let mut input = input.clone();
             input["answers"] = reply.json()["answers"].clone();

@@ -566,6 +566,8 @@ struct Desk<'a> {
     skills: Option<&'a HashMap<u64, Vec<Skilled>>>,
     /// The questions of each session to the index of the code.
     code: Option<&'a HashMap<u64, Vec<Indexed>>>,
+    /// Whether the owner may add tasks to the planning or the grooming of a session, by its id (`State::adds`).
+    adds: Option<&'a HashMap<u64, Adds>>,
     /// Whether an agent may go on with each session, or why not, by its id.
     takes: Option<&'a HashMap<u64, Result<(), String>>>,
     /// Whether the owner may go on talking in each session that ended, or why not, by its id.
@@ -603,6 +605,7 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
         stats,
         skills,
         code,
+        adds,
         takes,
         sizes,
         update,
@@ -968,7 +971,9 @@ fn graph_json(sources: &[Source], home: Option<&Path>, desk: &Desk, all: bool) -
             }
             _ => ",\"talks\":true".to_string(),
         };
-        let takes = format!("{takes}{talk}");
+        let adds = adds.and_then(|a| a.get(&s.id));
+        let adds = adds.map_or(String::new(), |a| format!(",\"adds\":\"{}\"", a.name()));
+        let takes = format!("{takes}{talk}{adds}");
         let way = ways.and_then(|w| w[0].get(&s.id));
         let way = way.map_or(String::new(), |w| format!(",\"progress\":{w}"));
         let size = sizes.and_then(|z| z.get(&s.id));
@@ -1261,6 +1266,8 @@ pub(crate) struct Session {
     pub(crate) talk: Talk,
     /// Its saved plan starts by itself, after the ones before it in its project.
     pub(crate) queued: Option<Queued>,
+    /// The tasks the owner added while it is planned and its agent did not hear of; in memory only, as the plan is.
+    pub(crate) added: Vec<u64>,
 }
 
 /// The place of a saved plan in the queue of its project, and how it is started.
@@ -1274,6 +1281,28 @@ pub(crate) struct Queued {
     pub(crate) on: bool,
     /// What the first one waits for; in memory only.
     pub(crate) waits: String,
+}
+
+/// Whether the owner may add tasks to what a session plans or grooms, and what that does. One rule for the button
+/// of the page and for `POST /plan/<session>/include` (`State::adds`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Adds {
+    /// Its agent plans, and has to think again: the page warns first.
+    Warn,
+    /// Its plan waits for the approval, or is saved: it is made again.
+    Now,
+    /// It grooms: each task has a call of its own.
+    Groom,
+}
+
+impl Adds {
+    fn name(self) -> &'static str {
+        match self {
+            Adds::Warn => "warn",
+            Adds::Now => "now",
+            Adds::Groom => "groom",
+        }
+    }
 }
 
 /// What becomes of a plan the owner approved, once it is saved.
@@ -2329,6 +2358,8 @@ impl State {
         let real = self.sessions.iter();
         let real = real.filter(|s| !s.bare && s.groomings.is_empty());
         let takes = real.clone().map(|s| (s.id, self.takes(s))).collect();
+        let adds = self.sessions.iter();
+        let adds = adds.filter_map(|s| Some((s.id, self.adds(s)?))).collect();
         let talks = real.filter(|s| s.ended.is_some() && s.claude.is_some());
         let talks = talks.map(|s| (s.id, self.talks(s))).collect();
         let grooms = self.grooms_json();
@@ -2360,6 +2391,7 @@ impl State {
             stats: Some(&self.stats),
             skills: Some(&self.skills),
             code: Some(&self.code),
+            adds: Some(&adds),
             takes: Some(&takes),
             talks: Some(&talks),
             sizes: Some(&self.sizes),
@@ -3001,7 +3033,7 @@ impl State {
         let mut new: Vec<(PathBuf, u64)> = Vec::new();
         for &id in ids {
             let Some(t) = self.task(id) else { continue };
-            let (Some(pic), kind, mark) = (t.pic, t.kind, t.mark()) else {
+            let (Some(pic), kind) = (t.pic, t.kind) else {
                 continue;
             };
             let may = groomable(pic, kind, id, &self.sessions, &self.runs);
@@ -3025,31 +3057,38 @@ impl State {
                     key
                 }
             };
-            let n = self.number();
-            let Some(s) = self.sessions.iter_mut().find(|s| s.id == key) else {
-                continue;
-            };
-            s.at = now();
-            s.tasks.push((id, Status::Pending));
-            s.groomings.push(Grooming {
-                id,
-                state: GroomState::Runs,
-                n,
-                mark,
-                pic,
-                model: model.into(),
-                last: String::new(),
-                words: words.into(),
-                verdict: String::new(),
-                why: String::new(),
-                kind,
-                fits: None,
-                failed: String::new(),
-            });
-            self.ask_groom(key, id);
+            self.groom_in(key, id, model, words);
         }
         self.count_logs();
         new.into_iter().map(|g| g.1).collect()
+    }
+
+    /// The session `session` grooms the task `id` too, with `model` and the `words` of the owner.
+    fn groom_in(&mut self, session: u64, id: u64, model: &str, words: &str) {
+        let of = self.task(id).and_then(|t| Some((t.pic?, t.kind, t.mark())));
+        let n = self.number();
+        let s = self.sessions.iter_mut().find(|s| s.id == session);
+        let (Some((pic, kind, mark)), Some(s)) = (of, s) else {
+            return;
+        };
+        s.at = now();
+        s.tasks.push((id, Status::Pending));
+        s.groomings.push(Grooming {
+            id,
+            state: GroomState::Runs,
+            n,
+            mark,
+            pic,
+            model: model.into(),
+            last: String::new(),
+            words: words.into(),
+            verdict: String::new(),
+            why: String::new(),
+            kind,
+            fits: None,
+            failed: String::new(),
+        });
+        self.ask_groom(session, id);
     }
 
     /// The id of a new session: one more than the highest so far. The id of a task is a unix time, far above.
@@ -4357,6 +4396,7 @@ impl State {
         s.ended = Some(now());
         s.saved = None;
         s.left.clear();
+        s.added.clear();
         let (root, claude) = (s.root.clone(), s.claude.clone());
         self.plans.retain(|(g, _)| *g != session);
         self.drafts.retain(|d| d.session != session);
@@ -4564,6 +4604,9 @@ impl State {
                     Some(id) => id,
                     None => return None,
                 };
+                if let Some(reply) = self.tells_added(claude).filter(|_| planned) {
+                    return self.sends_back(claude, reply);
+                }
                 if let Some(reply) = self.changes(claude).filter(|_| planned) {
                     return self.sends_back(claude, reply);
                 }
@@ -4581,7 +4624,7 @@ impl State {
             }
             Event::Exit { text } => {
                 self.plans_now(claude, root);
-                if let Some(reply) = self.changes(claude) {
+                if let Some(reply) = self.tells_added(claude).or_else(|| self.changes(claude)) {
                     return self.sends_back(claude, reply);
                 }
                 if self.session_of(claude).is_some_and(|s| !self.has_end(s)) {
@@ -4635,10 +4678,11 @@ impl State {
         self.sessions.iter().any(|s| s.id == id && s.bare)
     }
 
-    /// Whether the session is about work of tf: an agent started it, or its plan has a task.
+    /// Whether the session is about work of tf: an agent started it, or it or its plan has a task.
     fn is_work(&self, session: u64) -> bool {
         let mut plans = self.plans.iter();
-        !self.is_bare(session)
+        let bare = |s: &Session| s.id == session && s.bare && s.tasks.is_empty();
+        !self.sessions.iter().any(bare)
             || plans.any(|(g, p)| *g == session && !(p.proposals.is_empty() && p.drafts.is_empty()))
     }
 
@@ -4670,6 +4714,8 @@ impl State {
     fn approved(&mut self, claude: &str) {
         if let Some(session) = self.session_of(claude) {
             self.takes_steps(claude, session, &[]);
+            let s = self.sessions.iter_mut().find(|s| s.id == session);
+            s.into_iter().for_each(|s| s.added.clear());
         }
         if let Some(p) = self.planner(claude) {
             p.mode = Mode::Implementing;
@@ -4683,6 +4729,155 @@ impl State {
         let mut waits = self.planner(claude)?.waits.iter_mut();
         waits.find(|w| w.0 == n)?.2 = Some(reply);
         Some(n)
+    }
+
+    /// The tasks the owner added that the model does not know yet, as the reply that names them; it knows them then.
+    fn tells_added(&mut self, claude: &str) -> Option<Reply> {
+        let session = self.session_of(claude);
+        let s = self.sessions.iter_mut().find(|s| Some(s.id) == session)?;
+        let ids = std::mem::take(&mut s.added);
+        let title = |id: u64| self.task(id).map(|t| bare_title(&t.title).to_string());
+        let tasks: Vec<_> = ids
+            .iter()
+            .filter_map(|id| Some((*id, title(*id)?)))
+            .collect();
+        (!tasks.is_empty()).then_some(Reply::Added(tasks, Vec::new()))
+    }
+
+    /// What adding a task to the session does; None when it is not planned or groomed.
+    fn adds(&self, s: &Session) -> Option<Adds> {
+        if s.ended.is_some() {
+            // one that starts when its agent has ended is as good as started
+            let rests = s.is_planned() && !self.after.contains_key(&s.id);
+            let rests = rests && self.block(s) == Block::Planned && !failed(s, &self.sessions);
+            return rests.then_some(Adds::Now);
+        }
+        if !s.groomings.is_empty() {
+            return Some(Adds::Groom);
+        }
+        if !works(s, &self.runs) {
+            return None;
+        }
+        let mut planners = self.planners.iter();
+        match planners.find(|p| s.claude.as_ref() == Some(&p.claude)) {
+            Some(p) if p.awaits_approval() => Some(Adds::Now),
+            Some(p) => (p.mode == Mode::Planning).then_some(Adds::Warn),
+            None => {
+                let run = self.runs.iter().find(|r| Some(r.n) == s.run);
+                let plans = run.is_some_and(|r| r.state == RunState::Planning);
+                plans.then_some(Adds::Warn)
+            }
+        }
+    }
+
+    /// The owner adds the tasks `ids` to what the session plans or grooms. The ones that cannot join are skipped, and
+    /// named with the reason; an error, with nothing changed, when none is left. An agent that plans hears of them
+    /// with its next question or plan, or at once when one of these waits; a saved plan is dropped, and an agent
+    /// with `model` plans all of it, in the conversation of the session when the owner chose to go `on` in it.
+    fn include(
+        &mut self,
+        shared: &Arc<Shared>,
+        session: u64,
+        ids: &[u64],
+        on: bool,
+        model: &'static Model,
+    ) -> Result<String, String> {
+        self.refresh();
+        let s = self.sessions.iter().find(|s| s.id == session);
+        let s = s.ok_or("no such session")?;
+        let adds = self.adds(s);
+        let adds = adds.ok_or("the session is not planned or groomed now: it takes no task")?;
+        let why = |id: u64| -> Option<String> {
+            let Some(t) = self.task(id) else {
+                return Some("no file has it".into());
+            };
+            if s.has(id) {
+                return Some("the session has it already".into());
+            }
+            if self.owner(id) != Some(&s.root) {
+                return Some("a task of another project".into());
+            }
+            if adds != Adds::Groom {
+                let taken = || match self.may_take(id, &[session]) {
+                    Err(No::Refused(why)) => Some(why),
+                    Err(No::Bad(why)) => Some(why.into()),
+                    Ok(()) => None,
+                };
+                return self.noplay(id).map(NoPlay::text).or_else(taken);
+            }
+            let may = |p| groomable(p, t.kind, id, &self.sessions, &self.runs);
+            match t.pic {
+                Some(Pic::Todo) => Some("todo: it is groomed again with your words only".into()),
+                Some(p) if may(p) => None,
+                _ => Some("it cannot be groomed now".into()),
+            }
+        };
+        let (mut new, mut said): (Vec<u64>, String) = (Vec::new(), String::new());
+        for &id in ids {
+            match why(id) {
+                Some(why) => said.push_str(&format!("skipped {id}: {why}\n")),
+                None if new.contains(&id) => {}
+                None => new.push(id),
+            }
+        }
+        if new.is_empty() {
+            return Err(format!("no task to add\n{said}"));
+        }
+        let ended = s.ended.is_some();
+        if ended && on {
+            self.takes(s)?;
+        }
+        let (root, claude) = (s.root.clone(), s.claude.clone());
+        let groomer = s.groomings.first().map(|g| g.model.clone());
+        self.take_from(&new, &[session]);
+        if let Some(groomer) = groomer {
+            new.iter()
+                .for_each(|id| self.groom_in(session, *id, &groomer, ""));
+        } else if ended {
+            let mut all = self.drop_saved(session)?;
+            all.extend(&new);
+            let into = on.then_some(session);
+            let did = self.start_agent(shared, &root, &all, Work::Plan(&all), into, model);
+            said.insert_str(0, &format!("{did}\n"));
+        } else {
+            if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session) {
+                s.tasks.extend(new.iter().map(|id| (*id, Status::Pending)));
+                s.added.extend(&new);
+                s.at = now();
+            }
+            self.groom_drafts(session);
+            self.interrupts(session, &claude.unwrap_or_default());
+        }
+        self.count_logs();
+        Ok(said)
+    }
+
+    /// What a hook of the planning waits for is not decided any more, for tasks were added: it gets them at once. The
+    /// questions with no answer go; the answers that were given to the others go along, for the model has them not.
+    fn interrupts(&mut self, session: u64, claude: &str) {
+        let waits = |w: &(u64, Asked, Option<Reply>)| w.2.is_none();
+        let planner = self.planner(claude);
+        let Some(asked) = planner.and_then(|p| Some(p.waits.iter().find(|w| waits(w))?.1.clone()))
+        else {
+            return;
+        };
+        let Some(Reply::Added(tasks, _)) = self.tells_added(claude) else {
+            return;
+        };
+        let Asked::Questions(keys) = asked else {
+            return self.back_to_planning(claude, Reply::Added(tasks, Vec::new()));
+        };
+        let keys: Vec<String> = keys.into_iter().map(|(k, _)| k).collect();
+        let mut given = Vec::new();
+        if let Some((_, p)) = self.plans.iter_mut().find(|(g, _)| *g == session) {
+            let mine = p.questions.iter().filter(|q| keys.contains(&q.key));
+            given.extend(mine.filter_map(|q| Some((q.text.clone(), q.answer.clone()?))));
+            p.withdraw(Some(&keys));
+        }
+        let open = self.planner(claude).into_iter().flat_map(|p| &mut p.waits);
+        for w in open.filter(|w| waits(w)) {
+            w.2 = Some(Reply::Added(tasks.clone(), given.clone()));
+        }
     }
 
     /// The changed answers the model does not have yet, as the reply that gives them; it has them
@@ -6862,6 +7057,28 @@ fn plan_request(
         return match said {
             Ok(said) => respond(s, "200 OK", "text/plain", said.as_bytes()),
             Err(e) => respond(s, "409 Conflict", "text/plain", e.as_bytes()),
+        };
+    }
+    // the ids of the tasks; for a saved plan a second line has the model and the way, as `implement` does
+    if let ("POST", ["plan", session, "include"]) = (method, parts.as_slice()) {
+        let (ids, how) = body.split_once('\n').unwrap_or((body, ""));
+        let (model, way) = Way::read(how);
+        let asked = models::asked(&model).and_then(|m| Ok((ids_of(ids).ok_or(NO_TASK)?, m)));
+        let (ids, model) = match asked {
+            Ok(asked) => asked,
+            Err(e) => return respond(s, "400 Bad Request", "text/plain", e.as_bytes()),
+        };
+        let session = session.parse().unwrap_or(0);
+        let on = way == Some(Way::On);
+        let free = if on { closed(shared, session) } else { Ok(()) };
+        let mut st = shared.state.lock().unwrap();
+        let said = free.and_then(|()| st.include(shared, session, &ids, on, model));
+        st.render_and_tell(shared);
+        // a hook that waits is woken by it, also when the picture is the same
+        shared.changed.notify_all();
+        return match said {
+            Ok(said) => respond(s, "200 OK", "text/plain", said.as_bytes()),
+            Err(e) => respond(s, "409 Conflict", "text/plain", e.trim().as_bytes()),
         };
     }
     if let ("POST", ["plan", session, what @ ("enqueue" | "dequeue")]) = (method, parts.as_slice())
@@ -9315,6 +9532,173 @@ mod tests {
             let g = get(port, "/graph");
             assert!(g.contains("\"answer\":\"no\",\"change\":false"), "{g}");
         }
+    }
+
+    #[test]
+    fn tasks_join_a_planning_until_it_is_approved_and_the_model_hears_of_them_once() {
+        for path in ["/hook", "/host"] {
+            let port = server(vec![src(P, DOC), src("/h/dev/q", "## [todo] else\n`70`\n")]);
+            let _page = page(port);
+            call_as(port, "POST", "/session", "2", &me());
+            let asks = |body: &'static str| {
+                thread::spawn(move || {
+                    let said = plan_hook(port, path, body, &me());
+                    said.split("\r\n\r\n").nth(1).unwrap_or("").to_string()
+                })
+            };
+            let add = |body: &str| call(port, "POST", "/plan/1/include", body);
+            let ok = |body: &str| {
+                let said = add(body);
+                assert!(said.starts_with("HTTP/1.1 200"), "{body}: {said}");
+                said
+            };
+            // it does not plan yet
+            let no = add("4");
+            assert!(no.starts_with("HTTP/1.1 409"), "{no}");
+            call_as(port, "POST", "/hook", PROMPT, &me());
+            until(port, "\"adds\":\"warn\"");
+
+            // it plans: its next call goes back, once
+            let said = ok("4 1 2 70 99");
+            for why in [
+                "skipped 1: done",
+                "skipped 2: the session has it already",
+                "skipped 70: a task of another project",
+                "skipped 99: no file has it",
+            ] {
+                assert!(said.contains(why), "{why}: {said}");
+            }
+            assert!(get(port, "/graph").contains("{\"id\":4,\"status\":\"pending\"}"));
+            let back = asks(ASK).join().unwrap();
+            assert_eq!(back, r#"{"added":[[4,"small"]],"given":{}}"#);
+
+            // questions that wait go back at once, with the answer one of them has
+            let waits = asks(ASK);
+            until(port, "\"awaits\":\"page\"");
+            call(port, "POST", "/plan/1/answer", "q1 sqlite");
+            ok("5");
+            assert_eq!(
+                waits.join().unwrap(),
+                r#"{"added":[[5,"end"]],"given":{"Which db? (from ^7)":"sqlite"}}"#
+            );
+            let g = get(port, "/graph");
+            assert!(g.contains("Which db?") && !g.contains("Now?"), "{g}");
+
+            // and so does a plan
+            let waits = asks(EXIT);
+            until(port, "\"approve\":true");
+            until(port, "\"adds\":\"now\"");
+            ok("7");
+            assert_eq!(
+                waits.join().unwrap(),
+                r#"{"added":[[7,"big b"]],"given":{}}"#
+            );
+            until(port, "\"mode\":\"planning\"");
+
+            // a task of another running session stays there
+            let other = "Tf-Root: /h/dev/p\r\nTf-Claude: 0b0e8400-e29b-41d4-a716-446655440000\r\n";
+            let said = call_as(port, "POST", "/session", "8", other);
+            assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+            let no = add("8");
+            assert!(
+                no.starts_with("HTTP/1.1 409") && no.contains("running session 2"),
+                "{no}"
+            );
+
+            // after the approval no task joins
+            let waits = asks(EXIT);
+            until(port, "\"approve\":true");
+            call(port, "POST", "/plan/1/start", "");
+            assert_eq!(waits.join().unwrap(), r#"{"start":true}"#);
+            assert!(!get(port, "/graph").contains("\"adds\""));
+            assert!(add("8").starts_with("HTTP/1.1 409"));
+        }
+    }
+
+    #[test]
+    fn a_task_joins_a_saved_plan_which_is_planned_again_with_it() {
+        for (name, queued, on) in [("add-saved", false, false), ("add-queued", true, true)] {
+            let script = "[ \"$1\" = agents ] && { echo '[]'; exit; }; echo \"$2 $6 $7 $8\" >> ../said; while [ ! -f ../go ]; do sleep 0.02; done";
+            let (home, port) = disk(name, script);
+            save_a_plan(&home, port);
+            let json = until(port, "\"adds\":\"now\"");
+            let add = |body: &str| call(port, "POST", "/plan/1/include", body);
+            // nothing can join, or its conversation is not there: the plan stays as it is
+            for body in ["20", "10", "3\non"] {
+                let no = add(body);
+                assert!(no.starts_with("HTTP/1.1 409"), "{body}: {no}");
+                assert!(get(port, "/graph?all=1").contains("\"saved\":{"), "{body}");
+            }
+            assert!(!json.contains("{\"id\":3,\"status\""), "{json}");
+            if on {
+                let logs = home.join(".claude/projects/x");
+                std::fs::create_dir_all(&logs).unwrap();
+                let said = format!("{{\"cwd\":\"{}\"}}\n", home.join("dev/a").display());
+                std::fs::write(logs.join(format!("{CLAUDE}.jsonl")), said).unwrap();
+                until(port, "\"takes\":true");
+            }
+            if queued {
+                // no implementation starts before the task is added: another session holds the repository
+                let who = format!(
+                    "Tf-Root: {}\r\nTf-Claude: 0b0e8400-e29b-41d4-a716-446655440000\r\n",
+                    home.join("dev/a").display()
+                );
+                let md = home.join("dev/a/.tf/tf.md");
+                let text = std::fs::read_to_string(&md).unwrap() + "\n## [todo] a six\n`60`\n";
+                std::fs::write(&md, text).unwrap();
+                until(port, "a six");
+                let said = call_as(port, "POST", "/session", "60", &who);
+                assert!(said.ends_with("\r\n\r\n2"), "{said}");
+                call_as(port, "POST", "/session/2/update", "60 working", &who);
+                let said = call(port, "POST", "/plan/1/enqueue", "on");
+                assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+            }
+            let said = add(if on { "3\non" } else { "3" });
+            assert!(said.contains("started claude"), "{said}");
+            let json = until(port, "\"state\":\"planning\"");
+            assert!(!json.contains("\"saved\":{"), "{json}");
+            let id = if on { 1 } else { 2 };
+            let s = whole_session(&json, id);
+            assert!(s.contains("\"state\":\"planning\""), "{s}");
+            std::fs::write(home.join("dev/go"), "").unwrap();
+            until(port, "\"state\":\"stopped\"");
+            let said = std::fs::read_to_string(home.join("dev/said")).unwrap();
+            let first = said.lines().next().unwrap();
+            assert!(first.starts_with("/tf -t 10 7 "), "{first}");
+            assert!(first.contains(" 3 "), "{first}");
+            assert_eq!(first.contains(&format!("--resume {CLAUDE}")), on, "{first}");
+            std::fs::remove_dir_all(home).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_task_joins_a_grooming_and_has_a_call_of_its_own() {
+        let (home, port) = groomer("groom-add");
+        std::fs::write(home.join("dev/go"), "").unwrap();
+        let post = |path: &str, body: &str| call(port, "POST", path, body);
+        post("/grooming", "30");
+        until(port, "\"state\":\"ready\"");
+        until(port, "\"adds\":\"groom\"");
+        // an open task is groomed again with words only, and one that is done not at all
+        let no = post("/plan/1/include", "10 50");
+        assert!(
+            no.starts_with("HTTP/1.1 409") && no.contains("skipped 10: todo"),
+            "{no}"
+        );
+        let said = post("/plan/1/include", "40 10");
+        assert!(
+            said.starts_with("HTTP/1.1 200") && said.contains("skipped 10"),
+            "{said}"
+        );
+        let json = until_times(port, "\"state\":\"ready\"", 2);
+        assert!(json.contains("\"sessions\":[{\"id\":1,"), "{json}");
+        assert!(
+            json.contains(
+                "\"tasks\":[{\"id\":30,\"status\":\"pending\"},{\"id\":40,\"status\":\"pending\"}]"
+            ),
+            "{json}"
+        );
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -22,7 +22,8 @@ Belongs to tf: the installer replaces it. The format of `tf.md` and the built-in
 * A **session** (or tf session) is a session of `tf live`: the tasks an agent works together. Its id is a
   number tf gives it when it begins, and it never changes; the agent writes `-` for its own. An agent starts it with `tf session start` and ends its work with `tf session end`.
 * A task may go through several sessions, one after another (groomed in one, planned in the next), and is in one
-  running session at most. The tasks the approved plan writes and the open blockers join a session; no other task does.
+  running session at most. The tasks the approved plan writes and the open blockers join a session,
+  and the ones the owner adds on the page while it is planned or groomed; no other task does.
 * An **agent session** is one conversation of Claude Code, named by a UUID. A session may have several, one
   after another, and several sessions may have the same one.
 * A session has a **title** and a **summary**, which tf keeps true by itself: the agent does not

@@ -810,6 +810,7 @@ impl Tail {
         let marks = [
             crate::hook::KEEP_WORDS,
             crate::hook::CHANGED_WORDS,
+            crate::hook::ADDED_WORDS,
             "the user said:\n",
         ];
         let words = marks

@@ -354,6 +354,12 @@ lands in another file in silence. The agent uses them so that every agent does t
     waits until you continue, restart or end that session. The card says `queued 2 of 5` and what it waits for, and
     `planned` lists the queue first. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the
     next one starts. A restart of the live keeps the queue.
+  * `add to plan` (`add 3 tasks to plan`) is on the card of a session while tasks are selected in the graph, until its plan is
+    approved: the tasks join the session, and there is one plan for all of them. An agent that plans hears of them with its next question or
+    plan, and thinks again, so the button asks you first. A plan or a question that waits for you goes back to the agent at once, with
+    the answers you gave. A saved or queued plan is dropped, and an agent plans its open tasks and the new ones, with the model and the agent
+    you picked on the card. A session that grooms has `add to grooming`: each task is groomed by itself, and nothing begins again. A task of another
+    project, of another running session or one that is done is not added: the hover says why.
 
   While the page has a question, the terminal waits. It asks by itself, as without tf, when no live
   runs, when no page is open, when you say so on the page, and after 10 minutes. Questions outside

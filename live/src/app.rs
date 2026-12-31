@@ -1118,10 +1118,11 @@ impl App {
     /// cards are put where they were (`rebuild`).
     fn apply(&mut self, input: Input) {
         let input = model::with_plans(input);
-        // a plan that started was not refused in the end
+        // a plan that started was not refused in the end, and neither were tasks that joined one that runs
         let waits = |r: &(u64, String)| {
             let mut all = input.planned.iter().chain(&input.history);
-            all.any(|s| s.id == r.0)
+            let runs = |of: &Input| Some(of.sessions.iter().find(|s| s.id == r.0)?.tasks.len());
+            all.any(|s| s.id == r.0) || runs(&input).is_some_and(|n| runs(&self.input) == Some(n))
         };
         self.start_refused = self.start_refused.take().filter(waits);
         // the words are about the result that is there
@@ -3920,6 +3921,7 @@ impl App {
             }
             // what the owner clicks stands over all that comes and grows
             self.next_ui(ui, s, "card", None);
+            self.include_ui(ui, s);
             if let Some(started) = &s.agent {
                 self.started_ui(ui, started);
             }
@@ -4061,7 +4063,7 @@ impl App {
     /// Whether the next agent goes on in the conversation of the session or is a fresh one: a click picks, and
     /// the pick stays for this choice. `first` is what is picked before. True for the conversation.
     fn way_ui(ui: &mut egui::Ui, s: &model::Session, first: bool) -> bool {
-        let id = egui::Id::unique(("way", s.id));
+        let id = Self::way_id(s);
         let mut pick = ui.data(|d| d.get_temp::<bool>(id));
         let on = pick.unwrap_or(first);
         ui.horizontal_wrapped(|ui| {
@@ -4085,6 +4087,10 @@ impl App {
             ui.data_mut(|d| d.insert_temp(id, pick));
         }
         pick.unwrap_or(first)
+    }
+
+    fn way_id(s: &model::Session) -> egui::Id {
+        egui::Id::unique(("way", s.id))
     }
 
     /// The first row of a session: the indicator of its state, which the hover names, its title and its
@@ -4309,10 +4315,99 @@ impl App {
         if !q.waits.is_empty() {
             self.line(ui, &q.waits, |t| t.small().color(colors().muted));
         }
+        self.queued_how(q)
+    }
+
+    /// The model and the way of a queued plan, as the live reads them.
+    fn queued_how(&self, q: &model::Queued) -> String {
         let model = self.input.models.iter().find(|m| m.name == q.model);
         let model = model.map_or("", |m| &m.id);
         let how = if q.on { "on" } else { "fresh" };
         format!("{model} {how}").trim().to_string()
+    }
+
+    /// The model and the way that are picked for the saved plan of the session, on its card or in the queue.
+    fn picked_how(&self, ui: &egui::Ui, s: &model::Session) -> String {
+        if let Some(q) = &s.queued {
+            return self.queued_how(q);
+        }
+        let model = ui.data(|d| d.get_temp::<String>(Self::model_id(("start", s.id))));
+        let first = || self.input.models.first().map(|m| m.id.clone());
+        let model = model.filter(|m| !m.is_empty()).or_else(first);
+        let on = ui.data(|d| d.get_temp::<bool>(Self::way_id(s)));
+        let how = if s.takes && on == Some(true) {
+            "on"
+        } else {
+            "fresh"
+        };
+        format!("{} {how}", model.unwrap_or_default())
+            .trim()
+            .to_string()
+    }
+
+    /// The button that adds the picked tasks to what the session plans or grooms, while the live says that it may
+    /// (`Session::adds`). An agent that plans has to think again, so the owner confirms that; other picks ask anew.
+    fn include_ui(&self, ui: &mut egui::Ui, s: &model::Session) {
+        let Some(adds) = s.adds else { return };
+        let (new, not) = model::joins(&self.input, s, self.picks());
+        // the question is about these picks: with others, or none, it is closed
+        let id = egui::Id::unique(("include", s.id));
+        let asked = ui.data(|d| d.get_temp::<Vec<u64>>(id));
+        let asked = asked.is_some_and(|of| !new.is_empty() && of == new);
+        if !asked {
+            ui.data_mut(|d| d.remove_temp::<Vec<u64>>(id));
+        }
+        if new.is_empty() && not.is_empty() {
+            return;
+        }
+        let to = match adds {
+            model::Adds::Groom => "add to grooming".to_string(),
+            _ if new.len() > 1 => format!("add {} tasks to plan", new.len()),
+            _ => "add to plan".to_string(),
+        };
+        let hint = match adds {
+            model::Adds::Groom => "each task is groomed by itself, beside the others",
+            _ if s.ended.is_some() => {
+                "the saved plan is dropped, and an agent plans its open tasks and the new ones"
+            }
+            _ => "the agent plans again, with the new tasks",
+        };
+        let mut add = false;
+        ui.push_id(id, |ui| {
+            if adds == model::Adds::Warn && asked {
+                let text = "the agent has to reset its progress and think again with the new tasks";
+                self.line(ui, text, |t| t.color(colors().orange));
+                ui.horizontal_wrapped(|ui| {
+                    add = ui.button("add and plan again").clicked();
+                    if add || ui.button("cancel").clicked() {
+                        ui.data_mut(|d| d.remove_temp::<Vec<u64>>(id));
+                    }
+                });
+                return;
+            }
+            let why = not.join("\n");
+            let hint = format!("{hint}\n{why}");
+            let button = ui.add_enabled(!new.is_empty(), egui::Button::new(to));
+            let button = button.on_hover_text(hint.trim_end());
+            if button.on_disabled_hover_text(why).clicked() {
+                match adds {
+                    model::Adds::Warn => drop(ui.data_mut(|d| d.insert_temp(id, new.clone()))),
+                    _ => add = true,
+                }
+            }
+        });
+        if add {
+            let ids: Vec<String> = new.iter().map(u64::to_string).collect();
+            let mut body = ids.join(" ");
+            if s.saved.is_some() {
+                body = format!("{body}\n{}", self.picked_how(ui, s));
+            }
+            Self::say(s.id, "include", body);
+        }
+        // the controls of a saved plan have it already
+        if s.saved.is_none() {
+            self.refused_ui(ui, s);
+        }
     }
 
     /// Why the plan cannot start now, beside the implementations that run.
@@ -10014,6 +10109,123 @@ mod tests {
             bar.contains("plan 2 tasks\n") && bar.contains("end\n"),
             "{bar}"
         );
+    }
+
+    #[test]
+    fn picked_tasks_join_a_session_that_is_planned_or_groomed() {
+        let page = |block: &str, session: &str| {
+            let mut app = app(&format!(
+                r#"{{"models":{MODELS},"nodes":[{{"id":1,"title":"one","state":"todo","root":"dev/a","attached":1}},
+                {{"id":2,"title":"two","state":"todo","root":"dev/a","groom":true,"regroom":true}},{{"id":3,"title":"three","state":"draft","root":"dev/a","groom":true}},
+                {{"id":4,"title":"four","state":"todo","root":"dev/b"}},{{"id":5,"title":"five","state":"done","root":"dev/a","noplay":"done: no"}}],
+                "{block}":[{{"id":1,"root":"dev/a","tasks":[{{"id":1}}],{session}}}]}}"#
+            ));
+            app.multi = BTreeSet::from([2, 3]);
+            app
+        };
+        let sent = |app: &App, texts: &[&str]| {
+            let _ = take_plan();
+            let all = app.input.all_sessions();
+            let s = all.into_iter().next().unwrap();
+            let seen = click_all(texts, |ui| {
+                app.session_card(ui, s, &mut None);
+            });
+            let seen: String = seen.into_iter().map(|t| t.0 + "\n").collect();
+            (take_plan(), seen)
+        };
+        let to = |body: &str| vec![(1, "include", body.to_string())];
+        const ADD: &str = "add 2 tasks to plan";
+        const SURE: &str = "add and plan again";
+
+        // an agent that plans starts again: the owner confirms it
+        let mut app = page("sessions", r#""adds":"warn""#);
+        let (out, seen) = sent(&app, &[ADD]);
+        assert!(out.is_empty() && !seen.contains(ADD), "{seen}");
+        assert!(seen.contains("reset its progress"), "{seen}");
+        let (out, seen) = sent(&app, &[ADD, "cancel"]);
+        assert!(out.is_empty() && seen.contains(ADD), "{seen}");
+        assert_eq!(sent(&app, &[ADD, SURE]).0, to("2 3"));
+        // the question goes with the picks it is about
+        let s = app.input.sessions[0].clone();
+        let none = page("sessions", r#""adds":"warn""#);
+        let none = App {
+            multi: BTreeSet::new(),
+            ..none
+        };
+        let picked = std::cell::Cell::new(true);
+        let seen = click_all(&[ADD, "deselect", "select"], |ui| {
+            if ui.button("deselect").clicked() {
+                picked.set(false);
+            }
+            if ui.button("select").clicked() {
+                picked.set(true);
+            }
+            let of = if picked.get() { &app } else { &none };
+            of.include_ui(ui, &s);
+        });
+        assert!(seen.iter().any(|t| t.0 == ADD), "{seen:?}");
+        // only what can join is sent
+        app.multi = BTreeSet::from([1, 2, 4, 5]);
+        assert_eq!(sent(&app, &["add to plan", SURE]).0, to("2"));
+        let s = &app.input.sessions[0];
+        let (new, not) = model::joins(&app.input, s, app.picks());
+        assert_eq!(new, [2]);
+        let why = [
+            "not added: 1  in this session already",
+            "not added: 4  a task of another project",
+            "not added: 5  done: no",
+        ];
+        assert_eq!(not, why);
+        // none can: the button is there and does nothing
+        app.multi = BTreeSet::from([4, 5]);
+        let (out, seen) = sent(&app, &["add to plan"]);
+        assert!(out.is_empty() && !seen.contains(SURE), "{seen}");
+        // its own tasks, and no pick: no button
+        for picks in [vec![], vec![1]] {
+            app.multi = BTreeSet::from_iter(picks);
+            assert!(!sent(&app, &[]).1.contains("add to plan"));
+        }
+
+        // a plan that waits is made again at once
+        let app = page("sessions", r#""adds":"now""#);
+        assert_eq!(sent(&app, &[ADD]).0, to("2 3"));
+        // a grooming takes no open task without words
+        let app = page("sessions", r#""adds":"groom""#);
+        assert_eq!(sent(&app, &["add to grooming"]).0, to("3"));
+        // one that implements takes none
+        let app = page("sessions", r#""at":1"#);
+        assert!(!sent(&app, &[]).1.contains("add "));
+
+        // a saved plan: with the model and the way that are picked for it
+        let saved =
+            r#""adds":"now","ended":5,"block":"planned","takes":true,"saved":{"changed":[]}"#;
+        let app = page("planned", saved);
+        assert_eq!(sent(&app, &[ADD]).0, to("2 3\nm-big fresh"));
+        let on = "goes on in its conversation";
+        assert_eq!(sent(&app, &["Small 5", on, ADD]).0, to("2 3\nm-small on"));
+        let queued = format!(r#"{saved},"queued":{{"at":1,"of":1,"model":"Small 5","on":true}}"#);
+        let app = page("planned", &queued);
+        assert_eq!(sent(&app, &[ADD]).0, to("2 3\nm-small on"));
+    }
+
+    #[test]
+    fn why_tasks_did_not_join_stands_at_the_button_once_until_they_do() {
+        let json = |tasks: &str| {
+            format!(
+                r#"{{"nodes":[{{"id":1,"title":"one","state":"todo","root":"a"}},{{"id":2,"title":"two","state":"todo","root":"a"}}],
+                "sessions":[{{"id":1,"root":"a","adds":"warn","tasks":[{tasks}]}}]}}"#
+            )
+        };
+        let mut app = app(&json(r#"{"id":1}"#));
+        app.selected = Some(2);
+        app.start_refused = Some((1, "no room".into()));
+        app.apply(serde_json::from_str(&json(r#"{"id":1}"#)).unwrap());
+        let card = drawn_text(|ui| {
+            app.session_card(ui, &app.input.sessions[0], &mut None);
+        });
+        assert_eq!(card.matches("no room").count(), 1, "{card}");
+        app.apply(serde_json::from_str(&json(r#"{"id":1},{"id":2}"#)).unwrap());
+        assert_eq!(app.start_refused, None);
     }
 
     #[test]

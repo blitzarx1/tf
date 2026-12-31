@@ -261,7 +261,7 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     The owner may pick more tasks on the live page (multiselect): run `tf session picked` right before
     `tf session start` (the picked tasks of your project, one id per line, nothing when none or with no
     live view) and start the session with them too: they are tasks of the plan, one line each. A task
-    picked later does not join. A live that is down is no news: never tell the
+    picked later does not join by itself: the owner may add it on the page, as rule 13 says. A live that is down is no news: never tell the
     owner about it, and never check or start it yourself before the next command of `tf`. A task of a
     running session is locked on the page: it has no play, so nobody plays it a second time while you
     plan. Then plan mode (rule 3) and the plan in `tf deps` order.
@@ -336,7 +336,10 @@ Rules for every command. The numbers are kept; rules 6 and 8 are in `tf-followup
     how a session ends has none. The hooks of tf (`tf
     hook`) bring it to the page, and the owner's answer comes back as the result of the tool. The owner
     may change an answer until the plan is approved: your next question or plan then comes back with the
-    new one, which replaces the old. Plan again with it, and ask or end the plan again. A plan
+    new one, which replaces the old. Plan again with it, and ask or end the plan again. They
+    may add tasks to the plan until then, too: your next question or plan, or the one that waits, comes back
+    with their ids. They are in your session already: read them, make one plan for the old and the new, and
+    ask or end the plan again. A plan
     is ended with `ExitPlanMode`, never with the plan as text: it goes the same way, and only it
     gives the owner the option to start the implementation. The owner may approve the plan on the
     page, or refuse it with words that you get as the reason; then change the plan and call it
