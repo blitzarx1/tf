@@ -4204,7 +4204,7 @@ impl App {
             // the dot breathes while a session runs, so the bar needs frames
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
-            ui.label(theme::heavy(ui, "running"));
+            section_name(ui, "running", running.len());
             for s in running {
                 self.session_block(ui, s, &mut select, &mut whole);
             }
@@ -4215,7 +4215,7 @@ impl App {
             .partition(|s| s.block == model::Block::Planned && s.queued.is_some());
         if !queued.is_empty() {
             ui.add_space(10.0);
-            ui.label(theme::heavy(ui, "queued"));
+            section_name(ui, "queued", queued.len());
         }
         let mut queues: BTreeMap<&str, Vec<&model::Session>> = BTreeMap::new();
         for s in queued {
@@ -4230,12 +4230,12 @@ impl App {
             }
         }
         for block in model::Block::ALL {
-            let mut sessions = ended.iter().filter(|s| s.block == block).peekable();
-            if sessions.peek().is_none() {
+            let sessions: Vec<_> = ended.iter().filter(|s| s.block == block).collect();
+            if sessions.is_empty() {
                 continue;
             }
             ui.add_space(10.0);
-            ui.label(theme::heavy(ui, block.name()));
+            section_name(ui, block.name(), sessions.len());
             for s in sessions {
                 self.session_block(ui, s, &mut select, &mut whole);
             }
@@ -8031,6 +8031,15 @@ fn notes_ui(ui: &mut egui::Ui, v: &model::Version, a: &model::Account) {
     ui.add(egui::Label::new(text).truncate());
 }
 
+/// The name of a section of the sessions bar, and how many sessions it shows under it.
+fn section_name(ui: &mut egui::Ui, name: &str, shown: usize) {
+    ui.horizontal(|ui| {
+        ui.label(theme::heavy(ui, name));
+        let count = RichText::new(shown.to_string()).small();
+        ui.label(count.color(colors().muted));
+    });
+}
+
 /// How many sessions plan, are planned and implement now, in every project, whatever the filters say:
 /// in one row, the sign of the phase and the number, faded when it is none. The
 /// hover says what each counts.
@@ -11557,11 +11566,39 @@ mod tests {
             "queued s18 s19 implemented s15 planned s16 s17 groomed s13 stopped s14 history s11 s12";
         let lines = text.lines().filter(|l| names.split(' ').any(|n| n == *l));
         assert_eq!(lines.collect::<Vec<_>>().join(" "), names);
+        let counts = "queued 2 implemented 1 planned 2 groomed 1 stopped 1 history 2";
+        assert_eq!(section_counts(&text), counts);
         let (_, history) = text.split_once("\nhistory\n").unwrap();
         assert!(history.contains("a later session has the tasks of this plan"));
         for step in ["▶", "\nplan\n", "end\n", "plan again", "discard"] {
             assert!(!history.contains(step), "`{step}` in {history}");
         }
+    }
+
+    /// The names of the sections in a drawn sessions bar, each with the text right after it.
+    fn section_counts(text: &str) -> String {
+        let blocks = model::Block::ALL.map(|b| b.name());
+        let names = [&["running", "queued"], blocks.as_slice()].concat();
+        let lines: Vec<&str> = text.lines().collect();
+        let pairs = lines.windows(2).filter(|w| names.contains(&w[0]));
+        pairs.map(|w| w.join(" ")).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_section_name_counts_the_sessions_the_filters_of_the_bar_leave() {
+        let mut app = app(r#"{"nodes":[],
+            "sessions":[{"id":1,"title":"alpha","root":"dev/a","tasks":[]},
+                {"id":2,"title":"beta","root":"dev/a","tasks":[]},
+                {"id":3,"title":"gamma","root":"dev/b","tasks":[]}],
+            "history":[{"id":4,"title":"alpha","root":"dev/b","ended":5,"tasks":[]},
+                {"id":5,"title":"beta","root":"dev/b","ended":6,"tasks":[]}]}"#);
+        let counts = |app: &mut App| section_counts(&drawn_text(|ui| app.sessions_ui(ui)));
+        assert_eq!(counts(&mut app), "running 3 history 2");
+        app.session_text.query = "alpha".into();
+        assert_eq!(counts(&mut app), "running 1 history 1");
+        // a section with nothing to show has no name, so no zero
+        app.session_projects.sel.insert("dev/a".into());
+        assert_eq!(counts(&mut app), "running 1");
     }
 
     #[test]
