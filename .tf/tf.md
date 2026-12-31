@@ -178,26 +178,6 @@ A: Original wording: graph views: tree→tasks, areas show nodes
 
 </details>
 
-## [todo] separate section for queued sessions
-`1798714111` `live` `session`\
-`<1798204223` `<1798625384` `<1798642701` `<1798714430`
-
-The sessions bar gets a section of its own, `queued`, for the sessions whose plan is in a queue.
-Today they stand in `planned`; they go to `queued` instead. `planned` keeps the saved plans that are
-in no queue.
-
-The section `queued` is split by project, because each project has a queue of its own and these
-queues run in parallel.
-
-<details><summary>A</summary>
-
-A: Original wording: lets have separate section for queued sessions. now they are going to planned.
-   they need to go to queued
-
-   the queued section should be splitted by projects as queuese are parallel per project
-
-</details>
-
 ## [todo] counter beside the session section name
 `1798714516` `live` `session`\
 `<1798625384` `<1798714884`
@@ -437,6 +417,35 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] separate section for queued sessions
+`1798714111` `live` `session`\
+`<1798204223` `<1798625384` `<1798642701` `<1798714430`\
+`926c23ee-41df-4680-800b-9a15a2c102c7` `@c5dce71`
+
+The sessions bar gets a section of its own, `queued`, for the sessions whose plan is in a queue.
+Today they stand in `planned`; they go to `queued` instead. `planned` keeps the saved plans that are
+in no queue.
+
+The section `queued` is split by project, because each project has a queue of its own and these
+queues run in parallel.
+
+<details><summary>A · A</summary>
+
+A: Original wording: lets have separate section for queued sessions. now they are going to planned.
+   they need to go to queued
+
+   the queued section should be splitted by projects as queuese are parallel per project
+
+A: the sessions bar has a section `queued` right after `running`: a line for each project, by name, and
+   under it its plans in the order they start. The page does it alone (`sessions_ui` in
+   `ui/src/app.rs`); the server and its blocks are as they were.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Committed in c5dce71, merge
+   request:
+   https://github.com/blitzarx1/tf/compare/separate-section-for-queued-sessions?expand=1
+
+</details>
 
 ## [done] rename `tf live` to `tf ui`, open a native app
 `1798621476` `cli` `ui` `docs`\
