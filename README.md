@@ -366,7 +366,8 @@ lands in another file in silence. The agent uses them so that every agent does t
     was made on, adapts the plan, and asks you only when something you approved has to change. A session holds
     the queue until it ends. How it ends is in its plan, so the queue goes on without you; only when that end no longer fits does it wait for your answer. When an implementation fails, the queue
     waits until you continue, restart or end that session. The card says `queued 2 of 5` and what it waits for, and
-    the section `queued` of the sessions bar lists the queues, project by project, each in its order. A plan leaves it with `leave the queue`, or when it is outdated in its turn: the card says why, and the
+    the section `queued` of the sessions bar lists the queues, project by project, each in its order. To change the order drag a card over another one of the same
+    project: what you drop at the top starts next. A plan leaves the queue with `leave the queue`, or when it is outdated in its turn: the card says why, and the
     next one starts. A restart of the ui keeps the queue.
   * `add to plan` (`add 3 tasks to plan`) is on the card of a session while tasks are selected in the graph, until its plan is
     approved: the tasks join the session, and there is one plan for all of them. An agent that plans hears of them with its next question or

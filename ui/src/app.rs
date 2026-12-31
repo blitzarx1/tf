@@ -4210,9 +4210,8 @@ impl App {
             }
         }
         // a plan whose tasks went on in a later session is history, also when it is still in the queue
-        let (queued, ended): (Vec<_>, Vec<_>) = ended
-            .into_iter()
-            .partition(|s| s.block == model::Block::Planned && s.queued.is_some());
+        let (queued, ended): (Vec<_>, Vec<_>) = ended.into_iter().partition(|s| Self::in_queue(s));
+        Self::drag_scroll(ui);
         if !queued.is_empty() {
             ui.add_space(10.0);
             section_name(ui, "queued", queued.len());
@@ -4279,7 +4278,7 @@ impl App {
 
     /// The card of a session. The card itself is under what is on it: a click on a task of it or on
     /// a button is theirs (`select`), any other click takes the whole session (`whole`), and a
-    /// hover that is on no task is a hover of the session.
+    /// hover that is on no task is a hover of the session. One in a queue is dragged to another place of it.
     fn session_block(
         &self,
         ui: &mut egui::Ui,
@@ -4287,13 +4286,24 @@ impl App {
         select: &mut Option<u64>,
         whole: &mut Option<u64>,
     ) {
+        let queued = Self::in_queue(s);
+        let sense = match queued {
+            true => egui::Sense::click_and_drag(),
+            false => egui::Sense::click(),
+        };
         let card = egui::UiBuilder::new()
             .id_salt(("session card", s.id))
-            .sense(egui::Sense::click());
-        ui.scope_builder(card, |ui| {
+            .sense(sense);
+        let block = ui.scope_builder(card, |ui| {
             // a text that can be selected would take the click of the card
             ui.style_mut().interaction.selectable_labels = false;
             let card = ui.response();
+            if queued {
+                card.dnd_set_drag_payload(Dragged(s.id));
+            }
+            if egui::DragAndDrop::payload::<Dragged>(ui.ctx()).is_some_and(|d| d.0 == s.id) {
+                ui.multiply_opacity(0.4);
+            }
             let link = self.link_preview.get();
             self.session_card(ui, s, select);
             if card.contains_pointer() && self.link_preview.get() == link {
@@ -4303,6 +4313,78 @@ impl App {
                 *whole = Some(s.id);
             }
         });
+        if queued {
+            self.drop_ui(ui, s, block.response.rect);
+        }
+    }
+
+    /// Whether the session stands in the section `queued`.
+    fn in_queue(s: &model::Session) -> bool {
+        s.block == model::Block::Planned && s.queued.is_some()
+    }
+
+    /// The card of the queued session `s`, drawn in `rect`, as the place for one that is dragged: over its upper half
+    /// that one goes before it, over the lower half after it, and a line shows where. The server moves it, and the
+    /// next graph has the order. A card of another project is no place, and neither is where the dragged one stands.
+    fn drop_ui(&self, ui: &egui::Ui, s: &model::Session, rect: egui::Rect) {
+        let Some(dragged) = egui::DragAndDrop::payload::<Dragged>(ui.ctx()) else {
+            return;
+        };
+        let Some(pos) = ui.input(|i| i.pointer.latest_pos()) else {
+            return;
+        };
+        let gap = ui.spacing().item_spacing.y;
+        let over = rect.expand2(egui::vec2(0.0, gap / 2.0));
+        if !over.contains(pos) || !ui.clip_rect().contains(pos) {
+            return;
+        }
+        let of = self.input.planned.iter().find(|d| d.id == dragged.0);
+        let of = of.filter(|d| Self::in_queue(d) && d.root == s.root);
+        let at = |s: &model::Session| s.queued.as_ref().map_or(0, |q| q.at);
+        let Some(from) = of.map(at) else { return };
+        let after = pos.y > rect.center().y;
+        let next = if after { at(s) + 1 } else { at(s) };
+        if next == from || next == from + 1 {
+            return;
+        }
+        // the line after a card is the one before the next card
+        let y = if after {
+            rect.bottom() + gap
+        } else {
+            rect.top()
+        } + 1.0;
+        let line = egui::Stroke::new(3.0, colors().text);
+        ui.painter().hline(rect.x_range(), y, line);
+        if ui.input(|i| i.pointer.any_released()) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            let side = if after { "after" } else { "before" };
+            Self::say(dragged.0, "move", format!("{side} {}", s.id));
+        }
+    }
+
+    /// While a card is dragged near the upper or the lower end of the bar, the list goes on that way.
+    fn drag_scroll(ui: &egui::Ui) {
+        const NEAR: f32 = 48.0;
+        const SPEED: f32 = 700.0;
+        if !egui::DragAndDrop::has_payload_of_type::<Dragged>(ui.ctx()) {
+            return;
+        }
+        let Some(pos) = ui.input(|i| i.pointer.latest_pos()) else {
+            return;
+        };
+        let room = ui.clip_rect();
+        if !room.x_range().contains(pos.x) {
+            return;
+        }
+        let up = (room.top() + NEAR - pos.y).clamp(0.0, NEAR);
+        let down = (pos.y - room.bottom() + NEAR).clamp(0.0, NEAR);
+        if up == down {
+            return;
+        }
+        let by = (up - down) / NEAR * SPEED * ui.input(|i| i.stable_dt.min(0.1));
+        let at_once = egui::style::ScrollAnimation::none();
+        ui.scroll_with_delta_animation(egui::vec2(0.0, by), at_once);
+        ui.ctx().request_repaint();
     }
 
     fn session_card(&self, ui: &mut egui::Ui, s: &model::Session, select: &mut Option<u64>) {
@@ -4731,7 +4813,9 @@ impl App {
             false => "a fresh agent",
         };
         let text = format!("queued {} of {} · {} · {agent}", q.at, q.of, q.model);
-        ui.label(RichText::new(text).color(model::State::Planned.color()));
+        let hint = "drag its card in the section `queued` to change the order";
+        ui.label(RichText::new(text).color(model::State::Planned.color()))
+            .on_hover_text(hint);
         if !q.waits.is_empty() {
             self.line(ui, &q.waits, |t| t.small().color(colors().muted));
         }
@@ -8790,6 +8874,9 @@ pub(crate) fn chip(text: &str, color: Color32) -> egui::Button<'static> {
     round(RichText::new(text).color(ink), fill)
 }
 
+/// The id of the queued session whose card is dragged.
+struct Dragged(u64);
+
 /// How a chip of the list of the layers looks.
 #[derive(Clone, Copy)]
 struct ChipLook {
@@ -11672,6 +11759,122 @@ mod tests {
         // with no plan in a queue there is no section
         app.input.planned.clear();
         assert_eq!(shown(&mut app), "running s20 history s25 dev/a");
+    }
+
+    #[test]
+    fn a_queued_session_is_dragged_to_another_place_of_its_queue() {
+        // presses the card `from`, moves to the card `to`, `part` of its height down, and lets it go
+        fn drag(from: &str, to: &str, part: f32, esc: bool) -> (App, usize, Vec<(u64, String)>) {
+            let one = |id: u64, root: &str, more: &str| {
+                format!(
+                    r#"{{"id":{id},"title":"s{id}","root":"{root}","ended":{id},"block":"planned","saved":{{}},"tasks":[]{more}}}"#
+                )
+            };
+            let at = |at: u64| format!(r#","queued":{{"at":{at},"of":3}}"#);
+            let planned = [
+                one(1, "dev/a", &at(1)),
+                one(2, "dev/a", &at(2)),
+                one(3, "dev/a", &at(3)),
+                one(4, "dev/b", &at(1)),
+                one(5, "dev/a", ""),
+            ];
+            let mut app = app(&format!(
+                r#"{{"nodes":[],"planned":[{}]}}"#,
+                planned.join(",")
+            ));
+            let ctx = egui::Context::default();
+            let mut frame = |events: Vec<egui::Event>| {
+                let size = egui::vec2(600.0, 2000.0);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| app.sessions_ui(ui));
+                out.textures_delta.clear();
+                let (mut cards, mut texts, mut lines) = (Vec::new(), Vec::new(), 0);
+                for s in &out.shapes {
+                    match &s.shape {
+                        // the frame of a card, not a button of it
+                        egui::Shape::Rect(r) if r.rect.height() > 60.0 => cards.push(r.rect),
+                        egui::Shape::Text(t) => {
+                            texts.push((t.galley.text().to_string(), t.visual_bounding_rect()))
+                        }
+                        egui::Shape::LineSegment { stroke, .. } if stroke.width == 3.0 => {
+                            lines += 1
+                        }
+                        _ => {}
+                    }
+                }
+                (cards, texts, lines)
+            };
+            let _ = take_plan();
+            frame(Vec::new());
+            let (cards, texts, _) = frame(Vec::new());
+            let title = |name: &str| texts.iter().find(|(t, _)| t == name).unwrap().1;
+            let card = |name: &str| {
+                let of = cards.iter().find(|c| c.contains_rect(title(name)));
+                *of.unwrap_or_else(|| panic!("no card of {name}"))
+            };
+            let start = title(from).center();
+            let rect = card(to);
+            let end = egui::pos2(start.x, rect.top() + rect.height() * part);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            frame(vec![egui::Event::PointerMoved(start)]);
+            frame(vec![button(start, true)]);
+            if from != to {
+                frame(vec![egui::Event::PointerMoved(start.lerp(end, 0.5))]);
+                frame(vec![egui::Event::PointerMoved(end)]);
+            }
+            if esc {
+                frame(vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                }]);
+            }
+            let (_, _, lines) = frame(Vec::new());
+            frame(vec![button(if from == to { start } else { end }, false)]);
+            frame(Vec::new());
+            let said = take_plan().into_iter().map(|(id, what, body)| {
+                assert_eq!(what, "move");
+                (id, body)
+            });
+            let said = said.collect();
+            (app, lines, said)
+        }
+        for (from, to, part, is) in [
+            ("s3", "s1", 0.2, Some((3, "before 1"))),
+            ("s3", "s1", 0.8, Some((3, "after 1"))),
+            ("s1", "s3", 0.8, Some((1, "after 3"))),
+            ("s1", "s3", 0.2, Some((1, "before 3"))),
+            // where it stands already
+            ("s1", "s2", 0.2, None),
+            ("s2", "s1", 0.8, None),
+            // another project, and a plan in no queue, as the place and as what is dragged
+            ("s1", "s4", 0.2, None),
+            ("s1", "s5", 0.2, None),
+            ("s5", "s1", 0.2, None),
+        ] {
+            let (app, lines, said) = drag(from, to, part, false);
+            let is: Vec<_> = is.into_iter().map(|(id, b)| (id, b.to_string())).collect();
+            assert_eq!(said, is, "{from} to {part} of {to}");
+            assert_eq!(lines, is.len(), "{from} to {part} of {to}");
+            assert!(app.focused_session().is_none());
+        }
+        let (_, lines, said) = drag("s3", "s1", 0.2, true);
+        assert!(lines == 0 && said.is_empty());
+        // a click without a drag focuses it as before
+        let (app, _, said) = drag("s2", "s2", 0.5, false);
+        assert!(said.is_empty());
+        assert_eq!(app.shown_session().map(|s| s.id), Some(2));
     }
 
     #[test]

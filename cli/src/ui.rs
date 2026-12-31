@@ -5433,6 +5433,40 @@ impl State {
         Ok(())
     }
 
+    /// The queued plan of the session `session` goes right before the one of the session `by` in the queue of their
+    /// project, or right `after` it. The places of the queue are given out again, so no other queue changes.
+    fn move_queued(&mut self, session: u64, by: u64, after: bool) -> Result<(), String> {
+        let root = |id: u64| {
+            let s = self.sessions.iter().find(|s| s.id == id)?;
+            let of = queue(&s.root, &self.sessions);
+            of.iter().any(|s| s.id == id).then(|| s.root.clone())
+        };
+        let gone = |id: u64| format!("the plan of the session {id} is no longer in the queue");
+        let own = root(session).ok_or_else(|| gone(session))?;
+        if root(by).ok_or_else(|| gone(by))? != own {
+            return Err("each project has a queue of its own".into());
+        }
+        if session == by {
+            return Ok(());
+        }
+        let line = queue(&own, &self.sessions);
+        let places = line.iter().filter_map(|s| Some(s.queued.as_ref()?.place));
+        let places: Vec<u64> = places.collect();
+        let mut line: Vec<u64> = line.iter().map(|s| s.id).collect();
+        line.retain(|id| *id != session);
+        let at = line.iter().position(|id| *id == by).unwrap_or(0);
+        line.insert(at + usize::from(after), session);
+        for (id, place) in line.into_iter().zip(places) {
+            let s = self.sessions.iter_mut().find(|s| s.id == id);
+            if let Some(q) = s.and_then(|s| s.queued.as_mut()) {
+                q.place = place;
+                // it is of the one that was first: `ready` says it again
+                q.waits.clear();
+            }
+        }
+        Ok(())
+    }
+
     /// The first plan of each queue that nothing holds: its session, and whether it goes on in its conversation. A
     /// first one whose tasks were changed leaves the queue with the reason, and the next one is first. What the others wait
     /// for is kept with them.
@@ -5961,10 +5995,16 @@ fn pump(shared: &Arc<Shared>, rests: &mut HashMap<u64, Instant>) {
         if open.is_some() {
             rests.insert(id, Instant::now() + REST);
         }
-        // the owner may have started it or taken it out meanwhile
-        let of = |s: &&Session| s.id == id;
-        let queued = st.sessions.iter().find(of).and_then(|s| s.queued.clone());
-        let Some(mut q) = queued else { continue };
+        // the owner may have started it, taken it out or put another one before it meanwhile
+        let s = st.sessions.iter().find(|s| s.id == id);
+        let first = s.filter(|s| {
+            queue(&s.root, &st.sessions)
+                .first()
+                .is_some_and(|f| f.id == id)
+        });
+        let Some(mut q) = first.and_then(|s| s.queued.clone()) else {
+            continue;
+        };
         let model = models::find(&q.model).unwrap_or(models::DEFAULT);
         let said = match open {
             Some(why) => Err(why),
@@ -7244,9 +7284,21 @@ fn plan_request(
             Err(e) => respond(s, "409 Conflict", "text/plain", e.trim().as_bytes()),
         };
     }
-    if let ("POST", ["plan", session, what @ ("enqueue" | "dequeue")]) = (method, parts.as_slice())
+    if let ("POST", ["plan", session, what @ ("enqueue" | "dequeue" | "move")]) =
+        (method, parts.as_slice())
     {
         let session = session.parse().unwrap_or(0);
+        // `before <session>` or `after <session>`: a neighbour, for the queue may have moved on meanwhile
+        let by = match body.trim().split_once(' ') {
+            Some((way @ ("before" | "after"), id)) => {
+                id.parse().ok().map(|id| (id, way == "after"))
+            }
+            _ => None,
+        };
+        if *what == "move" && by.is_none() {
+            let why = b"before <session> or after <session>";
+            return respond(s, "400 Bad Request", "text/plain", why);
+        }
         let mut st = shared.state.lock().unwrap();
         st.refresh();
         let said = match *what {
@@ -7255,7 +7307,10 @@ fn plan_request(
                 let model = models::asked(&model);
                 model.and_then(|m| st.queue_up(session, m, way == Some(Way::On)))
             }
-            _ => st.leave_queue(session),
+            _ => match by.filter(|_| *what == "move") {
+                Some((by, after)) => st.move_queued(session, by, after),
+                None => st.leave_queue(session),
+            },
         };
         st.render_and_tell(shared);
         return match said {
@@ -12894,9 +12949,14 @@ mod tests {
         let who = format!("Tf-Root: {}\r\nTf-Claude: {CLAUDE}\r\n", root.display());
         call_as(port, "POST", "/session", "1", &who);
         call_as(port, "POST", "/session/5/update", "1 working", &who);
-        for id in [3, 2, 4] {
+        for id in [2, 3, 4] {
             assert!(ask(port, id, "enqueue").starts_with("HTTP/1.1 200"));
         }
+        // the owner drags the second one over the first; the next server has that order too
+        let drag = |body: &str| call(port, "POST", "/plan/3/move", body);
+        assert!(drag("2").starts_with("HTTP/1.1 400"));
+        assert!(drag("before 1").contains("the session 1 is no longer in the queue"));
+        assert!(drag("before 2").starts_with("HTTP/1.1 200"));
         let json = until(
             port,
             "\"waits\":\"waits for the session 5, which is implementing",
@@ -13034,6 +13094,59 @@ mod tests {
             s.queued.as_ref().unwrap().waits,
             "its Claude Code session is not known"
         );
+    }
+
+    #[test]
+    fn a_queued_plan_is_moved_inside_the_queue_of_its_project() {
+        let doc = |ids: std::ops::RangeInclusive<u64>| -> String {
+            ids.map(|id| format!("## [todo] t{id}\n`{id}`\n\n"))
+                .collect()
+        };
+        let other = "/home/me/dev/other";
+        let (one, two) = (doc(1..=4), doc(5..=7));
+        let (a, b) = (Path::new(P), Path::new(other));
+        let mut st = State::new(vec![src(P, &one), src(other, &two)], None, no_start());
+        let mine = (1..=4).map(|id| a_plan(a, &one, id));
+        st.sessions = mine.chain((5..=7).map(|id| a_plan(b, &two, id))).collect();
+        let model = models::DEFAULT;
+        // the places of the two queues lie between each other; 4 and 7 come later
+        for id in [1, 5, 2, 6, 3] {
+            st.queue_up(id, model, false).unwrap();
+        }
+        let line = |st: &State, root: &Path| {
+            let of = queue(root, &st.sessions);
+            of.iter().map(|s| s.id).collect::<Vec<_>>()
+        };
+        let wait = st.sessions.iter_mut().find(|s| s.id == 1).unwrap();
+        wait.queued.as_mut().unwrap().waits = "waits for something".into();
+        for (id, by, after, is) in [
+            (3, 1, false, [3, 1, 2]),
+            (3, 2, true, [1, 2, 3]),
+            (1, 2, true, [2, 1, 3]),
+            (3, 1, false, [2, 3, 1]),
+            // it is there already
+            (3, 1, false, [2, 3, 1]),
+            (3, 3, true, [2, 3, 1]),
+        ] {
+            st.move_queued(id, by, after).unwrap();
+            assert_eq!(line(&st, a), is);
+            assert_eq!(line(&st, b), [5, 6]);
+        }
+        // what the one that was first waited for is not said of it any more
+        let waits = |s: &Session| s.queued.as_ref().is_some_and(|q| !q.waits.is_empty());
+        assert!(!st.sessions.iter().any(waits));
+        // a neighbour that has no place, is of another project or is not there changes nothing
+        for (id, by) in [(2, 4), (4, 2), (2, 5), (2, 99)] {
+            let before = st.sessions.clone();
+            st.move_queued(id, by, false).unwrap_err();
+            assert_eq!(st.sessions, before);
+        }
+        // a new one goes to the end, and the new first one starts
+        st.queue_up(4, model, false).unwrap();
+        st.queue_up(7, model, false).unwrap();
+        assert_eq!(line(&st, a), [2, 3, 1, 4]);
+        assert_eq!(line(&st, b), [5, 6, 7]);
+        assert_eq!(st.ready(), [(2, false), (5, false)]);
     }
 
     #[test]
