@@ -209,52 +209,6 @@ A: Original wording: custom base layers
 
 </details>
 
-## [todo] select priority in the wizard next to the type
-`1798712286` `wizard` `live`\
-`<1798625804` `<1798534201` `<1798713572`
-
-Select the priority of the task in the window `new task`, near the row of the task type: `high`,
-`medium` or `low`. With none selected the task gets no priority chip and counts as a medium one, as
-everywhere in tf. A job has no priority.
-
-An unfinished task that the window keeps remembers its priority too.
-
-<details><summary>A</summary>
-
-A: Original wording: select task priority in the new task wizard, should be near task type row
-
-</details>
-
-## [todo] add selected tasks to the plan from the session
-`1798712439` `live` `dynamic-plan-mode` `grooming` `session`\
-`<1798625135` `<1798469384` `<1798551116` `<1798713573` `<1798713574`
-
-The card of a session has the button `add to plan` when tasks are selected in the graph (one or a
-multiselection) and the session is in the planning stage, whether its plan is still made, is ready
-or is saved. It adds the selected tasks to that planning.
-
-* While the agent plans, the button asks for a confirmation first: the agent has to reset its
-  progress and think again with the new tasks included.
-* When the plan is ready or saved there is no warning.
-* A session that grooms has the same button for its grooming.
-* A session that implements or finalizes does not have it.
-
-<details><summary>A</summary>
-
-A: Original wording: button add to plan in session card, when some tasks is selected and session is
-   in planning mode either the plan is ready or not the button present.
-
-   pressing it adds the selected or multiselection of tasks to the planning. if the task is added
-   during active planning there should be warning with confirmation the button is pressed that agent
-   will need to reset its progress and think with new task included, when added when plan is ready
-   or saved - no warning
-
-   same logic for grooming.
-
-   implementation and finalize stages of session do not have this option/button
-
-</details>
-
 ## [todo] graph views: tasks, tags, areas with nodes
 `1798712643` `graph` `live`\
 `<1797427479` `<1798714450` `<1798714451`
@@ -324,25 +278,91 @@ A: Original wording: counter near the session section name
 
 </details>
 
-## [draft] regroom a queued task before planning it
+## [todo] regroom a queued task before implementing it
 `1798714816` `!bug` `dynamic-plan-mode` `grooming` `skill`\
-`<1798642701`
+`<1798642701` `<1798204223` `<1798715567` `<1798715568` `<1798715569` `<1798715570` `^1798642701`
 
-now that we have queue functionality planning agent should be aware about it and do not ask the
-questions i've shown. it should take the curretn state of the repo as source of truth and whne
-queued and it turn start first thing it needs to do is to groom the task again to compensate for the
-possible diff from the last time the tasks was planned. it should be added to core tf skills, and
-the diff compensation grooming should be the first step of each plan. diff compensation grooming
-should ask questions only ultra important, not to break the background implementation feature
-invain.
+Now that a project has a queue of planned tasks, a plan may start long after it was made. The
+planning agent must be aware of it.
+
+- The current state of the repo is the source of truth. The planning does not ask what to do with
+  the branch and the uncommitted changes it happens to see, as in the screenshot.
+- When a queued plan starts in its turn, the first thing it does is to groom its tasks again, to
+  compensate for the possible diff since they were planned.
+- This diff compensation grooming is a part of the core tf skills and the first step of each plan.
+- It asks only ultra important questions, so that the implementation in the background is not broken
+  in vain.
 
 ![Screenshot 2026-12-31 at 12.57.02 PM.png](images/1798714816-1.png)
 
-## [draft] queue button shows the position it will get
-`1798714923` `dynamic-plan-mode` `live`\
-`<1798642701`
+<details><summary>A</summary>
 
-queue button should show the position the task will have after it is queued
+A: Original wording: regroom a queued task before planning it
+
+   now that we have queue functionality planning agent should be aware about it and do not ask the
+   questions i've shown. it should take the curretn state of the repo as source of truth and whne
+   queued and it turn start first thing it needs to do is to groom the task again to compensate for
+   the possible diff from the last time the tasks was planned. it should be added to core tf skills,
+   and the diff compensation grooming should be the first step of each plan. diff compensation
+   grooming should ask questions only ultra important, not to break the background implementation
+   feature invain.
+
+   ![Screenshot 2026-12-31 at 12.57.02 PM.png](images/1798714816-1.png)
+
+</details>
+
+## [todo] queue button shows the position it will get
+`1798714923` `dynamic-plan-mode` `live`\
+`<1798642701` `<1798715417`
+
+The queue button shows the position the task will have after it is queued.
+
+<details><summary>A</summary>
+
+A: Original wording: queue button should show the position the task will have after it is queued
+
+</details>
+
+## [todo] only a plan whose end merges may be queued
+`1798715567` `dynamic-plan-mode` `cli` `live`\
+`<1798642701` `<1798647610`
+
+A queued plan has to leave the repository ready for the next one: its work merged into the default
+branch, that branch checked out and nothing uncommitted.
+
+- The cli validates it when a plan is added to the queue, and refuses any other end with the reason.
+  Such a plan can still be started or saved.
+- When the session of a queued plan ends, the state of its repositories is checked too.
+- It is said explicitly in the skills, in the settings and in what a newly seeded project gets.
+
+## [todo] highlight the selected model in every ui
+`1798715612` `!bug` `live` `session`\
+`<1798642395` `<1798716059` `<1798716060` `^1798642395`
+
+The owner cannot see which model is selected. The background of the selected model is highlighted in
+every UI where a model is selected.
+
+<details><summary>A</summary>
+
+A: Original wording: i dont see what model is selected. let the selected model background be
+   highlighted in any ui
+
+</details>
+
+## [todo] reorder queued sessions by drag and drop
+`1798715665` `live` `session`\
+`<1798714111` `<1798642701` `<1798716058`
+
+Add the possibility to change the order of the queued sessions by drag and drop.
+
+* The order is changed in the section `queued` of the sessions bar, inside the queue of one project.
+* The new order is the order in which the queued plans start.
+
+<details><summary>A</summary>
+
+A: Original wording: add possibilit to change queue order with drag and drop for queued sessions
+
+</details>
 
 ## [backlog] tf cli
 `1796916239` `cli`\
@@ -484,6 +504,228 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] add selected tasks to the plan from the session
+`1798712439` `live` `dynamic-plan-mode` `grooming` `session`\
+`<1798625135` `<1798469384` `<1798551116` `<1798713573` `<1798713574`\
+`a0931f30-888d-494a-99c3-80616616a7ae` `@44c8edf`
+
+The card of a session has the button `add to plan` when tasks are selected in the graph (one or a
+multiselection) and the session is in the planning stage, whether its plan is still made, is ready
+or is saved. It adds the selected tasks to that planning.
+
+* While the agent plans, the button asks for a confirmation first: the agent has to reset its
+  progress and think again with the new tasks included.
+* When the plan is ready or saved there is no warning.
+* A session that grooms has the same button for its grooming.
+* A session that implements or finalizes does not have it.
+
+<details><summary>A · A</summary>
+
+A: Original wording: button add to plan in session card, when some tasks is selected and session is
+   in planning mode either the plan is ready or not the button present.
+
+   pressing it adds the selected or multiselection of tasks to the planning. if the task is added
+   during active planning there should be warning with confirmation the button is pressed that agent
+   will need to reset its progress and think with new task included, when added when plan is ready
+   or saved - no warning
+
+   same logic for grooming.
+
+   implementation and finalize stages of session do not have this option/button
+
+A: Done: the card of a session has `add to plan` (`add to grooming`) while tasks are selected.
+
+   * An agent that plans hears of the tasks with its next question or plan, after a confirmation.
+   * A plan or a question that waits goes back to the agent at once, with the answers given so far.
+   * A saved or queued plan is dropped, and its open tasks are planned again with the new ones.
+   * A task that cannot join is skipped, and the hover says why.
+
+   Committed in 44c8edf on the branch `add-tasks-to-a-running-plan`, merged into `main`.
+
+   End: `[danger] close, commit, push, merge into main and push, deploy`. Merge request:
+   https://github.com/blitzarx1/tf/compare/add-tasks-to-a-running-plan?expand=1
+
+   Note: an agent session that already runs keeps the old text of the skills, but the reply it gets
+   says what to do.
+
+</details>
+
+## [done] select priority in the wizard next to the type
+`1798712286` `wizard` `live`\
+`<1798625804` `<1798534201` `<1798713572`\
+`a0931f30-888d-494a-99c3-80616616a7ae` `@4ea8ac7`
+
+Select the priority of the task in the window `new task`, near the row of the task type: `high`,
+`medium` or `low`. With none selected the task gets no priority chip and counts as a medium one, as
+everywhere in tf. A job has no priority.
+
+An unfinished task that the window keeps remembers its priority too.
+
+<details><summary>A · A</summary>
+
+A: Original wording: select task priority in the new task wizard, should be near task type row
+
+A: Done: the window `new task` has the chips `high`, `medium` and `low` in the row of the type.
+
+   None is on at first, and a click on the active one takes it off. A job has none, and an unfinished
+   task keeps its priority.
+
+   Committed in 4ea8ac7 on the branch `add-tasks-to-a-running-plan`, merged into `main`.
+
+   End: `[danger] close, commit, push, merge into main and push, deploy`. Merge request:
+   https://github.com/blitzarx1/tf/compare/add-tasks-to-a-running-plan?expand=1
+
+</details>
+
+## [done] how should the selected model look?
+`1798716060` `!question` `live` `session`\
+`^1798642395`
+
+1798715612: how should the selected model look? Today its fill is the same colour as the card of a
+focused session, so it disappears exactly where you choose. (from ^1798642395)
+
+* Inverted fill (Recommended): The fill has the colour of the text and the name is dark on it (in
+  the light theme the other way round). It is seen at a glance on every card, and the bars stay
+  monochrome.
+* Softer grey fill: A grey clearly lighter than the focused card, with the text as it is now.
+  Quieter, but it stands out less.
+* Blue fill: A colour that nothing else in the bars has. The strongest mark, but it breaks the rule
+  that colour in the bars is only for links and danger.
+
+<details><summary>C</summary>
+
+C: Inverted fill (Recommended)
+
+</details>
+
+## [done] which choices get the new look?
+`1798716059` `!question` `live` `session`\
+`^1798642395`
+
+1798715612: which choices get the new look? The choice of the agent (`fresh` or `goes on in its
+conversation`) stands under the models and disappears on a focused card in the same way. (from
+^1798642395)
+
+* Models and the agent choice (Recommended): Every row where a model is selected (start of a plan,
+  `groom again`, the window of a new task), and the row `fresh` / `goes on` beside it, so both rows
+  look alike.
+* Models only: Exactly the words of the task. The row `fresh` / `goes on` stays hard to see on a
+  focused card.
+* Every choice of the page: Also the tabs of the graph, the project settings and the list of
+  projects when seeding. One look everywhere, a larger visible change.
+
+<details><summary>C</summary>
+
+C: Every choice of the page
+
+</details>
+
+## [done] which sessions of a queue may be dragged?
+`1798716058` `!question` `live` `session`\
+`^1798642701`
+
+1798715665: which sessions of a queue may be dragged? The session that is implementing now is not in
+the queue, so even the first queued one has not started. (from ^1798642701)
+
+* Any queued session (Recommended): Also the first one: what you drop at the top starts next. If a
+  plan starts while you drag it, the drop does nothing.
+* Only those behind the first: The session that starts next keeps its place, and nothing can be
+  dropped before it. To change it you use `leave the queue`.
+
+<details><summary>C</summary>
+
+C: Any queued session (Recommended)
+
+</details>
+
+## [done] what does the agent do, without asking you?
+`1798715570` `!question` `dynamic-plan-mode` `grooming` `skill`\
+`^1797498943`
+
+For 1798714816: a plan starts in its turn, and the working tree still has uncommitted changes that
+are not its own. What does the agent do, without asking you? (from ^1797498943)
+
+* Work beside them, own files only (Recommended): It starts the session branch from what is checked
+  out, commits only its own changes and leaves the others uncommitted. It asks only when it must
+  change a file that has such changes.
+* Always work in a clone: A clone in ~/.tf/.worktrees, on a branch from the default branch. It never
+  meets the other changes, but does not have them either, and may need a merge later.
+* Commit them first: They go into a separate commit on the session branch before the work. Nothing
+  is left open, but half-done work of someone else may land with this branch.
+
+<details><summary>C</summary>
+
+C: it should start working in a clone from the default branch. but, the tasks which is queued should
+   not allow this. lets add explicit limitation for the task to be queued that it should leave after
+   itself repo with default branch checked out.
+
+</details>
+
+## [done] for 1798714816: which findings of the regrooming…
+`1798715569` `!question` `dynamic-plan-mode` `grooming` `skill`\
+`^1798642701`
+
+For 1798714816: which findings of the regrooming are important enough to stop a background
+implementation and ask you? (from ^1798642701)
+
+* Only when no sensible way is left (Recommended): The task is done already or makes no sense any
+  more, the repo contradicts what you approved, or going on would lose someone's work. Everything
+  else the agent adapts by itself and writes in the note of the task.
+* Any change of what you approved: It also asks when the result stays the same for you but a
+  decision named in the plan has to change. Safer, and the queue waits for you more often.
+* Never ask: It adapts what it can. When it cannot, it stops, leaves the task open with the reason,
+  and ends the session, so the next plan starts.
+
+<details><summary>C</summary>
+
+C: Any change of what you approved
+
+</details>
+
+## [done] what may be queued?
+`1798715568` `!question` `dynamic-plan-mode` `grooming` `skill`\
+`^1798642701`
+
+For 1798714816: a queued plan must leave the default branch checked out. If its end does not merge
+(only commit or push), that checkout goes back to the old tf.md, where the finished task is open
+again, and the next plan starts without the work. What may be queued? (from ^1798642701)
+
+* Only a plan whose end merges (Recommended): The end must commit, merge into the default branch and
+  leave it checked out with nothing uncommitted. `queue` is refused for any other end, with the
+  reason; you can still start or save that plan. The server also checks the repository when the
+  session ends.
+* Any end that commits: The agent commits, may push its branch, and checks out the default branch.
+  The finished task looks open there until you merge, and the next plan does not have its changes.
+* Only the skills say it: The merge is required as in the first option, but only as a rule for the
+  agents: the server refuses and checks nothing. Smaller change, and it depends on the agent.
+
+<details><summary>C</summary>
+
+C: Only a plan whose end merges. let it be very explicit and in instruction to new project seed,
+   there should be info on it. And lets do the explicit validation of it with tf cli when add to
+   queue
+
+</details>
+
+## [done] how should the queue button show the position the…
+`1798715417` `!question` `dynamic-plan-mode` `live`\
+`^1798642701`
+
+How should the queue button show the position the plan will get (task 1798714923)? It counts as the
+card does after queueing (`queued 3 of 3`): from 1, without the session that runs now. A full queue
+keeps the disabled button `queue`, with no position. (from ^1798642701)
+
+* queue as #3 (Recommended): Says that 3 is the place this plan will get, not how many plans are in
+  the queue. An empty queue gives `queue as #1`.
+* queue · 3: Shorter, but 3 may be read as the number of plans that are already in the queue.
+* queue, 3rd: Reads as a place too, and needs the endings 1st, 2nd, 3rd, 4th.
+
+<details><summary>C</summary>
+
+C: queue as #3 (Recommended)
+
+</details>
 
 ## [done] empty space inside a layer keeps the layer open
 `1798712104` `ilayer` `live` `graph`\
