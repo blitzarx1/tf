@@ -35,8 +35,8 @@ closed tasks.
 
 ## `filters`
 
-The filters of the page: which tasks are shown, faded or hidden by their status, type,
-priority, tags, project, text and time.
+The filters of the page: which tasks are shown, faded or hidden by their status, type, priority,
+tags, project, text and time.
 
 ## `format`
 
@@ -60,8 +60,8 @@ how the owner corrects and accepts it.
 
 ## `ilayer`
 
-The interaction layers of the page: the stack of levels that a focus, a search or a filter
-opens, its branches, and the list that shows them.
+The interaction layers of the live page: the stack that a focus, a search or a filter opens, their
+folded cones, custom base layers, and the list that shows them.
 
 ## `install`
 
@@ -90,5 +90,5 @@ clicks, the sessions bar, the details and the filters.
 
 ## `wizard`
 
-The window of the page that creates a task: its fields, what it offers while the owner types,
-and what it sends to the server.
+The window of the page that creates a task: its fields, what it offers while the owner types, and
+what it sends to the server.

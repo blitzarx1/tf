@@ -66,118 +66,6 @@ successfull grooming is decomposition to draft tasks.
 goal is like a container task type and lifecycle for goatl task is draft -> groomed. no plan or
 implementation
 
-## [todo] fold and unfold the cones of a task in a layer
-`1798710149` `graph` `ilayer` `live`\
-`<1798633627` `<1798464256` `<1798708420` `<1798714444` `<1798714445` `<1798714452` `<1798714453`
-
-The context menu of a task gets a new block, *cones*:
-
-1. fold/unfold left cone (the blocked by cone);
-2. fold/unfold right cone (the blocks cone).
-
-In all filter and focus layers the tasks are displayed with folded cones. The user unfolds them
-explicitly to see them.
-
-If filtered, selected or focused tasks on the layer are in each other's cones, they are shown with a
-dashed transient link in the corresponding direction. A double click on the link unfolds it.
-
-The mechanic of folding and unfolding is thought out and implemented first, then the menu and the
-links that use it.
-
-<details><summary>A</summary>
-
-A: Original wording: context menu block to fold and unfold cones
-
-   new context menu block: *cones*
-   1. fold/unfold left cone (blocked by cone)
-   2. fold/unfold right cone (blocks cone)
-
-   in all filter or focuses ilayers, tasks should be displayed with folded cones. user should unfold
-   them explicitly if it wants to see them.
-
-   if filtered or selected or focused tasks on the layer are in each other cones, the tasks are
-   shown with some dashed transient link with corresponding direction. double click on the the link
-   unfolds it
-
-   in this task we should thinkout/implement folding/unfolding mechanic first.
-
-</details>
-
-## [todo] custom base layers instead of branches
-`1798711688` `ilayer` `filters` `live`\
-`<1798641107` `<1798637190` `<1798641104` `<1798712104` `<1798714446` `<1798714447` `<1798714448`
-`<1798714449`
-
-Instead of branched layers, the layers area is used for custom base layers.
-
-**From the filters**
-
-- Selected filters show a preview of the layer, as now. Enter or a click on `apply` opens the layer,
-  as now.
-- Ctrl+enter, or a new button `apply custom`, saves a custom base layer.
-
-**From existing layers**
-
-- A click with shift selects a layer, one or several neighboring ones.
-- Ctrl+enter then places an input over the selected layers, with the cursor in it, for the name of
-  the new layer. Enter merges the selected layers into the new named custom layer.
-- Enter with an empty input creates the custom base layer with the default name.
-
-**How they behave**
-
-- There are at most 5 custom base layers.
-- By default a custom base layer has the chips of its filters, as a layer has now. It comes first
-  and is gray, in the place of `all`.
-- Esc or a click on empty space (beside the layer) still gets to the true base layer (`all`), and
-  the custom base layer stays saved in the layers area.
-
-<details><summary>A</summary>
-
-A: Original wording: custom base layers
-
-   instead of branched layers, let use the layers area custom base layers;
-
-   when selecting filters u see layer preview, like it is done now, enter or clicking apply button
-   saves the layer. I want clicking ctrl+enter to save custom base layer.
-
-   lets do max 5 custom base layers. by default it has filters chips, like it is done now, it comes
-   first and gray color (instead of all).
-
-   if u do press esc or click on empty space you still can get to true base layer (all) but the
-   custom base layer would be saved in the layers ui.
-
-   for existing layers you can click on them with shift pressed and select several layers, clicking
-   ctrl+enter will place cursor over them and you can type new custom layer name, after pressing
-   enter the selected layers are merged into new named custom layer. if u press enter with empty
-   input fild over the selected layers, custom base layer will be created with default name.
-
-   so u have 2 ways of creating from existing layer by shift+click on 1 or many neighboring layers
-   and pressing ctrl+enter and enter, or with filter ui clicking on button `apply custom` or with
-   ctrl+enter in the filters ui
-
-</details>
-
-## [todo] graph views: tasks, tags, areas with nodes
-`1798712643` `graph` `live`\
-`<1797427479` `<1798714450` `<1798714451`
-
-The views of the graph are renamed and reordered, and the layout of `areas` changes.
-
-- The tabs are, in this order: `tasks` (it was `tree`), `tags`, `areas`.
-- `areas` does not display a task as a card, it displays it as a node.
-- The arrows become curved ones. The reference is the demo example of `egui_graphs`.
-
-<details><summary>A</summary>
-
-A: Original wording: graph views: tree→tasks, areas show nodes
-
-   rename and reorder and modify graphs layouts: tree->tasks tags->tags areas->areas
-
-   areas should not display task as card, it should display them as nodes. arrows should be changed
-   to curved once. (check reeference in egui_graphs in demo example)
-
-</details>
-
 ## [todo] counter beside the session section name
 `1798714516` `live` `session`\
 `<1798625384` `<1798714884`
@@ -417,6 +305,154 @@ A setting of the project, beside `branch: session` and `current`: a session work
 of its own, below `~/.tf/.worktrees`, and leaves the project folder alone. It is offered when a
 project is seeded and in `project settings`. It is worth it only when the live also lets two
 sessions implement in one repository at once: today they wait for each other.
+
+## [done] graph views: tasks, tags, areas with nodes
+`1798712643` `graph` `live`\
+`<1797427479` `<1798714450` `<1798714451`\
+`abe4e03f-ddb3-4f61-a2f8-c6b2ff8ceb25` `@0ce17b8`
+
+The views of the graph are renamed and reordered, and the layout of `areas` changes.
+
+- The tabs are, in this order: `tasks` (it was `tree`), `tags`, `areas`.
+- `areas` does not display a task as a card, it displays it as a node.
+- The arrows become curved ones. The reference is the demo example of `egui_graphs`.
+
+<details><summary>A</summary>
+
+A: Original wording: graph views: tree→tasks, areas show nodes
+
+   rename and reorder and modify graphs layouts: tree->tasks tags->tags areas->areas
+
+   areas should not display task as card, it should display them as nodes. arrows should be changed
+   to curved once. (check reeference in egui_graphs in demo example)
+
+A: Done in 0ce17b8. The tabs are `tasks`, `tags`, `areas`, and `areas` draws the tasks as nodes with
+   curved arrows.
+
+   The forces of `areas` changed with the size: the push is stronger, and a tag with more than 20
+   tasks pulls less for each pair, else the nodes lay on each other. Each title has a ground of its
+   own, and a click on a node no longer moves the others.
+
+   Deploy: the names and places of the tabs in `~/.tf/.tf.db` are changed once by hand, `tree` to
+   `tasks`, and `areas` is laid out anew.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/fold-and-unfold-cones?expand=1
+
+</details>
+
+## [done] custom base layers instead of branches
+`1798711688` `ilayer` `filters` `live`\
+`<1798641107` `<1798637190` `<1798641104` `<1798712104` `<1798714446` `<1798714447` `<1798714448`
+`<1798714449`\
+`abe4e03f-ddb3-4f61-a2f8-c6b2ff8ceb25` `@4c218ad`
+
+Instead of branched layers, the layers area is used for custom base layers.
+
+**From the filters**
+
+- Selected filters show a preview of the layer, as now. Enter or a click on `apply` opens the layer,
+  as now.
+- Ctrl+enter, or a new button `apply custom`, saves a custom base layer.
+
+**From existing layers**
+
+- A click with shift selects a layer, one or several neighboring ones.
+- Ctrl+enter then places an input over the selected layers, with the cursor in it, for the name of
+  the new layer. Enter merges the selected layers into the new named custom layer.
+- Enter with an empty input creates the custom base layer with the default name.
+
+**How they behave**
+
+- There are at most 5 custom base layers.
+- By default a custom base layer has the chips of its filters, as a layer has now. It comes first
+  and is gray, in the place of `all`.
+- Esc or a click on empty space (beside the layer) still gets to the true base layer (`all`), and
+  the custom base layer stays saved in the layers area.
+
+<details><summary>A</summary>
+
+A: Original wording: custom base layers
+
+   instead of branched layers, let use the layers area custom base layers;
+
+   when selecting filters u see layer preview, like it is done now, enter or clicking apply button
+   saves the layer. I want clicking ctrl+enter to save custom base layer.
+
+   lets do max 5 custom base layers. by default it has filters chips, like it is done now, it comes
+   first and gray color (instead of all).
+
+   if u do press esc or click on empty space you still can get to true base layer (all) but the
+   custom base layer would be saved in the layers ui.
+
+   for existing layers you can click on them with shift pressed and select several layers, clicking
+   ctrl+enter will place cursor over them and you can type new custom layer name, after pressing
+   enter the selected layers are merged into new named custom layer. if u press enter with empty
+   input fild over the selected layers, custom base layer will be created with default name.
+
+   so u have 2 ways of creating from existing layer by shift+click on 1 or many neighboring layers
+   and pressing ctrl+enter and enter, or with filter ui clicking on button `apply custom` or with
+   ctrl+enter in the filters ui
+
+A: Done in 4c218ad. `apply custom` or ctrl+enter saves the picks with the open levels as a custom base
+   layer, with a row of its own under `all`. Shift+click selects chips of a row, and ctrl+enter saves
+   them as one layer with a name, or renames a saved one. The branches are gone.
+
+   At most 5 are kept, in the new table `base_layer` of `~/.tf/.tf.db`. A focus of cards of a plan
+   alone is not saved: they have no task yet.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/fold-and-unfold-cones?expand=1
+
+</details>
+
+## [done] fold and unfold the cones of a task in a layer
+`1798710149` `graph` `ilayer` `live`\
+`<1798633627` `<1798464256` `<1798708420` `<1798714444` `<1798714445` `<1798714452` `<1798714453`\
+`abe4e03f-ddb3-4f61-a2f8-c6b2ff8ceb25` `@f32f253`
+
+The context menu of a task gets a new block, *cones*:
+
+1. fold/unfold left cone (the blocked by cone);
+2. fold/unfold right cone (the blocks cone).
+
+In all filter and focus layers the tasks are displayed with folded cones. The user unfolds them
+explicitly to see them.
+
+If filtered, selected or focused tasks on the layer are in each other's cones, they are shown with a
+dashed transient link in the corresponding direction. A double click on the link unfolds it.
+
+The mechanic of folding and unfolding is thought out and implemented first, then the menu and the
+links that use it.
+
+<details><summary>A</summary>
+
+A: Original wording: context menu block to fold and unfold cones
+
+   new context menu block: *cones*
+   1. fold/unfold left cone (blocked by cone)
+   2. fold/unfold right cone (blocks cone)
+
+   in all filter or focuses ilayers, tasks should be displayed with folded cones. user should unfold
+   them explicitly if it wants to see them.
+
+   if filtered or selected or focused tasks on the layer are in each other cones, the tasks are
+   shown with some dashed transient link with corresponding direction. double click on the the link
+   unfolds it
+
+   in this task we should thinkout/implement folding/unfolding mechanic first.
+
+A: Done in f32f253. A focus or a filter shows only its own tasks. The menu of a card has the block
+   `cones`, which folds and unfolds the left and the right cone, at the base too. A dashed gray link
+   stands for folded tasks between two shown ones, and a double click on it unfolds them.
+
+   Unfolded tasks that pass no filter of the open levels are faded, until a selection or the pointer
+   lights the cone they are in. `r` unfolds the base.
+
+   The owner chose: close, commit, push, merge into main and push, deploy. Merge request:
+   https://github.com/blitzarx1/tf/compare/fold-and-unfold-cones?expand=1
+
+</details>
 
 ## [done] separate section for queued sessions
 `1798714111` `live` `session`\
