@@ -478,6 +478,11 @@ const FILTER_REST: f64 = 0.3;
 /// The height of a row of the list of the levels.
 const LAYERS_ROW: f32 = 28.0;
 
+/// The least widths of the bars: one that is dragged under it hides. The row of the buttons of a grooming fits
+/// the details.
+const SESSIONS_MIN: f32 = 200.0;
+const DETAILS_MIN: f32 = 360.0;
+
 /// How much of a title the chip of a level has.
 const LAYER_CHARS: usize = 24;
 
@@ -5131,69 +5136,65 @@ impl App {
         }
     }
 
-    /// The bar of the sessions. A width that is dragged stays. Returns where it is.
-    fn sessions_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
-        egui::Panel::left("sessions")
+    /// The bar of the sessions, while it is `open`. A width that is dragged stays; dragged under the least one the
+    /// bar hides, and has the width from before the drag when it opens again. Returns where it is.
+    fn sessions_bar(
+        ui: &mut egui::Ui,
+        open: &mut bool,
+        content: impl FnOnce(&mut egui::Ui),
+    ) -> Option<egui::Rect> {
+        let bar = egui::Panel::left("sessions")
             .default_size(280.0)
-            .show(ui, |ui| theme::quiet(ui, |ui| in_the_room(ui, content)))
-            .response
-            .rect
+            .min_size(SESSIONS_MIN)
+            .show_collapsible(ui, open, |ui| {
+                theme::quiet(ui, |ui| in_the_room(ui, content))
+            });
+        bar.map(|b| b.response.rect)
     }
 
-    /// The right bar: it opens at a third of the page and keeps the width the owner drags it to.
-    /// Returns where it is.
-    fn details_bar(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> egui::Rect {
-        egui::Panel::right("details")
-            .default_size(ui.ctx().content_rect().width() / 3.0)
-            .show(ui, |ui| theme::quiet(ui, |ui| in_the_room(ui, content)))
-            .response
-            .rect
+    /// The right bar: it opens at a third of the page and keeps the width the owner drags it to. It hides as
+    /// the one of the sessions. Returns where it is.
+    fn details_bar(
+        ui: &mut egui::Ui,
+        open: &mut bool,
+        content: impl FnOnce(&mut egui::Ui),
+    ) -> Option<egui::Rect> {
+        let bar = egui::Panel::right("details")
+            .default_size((ui.ctx().content_rect().width() / 3.0).max(DETAILS_MIN))
+            .min_size(DETAILS_MIN)
+            .show_collapsible(ui, open, |ui| {
+                theme::quiet(ui, |ui| in_the_room(ui, content))
+            });
+        bar.map(|b| b.response.rect)
     }
 
-    /// Two small buttons in the top corners of the graph hide and show the bars; they stay when a
-    /// bar is hidden, so that the way back is always there.
+    /// The way back to a hidden bar: a chevron over the bottom corner of the graph, where the bar comes from. An
+    /// open bar has none: it is hidden by dragging its edge.
     fn bar_toggles(&mut self, ctx: &egui::Context, rect: egui::Rect) {
-        let mut button = |id: &str,
-                          pos: egui::Pos2,
-                          pivot: egui::Align2,
-                          text: &str,
-                          hint: &str,
-                          sign: Option<&model::Account>,
-                          flag: &mut bool| {
-            egui::Area::new(egui::Id::new(id))
-                .fixed_pos(pos)
-                .pivot(pivot)
-                .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        sign.into_iter().for_each(|a| account_dot(ui, a));
-                        if ui.small_button(text).on_hover_text(hint).clicked() {
-                            *flag = !*flag;
-                        }
-                    });
+        const MARGIN: f32 = 12.0;
+        if !self.left_open {
+            let area = egui::Area::new(egui::Id::unique("toggle-left"))
+                .fixed_pos(rect.left_bottom() + egui::vec2(MARGIN, -MARGIN))
+                .pivot(egui::Align2::LEFT_BOTTOM)
+                .order(egui::Order::Foreground);
+            let shown = area.show(ctx, |ui| chevron(ui, 1.0, "open the sessions (key `[`)"));
+            self.left_open = shown.inner.clicked();
+        }
+        if !self.right_open {
+            let area = egui::Area::new(egui::Id::unique("toggle-right"))
+                .fixed_pos(rect.right_bottom() - egui::vec2(MARGIN, MARGIN))
+                .pivot(egui::Align2::RIGHT_BOTTOM)
+                .order(egui::Order::Foreground);
+            let shown = area.show(ctx, |ui| {
+                let row = ui.horizontal(|ui| {
+                    // the row of the account is in the details: its dot stands here while they are hidden
+                    account_dot(ui, &self.input.account);
+                    chevron(ui, -1.0, "open the details (key `]`)")
                 });
-        };
-        let (l, r) = (self.left_open, self.right_open);
-        // the row of the account is in the details: its dot stands here while they are hidden
-        let sign = (!r).then_some(&self.input.account);
-        button(
-            "toggle-left",
-            rect.left_top() + egui::vec2(8.0, 8.0),
-            egui::Align2::LEFT_TOP,
-            if l { "◀ sessions" } else { "▶ sessions" },
-            "hide or show the sessions (key `[`)",
-            None,
-            &mut self.left_open,
-        );
-        button(
-            "toggle-right",
-            rect.right_top() + egui::vec2(-8.0, 8.0),
-            egui::Align2::RIGHT_TOP,
-            if r { "details ▶" } else { "details ◀" },
-            "hide or show the details (key `]`)",
-            sign,
-            &mut self.right_open,
-        );
+                row.inner
+            });
+            self.right_open = shown.inner.clicked();
+        }
     }
 
     /// The branches of the levels over the top of the graph, a row each, the one opened last first. A chip
@@ -5203,7 +5204,7 @@ impl App {
         let (now, ctrl) = ctx.input(|i| (i.time, i.modifiers.ctrl));
         let mut go = None;
         egui::Area::new(egui::Id::unique("layers"))
-            .fixed_pos(rect.left_top() + egui::vec2(8.0, 36.0))
+            .fixed_pos(rect.left_top() + egui::vec2(8.0, 8.0))
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
                 ui.set_max_width((rect.width() - 16.0).max(40.0));
@@ -6660,15 +6661,13 @@ impl eframe::App for App {
                 self.right_open = !self.right_open;
             }
         }
-        let left = self.left_open.then(|| {
-            Self::sessions_bar(ui, |ui| {
-                let area = egui::ScrollArea::vertical();
-                memory::scroll(ui, "sessions", area, |ui| self.sessions_ui(ui));
-            })
+        let mut open = (self.left_open, self.right_open);
+        let left = Self::sessions_bar(ui, &mut open.0, |ui| {
+            let area = egui::ScrollArea::vertical();
+            memory::scroll(ui, "sessions", area, |ui| self.sessions_ui(ui));
         });
-        let right = self
-            .right_open
-            .then(|| Self::details_bar(ui, |ui| self.panel(ui)));
+        let right = Self::details_bar(ui, &mut open.1, |ui| self.panel(ui));
+        (self.left_open, self.right_open) = open;
         self.overlay_ui(ui.ctx(), left, right);
         if let Some(id) = self.links.click.take() {
             self.focus_on(id, ui.input(|i| i.time));
@@ -7736,6 +7735,26 @@ fn model_list_ui(
         ui.add(egui::Label::new(why.color(colors().muted)).wrap());
     }
     picked
+}
+
+/// The button that opens a hidden bar: a chevron that points to the right (`way` 1) or to the left (-1), half
+/// seen until the pointer is on it.
+fn chevron(ui: &mut egui::Ui, way: f32, hint: &str) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(40.0), egui::Sense::click());
+    let part = if r.hovered() { 1.0 } else { 0.4 };
+    let painter = ui.painter();
+    let round = rect.width() / 2.0;
+    painter.circle_filled(rect.center(), round, colors().paper.gamma_multiply(part));
+    let line = |color: Color32, w| egui::Stroke::new(w, color.gamma_multiply(part));
+    painter.circle_stroke(rect.center(), round - 0.5, line(colors().muted, 1.0));
+    let at = |x: f32, y: f32| rect.center() + egui::vec2(x * way, y);
+    let tip = vec![at(-4.0, -9.0), at(5.0, 0.0), at(-4.0, 9.0)];
+    painter.add(egui::Shape::line(tip, line(colors().text, 3.0)));
+    if r.clicked() {
+        ui.ctx().request_repaint();
+    }
+    r.on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// What a click on `button` opens and closes: a list over the page, at the button, so that nothing under it
@@ -10473,7 +10492,7 @@ mod tests {
     #[test]
     fn the_details_bar_opens_at_a_third_of_the_page_and_keeps_its_width() {
         // the width of the bar on a page `page` wide, beside the bar of the sessions
-        let frame = |ctx: &egui::Context, page: f32, open: bool, events: Vec<egui::Event>| {
+        let frame = |ctx: &egui::Context, page: f32, open: &mut bool, events: Vec<egui::Event>| {
             let size = egui::vec2(page, 600.0);
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -10482,11 +10501,9 @@ mod tests {
             };
             let mut width = 0.0;
             let mut out = ctx.run_ui(input, |ui| {
-                App::sessions_bar(ui, |ui| ui.take_available_space());
+                App::sessions_bar(ui, &mut true, |ui| ui.take_available_space());
                 let before = ui.available_width();
-                if open {
-                    App::details_bar(ui, |ui| ui.take_available_space());
-                }
+                App::details_bar(ui, open, |ui| ui.take_available_space());
                 width = before - ui.available_width();
             });
             out.textures_delta.clear();
@@ -10494,7 +10511,11 @@ mod tests {
         };
         for page in [1200.0, 1800.0] {
             let ctx = egui::Context::default();
-            let width = |open| frame(&ctx, page, open, Vec::new());
+            // the bar slides for a moment when it opens or hides
+            let width = |mut open| {
+                let widths = (0..60).map(|_| frame(&ctx, page, &mut open, Vec::new()));
+                widths.last().unwrap()
+            };
             assert!((width(true) - page / 3.0).abs() < 1.0);
             // dragged 100 to the left, then hidden and shown: the width of the owner stays
             let at = |x: f32| egui::pos2(x, 300.0);
@@ -10513,12 +10534,54 @@ mod tests {
                 vec![to(edge - 100.0)],
                 vec![button(edge - 100.0, false)],
             ] {
-                frame(&ctx, page, true, events);
+                frame(&ctx, page, &mut true, events);
             }
             let dragged = width(true);
             assert!((dragged - page / 3.0 - 100.0).abs() < 2.0, "{dragged}");
             assert_eq!(width(false), 0.0);
             assert_eq!(width(true), dragged);
+            // dragged under its least width it hides, and it comes back as wide as it was before
+            let mut open = true;
+            let edge = page - dragged;
+            for events in [
+                vec![to(edge)],
+                vec![button(edge, true)],
+                vec![to(page - DETAILS_MIN - 5.0)],
+            ] {
+                frame(&ctx, page, &mut open, events);
+            }
+            assert!(open, "the least width is one it may have");
+            frame(&ctx, page, &mut open, vec![to(page - DETAILS_MIN + 40.0)]);
+            frame(&ctx, page, &mut open, vec![]);
+            assert!(!open);
+            let end = vec![button(page - DETAILS_MIN + 40.0, false)];
+            frame(&ctx, page, &mut open, end);
+            assert_eq!((open, width(false)), (false, 0.0));
+            assert_eq!(width(true), dragged);
+        }
+    }
+
+    #[test]
+    fn a_hidden_bar_has_a_chevron_that_opens_it_and_an_open_one_has_none() {
+        let ctx = egui::Context::default();
+        let mut app = filtered_page(&ctx);
+        // the bottom corners of the graph, which is the whole page while both bars are hidden
+        let corners = [egui::pos2(40.0, 860.0), egui::pos2(1560.0, 860.0)];
+        let there = |ctx: &egui::Context, at| {
+            let layer = ctx.layer_id_at(at);
+            layer.is_some_and(|l| l.order == egui::Order::Foreground)
+        };
+        for view in [View::Tree, View::Tags] {
+            app.set_view(view);
+            (app.left_open, app.right_open) = (false, false);
+            (0..60).for_each(|_| frame(&mut app, &ctx, vec![]));
+            assert_eq!(corners.map(|at| there(&ctx, at)), [true, true]);
+            click_at(&mut app, &ctx, corners[0]);
+            assert_eq!((app.left_open, app.right_open), (true, false));
+            click_at(&mut app, &ctx, corners[1]);
+            assert_eq!((app.left_open, app.right_open), (true, true));
+            (0..60).for_each(|_| frame(&mut app, &ctx, vec![]));
+            assert_eq!(corners.map(|at| there(&ctx, at)), [false, false]);
         }
     }
 
@@ -10537,9 +10600,9 @@ mod tests {
             };
             let mut out = ctx.run_ui(input, |ui| {
                 let page = ui.available_width();
-                App::sessions_bar(ui, &mut left);
+                App::sessions_bar(ui, &mut true, &mut left);
                 let rest = ui.available_width();
-                App::details_bar(ui, &mut right);
+                App::details_bar(ui, &mut true, &mut right);
                 widths.push((page - rest, rest - ui.available_width()));
             });
             out.textures_delta.clear();
@@ -11051,8 +11114,8 @@ mod tests {
                     theme::follow(ui, of);
                     let c = colors();
                     kept = [c.logo, c.link, c.link_faded, c.warn, c.fail];
-                    App::sessions_bar(ui, |ui| app.sessions_ui(ui));
-                    App::details_bar(ui, |ui| app.panel(ui));
+                    App::sessions_bar(ui, &mut true, |ui| app.sessions_ui(ui));
+                    App::details_bar(ui, &mut true, |ui| app.panel(ui));
                 });
                 out.textures_delta.clear();
                 for s in &out.shapes {
@@ -11202,7 +11265,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = egui::Context::default().run_ui(input, |ui| {
-                App::sessions_bar(ui, |ui| app.sessions_ui(ui));
+                App::sessions_bar(ui, &mut true, |ui| app.sessions_ui(ui));
             });
             out.textures_delta.clear();
             let (mut focused, mut texts) = (0, Vec::new());
