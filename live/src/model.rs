@@ -114,6 +114,9 @@ pub enum Priority {
 }
 
 impl Priority {
+    /// The most wanted first.
+    pub const ALL: [Priority; 3] = [Priority::High, Priority::Medium, Priority::Low];
+
     pub fn name(self) -> &'static str {
         match self {
             Priority::High => "high",
@@ -135,9 +138,7 @@ impl Priority {
     /// `tf.md`, which no tag can be.
     pub fn of_mark(mark: &str) -> Option<Priority> {
         let name = mark.strip_prefix('+')?;
-        [Priority::High, Priority::Medium, Priority::Low]
-            .into_iter()
-            .find(|p| p.name() == name)
+        Priority::ALL.into_iter().find(|p| p.name() == name)
     }
 }
 

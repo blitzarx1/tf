@@ -8561,6 +8561,11 @@ mod tests {
 
     /// Draws a frame and says where the middle of the text `text` is.
     fn text_at(app: &mut App, ctx: &egui::Context, text: &str) -> Option<egui::Pos2> {
+        texts_at(app, ctx, text).first().copied()
+    }
+
+    /// The same for every place it is at, in the order it is drawn: what lies over the page comes last.
+    fn texts_at(app: &mut App, ctx: &egui::Context, text: &str) -> Vec<egui::Pos2> {
         let size = egui::vec2(1600.0, 900.0);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -8570,12 +8575,13 @@ mod tests {
             eframe::App::ui(app, ui, &mut eframe::Frame::_new_kittest())
         });
         out.textures_delta.clear();
-        out.shapes.iter().find_map(|s| match &s.shape {
+        let at = out.shapes.iter().filter_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.text() == text => {
                 Some(t.visual_bounding_rect().center())
             }
             _ => None,
-        })
+        });
+        at.collect()
     }
 
     fn focused(ctx: &egui::Context, name: &str) -> bool {
@@ -8680,7 +8686,7 @@ mod tests {
         app.new_task.kind = model::Kind::Bug;
         frame(&mut app, &ctx, vec![create()]);
         let body: serde_json::Value = serde_json::from_slice(&take_new().unwrap()).unwrap();
-        let want = serde_json::json!({"draft": key, "root": "dev/a", "type": "bug", "title": "[r/ x", "desc": "why",
+        let want = serde_json::json!({"draft": key, "root": "dev/a", "type": "bug", "priority": null, "title": "[r/ x", "desc": "why",
             "tags": ["docs"], "after": [2], "before": [], "cause": [], "groom": false, "model": "", "images": []});
         assert_eq!(body, want);
         // it is sent once
@@ -8705,6 +8711,38 @@ mod tests {
         app.apply(serde_json::from_str(&more).unwrap());
         frame(&mut app, &ctx, vec![]);
         assert_eq!(app.selected, Some(9));
+    }
+
+    #[test]
+    fn a_click_on_a_priority_sets_it_and_a_second_one_takes_it_off() {
+        let ctx = egui::Context::default();
+        let mut app = app(ROOTS);
+        frame(&mut app, &ctx, vec![]);
+        ctrl_n(&mut app, &ctx);
+        // the filters of the page have chips of these names too: the window lies over them
+        let click = |app: &mut App, text: &str| {
+            let at = *texts_at(app, &ctx, text).last().unwrap();
+            click_at(app, &ctx, at);
+        };
+        assert_eq!(app.new_task.priority, None);
+        let (bug, low) = (
+            texts_at(&mut app, &ctx, "bug"),
+            texts_at(&mut app, &ctx, "low"),
+        );
+        let apart = bug.last().unwrap().y - low.last().unwrap().y;
+        assert!(apart.abs() < 3.0, "one row");
+        for (text, want) in [
+            ("low", Some(model::Priority::Low)),
+            ("high", Some(model::Priority::High)),
+            ("high", None),
+        ] {
+            click(&mut app, text);
+            assert_eq!(app.new_task.priority, want);
+        }
+        // a job has none
+        click(&mut app, "job");
+        click(&mut app, "high");
+        assert_eq!(app.new_task.priority, None);
     }
 
     #[test]

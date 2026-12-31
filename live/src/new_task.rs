@@ -1,4 +1,4 @@
-//! The window that creates a task: one modal in the middle of the page with the project, the type, the
+//! The window that creates a task: one modal in the middle of the page with the project, the type, the priority, the
 //! title, the description, the tags, the links and the images that are dropped on the page while it is open. It is opened with ctrl+n or by the link in the right bar, and the server has
 //! `tf new` write what it sends. While the description is typed the server has a small model propose the title, the
 //! tags and the links (`propose`): the title is filled in until the owner types one, the others are offered. The project is there from the start: the one whose area takes the most of
@@ -12,7 +12,7 @@ use crate::app::{
     chip, fit, flat_input, flat_text, groom_model_row, hover, new_chip, plain_chip, send,
     title_count, Msg, NAMES,
 };
-use crate::model::{self, Input, Kind, Tag};
+use crate::model::{self, Input, Kind, Priority, Tag};
 use crate::refs;
 use crate::theme::{self, colors};
 use eframe::egui::{self, Key, RichText};
@@ -49,6 +49,7 @@ struct Kept {
     key: u64,
     root: String,
     kind: Kind,
+    priority: Option<Priority>,
     title: String,
     desc: String,
     tags: Vec<String>,
@@ -67,6 +68,7 @@ impl Kept {
             ids.map(|id| (link, id)).collect::<Vec<_>>()
         };
         let kind = text("type");
+        let priority = text("priority");
         let tags = list("tags").into_iter();
         let image = |i: &serde_json::Value| {
             let size = usize::try_from(i["size"].as_u64()?).ok()?;
@@ -76,6 +78,7 @@ impl Kept {
             key: v["draft"].as_u64()?,
             root: text("root"),
             kind: Kind::ALL.into_iter().find(|k| k.name() == kind)?,
+            priority: Priority::ALL.into_iter().find(|p| p.name() == priority),
             title: text("title"),
             desc: text("desc"),
             tags: tags.filter_map(|t| t.as_str().map(String::from)).collect(),
@@ -273,6 +276,8 @@ pub struct NewTask {
     /// The project that gets the task: a label of `Input::roots`.
     pub root: String,
     pub kind: Kind,
+    /// None is set until the owner clicks one: the task counts as a medium one.
+    pub priority: Option<Priority>,
     pub title: String,
     pub desc: String,
     pub tags: Vec<String>,
@@ -432,6 +437,7 @@ impl NewTask {
         self.stage = Stage::Open;
         self.next = Some("description");
         (self.draft, self.root, self.kind) = (key, root, k.kind);
+        self.priority = k.priority;
         (self.title, self.desc, self.groom_model) = (k.title, k.desc, k.model);
         (self.tags, self.links) = (k.tags, k.links);
         self.fetching = Some(k.images).filter(|i| !i.is_empty());
@@ -1005,7 +1011,8 @@ impl NewTask {
         }
     }
 
-    /// The types, of which one is always on: it has its colour, and a click on another one takes it.
+    /// The types, of which one is always on: it has its colour, and a click on another one takes it. After them the
+    /// priorities, of which one may be on: a second click on it takes it off.
     fn kind_ui(&mut self, ui: &mut egui::Ui) {
         let height = ui.spacing().interact_size.y;
         row(ui, "type", height, |ui| {
@@ -1025,7 +1032,31 @@ impl NewTask {
                     self.kind = kind;
                 }
             }
+            ui.add_space(8.0);
+            ui.label(quiet("priority"));
+            ui.add_enabled_ui(self.kind != Kind::Job, |ui| {
+                for p in Priority::ALL {
+                    let on = self.set_priority() == Some(p);
+                    let b = match on {
+                        true => chip(p.name(), p.color()),
+                        false => plain_chip(p.name()),
+                    };
+                    let says = match on {
+                        true => "a click takes the priority off",
+                        false => "how much you want it; with none it counts as medium",
+                    };
+                    let b = ui.add(b).on_hover_text(says);
+                    if b.on_disabled_hover_text("a job has no priority").clicked() {
+                        self.priority = Some(p).filter(|_| !on);
+                    }
+                }
+            });
         });
+    }
+
+    /// The priority the task gets: a job has none, whatever was picked before it was one.
+    fn set_priority(&self) -> Option<Priority> {
+        self.priority.filter(|_| self.kind != Kind::Job)
     }
 
     /// Takes the files that were dropped on the page, while the window waits for the owner.
@@ -1110,6 +1141,7 @@ impl NewTask {
             "draft": (self.draft != 0).then_some(self.draft),
             "root": self.root,
             "type": self.kind.name(),
+            "priority": self.set_priority().map(Priority::name),
             "title": self.title.trim(),
             "desc": self.desc,
             "tags": self.tags,
@@ -1505,6 +1537,7 @@ mod tests {
         w.open("a".into());
         w.asks.clear();
         (w.title, w.desc, w.kind) = ("one".into(), "why".into(), Kind::Bug);
+        w.priority = Some(Priority::High);
         (w.tags, w.links) = (vec!["ui".into()], vec![(Link::Before, 4)]);
         w.images = [1, 2]
             .map(|n| Image {
@@ -1534,6 +1567,7 @@ mod tests {
         assert_eq!(w.kept[0].key, 8, "a key is given once");
         assert_eq!((w.root.as_str(), w.title.as_str()), ("a", "one"));
         assert_eq!((w.desc.as_str(), w.kind), ("why", Kind::Bug));
+        assert_eq!(w.priority, Some(Priority::High));
         assert_eq!(
             (&w.tags[..], &w.links[..]),
             (&["ui".into()][..], &[(Link::Before, 4)][..])

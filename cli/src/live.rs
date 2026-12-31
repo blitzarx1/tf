@@ -40,7 +40,7 @@ use crate::store::{self, Indexed, Skilled, Spent, Store};
 use crate::tags;
 use crate::task::{bare_title, check_tag, is_flag, TITLE};
 use crate::tfmd::graph::{Dir, Graph};
-use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Task};
+use crate::tfmd::parser::{is_session_id, Document, Kind, Pic, Priority, Task};
 use crate::transcript::{self, Entry, Reading, Usage};
 use crate::version;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -5893,6 +5893,8 @@ struct Typed {
     before: Vec<u64>,
     cause: Vec<u64>,
     kind: Kind,
+    /// None when the owner set none.
+    priority: Option<Priority>,
     /// Groom it at once.
     groom: bool,
     /// The model of the grooming (`groom_model`).
@@ -5936,6 +5938,10 @@ impl Typed {
                     all.into_iter().find(|k| k.name() == t)
                 })?,
             },
+            priority: match &v["priority"] {
+                serde_json::Value::Null => None,
+                p => Some(p.as_str().and_then(Priority::named)?),
+            },
             groom: v["groom"].as_bool().unwrap_or(false),
             model: text("model").unwrap_or_default(),
         })
@@ -5965,6 +5971,9 @@ fn new_args(t: &Typed, described: bool) -> Result<Vec<String>, String> {
         Kind::Bug => args.push("--bug".into()),
         Kind::Question => args.push("-q".into()),
         Kind::Job => args.push("--job".into()),
+    }
+    if let Some(p) = t.priority {
+        args.extend(["--priority", p.name()].map(String::from));
     }
     if !t.tags.is_empty() {
         args.push("-t".into());
@@ -10718,6 +10727,10 @@ mod tests {
                 "no task",
             ),
             (
+                serde_json::json!({"root": "dev/a", "title": "x", "priority": "soon"}),
+                "no task",
+            ),
+            (
                 serde_json::json!({"root": "dev/a", "title": "x", "type": "job", "groom": true}),
                 "not groomed",
             ),
@@ -10741,7 +10754,7 @@ mod tests {
         std::fs::set_permissions(home.join("tf"), exec).unwrap();
         let task = |groom: bool| {
             serde_json::json!({"root": "dev/b", "title": " a new one ", "tags": ["ui", "x"],
-                "after": [3, 10], "before": [], "cause": [50],
+                "after": [3, 10], "before": [], "cause": [50], "priority": "high",
                 "desc": "why\n## not a task\n", "groom": groom, "model": "claude-sonnet-5-6"})
         };
         std::fs::write(home.join("dev/broken"), "").unwrap();
@@ -10754,7 +10767,7 @@ mod tests {
         assert!(read("cwd").trim().ends_with("dev/b"));
         assert_eq!(
             read("args"),
-            "new\na new one\n-t\nui\nx\n--after\n3\n10\n--cause\n50\n-d\n-\n"
+            "new\na new one\n--priority\nhigh\n-t\nui\nx\n--after\n3\n10\n--cause\n50\n-d\n-\n"
         );
         assert_eq!(read("desc"), "why\n\n**not a task**");
         for (kind, option) in [
