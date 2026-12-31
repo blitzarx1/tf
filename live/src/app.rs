@@ -4142,8 +4142,6 @@ impl App {
             return;
         }
         ui.add_space(4.0);
-        let start = RichText::new("▶ start implementation").color(colors().ink);
-        let start = egui::Button::new(start.strong()).fill(model::Mode::Ready.color());
         let plan = self.input.plans.iter().find(|p| p.goal == s.id);
         let proposes = plan.is_some_and(|p| p.proposals.iter().any(|x| !x.declined));
         // another agent gets the plan by its tasks: with none only this one may go on
@@ -4152,9 +4150,33 @@ impl App {
         // a plan with no task has nothing to be kept for
         let keeps = proposes || !s.tasks.is_empty();
         let (mut queue, mut save) = (false, false);
-        // the buttons first: what comes later, or gets longer, stands under them
+        let id = egui::Id::unique(("keep planning", place, s.id));
+        let (text, _) = kept_input(ui, id, "what to change", "");
+        // with something to send the way on is the agent, else the plan is good as it is
+        let sends = !text.trim().is_empty();
+        // the buttons are over what comes later or gets longer. The row wraps in a narrow bar
         let row = ui.horizontal_wrapped(|ui| {
-            let start = ui.add_enabled(s.held.is_empty(), start);
+            let ready = model::Mode::Ready.color();
+            let start = |ui: &mut egui::Ui| {
+                let b = way_on("▶ start implementation", !sends, ready);
+                ui.add_enabled(s.held.is_empty(), b)
+            };
+            let keep = |ui: &mut egui::Ui| {
+                let hint = "do not approve: the agent goes on planning, with your words";
+                let b = ui.add(way_on("keep planning", sends, ready));
+                if b.on_hover_text(hint).clicked() {
+                    Self::say(s.id, "keep", text.trim().to_string());
+                    ui.data_mut(|d| d.remove_temp::<String>(id));
+                }
+            };
+            let start = if sends {
+                keep(ui);
+                start(ui)
+            } else {
+                let start = start(ui);
+                keep(ui);
+                start
+            };
             if keeps {
                 queue = Self::queue_button(ui, s);
                 let text = RichText::new("save as plan").color(model::State::Planned.color());
@@ -4162,18 +4184,8 @@ impl App {
                             agent ends its turn, and the plan waits in `planned` for its start";
                 save = ui.button(text).on_hover_text(hint).clicked();
             }
-            start
-        });
-        let id = egui::Id::unique(("keep planning", place, s.id));
-        let (text, _) = kept_input(ui, id, "what to change", "");
-        ui.horizontal_wrapped(|ui| {
-            let hint = "do not approve: the agent goes on planning, with your words";
-            let b = ui.small_button("keep planning").on_hover_text(hint);
-            if b.clicked() {
-                Self::say(s.id, "keep", text.trim().to_string());
-                ui.data_mut(|d| d.remove_temp::<String>(id));
-            }
             self.terminal_button(ui, s.id);
+            start
         });
         let model = match keeps {
             true => self.models_ui(ui, ("start", s.id), own, s.advice.as_ref()),
@@ -4197,6 +4209,10 @@ impl App {
             (false, _) => model,
             (_, true) => format!("{model} on"),
             (_, false) => format!("{model} fresh"),
+        };
+        let hint = match sends {
+            true => format!("{hint}. What you typed in `what to change` is not used"),
+            false => hint.to_string(),
         };
         if row.inner.on_hover_text(hint).clicked() {
             Self::say(s.id, "start", how);
@@ -6024,23 +6040,22 @@ impl App {
         }
         let ready = g.state == Ready;
         let still = matches!(g.state, Ready | Failed);
+        let words_id = egui::Id::unique(("groom again", place, g.id));
+        let words = ui.add_enabled_ui(still, |ui| kept_input(ui, words_id, "what to change", "").0);
+        let words = words.inner;
         // the buttons send what is typed below them: they are drawn last, in the room they have here
-        let rows = if g.backlog { 5.0 } else { 2.0 };
+        let rows = if g.backlog { 4.0 } else { 1.0 };
         let line = ui.spacing().interact_size.y;
         let gap = ui.spacing().item_spacing.y;
         let size = egui::vec2(ui.available_width(), rows * line + (rows - 1.0) * gap);
         let (buttons, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-        let words_id = egui::Id::unique(("groom again", place, g.id));
         // the model of the next try: the one of this try until the owner picks another
         let id = egui::Id::unique(("groomed", place, g.id, s.at, g.n));
         let mut picked = ui.data(|d| d.get_temp(id.with("model")));
         let picked = picked.get_or_insert_with(|| g.model.clone());
-        let words = ui.add_enabled_ui(still, |ui| {
-            let words = kept_input(ui, words_id, "what to change", "").0;
+        ui.add_enabled_ui(still, |ui| {
             groom_model_row(ui, &self.input.models, picked);
-            words
         });
-        let words = words.inner;
         ui.data_mut(|d| d.insert_temp(id.with("model"), picked.clone()));
         let refused = self.groom_refused.as_ref().filter(|r| r.0 == g.id);
         let why = refused.map_or(&g.failed, |r| &r.1);
@@ -6101,13 +6116,6 @@ impl App {
         let answered = all > open;
         // with something to send the way on is the model, else the result is good as it is
         let sends = answered || !words.trim().is_empty();
-        let button = |name: &str, first: bool| match first {
-            true => {
-                let text = RichText::new(name).color(colors().ink).strong();
-                egui::Button::new(text).fill(colors().green)
-            }
-            false => egui::Button::new(name),
-        };
         let place = egui::UiBuilder::new()
             .id_salt(("groom buttons", place, g.id))
             .max_rect(buttons);
@@ -6145,38 +6153,48 @@ impl App {
                     }
                 }
             }
-            let hint = "the model does it again, with your words, your answers and what it said";
-            let name = match answered {
-                true => "groom again with the answers",
-                false => "groom again",
-            };
-            let again = button(name, still && sends).min_size(egui::vec2(size.x, line));
-            if ui
-                .add_enabled(still, again)
-                .on_hover_text(hint)
-                .clicked()
-            {
-                if let Some((now, true)) = &result {
-                    say("edit", now.body());
-                }
-                say(&format!("again?model={picked}"), words.trim().to_string());
-                ui.data_mut(|d| d.remove_temp::<String>(words_id));
-            }
-            ui.horizontal(|ui| {
-                if !g.backlog {
-                    let what = match g.todo {
-                        true => "write it to tf.md: the task stays a todo",
-                        false => "write it to tf.md: the draft becomes a todo",
-                    };
-                    let hint = format!(
-                        "{what}, with your answers under its text. It is not groomed again, and what you typed in \
-                         `what to change` is not used"
-                    );
-                    let first = result.is_some() && !sends;
-                    let b = ui.add_enabled(result.is_some(), button("accept as is", first));
-                    if b.on_hover_text(hint).clicked() {
-                        accept("todo");
+            let again = |ui: &mut egui::Ui| {
+                let hint = "the model does it again, with your words, your answers and what it said";
+                let name = match answered {
+                    true => "groom again with the answers",
+                    false => "groom again",
+                };
+                let b = way_on(name, still && sends, colors().green);
+                if ui.add_enabled(still, b).on_hover_text(hint).clicked() {
+                    if let Some((now, true)) = &result {
+                        say("edit", now.body());
                     }
+                    say(&format!("again?model={picked}"), words.trim().to_string());
+                    ui.data_mut(|d| d.remove_temp::<String>(words_id));
+                }
+            };
+            let as_is = |ui: &mut egui::Ui| {
+                // the ones of the backlog are over the row
+                if g.backlog {
+                    return;
+                }
+                let what = match g.todo {
+                    true => "write it to tf.md: the task stays a todo",
+                    false => "write it to tf.md: the draft becomes a todo",
+                };
+                let hint = format!(
+                    "{what}, with your answers under its text. It is not groomed again, and what you typed in \
+                     `what to change` is not used"
+                );
+                let first = result.is_some() && !sends;
+                let b = way_on("accept as is", first, colors().green);
+                if ui.add_enabled(result.is_some(), b).on_hover_text(hint).clicked() {
+                    accept("todo");
+                }
+            };
+            ui.horizontal(|ui| {
+                // the way on is the first one
+                if sends {
+                    again(ui);
+                    as_is(ui);
+                } else {
+                    as_is(ui);
+                    again(ui);
                 }
                 let hint = "drop the result: the task stays as it is";
                 let b = ui.add_enabled(g.state != Writing, egui::Button::new("discard"));
@@ -7735,6 +7753,14 @@ fn model_list_ui(
         ui.add(egui::Label::new(why.color(colors().muted)).wrap());
     }
     picked
+}
+
+/// A button of a row of ways on: the `first` one, which the owner most likely wants, is filled with `color`.
+fn way_on(name: &str, first: bool, color: Color32) -> egui::Button<'static> {
+    match first {
+        true => egui::Button::new(RichText::new(name).color(colors().ink).strong()).fill(color),
+        false => egui::Button::new(name.to_string()),
+    }
 }
 
 /// The button that opens a hidden bar: a chevron that points to the right (`way` 1) or to the left (-1), half
@@ -9563,6 +9589,95 @@ mod tests {
         app.input.plans[0].questions[0].answer = "the first".into();
         let again = ["groom again with the answers"];
         assert_eq!(green(&app, words, " "), again);
+    }
+
+    #[test]
+    fn the_input_is_over_one_row_of_buttons_with_the_way_on_first() {
+        // the names of `names` from left to right, all of them in one row under the input and over the models
+        let row = |id: egui::Id,
+                   words: &str,
+                   names: &[&str],
+                   width: f32,
+                   draw: &dyn Fn(&mut egui::Ui)| {
+            let ctx = egui::Context::default();
+            let size = egui::vec2(width, 2000.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            ctx.data_mut(|d| d.insert_temp(id, words.to_string()));
+            let mut out = ctx.run_ui(input, |ui| draw(ui));
+            out.textures_delta.clear();
+            let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => {
+                    Some((t.galley.text().to_string(), t.visual_bounding_rect()))
+                }
+                _ => None,
+            });
+            let texts: Vec<_> = texts.collect();
+            let at = |name: &str| texts.iter().find(|t| t.0 == name).map(|t| t.1);
+            let field = if words.is_empty() {
+                "what to change"
+            } else {
+                words
+            };
+            let (field, models) = (at(field).unwrap(), at("model").unwrap());
+            let found = names.iter().filter_map(|n| Some((n.to_string(), at(n)?)));
+            let mut found: Vec<_> = found.collect();
+            found.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
+            let y = found[0].1.center().y;
+            for (name, r) in &found {
+                assert!((r.center().y - y).abs() < 3.0, "`{name}` is in another row");
+                assert!(r.max.x < width, "`{name}` is cut");
+                assert!(field.max.y < r.min.y && r.max.y < models.min.y, "`{name}`");
+            }
+            found.into_iter().map(|f| f.0).collect::<Vec<_>>()
+        };
+        let with = "groom again with the answers";
+        let ways = ["accept as is", "groom again", with, "discard"];
+        let mut app = groomed("ready", "");
+        let id = |goal: u64| egui::Id::unique(("groom again", "summary", goal));
+        let groom = |app: &App, at: usize, words: &str| {
+            let s = &app.input.sessions[at];
+            // the least width of the bar, without its margins
+            let width = DETAILS_MIN - 20.0;
+            let draw = |ui: &mut egui::Ui| app.next_ui(ui, s, "summary", None);
+            row(id(s.id), words, &ways, width, &draw)
+        };
+        assert_eq!(
+            groom(&app, 0, ""),
+            ["accept as is", "groom again", "discard"]
+        );
+        assert_eq!(
+            groom(&app, 0, "shorter"),
+            ["groom again", "accept as is", "discard"]
+        );
+        assert_eq!(groom(&app, 1, ""), ["groom again", "discard"]);
+        app.input.plans[0].questions[0].answer = "the first".into();
+        assert_eq!(groom(&app, 0, ""), [with, "accept as is", "discard"]);
+        // a plan that waits for its approval has the same layout
+        let s: model::Session = serde_json::from_str(
+            r#"{"id":9,"tasks":[{"id":1}],"approve":true,"mode":"plan ready"}"#,
+        )
+        .unwrap();
+        let (start, keep) = ("▶ start implementation", "keep planning");
+        let plan = |words: &str| {
+            let id = egui::Id::unique(("keep planning", "summary", 9u64));
+            let names = [start, keep, "queue", "save as plan", "answer in terminal"];
+            row(id, words, &names, 700.0, &|ui| {
+                app.approve_ui(ui, &s, "summary")
+            })
+        };
+        let rest = ["queue", "save as plan", "answer in terminal"];
+        assert_eq!(plan(""), [&[start, keep][..], &rest].concat());
+        assert_eq!(plan("smaller"), [&[keep, start][..], &rest].concat());
+        take_plan();
+        let clicks = |name: &str| {
+            click_text(name, |ui| app.approve_ui(ui, &s, "summary"));
+            take_plan()
+        };
+        assert_eq!(clicks(keep), [(9, "keep", String::new())]);
+        assert_eq!(clicks("save as plan"), [(9, "save", String::new())]);
     }
 
     #[test]
